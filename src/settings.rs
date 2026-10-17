@@ -232,6 +232,7 @@ impl Preferences {
             Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
                 Ok(mut prefs) => {
                     prefs.ensure_shortcuts();
+                    prefs.audit_recents();
                     prefs
                 }
                 Err(error) => {
@@ -259,14 +260,14 @@ impl Preferences {
         let Some(path) = config_path() else {
             return;
         };
-        if let Some(parent) = path.parent() {
-            if let Err(error) = fs::create_dir_all(parent) {
-                eprintln!(
-                    "picViewerApp: could not create {}: {error}",
-                    parent.display()
-                );
-                return;
-            }
+        if let Some(parent) = path.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            eprintln!(
+                "picViewerApp: could not create {}: {error}",
+                parent.display()
+            );
+            return;
         }
         let Ok(json) = serde_json::to_string_pretty(self) else {
             return;
@@ -291,6 +292,19 @@ impl Preferences {
         let entry = RecentFile::new(path);
         self.recents.retain(|recent| recent.path != entry.path);
         self.recents.insert(0, entry);
+        self.audit_recents();
+    }
+
+    /// Match qView's recents audit: remove missing files and duplicates, then
+    /// enforce the ten-item limit.
+    pub fn audit_recents(&mut self) {
+        if !self.options.save_recents {
+            self.recents.clear();
+            return;
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.recents
+            .retain(|recent| Path::new(&recent.path).is_file() && seen.insert(recent.path.clone()));
         self.recents.truncate(10);
     }
 }
@@ -368,3 +382,43 @@ pub const SORT_MODES: &[&str] = &[
 pub const PRELOADING_MODES: &[&str] = &["Disabled", "Adjacent", "Extended"];
 pub const SLIDESHOW_DIRECTIONS: &[&str] = &["Forward", "Backward"];
 pub const AFTER_DELETE_MODES: &[&str] = &["Move Back", "Do Nothing", "Move Forward"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recents_audit_drops_missing_files_and_duplicates() {
+        let path =
+            std::env::temp_dir().join(format!("picviewer-recents-test-{}.png", std::process::id()));
+        fs::write(&path, b"x").unwrap();
+
+        let mut prefs = Preferences {
+            recents: vec![
+                RecentFile::new(path.display().to_string()),
+                RecentFile::new(path.display().to_string()),
+                RecentFile::new("/definitely/missing/picviewer.png"),
+            ],
+            ..Default::default()
+        };
+        prefs.audit_recents();
+        assert_eq!(prefs.recents.len(), 1);
+        assert_eq!(prefs.recents[0].path, path.display().to_string());
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn recents_audit_clears_when_disabled() {
+        let mut prefs = Preferences {
+            options: Settings {
+                save_recents: false,
+                ..Default::default()
+            },
+            recents: vec![RecentFile::new("/tmp/picviewer-old.png")],
+            ..Default::default()
+        };
+        prefs.audit_recents();
+        assert!(prefs.recents.is_empty());
+    }
+}

@@ -68,19 +68,21 @@
 ## 查看器核心（P0，已实现）
 
 - **真实解码**：使用 `image` crate 解码 JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等格式，
-  用 `usvg` + GPUI `SvgRenderer` 支持 SVG；读取 EXIF 方向并自动校正宽高。
+  用 `usvg` + GPUI `SvgRenderer` 支持 SVG（按 4096 px 最长边栅格化）；
+  读取 EXIF 方向并自动校正宽高；超过 8GiB 的图像拒绝解码。
 - **错误状态**：解码失败时在画布中显示文件名和具体错误，不会静默空白。
 - **动画**：GIF / 动态 WebP 的多帧与帧延迟直接交给 GPUI `img()` 播放。
-- **预加载 / 缓存**：后台线程解码，当前图像 + 相邻文件的小型 LRU 缓存；
-  预加载模式遵循 Settings（Disabled / Adjacent / Extended）。
+- **预加载 / 缓存**：后台线程解码；Adjacent 预加载 ±1、Extended ±4，
+  按解码内存限制缓存（256MB / 2GB），文件大小变化时丢弃旧缓存。
 - **视口**：Zoom In/Out、Reset Zoom（适应窗口）、Original Size（100% 物理像素）、
   滚轮缩放/滚动、⌘/Ctrl 切换、光标位置缩放、拖拽平移、双指捏合缩放、中键重置缩放。
 - **裁剪模式**：Fit whole image / Fit height / Fit width；窗口缩放后保持当前模式。
 - **设置生效**：`scrollzoom`、`scalefactor`、`fractionalzoom`、`cursorzoom`、
   `cropmode`、`pastactualsizeenabled`、`scalingtwoenabled`、`windowresizemode` 与
   最小/最大窗口尺寸百分比。
-- **文件夹导航**：扫描当前目录、按 Name/Modified/Created/Size/Type/Random 排序、
-  升序/降序、跳过隐藏文件、首张/上一张/下一张/末张/随机、循环开关、方向键与 Home/End。
+- **文件夹导航**：扫描当前目录、按 Name/Modified/Created/Size/Type(MIME)/Random 排序、
+  升降序（日期/大小默认降序，与 qView 一致）、跳过隐藏文件与 `._*`、可选 MIME 内容检测、
+  首张/上一张/下一张/末张/随机、循环开关、方向键与 Home/End。
 - **窗口自动尺寸**：`windowresizemode` 为 1（启动时）或 2（每次打开）时按图像尺寸调整窗口，
   并受最小/最大屏幕百分比限制。
 
@@ -212,7 +214,7 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 - SVG 在加载时按固定倍率栅格化，极限放大时会变模糊。
 - 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、文件操作、Open URL、Open With、更新检查。
 - 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
-- 与上游 qView 源码的完整差距表见 [HANDOFF.md](HANDOFF.md) §7.3。
+- 与上游 qView 源码的完整差距表（已对齐 / 仍未对齐）见 [HANDOFF.md](HANDOFF.md) §7.3。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框

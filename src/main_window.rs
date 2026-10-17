@@ -40,6 +40,19 @@ struct DragState {
     last: Point<Pixels>,
 }
 
+/// qView uses a 256000 KiB QCache limit in Adjacent mode and 2048000 KiB in
+/// Extended mode. Keep the same decoded-image budget here.
+const PRELOAD_ADJACENT_BUDGET: u64 = 256_000 * 1024;
+const PRELOAD_EXTENDED_BUDGET: u64 = 2_048_000 * 1024;
+
+fn preload_budget(mode: i32) -> u64 {
+    match mode {
+        0 => 0,
+        2 => PRELOAD_EXTENDED_BUDGET,
+        _ => PRELOAD_ADJACENT_BUDGET,
+    }
+}
+
 pub struct MainWindow {
     focus_handle: FocusHandle,
     context_menu: Option<ContextMenuState>,
@@ -59,7 +72,11 @@ pub struct MainWindow {
     load_task: Option<Task<()>>,
     cache: HashMap<PathBuf, ImageDocument>,
     cache_order: VecDeque<PathBuf>,
+    cache_bytes: u64,
+    cache_budget: u64,
+    record_recents: bool,
     preload_inflight: HashSet<PathBuf>,
+    preload_mode: i32,
     pending_window_resize: bool,
     first_image_loaded: bool,
     launched_with_image: bool,
@@ -89,7 +106,11 @@ impl MainWindow {
             load_task: None,
             cache: HashMap::new(),
             cache_order: VecDeque::new(),
+            cache_bytes: 0,
+            cache_budget: 0,
+            record_recents: true,
             preload_inflight: HashSet::new(),
+            preload_mode: 0,
             pending_window_resize: false,
             first_image_loaded: false,
             launched_with_image: false,
@@ -123,6 +144,7 @@ impl MainWindow {
     ) -> PathBuf {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         let settings = app_state::state(cx).settings().clone();
+        cx.global_mut::<AppState>().prefs.audit_recents();
         self.image_path = Some(path.clone());
         self.title_text = path
             .file_name()
@@ -157,8 +179,24 @@ impl MainWindow {
             settings.sort_descending,
             settings.skip_hidden,
         ));
+        self.preload_mode = settings.preloading_mode;
+        self.cache_budget = preload_budget(settings.preloading_mode);
+        if self.cache_budget == 0 {
+            self.clear_cache();
+        } else {
+            self.trim_cache();
+        }
 
-        cx.global_mut::<AppState>().has_image = true;
+        {
+            let state = cx.global_mut::<AppState>();
+            state.has_image = true;
+            state.has_folder = self
+                .folder
+                .as_ref()
+                .map(|folder| !folder.is_empty())
+                .unwrap_or(false);
+            state.has_animation = false;
+        }
         cx.set_menus(crate::app_menu::build(cx));
         cx.notify();
         path
@@ -168,7 +206,7 @@ impl MainWindow {
         let path = self.prepare_open(path, rescan_folder, cx);
         let token = self.load_token;
 
-        if let Some(document) = self.cache.get(&path).cloned() {
+        if let Some(document) = self.take_cached(&path) {
             self.finish_load(path, token, Ok(document), cx);
             return;
         }
@@ -206,7 +244,11 @@ impl MainWindow {
     }
 
     fn install_document(&mut self, document: ImageDocument, cx: &mut Context<Self>) {
+        let settings = app_state::state(cx).settings().clone();
         let path = document.path.clone();
+        self.cache_budget = preload_budget(settings.preloading_mode);
+        self.preload_mode = settings.preloading_mode;
+        self.remove_cached(&path);
         self.image_path = Some(path.clone());
         self.title_text = document.name.clone().into();
         self.image_width = document.meta.width;
@@ -218,9 +260,24 @@ impl MainWindow {
         self.pending_window_resize = self.should_resize_window(cx);
         self.first_image_loaded = true;
         self.loading = false;
-        self.insert_cache(document);
+        self.trim_cache();
 
-        cx.global_mut::<AppState>().has_image = true;
+        if self.record_recents {
+            let state = cx.global_mut::<AppState>();
+            state.prefs.add_recent(&path.display().to_string());
+            state.save();
+        }
+
+        {
+            let state = cx.global_mut::<AppState>();
+            state.has_image = true;
+            state.has_folder = self
+                .folder
+                .as_ref()
+                .map(|folder| !folder.is_empty())
+                .unwrap_or(false);
+            state.has_animation = document.is_animated();
+        }
         cx.set_menus(crate::app_menu::build(cx));
         self.schedule_preload(cx);
         cx.notify();
@@ -236,7 +293,16 @@ impl MainWindow {
         self.drag = None;
         self.pending_window_resize = false;
         self.first_image_loaded = true;
-        cx.global_mut::<AppState>().has_image = true;
+        {
+            let state = cx.global_mut::<AppState>();
+            state.has_image = true;
+            state.has_folder = self
+                .folder
+                .as_ref()
+                .map(|folder| !folder.is_empty())
+                .unwrap_or(false);
+            state.has_animation = false;
+        }
         cx.notify();
     }
 
@@ -278,6 +344,11 @@ impl MainWindow {
             viewport::max_scale(ratio, fit, settings.scaling_two_enabled),
         );
         cx.notify();
+    }
+
+    /// Keep the snapshot harness from modifying the user's recent-files list.
+    pub fn suppress_recents_recording(&mut self) {
+        self.record_recents = false;
     }
 
     /// Disable the automatic window-to-image resize. Used by the headless
@@ -326,24 +397,54 @@ impl MainWindow {
         Some(size(px(width), px(height)))
     }
 
+    fn take_cached(&mut self, path: &PathBuf) -> Option<ImageDocument> {
+        let document = self.cache.get(path).cloned()?;
+        let current_size = std::fs::metadata(path).ok().map(|metadata| metadata.len());
+        if current_size != Some(document.meta.file_size) {
+            self.remove_cached(path);
+            return None;
+        }
+        self.remove_cached(path);
+        Some(document)
+    }
+
+    fn remove_cached(&mut self, path: &PathBuf) {
+        if let Some(document) = self.cache.remove(path) {
+            self.cache_bytes = self.cache_bytes.saturating_sub(document.memory_estimate());
+        }
+        self.cache_order.retain(|entry| entry != path);
+    }
+
+    fn clear_cache(&mut self) {
+        self.cache.clear();
+        self.cache_order.clear();
+        self.cache_bytes = 0;
+    }
+
     fn insert_cache(&mut self, document: ImageDocument) {
+        if self.cache_budget == 0 || self.image_path.as_ref() == Some(&document.path) {
+            return;
+        }
+        let bytes = document.memory_estimate();
+        if bytes == 0 || bytes > self.cache_budget / 2 {
+            return;
+        }
+        self.remove_cached(&document.path);
         let path = document.path.clone();
+        self.cache_bytes = self.cache_bytes.saturating_add(bytes);
         self.cache.insert(path.clone(), document);
-        self.cache_order.retain(|entry| entry != &path);
         self.cache_order.push_back(path);
         self.trim_cache();
     }
 
     fn trim_cache(&mut self) {
-        while self.cache.len() > 6 {
+        while self.cache_bytes > self.cache_budget || self.cache.len() > 32 {
             let Some(oldest) = self.cache_order.pop_front() else {
                 break;
             };
-            if self.image_path.as_ref() == Some(&oldest) {
-                self.cache_order.push_back(oldest);
-                continue;
+            if let Some(document) = self.cache.remove(&oldest) {
+                self.cache_bytes = self.cache_bytes.saturating_sub(document.memory_estimate());
             }
-            self.cache.remove(&oldest);
         }
     }
 
@@ -355,14 +456,10 @@ impl MainWindow {
         let Some(folder) = &self.folder else {
             return;
         };
-        let offsets: &[isize] = if settings.preloading_mode >= 2 {
-            &[-2, -1, 1, 2]
-        } else {
-            &[-1, 1]
-        };
-        let paths: Vec<PathBuf> = offsets
-            .iter()
-            .filter_map(|offset| folder.peek(*offset, settings.loop_folders_enabled).cloned())
+        let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
+        let paths: Vec<PathBuf> = (-distance..=distance)
+            .filter(|offset| *offset != 0)
+            .filter_map(|offset| folder.peek(offset, settings.loop_folders_enabled).cloned())
             .collect();
         for path in paths {
             self.spawn_preload(path, cx);
@@ -373,9 +470,10 @@ impl MainWindow {
         if self.cache.contains_key(&path) || !self.preload_inflight.insert(path.clone()) {
             return;
         }
-        // Avoid holding several gigantic decoded images in the preload cache.
+        // qView skips files larger than half of the cache budget.
         if let Ok(meta) = crate::image_document::ImageMeta::read(&path)
-            && (meta.width as u64 * meta.height as u64 > 80_000_000 || meta.file_size > 256 << 20)
+            && (meta.file_size > self.cache_budget / 2
+                || meta.width as u64 * meta.height as u64 * 4 > self.cache_budget)
         {
             self.preload_inflight.remove(&path);
             return;
@@ -444,7 +542,7 @@ impl MainWindow {
         let Some(path) = self.image_path.clone() else {
             return;
         };
-        self.cache.remove(&path);
+        self.remove_cached(&path);
         self.open_path(path, true, cx);
     }
 
@@ -661,6 +759,7 @@ impl MainWindow {
     }
 
     pub fn open_context_menu_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        cx.global_mut::<AppState>().prefs.audit_recents();
         self.context_menu = Some(ContextMenuState {
             position,
             open_submenu: None,
@@ -699,6 +798,16 @@ impl MainWindow {
                 .map(SharedString::from)
         };
         let has_image = self.has_image();
+        let has_folder = self
+            .folder
+            .as_ref()
+            .map(|folder| !folder.is_empty())
+            .unwrap_or(false);
+        let has_animation = self
+            .document
+            .as_ref()
+            .map(|document| document.is_animated())
+            .unwrap_or(false);
         let fullscreen = cx.global::<AppState>().fullscreen;
         let mut style_shortcuts = shortcuts.clone();
 
@@ -804,24 +913,24 @@ impl MainWindow {
             MenuEntry::action("Save Frame As...", SaveFrameAs)
                 .icon(icons::SAVE)
                 .shortcut(sc("saveframeas").unwrap_or_default())
-                .enabled(false),
+                .enabled(has_animation),
             MenuEntry::action("Pause", Pause)
                 .icon(icons::PAUSE)
                 .shortcut(sc("pause").unwrap_or_default())
-                .enabled(false),
+                .enabled(has_animation),
             MenuEntry::action("Next Frame", NextFrame)
                 .shortcut(sc("nextframe").unwrap_or_default())
-                .enabled(false),
+                .enabled(has_animation),
             MenuEntry::separator(),
             MenuEntry::action("Decrease Speed", DecreaseSpeed)
                 .shortcut(sc("decreasespeed").unwrap_or_default())
-                .enabled(false),
+                .enabled(has_animation),
             MenuEntry::action("Reset Speed", ResetSpeed)
                 .shortcut(sc("resetspeed").unwrap_or_default())
-                .enabled(false),
+                .enabled(has_animation),
             MenuEntry::action("Increase Speed", IncreaseSpeed)
                 .shortcut(sc("increasespeed").unwrap_or_default())
-                .enabled(false),
+                .enabled(has_animation),
             MenuEntry::separator(),
             MenuEntry::action("Start Slideshow", ToggleSlideshow)
                 .icon(icons::PLAY)
@@ -839,14 +948,18 @@ impl MainWindow {
         // Prevents an unused-assignment warning if the shortcut table changes.
         let _ = &mut style_shortcuts;
 
-        vec![
+        let mut entries = vec![
             MenuEntry::action("Open...", Open)
                 .icon(icons::FOLDER_OPEN)
                 .shortcut(sc("open").unwrap_or_default()),
             MenuEntry::action("Open URL...", OpenUrl)
                 .icon(icons::LINK)
                 .shortcut(sc("openurl").unwrap_or_default()),
-            MenuEntry::submenu("Open Recent", recent_entries).icon(icons::HISTORY),
+        ];
+        if state.prefs.options.save_recents {
+            entries.push(MenuEntry::submenu("Open Recent", recent_entries).icon(icons::HISTORY));
+        }
+        entries.extend([
             MenuEntry::submenu("Open With", open_with)
                 .icon(icons::OPEN_IN_NEW)
                 .enabled(has_image),
@@ -870,16 +983,17 @@ impl MainWindow {
             MenuEntry::action("Next File", NextFile)
                 .icon(icons::NEXT)
                 .shortcut(sc("nextfile").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_folder),
             MenuEntry::action("Previous File", PreviousFile)
                 .icon(icons::PREV)
                 .shortcut(sc("previousfile").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_folder),
             MenuEntry::separator(),
             MenuEntry::submenu("View", view_entries).icon(icons::IMAGE),
             MenuEntry::submenu("Tools", tools_entries).icon(icons::TUNE),
             MenuEntry::submenu("Help", help_entries).icon(icons::HELP),
-        ]
+        ]);
+        entries
     }
 
     fn window_title(&self, settings: &crate::settings::Settings) -> SharedString {
@@ -1036,6 +1150,24 @@ impl gpui_kit::Render for MainWindow {
             self.folder_sort_key = Some(folder_sort_key);
             if let Some(path) = self.image_path.clone() {
                 self.folder = Folder::scan(&path, &settings);
+            }
+            cx.global_mut::<AppState>().has_folder = self
+                .folder
+                .as_ref()
+                .map(|folder| !folder.is_empty())
+                .unwrap_or(false);
+        }
+
+        if self.preload_mode != settings.preloading_mode {
+            self.preload_mode = settings.preloading_mode;
+            self.cache_budget = preload_budget(settings.preloading_mode);
+            if self.cache_budget == 0 {
+                self.clear_cache();
+            } else {
+                self.trim_cache();
+            }
+            if self.document.is_some() {
+                self.schedule_preload(cx);
             }
         }
 

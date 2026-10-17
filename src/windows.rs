@@ -72,6 +72,7 @@ pub fn rebind_keys(cx: &mut App) {
 }
 
 pub fn refresh_menus(cx: &mut App) {
+    cx.global_mut::<AppState>().prefs.audit_recents();
     cx.set_menus(app_menu::build(cx));
 }
 

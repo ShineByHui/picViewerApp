@@ -13,12 +13,22 @@ use std::{
     time::SystemTime,
 };
 
-use gpui_kit::{RenderImage, SvgRenderer};
+use gpui_kit::{DevicePixels, RenderImage, Size, SvgRenderer, SvgSize};
 use image::{
     AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     metadata::Orientation,
 };
+
+/// qView sets Qt's allocation limit to 8192 MiB. Use the same ceiling for a
+/// single decoded frame; animated frames are checked after decoding as well.
+const MAX_DECODED_BYTES: u64 = 8192 * 1024 * 1024;
+
+/// SVGs are rasterized once at load time. qView uses the largest screen
+/// dimension; 4096 px is a close, memory-bounded approximation. Small SVGs are
+/// upscaled at most 32x so icons do not allocate huge textures.
+const SVG_TARGET_LONGEST_SIDE: f32 = 4096.0;
+const SVG_MAX_UPSCALE: f32 = 32.0;
 
 /// Metadata shared by the viewer, the title bar and the File Info dialog.
 #[derive(Clone, Debug)]
@@ -94,6 +104,14 @@ impl ImageDocument {
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
         let mut meta = ImageMeta::read(path)?;
+        if meta.width as u64 * meta.height as u64 * 4 > MAX_DECODED_BYTES {
+            return Err(format!(
+                "image is too large to decode safely ({}x{}, limit {} MiB)",
+                meta.width,
+                meta.height,
+                MAX_DECODED_BYTES / (1024 * 1024)
+            ));
+        }
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -119,6 +137,17 @@ impl ImageDocument {
             _ => decode_static(&bytes, format)?,
         };
         let (width, height) = first_frame_dimensions(&frames)?;
+        let decoded_bytes = (width as u64)
+            .saturating_mul(height as u64)
+            .saturating_mul(4)
+            .saturating_mul(frames.len() as u64);
+        if decoded_bytes > MAX_DECODED_BYTES {
+            return Err(format!(
+                "animated image is too large to decode safely ({} frames, {} MiB)",
+                frames.len(),
+                decoded_bytes / (1024 * 1024)
+            ));
+        }
 
         meta.format = format;
         meta.width = width;
@@ -131,6 +160,17 @@ impl ImageDocument {
             meta,
             render: Arc::new(RenderImage::new(frames)),
         })
+    }
+
+    /// Approximate decoded memory: BGRA bytes for every frame, based on the
+    /// actual rendered frame size (important for upscaled SVGs).
+    pub fn memory_estimate(&self) -> u64 {
+        let frame_size = self.render.size(0);
+        let pixels =
+            (frame_size.width.0.max(0) as u64).saturating_mul(frame_size.height.0.max(0) as u64);
+        pixels
+            .saturating_mul(4)
+            .saturating_mul(self.meta.frames.max(1) as u64)
     }
 
     pub fn is_animated(&self) -> bool {
@@ -230,18 +270,22 @@ fn decode_webp(bytes: &[u8]) -> Result<Vec<Frame>, String> {
 fn decode_svg(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
     let (width, height) = svg_dimensions(bytes)?;
     let longest = width.max(height) as f32;
-    // Rasterise at a modest multiple of the intrinsic size: enough for Retina
-    // displays and casual zooming, while keeping the texture bounded.
-    let scale = if longest <= 512.0 {
-        2.0
-    } else if longest <= 2048.0 {
-        1.0
-    } else {
-        0.5
-    };
+    let scale = (SVG_TARGET_LONGEST_SIDE / longest).clamp(0.01, SVG_MAX_UPSCALE);
+    let target_width = ((width as f32 * scale).round() as i32).max(1);
+    let target_height = ((height as f32 * scale).round() as i32).max(1);
+
     let renderer = SvgRenderer::new(Arc::new(()));
+    let parsed = renderer
+        .parse_svg(bytes)
+        .map_err(|err| format!("could not parse SVG: {err}"))?;
     renderer
-        .render_single_frame(bytes, scale)
+        .render_parsed(
+            &parsed,
+            SvgSize::ExactSize(Size::new(
+                DevicePixels(target_width),
+                DevicePixels(target_height),
+            )),
+        )
         .map_err(|err| format!("could not render SVG: {err}"))
 }
 

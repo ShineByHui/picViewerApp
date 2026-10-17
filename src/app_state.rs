@@ -17,6 +17,8 @@ pub struct AppState {
     /// Whether at least one window currently has an image. Used for menu
     /// enablement, mirroring qView's `disableActions` logic.
     pub has_image: bool,
+    pub has_folder: bool,
+    pub has_animation: bool,
     pub fullscreen: bool,
     pub any_slideshow: bool,
     pub main_view: Option<Entity<MainWindow>>,
@@ -34,6 +36,12 @@ pub struct AppState {
     pub open_with_view: Option<Entity<OpenWithDialog>>,
 }
 
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Global for AppState {}
 
 impl AppState {
@@ -41,6 +49,8 @@ impl AppState {
         Self {
             prefs: Preferences::load(),
             has_image: false,
+            has_folder: false,
+            has_animation: false,
             fullscreen: false,
             any_slideshow: false,
             main_view: None,

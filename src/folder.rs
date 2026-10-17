@@ -34,15 +34,17 @@ impl Folder {
         if let Ok(read_dir) = fs::read_dir(&dir) {
             for entry in read_dir.flatten() {
                 let path = entry.path();
-                if !is_image_path(&path) {
-                    continue;
-                }
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                if settings.skip_hidden && name.starts_with('.') {
+                if name.starts_with("._") || !path.is_file() {
                     continue;
                 }
-                if !path.is_file() {
+                if settings.skip_hidden && (name.starts_with('.') || has_hidden_flag(&path)) {
+                    continue;
+                }
+                let matched = is_image_path(&path)
+                    || (settings.allow_mime_content_detection && detect_decodable_image(&path));
+                if !matched {
                     continue;
                 }
                 entries.push(path);
@@ -169,12 +171,26 @@ impl Folder {
 fn sort_entries(entries: &mut [PathBuf], settings: &Settings) {
     let mut records: Vec<Record> = entries
         .iter()
-        .map(|path| Record::new(path, settings.sort_mode == 5))
+        .map(|path| {
+            Record::new(
+                path,
+                settings.sort_mode == 5,
+                settings.allow_mime_content_detection,
+            )
+        })
         .collect();
+
+    let reverse = match settings.sort_mode {
+        // qView sorts date and size in descending order unless "descending"
+        // is ticked, which flips them into ascending order.
+        1..=3 => !settings.sort_descending,
+        5 => false,
+        _ => settings.sort_descending,
+    };
 
     records.sort_by(|left, right| {
         let ordering = compare_records(left, right, settings.sort_mode);
-        if settings.sort_descending && settings.sort_mode != 5 {
+        if reverse {
             ordering.reverse()
         } else {
             ordering
@@ -190,7 +206,7 @@ fn sort_entries(entries: &mut [PathBuf], settings: &Settings) {
 struct Record {
     path: PathBuf,
     name: String,
-    extension: String,
+    mime: String,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
     size: u64,
@@ -198,21 +214,18 @@ struct Record {
 }
 
 impl Record {
-    fn new(path: &Path, randomize: bool) -> Self {
+    fn new(path: &Path, randomize: bool, detect_content: bool) -> Self {
         let metadata = fs::metadata(path).ok();
         let file_name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let extension = path
-            .extension()
-            .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+        let mime = mime_for_path(path, detect_content);
         let random_key = if randomize { random_key(path) } else { 0 };
         Self {
             path: path.to_path_buf(),
             name: file_name,
-            extension,
+            mime,
             modified: metadata.as_ref().and_then(|meta| meta.modified().ok()),
             created: metadata.as_ref().and_then(|meta| meta.created().ok()),
             size: metadata.map(|meta| meta.len()).unwrap_or(0),
@@ -236,16 +249,151 @@ fn compare_records(left: &Record, right: &Record, sort_mode: i32) -> Ordering {
             .cmp(&right.size)
             .then_with(|| natural_cmp(&left.name, &right.name)),
         4 => left
-            .extension
-            .cmp(&right.extension)
+            .mime
+            .cmp(&right.mime)
             .then_with(|| natural_cmp(&left.name, &right.name)),
         5 => left.random_key.cmp(&right.random_key),
         _ => natural_cmp(&left.name, &right.name),
     }
 }
 
-/// Case-insensitive natural ordering: `img2` sorts before `img10`.
-pub fn natural_cmp(left: &str, right: &str) -> Ordering {
+fn has_hidden_flag(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const UF_HIDDEN: u32 = 0x8000;
+        fs::metadata(path)
+            .map(|metadata| metadata.st_flags() & UF_HIDDEN != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn detected_format(path: &Path) -> Option<image::ImageFormat> {
+    let format = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .format()?;
+    // The image crate advertises AVIF but the native decoder is not enabled in
+    // this build (see image_document::is_image_path).
+    if format == image::ImageFormat::Avif {
+        return None;
+    }
+    format.can_read().then_some(format)
+}
+
+fn detect_decodable_image(path: &Path) -> bool {
+    if detected_format(path).is_some() {
+        return true;
+    }
+    // Content detection for extension-less SVG files.
+    use std::io::Read;
+    let mut head = [0u8; 1024];
+    fs::File::open(path)
+        .and_then(|mut file| file.read(&mut head))
+        .map(|read| {
+            String::from_utf8_lossy(&head[..read])
+                .to_ascii_lowercase()
+                .contains("<svg")
+        })
+        .unwrap_or(false)
+}
+
+fn mime_for_path(path: &Path, detect_content: bool) -> String {
+    if detect_content
+        && let Some(format) = detected_format(path)
+        && let Some(mime) = format_mime(format)
+    {
+        return mime.to_string();
+    }
+    mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string()
+}
+
+fn format_mime(format: image::ImageFormat) -> Option<&'static str> {
+    match format {
+        image::ImageFormat::Png => Some("image/png"),
+        image::ImageFormat::Jpeg => Some("image/jpeg"),
+        image::ImageFormat::Gif => Some("image/gif"),
+        image::ImageFormat::WebP => Some("image/webp"),
+        image::ImageFormat::Tiff => Some("image/tiff"),
+        image::ImageFormat::Bmp => Some("image/bmp"),
+        image::ImageFormat::Ico => Some("image/x-icon"),
+        image::ImageFormat::Pnm => Some("image/x-portable-anymap"),
+        image::ImageFormat::Tga => Some("image/x-tga"),
+        image::ImageFormat::Hdr => Some("image/vnd.radiance"),
+        image::ImageFormat::OpenExr => Some("image/x-exr"),
+        image::ImageFormat::Farbfeld => Some("image/x-farbfeld"),
+        image::ImageFormat::Qoi => Some("image/qoi"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn locale_natural_cmp(left: &str, right: &str) -> Ordering {
+    use core_foundation_sys::{
+        base::{CFRelease, kCFAllocatorDefault},
+        string::{
+            CFStringCompare, CFStringCreateWithBytes, kCFCompareLocalized, kCFCompareNumerically,
+            kCFStringEncodingUTF8,
+        },
+    };
+
+    if left.is_empty() || right.is_empty() {
+        return fallback_natural_cmp(left, right);
+    }
+
+    unsafe {
+        let left_string = CFStringCreateWithBytes(
+            kCFAllocatorDefault,
+            left.as_ptr(),
+            left.len() as isize,
+            kCFStringEncodingUTF8,
+            0,
+        );
+        let right_string = CFStringCreateWithBytes(
+            kCFAllocatorDefault,
+            right.as_ptr(),
+            right.len() as isize,
+            kCFStringEncodingUTF8,
+            0,
+        );
+        if left_string.is_null() || right_string.is_null() {
+            if !left_string.is_null() {
+                CFRelease(left_string as _);
+            }
+            if !right_string.is_null() {
+                CFRelease(right_string as _);
+            }
+            return fallback_natural_cmp(left, right);
+        }
+
+        let result = CFStringCompare(
+            left_string,
+            right_string,
+            kCFCompareLocalized | kCFCompareNumerically,
+        );
+        CFRelease(left_string as _);
+        CFRelease(right_string as _);
+
+        result.into()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn locale_natural_cmp(left: &str, right: &str) -> Ordering {
+    fallback_natural_cmp(left, right)
+}
+
+/// Natural ordering helper used on platforms without a native collator.
+pub fn fallback_natural_cmp(left: &str, right: &str) -> Ordering {
     let left = left.as_bytes();
     let right = right.as_bytes();
     let mut left_index = 0;
@@ -273,9 +421,7 @@ pub fn natural_cmp(left: &str, right: &str) -> Ordering {
             left_index = left_end;
             right_index = right_end;
         } else {
-            let ordering = left_byte
-                .to_ascii_lowercase()
-                .cmp(&right_byte.to_ascii_lowercase());
+            let ordering = left_byte.cmp(&right_byte);
             if ordering != Ordering::Equal {
                 return ordering;
             }
@@ -285,6 +431,11 @@ pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     }
 
     left.len().cmp(&right.len())
+}
+
+/// Locale-aware natural ordering (QCollator-compatible on macOS).
+pub fn natural_cmp(left: &str, right: &str) -> Ordering {
+    locale_natural_cmp(left, right)
 }
 
 fn digit_end(bytes: &[u8], mut index: usize) -> usize {
@@ -354,9 +505,9 @@ mod tests {
     #[test]
     fn natural_sort_orders_numbers_by_value() {
         assert_eq!(natural_cmp("img2.png", "img10.png"), Ordering::Less);
-        assert_eq!(natural_cmp("IMG2.png", "img2.png"), Ordering::Equal);
-        assert_eq!(natural_cmp("a", "A"), Ordering::Equal);
+        assert_eq!(natural_cmp("img10.png", "img2.png"), Ordering::Greater);
         assert_eq!(natural_cmp("b", "a"), Ordering::Greater);
+        assert_eq!(natural_cmp("a", "b"), Ordering::Less);
     }
 
     #[test]
@@ -367,6 +518,7 @@ mod tests {
         dir.touch("apple.png", b"x");
         dir.touch("notes.txt", b"x");
         dir.touch(".hidden.png", b"x");
+        dir.touch("._cover.jpg", b"x");
 
         let folder = Folder::scan(&current, &Settings::default()).unwrap();
         let names: Vec<_> = folder
@@ -419,8 +571,9 @@ mod tests {
             ..Default::default()
         };
         let folder = Folder::scan(&small, &settings).unwrap();
-        assert_eq!(folder.entries()[0], small);
-        assert_eq!(folder.entries()[1], large);
+        // qView's default (not "descending") puts the largest first.
+        assert_eq!(folder.entries()[0], large);
+        assert_eq!(folder.entries()[1], small);
 
         let settings = Settings {
             sort_mode: 3,
@@ -428,7 +581,54 @@ mod tests {
             ..Default::default()
         };
         let folder = Folder::scan(&small, &settings).unwrap();
-        assert_eq!(folder.entries()[0], large);
+        assert_eq!(folder.entries()[0], small);
+        assert_eq!(folder.entries()[1], large);
+    }
+
+    #[test]
+    fn sorts_by_type_using_mime_type() {
+        let dir = TempDir::new();
+        let current = dir.touch("photo.jpg", b"x");
+        dir.touch("photo.png", b"x");
+        let settings = Settings {
+            sort_mode: 4,
+            ..Default::default()
+        };
+        let folder = Folder::scan(&current, &settings).unwrap();
+        assert_eq!(
+            folder
+                .entries()
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            ["photo.jpg", "photo.png"]
+        );
+
+        let settings = Settings {
+            sort_mode: 4,
+            sort_descending: true,
+            ..Default::default()
+        };
+        let folder = Folder::scan(&current, &settings).unwrap();
+        assert_eq!(folder.entries()[0], dir.path().join("photo.png"));
+    }
+
+    #[test]
+    fn optionally_detects_images_from_content() {
+        let dir = TempDir::new();
+        let current = dir.touch("current.png", b"x");
+        let bytes = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/demo.jpg")).unwrap();
+        let extensionless = dir.touch("extensionless", &bytes);
+
+        let folder = Folder::scan(&current, &Settings::default()).unwrap();
+        assert!(!folder.entries().contains(&extensionless));
+
+        let settings = Settings {
+            allow_mime_content_detection: true,
+            ..Default::default()
+        };
+        let folder = Folder::scan(&current, &settings).unwrap();
+        assert!(folder.entries().contains(&extensionless));
     }
 
     #[test]

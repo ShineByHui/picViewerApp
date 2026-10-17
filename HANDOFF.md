@@ -16,7 +16,7 @@
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（23 passed）、无头截图 ✅。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（27 passed）、无头截图 ✅。
 - Git：基线 commit `35ef210`；P0 改动已在本轮完成（具体提交见 `git log`）。
 
 ---
@@ -138,7 +138,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 23 passed（image_document 6 + viewport 9 + folder 6 + shortcuts 2） |
+| `cargo test` | ✅ 27 passed（image_document 6 + viewport 9 + folder 8 + settings 2 + shortcuts 2） |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
@@ -435,27 +435,39 @@ src/main.rs
 | 窗口标题的文件路径/proxy icon | `mainwindow.cpp::updateWindowFilePath` | 只设置了标题文本 |
 | .app 打包/图标/文件关联/签名 | 构建配置 | 未做 |
 
-#### 已实现但与上游有差异
+#### 本轮已对齐（2026-10-18）
 
-| 项目 | 当前行为 | 上游行为 |
+- Modified / Created 排序：默认新→旧，`sortdescending` 反转为旧→新。
+- Size 排序：默认大→小，`sortdescending` 反转为小→大。
+- Type 排序：改为 MIME type（`mime_guess` + 可选内容检测）。
+- Name 排序：macOS 使用 CoreFoundation `CFStringCompare`（localized + numeric），
+  与 qView 的 `QCollator` 数字自然排序对齐；其他平台保留 Unicode-aware fallback。
+- 隐藏文件：同时跳过 `.` 开头、macOS `UF_HIDDEN` 标志，并忽略 `._*` AppleDouble 文件。
+- `allowmimecontentdetection`：可识别无扩展名图片和 SVG 内容。
+- 预加载：Extended 距离改为 ±4；缓存按解码内存计算，
+  Adjacent 256,000 KiB / Extended 2,048,000 KiB，与 qView 的 QCache 上限一致。
+- 缓存 key：路径 + 文件大小（文件变化时丢弃旧缓存）；色彩空间部分随色彩管理一起待补。
+- 大图保护：按 qView 的 8192 MiB allocation limit 在解码前/后检查。
+- SVG：改为按 4096 px 最长边、最多 32× 上采样渲染（比原来的固定倍率清晰）。
+- 菜单 enablement：新增 `has_folder` / `has_animation`，Go 菜单、动画动作、
+  Next/Previous 等按 qView 的 folder/gif 状态启用。
+- 最近文件：启动/打开时清理不存在文件、去重、限制 10 条；每次成功打开都会记录。
+- 快照 harness 不再写入用户的 recents 配置。
+
+#### 仍未对齐（实现或平台限制）
+
+| 项目 | 当前行为 | 上游行为 / 原因 |
 | --- | --- | --- |
-| Modified / Created 排序 | 默认旧→新 | 默认新→旧；`sortdescending` 才反过来 |
-| Size 排序 | 默认小→大 | 默认大→小 |
-| Type 排序 | 按扩展名 | 按 MIME type |
-| Name 排序 | ASCII 自然排序 | `QCollator` 本地化自然排序 |
-| 隐藏文件 | 只跳过 `.` 开头 | 跳过 `.` + macOS hidden 标志；忽略 `._*` AppleDouble |
-| MIME 内容检测 | 未实现 | `allowmimecontentdetection` 可识别无扩展名图片 |
-| 预加载 Extended | ±2 张 | ±4 张；adjacent 缓存上限 256MB，extended 2GB |
-| 缓存失效 | 只按路径 | 路径 + 文件大小 + 目标色彩空间 |
-| 过滤/平滑缩放 | GPU 默认采样 | `filteringenabled` / `scalingenabled` / 超 5000% 切换 |
-| SVG | 按固定倍率栅格化 | 按最大屏幕尺寸高分辨率渲染 |
-| 大图保护 | 后台解码，无 allocation limit | Qt6 设置 8GiB allocation limit |
-| 错误提示 | 文件名 + 错误字符串 | 额外显示错误码（`Error N`） |
-| 滚轮模式 | 按 `scrollzoom` + 修饰键近似 | 按触摸板/鼠标设备类型判定 Auto |
-| 窗口尺寸 | 已按屏幕百分比近似 | `setWindowSize` 还考虑窗口边框、标题栏/菜单栏遮挡 |
-| 菜单 enablement | 基本按是否有图片 | 还区分 folder / gif / undo / window 状态 |
-| 最近文件 | 打开时追加、菜单可点 | 还会移除不存在的文件、去重、显示文件图标、Dock 最近文件 |
-
+| 过滤 / 平滑缩放 | GPUI 只能使用默认纹理采样；`filteringenabled` / `scalingenabled` 仍不生效 | qView 有 Smooth/Fast 和 expensive scaling；需要自定义 GPUI 渲染器 |
+| SVG 分辨率 | 固定 4096 px 上限 + 32× 上采样 | qView 使用最大屏幕尺寸，小 SVG 可能渲染得更大 |
+| 错误提示 | 文件名 + 错误字符串 | Qt 额外显示 `Error N` 数字码；image crate 无对应码 |
+| 滚轮 Auto | 按 `ScrollDelta::Pixels` / `Lines` 推断触摸板 vs 鼠标 | qView 读取设备类型；GPUI 事件没有可靠的设备类型 |
+| 窗口自动尺寸 | 用屏幕可见区域 + min/max 百分比近似 | qView 还扣除窗口边框、标题栏、菜单栏遮挡 |
+| 菜单 undo 状态 | 始终 disabled | 依赖尚未实现的删除/撤销功能 |
+| 最近文件图标 / Dock 最近文件 | 通用图片图标；Dock 未接 | qView 用系统文件图标并同步 Dock recents |
+| File Info MIME / 本地化格式 | 用 `mime_guess` 与固定日期格式 | qView 用 QMimeDatabase MatchContent 与 QLocale 格式 |
+| 缓存色彩空间 key | 只比较路径 + 文件大小 | qView 还包含目标色彩空间 hash；需先实现色彩管理 |
+| 预加载等待复用 | 若目标正在预加载，会再发起一次解码 | qView 会等待已有 preload 结果 |
 
 ---
 
@@ -591,9 +603,13 @@ cargo run --offline --example snapshot --features snapshot
   - 实现 P0-2 视口：fit/original/zoom/pan/滚轮/拖拽/捏合/中键、crop mode、
     scrollzoom/fractionalzoom/cursorzoom/scalefactor、windowresizemode 与屏幕百分比；
   - 实现 P0-3 文件夹导航：扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机、方向键；
-  - 新增 `src/image_document.rs`、`src/viewport.rs`、`src/folder.rs` 及 21 个新单测（总测试数 23）；
+  - 新增 `src/image_document.rs`、`src/viewport.rs`、`src/folder.rs`；累计 27 个单测；
   - File Info 使用方向校正后的元数据；标题栏 Practical/Verbose 显示真实位置/总数；
   - 新增 200% 视口截图 `docs/screenshots/main-zoomed.png`；
+  - 按 qView 源码对齐差异：日期/大小排序方向、Type=MIME、CoreFoundation 本地化自然排序、
+    隐藏文件 + AppleDouble、MIME 内容检测、Extended ±4 预加载与 256MB/2GB 内存缓存、
+    缓存 key 含文件大小、8GiB 大图限制、SVG 4096px 渲染、folder/gif 菜单 enablement、
+    最近文件审计/去重；
   - 更新 README 与 HANDOFF 的功能状态。
 
 - **2026-10-17（上一会话）**

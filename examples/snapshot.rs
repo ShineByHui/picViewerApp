@@ -52,7 +52,9 @@ fn main() {
         let demo = demo.clone();
         move |_, cx| {
             cx.new(move |cx| {
-                let mut window = MainWindow::with_image(demo, cx);
+                let mut window = MainWindow::new(cx);
+                window.suppress_recents_recording();
+                window.set_image(demo, cx);
                 window.suppress_window_resize();
                 window
             })

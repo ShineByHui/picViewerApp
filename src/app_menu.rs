@@ -10,7 +10,8 @@ use crate::{
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
     let has_image = state.has_image;
-    let has_folder = has_image;
+    let has_folder = state.has_folder;
+    let has_animation = state.has_animation;
     let macos = cfg!(target_os = "macos");
 
     let recents = recents_menu(state);
@@ -25,7 +26,11 @@ pub fn build(cx: &App) -> Vec<Menu> {
     file_items.extend([
         MenuItem::action("Open...", Open),
         MenuItem::action("Open URL...", OpenUrl),
-        MenuItem::submenu(recents),
+    ]);
+    if state.prefs.options.save_recents {
+        file_items.push(MenuItem::submenu(recents));
+    }
+    file_items.extend([
         MenuItem::action("Reload File", ReloadFile).disabled(!has_image),
         MenuItem::separator(),
     ]);
@@ -95,13 +100,13 @@ pub fn build(cx: &App) -> Vec<Menu> {
     ]);
 
     let mut tools_items = vec![
-        MenuItem::action("Save Frame As...", SaveFrameAs).disabled(true),
-        MenuItem::action("Pause", Pause).disabled(true),
-        MenuItem::action("Next Frame", NextFrame).disabled(true),
+        MenuItem::action("Save Frame As...", SaveFrameAs).disabled(!has_animation),
+        MenuItem::action("Pause", Pause).disabled(!has_animation),
+        MenuItem::action("Next Frame", NextFrame).disabled(!has_animation),
         MenuItem::separator(),
-        MenuItem::action("Decrease Speed", DecreaseSpeed).disabled(true),
-        MenuItem::action("Reset Speed", ResetSpeed).disabled(true),
-        MenuItem::action("Increase Speed", IncreaseSpeed).disabled(true),
+        MenuItem::action("Decrease Speed", DecreaseSpeed).disabled(!has_animation),
+        MenuItem::action("Reset Speed", ResetSpeed).disabled(!has_animation),
+        MenuItem::action("Increase Speed", IncreaseSpeed).disabled(!has_animation),
         MenuItem::separator(),
         MenuItem::action("Start Slideshow", ToggleSlideshow).disabled(!has_image),
     ];
