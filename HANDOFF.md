@@ -14,6 +14,7 @@
 - **界面 shell 已完整**；**查看器核心 P0 已实现**：真实解码（含 EXIF 方向/SVG/动画）、缩放/平移/视口、文件夹扫描排序与前后导航、后台解码 + 相邻预加载缓存。
 - 仍为桩的功能：旋转/镜像/翻转、幻灯片与动画控制、文件操作、文件对话框/拖拽打开、Open URL、Open With、更新检查、i18n 等。
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
+- 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
 - 当前可直接运行：`cargo build` ✅、`cargo test` ✅（23 passed）、无头截图 ✅。
 - Git：基线 commit `35ef210`；P0 改动已在本轮完成（具体提交见 `git log`）。
@@ -39,6 +40,51 @@
 - 在 README / 本文件的“功能桩”表中记录状态。
 
 ---
+
+## 1.1 本地参考项目：`/Users/hui/code/qView`（必读）
+
+本机已经有一份上游 **qView 7.0 的 Qt/C++ 源码**，这是核对界面/行为的第一手资料，
+**优先于凭记忆、在线搜索或猜测**。
+
+- 路径：`/Users/hui/code/qView`
+- 版本：qView 7.0（`CMakeLists.txt` → `project(qView VERSION 7.0)`）
+- Git：branch `main`，HEAD `464506e`（2026-10-11，merge PR #861），工作区干净
+- 用途：对照 UI 文案、菜单结构、快捷键、Settings 默认值与 JSON key、缩放/平移/滚动/裁剪、
+  文件夹扫描与排序、窗口尺寸/全屏行为，以及各对话框的布局。
+- **只读参考**：不要修改这份仓库，也不要把 picViewerApp 的改动写进去；它有自己的 `.git`。
+- **不要直接复制 C++ 代码**：这里只参考行为、文案、布局和配置；本项目仍是独立的 Rust 实现，
+  分发时遵守 GPLv3 与上游致谢。
+
+关键文件：
+
+| qView 源码 | 用途 |
+| --- | --- |
+| `src/mainwindow.cpp` / `src/mainwindow.ui` | 主窗口、标题栏、全屏、菜单动作、窗口尺寸 |
+| `src/qvgraphicsview.cpp` / `.h` | 视口核心：fit / original / zoom / pan / scroll / crop / rotate / mirror |
+| `src/qvimagecore.cpp` / `.h` | 图像加载、文件夹扫描、排序、预加载/缓存、错误处理 |
+| `src/settingsmanager.cpp` / `.h` | 全部 Setting 的默认值与 JSON key |
+| `src/shortcutmanager.cpp` / `.h` | 快捷键定义与默认值 |
+| `src/actionmanager.cpp` / `.h` | Action、菜单 enablement |
+| `src/qvoptionsdialog.ui` / `.cpp` | Settings 全部控件与布局/文案 |
+| `src/qvwelcomedialog.ui`、`qvaboutdialog.ui`、`qvinfodialog.ui`、`qvrenamedialog.ui`、`qvopenwithdialog.ui` | 各对话框布局与文案 |
+| `src/qvimagecore.cpp` 的 `getCompatibleFiles` / `updateFolderInfo` | 图片扩展名过滤、6 种排序、随机排序、循环 |
+| `resources/` | Lato / Material Icons 字体与图标（本项目 `assets/fonts/` 的来源） |
+| `i18n/` | 上游翻译（后续 i18n 可参考） |
+| `tests/` | 上游测试 |
+
+使用建议：
+
+```bash
+# 查某个行为/设置项
+grep -n "ScalingTwoEnabled\|PastActualSizeEnabled\|ScrollZoom" /Users/hui/code/qView/src/*.cpp
+grep -n "TODO\|zoom\|fitInView" /Users/hui/code/qView/src/qvgraphicsview.cpp
+
+# 确认本地参考版本
+git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
+```
+
+上游构建需要 Qt；**不需要**为了对照去构建它，读源码 + 看 UI 文件通常就够了。
+如果确实要跑 qView 对照手感，再按 `/Users/hui/code/qView/README` 或 `build.sh` 安装 Qt6 后构建。
 
 ## 2. 新会话必须遵守的硬约束
 
@@ -72,7 +118,11 @@
 7. **保持 GPLv3 与上游致谢。**
    - 仓库是 GPL-3.0-or-later；About / `THIRD_PARTY_NOTICES.md` / README 的 qView 归属说明不要删除。
 
-8. **每次改动后验证：**
+8. **不确定的行为先查本地 qView 源码（§1.1），不要凭记忆猜。**
+   - 尤其是设置默认值、排序规则、缩放/滚动/裁剪语义、菜单文案。
+   - 不要修改或提交 `/Users/hui/code/qView`。
+
+9. **每次改动后验证：**
    ```bash
    cargo build
    cargo test
@@ -212,6 +262,8 @@ src/main.rs
 
 字体资源：`assets/fonts/`（Lato Regular/Light、Material Icons Outlined），来自 qView 资源，
 许可见 `THIRD_PARTY_NOTICES.md`。
+
+本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，只读；见 §1.1）。
 
 ---
 
@@ -451,6 +503,9 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 1) HANDOFF.md
 2) README.md
 3) src/main_window.rs、src/image_document.rs、src/viewport.rs、src/folder.rs
+
+本地上游参考源码：/Users/hui/code/qView（qView 7.0，Qt/C++，只读）。
+遇到行为/文案/设置语义不确定时，先查它，不要凭记忆猜；不要修改该仓库。
 
 当前状态：界面 shell 与查看器核心 P0 已实现（真实解码/EXIF/SVG/动画、缩放平移、
 文件夹排序与前后导航、后台解码与相邻预加载缓存）。P1 功能仍是桩。

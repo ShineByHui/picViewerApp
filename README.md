@@ -7,6 +7,7 @@
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）
 - UI 文案保持 qView 的英文原文，以便逐项对照
+- 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
 
 > **接手开发或新会话请先读 [HANDOFF.md](HANDOFF.md)**，其中记录了当前阶段目标、已完成界面、功能桩位置和下一步计划。
 
