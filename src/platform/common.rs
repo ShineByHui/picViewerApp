@@ -1,0 +1,97 @@
+//! Platform-independent helpers shared by the implementations.
+
+use std::{
+    cmp::Ordering,
+    path::{Path, PathBuf},
+};
+
+/// Natural ordering fallback: numbers compare by value, text byte-wise.
+pub fn fallback_natural_cmp(left: &str, right: &str) -> Ordering {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    let mut left_index = 0;
+    let mut right_index = 0;
+
+    while left_index < left.len() && right_index < right.len() {
+        let left_byte = left[left_index];
+        let right_byte = right[right_index];
+
+        if left_byte.is_ascii_digit() && right_byte.is_ascii_digit() {
+            let left_end = digit_end(left, left_index);
+            let right_end = digit_end(right, right_index);
+            let left_number = &left[left_index..left_end];
+            let right_number = &right[right_index..right_end];
+            let left_trimmed = trim_leading_zeroes(left_number);
+            let right_trimmed = trim_leading_zeroes(right_number);
+
+            let ordering = left_trimmed
+                .len()
+                .cmp(&right_trimmed.len())
+                .then_with(|| left_trimmed.cmp(right_trimmed));
+            if ordering != Ordering::Equal {
+                return ordering;
+            }
+            left_index = left_end;
+            right_index = right_end;
+        } else {
+            let ordering = left_byte.cmp(&right_byte);
+            if ordering != Ordering::Equal {
+                return ordering;
+            }
+            left_index += 1;
+            right_index += 1;
+        }
+    }
+
+    left.len().cmp(&right.len())
+}
+
+/// Shared permanent deletion.
+pub fn delete_permanently(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|error| format!("could not delete file: {error}"))
+}
+
+/// Shared Trash restoration: rename first, copy across filesystems as a
+/// fallback.
+pub fn restore_from_trash(trash_path: &Path, original_path: &Path) -> Result<(), String> {
+    if original_path.exists() {
+        return Err(format!(
+            "cannot restore: {} already exists",
+            original_path.display()
+        ));
+    }
+    if let Some(parent) = original_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create destination folder: {error}"))?;
+    }
+    match std::fs::rename(trash_path, original_path) {
+        Ok(()) => Ok(()),
+        Err(rename_error) => {
+            std::fs::copy(trash_path, original_path).map_err(|copy_error| {
+                format!(
+                    "could not restore file: rename failed ({rename_error}), copy failed ({copy_error})"
+                )
+            })?;
+            std::fs::remove_file(trash_path)
+                .map_err(|error| format!("restored file but could not remove Trash copy: {error}"))
+        }
+    }
+}
+
+fn digit_end(bytes: &[u8], mut index: usize) -> usize {
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        index += 1;
+    }
+    index
+}
+
+fn trim_leading_zeroes(value: &[u8]) -> &[u8] {
+    let mut start = 0;
+    while start + 1 < value.len() && value[start] == b'0' {
+        start += 1;
+    }
+    &value[start..]
+}
+
+#[allow(dead_code)]
+fn _pathbuf_type_check(_: PathBuf) {}

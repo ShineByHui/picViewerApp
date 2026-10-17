@@ -42,8 +42,8 @@ impl gpui_kit::Render for OpenWithDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            crate::ui::macos::install_hide_on_close(window, cx);
-            crate::ui::macos::configure_dialog_window(window);
+            crate::ui::window::install_hide_on_close(window, cx);
+            crate::ui::window::configure_dialog_window(window);
         }
         if self.focus_requested {
             self.focus_requested = false;
@@ -115,7 +115,7 @@ impl gpui_kit::Render for OpenWithDialog {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
                 if event.keystroke.key == "escape" {
-                    crate::ui::macos::hide_window(window);
+                    crate::ui::window::hide_window(window);
                 }
             }))
             .p(px(16.))
@@ -153,7 +153,7 @@ impl gpui_kit::Render for OpenWithDialog {
                                 "picViewerApp: launching {} is part of the file-operations stage.",
                                 APPS[this.selected].0
                             );
-                            crate::ui::macos::hide_window(window);
+                            crate::ui::window::hide_window(window);
                         },
                     )),
             )

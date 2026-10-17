@@ -16,7 +16,7 @@
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（27 passed）、无头截图 ✅。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（30 passed，1 ignored）、无头截图 ✅。
 - Git：基线 commit `35ef210`；P0 改动已在本轮完成（具体提交见 `git log`）。
 
 ---
@@ -105,7 +105,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 
 4. **不要销毁 NSWindow（见 §8）。**
    - 当前 macOS 27 + GPUI/AppKit 组合销毁窗口会触发 KVO 崩溃。
-   - 关闭窗口必须走 `src/ui/macos.rs` 的 hide/show 路径（`orderOut:` / `makeKeyAndOrderFront:`），
+   - 关闭窗口必须走 `src/ui/window.rs` 的 hide/show 路径（`orderOut:` / `makeKeyAndOrderFront:`），
      不要改成 `window.remove_window()`、`drop` 或原生 `close`。
 
 5. **Settings 的 JSON key 与 qView 保持一致。**
@@ -122,7 +122,11 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
    - 尤其是设置默认值、排序规则、缩放/滚动/裁剪语义、菜单文案。
    - 不要修改或提交 `/Users/hui/code/qView`。
 
-9. **每次改动后验证：**
+9. **平台相关代码必须走 `src/platform/`。**
+   - 不要在 UI/viewer 代码里散落 `cfg(target_os)` 的 Trash/恢复/文件管理器/隐藏文件/排序逻辑。
+   - 新增系统能力时扩展 `Platform` trait，并为 macOS/Windows/Linux 各写实现（可以先后端实现，但接口要统一）。
+
+10. **每次改动后验证：**
    ```bash
    cargo build
    cargo test
@@ -138,7 +142,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 27 passed（image_document 6 + viewport 9 + folder 8 + settings 2 + shortcuts 2） |
+| `cargo test` | ✅ 30 passed + 1 ignored（image_document 6 + viewport 9 + folder 9 + settings 2 + shortcuts 2 + platform 2；macOS Trash 往返测试需手动 `--ignored`） |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
@@ -234,7 +238,7 @@ src/main.rs
 | --- | --- | --- |
 | `src/main.rs` | 二进制入口，调用 `picviewer::windows::run()` | ✅ |
 | `src/lib.rs` | 模块声明 + `load_fonts()` | ✅ |
-| `src/windows.rs` | 应用启动、全局 Action 注册、主窗口/各对话框打开与复用、窗口关闭/隐藏 | ✅ 界面壳 |
+| `src/windows.rs` | 应用启动、全局 Action 注册、窗口/对话框复用、删除执行与错误提示 | ✅ |
 | `src/app_state.rs` | 全局 `AppState`：`Preferences`、最近文件、设置、窗口句柄、`has_image`/`fullscreen` | ✅ |
 | `src/app_menu.rs` | 原生 macOS 菜单栏（picViewerApp / File / Edit / View / Go / Tools / Window / Help） | ✅ |
 | `src/actions.rs` | 全部 Action 定义 + 根据快捷键表动态注册 key bindings | ✅ Action 定义 |
@@ -245,15 +249,16 @@ src/main.rs
 | `src/image_document.rs` | 图像解码、EXIF 方向、SVG 栅格化、元数据、错误信息 | ✅ P0（含单测） |
 | `src/viewport.rs` | 适应/原始尺寸/缩放/平移/裁剪的纯数学逻辑 | ✅ P0（含单测） |
 | `src/folder.rs` | 目录扫描、6 种排序、隐藏文件过滤、首/前/后/末/随机导航 | ✅ P0（含单测） |
-| `src/ui/macos.rs` | macOS：隐藏代替销毁、显示、深色外观、对话框配置 | ✅ |
+| `src/ui/window.rs` | 跨平台窗口 facade；macOS 下隐藏代替销毁、显示、深色外观、关闭策略 | ✅ |
 | `src/ui/menu.rs` | 自绘右键菜单/下拉菜单、子菜单、边缘翻转、悬停/选中 | ✅ |
 | `src/ui/widgets.rs` | 复选框、单选框、下拉框、数字框、按钮、文本框等表单控件 | ✅ |
+| `src/platform/` | 跨平台服务：Trash/恢复/显示位置/隐藏文件/名称排序 | ✅ macOS，Windows/Linux 接口 |
 | `src/dialogs/options.rs` | Settings 四分类 + 快捷键表 + 覆盖弹层（最大的界面文件） | ✅ |
 | `src/dialogs/welcome.rs` | Welcome 窗口 | ✅ |
 | `src/dialogs/about.rs` | About 窗口（标题字号已适配长产品名） | ✅ |
 | `src/dialogs/info.rs` | File Info（实际读取尺寸/大小/MIME；方向校正后的尺寸） | ✅ |
 | `src/dialogs/prompt.rs` | Rename… / Open URL… 输入框 | ✅ UI，操作为桩 |
-| `src/dialogs/message.rs` | 删除确认框 | ✅ UI，文件操作待实现 |
+| `src/dialogs/message.rs` | 删除确认 / 错误提示（OK-only） | ✅ 已接通文件操作 |
 | `src/dialogs/open_with.rs` | Open With 选择窗口 | ✅ UI，启动应用为桩 |
 | `src/snapshot.rs` | 无头 GPUI 渲染辅助（仅 `snapshot` feature） | ✅ |
 | `examples/snapshot.rs` | 渲染全部界面到 `docs/screenshots/` | ✅ |
@@ -352,6 +357,9 @@ src/main.rs
 - **文件夹导航**：Name（自然排序）/Modified/Created/Size/Type/Random，升/降序，`skiphidden`，
   `loopfoldersenabled`，首/前/后/末/随机；方向键、Home/End、鼠标后退/前进键。
 - **标题栏**：Practical/Verbose 模式显示真实的 `当前位置/总数`。
+- **删除/撤销**：Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）、
+  `afterdelete`（Move Back / Do Nothing / Move Forward）；撤销菜单随栈启用。
+- **平台层**：Trash/恢复/显示位置/隐藏文件/本地化排序统一走 `src/platform/Platform`。
 
 ## 7. 功能状态：已实现 vs 功能桩
 
@@ -374,7 +382,6 @@ src/main.rs
 | 旋转 / 镜像 / 翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | `MainWindow` + 动画控制 |
 | 复制 / 粘贴 | 日志桩 | `MainWindow::attach_actions` |
-| 删除到废纸篓 / 永久删除 / 撤销 | 确认框已就绪，确认后只打印日志 | `src/windows.rs` + `src/dialogs/message.rs` |
 | 重命名文件 | Rename 对话框已就绪，确认后只打印日志 | `src/dialogs/prompt.rs` |
 | Open URL 下载 | 输入框已就绪，确认后只打印日志 | `src/dialogs/prompt.rs` |
 | Open With 启动应用 | 选择窗口已就绪，选择后只打印日志 | `src/dialogs/open_with.rs` |
@@ -388,7 +395,8 @@ src/main.rs
 - “可工作的” Action：Quit、NewWindow、CloseWindow/CloseAll（隐藏）、Settings、About、Welcome、
   ClearRecents、Hide/Hide Others/Show All、Minimize/Zoom/BringAllToFront、ToggleFullScreen、
   ShowFileInfo、Zoom In/Out/Reset/Original、First/Previous/Next/Last/Random、ReloadFile、
-  OpenContainingFolder、Recent1–10，以及打开 Rename/Open URL/Open With/删除确认这些对话框。
+  OpenContainingFolder、Recent1–10、MoveToTrash、DeletePermanently、RestoreFromTrash，
+  以及打开 Rename/Open URL/Open With 这些对话框。
 - “未工作的” Action 就是上表：它们**故意**只打印日志。
 - Welcome 里的 “Drag the image / Scroll to zoom / arrow keys switch files” 现在都已实现，
   Welcome 文案不再是超前宣传。
@@ -398,7 +406,7 @@ src/main.rs
 - `src/main_window.rs::MainWindow::todo()`
 - `src/main_window.rs::MainWindow::attach_actions()`（旋转、复制/粘贴、幻灯片等）
 - `src/windows.rs::register_global_actions()`（Open action；其他窗口动作）
-- `src/dialogs/{prompt,message,open_with,about}.rs`（确认后的实际逻辑）
+- `src/dialogs/{prompt,open_with,about}.rs`（确认后的实际逻辑）
 
 
 ### 7.3 与上游 qView 源码的功能差距（2026-10-18 对照）
@@ -416,7 +424,6 @@ src/main.rs
 | Save Frame As | `mainwindow.cpp::saveFrameAs` | 仅对动画有意义，未实现 |
 | 动画暂停 / 逐帧 / 速度 | `mainwindow.cpp::pause/nextFrame/*Speed` | GIF/WebP 能播放，但不能控制 |
 | 幻灯片 | `mainwindow.cpp::toggleSlideshow`、`slideshowAction` | `slideshowtimer` / `slideshowreversed` 未生效 |
-| 删除到废纸篓 / 永久删除 / 撤销 | `mainwindow.cpp::askDeleteFile/deleteFile/undoDelete` | 只有确认框 UI |
 | 重命名文件 | `mainwindow.cpp::rename`、`qvrenamedialog` | 只有输入框 UI |
 | Open URL | `mainwindow.cpp::pickUrl/openUrl` | 输入框 UI 已有，下载/进度/错误未实现 |
 | Open With 应用列表/启动 | `openwith.cpp`、`populateOpenWithMenu` | 目前是写死的假列表（Preview/Photos/...），不会真正枚举/启动 |
@@ -431,12 +438,16 @@ src/main.rs
 | CLI `--help` / `--version` | `main.cpp` | 目前只有 `--settings`/`--welcome`/`--about` 开发开关 |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | 我们仍是 GPUI 自绘菜单（视觉接近，但无系统菜单树） |
 | Window 菜单窗口列表 | `QVCocoaFunctions::setWindowMenu` | 目前是静态 Minimize/Zoom/Bring All |
-| File Info 跟随导航刷新 | `mainwindow.cpp::fileChanged` | File Info 打开后再切图不会自动更新 |
 | 窗口标题的文件路径/proxy icon | `mainwindow.cpp::updateWindowFilePath` | 只设置了标题文本 |
 | .app 打包/图标/文件关联/签名 | 构建配置 | 未做 |
 
 #### 本轮已对齐（2026-10-18）
 
+- 新增 `src/platform/`：`Platform` trait 统一 Trash/恢复/文件管理器/隐藏文件/本地化排序；
+  UI 代码不再直接写 macOS 文件系统调用；Windows/Linux 已有接口与部分实现。
+- 删除/撤销完整接通：Move to Trash、永久删除、Restore from Trash、
+  `askdelete`（含 Do not ask again）、`afterdelete`（Move Back / Do Nothing / Move Forward）。
+- File Info：切图时自动刷新；MIME 用实际解码格式（内容检测）替代纯扩展名。
 - Modified / Created 排序：默认新→旧，`sortdescending` 反转为旧→新。
 - Size 排序：默认大→小，`sortdescending` 反转为小→大。
 - Type 排序：改为 MIME type（`mime_guess` + 可选内容检测）。
@@ -458,14 +469,14 @@ src/main.rs
 
 | 项目 | 当前行为 | 上游行为 / 原因 |
 | --- | --- | --- |
+| Windows Recycle Bin | `Platform::move_to_trash` 在 Windows 返回未实现错误 | 需要补 IFileOperation/SHFileOperation；删除接口已抽象好 |
 | 过滤 / 平滑缩放 | GPUI 只能使用默认纹理采样；`filteringenabled` / `scalingenabled` 仍不生效 | qView 有 Smooth/Fast 和 expensive scaling；需要自定义 GPUI 渲染器 |
 | SVG 分辨率 | 固定 4096 px 上限 + 32× 上采样 | qView 使用最大屏幕尺寸，小 SVG 可能渲染得更大 |
 | 错误提示 | 文件名 + 错误字符串 | Qt 额外显示 `Error N` 数字码；image crate 无对应码 |
 | 滚轮 Auto | 按 `ScrollDelta::Pixels` / `Lines` 推断触摸板 vs 鼠标 | qView 读取设备类型；GPUI 事件没有可靠的设备类型 |
 | 窗口自动尺寸 | 用屏幕可见区域 + min/max 百分比近似 | qView 还扣除窗口边框、标题栏、菜单栏遮挡 |
-| 菜单 undo 状态 | 始终 disabled | 依赖尚未实现的删除/撤销功能 |
 | 最近文件图标 / Dock 最近文件 | 通用图片图标；Dock 未接 | qView 用系统文件图标并同步 Dock recents |
-| File Info MIME / 本地化格式 | 用 `mime_guess` 与固定日期格式 | qView 用 QMimeDatabase MatchContent 与 QLocale 格式 |
+| File Info 日期本地化 | 固定 `%Y-%m-%d %H:%M:%S` | qView 使用 QLocale 日期时间格式 |
 | 缓存色彩空间 key | 只比较路径 + 文件大小 | qView 还包含目标色彩空间 hash；需先实现色彩管理 |
 | 预加载等待复用 | 若目标正在预加载，会再发起一次解码 | qView 会等待已有 preload 结果 |
 
@@ -554,7 +565,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 1. 打开文件对话框（`cx.prompt_for_paths` 可用）+ 拖拽文件打开；
 2. 旋转/镜像/翻转（作用于 `RenderImage` 或视口变换）+ Save Frame As；
 3. 幻灯片与 GIF/WebP 动画控制（暂停/逐帧/速度）；
-4. 文件操作（trash/delete/undo/rename、Show in Finder 已有）；
+4. 其余文件操作（rename、copy/paste、Open 对话框、拖拽打开；trash/delete/undo 已完成）；
 5. Open URL 下载、Open With 启动、更新检查；
 6. HEIC/HEIF、JP2、JXL、ICC/Display P3；
 7. i18n、隐藏标题栏、Dock 最近文件、窗口几何持久化；
@@ -582,7 +593,8 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 请遵守：
 - 先真机复核 P0（HANDOFF §9.1），修 UI/交互问题；
 - 不要顺手实现 §7.2 的 P1 桩，除非我明确指定；
-- 关闭窗口必须走 src/ui/macos.rs 的隐藏逻辑，不能销毁 NSWindow；
+- 平台相关能力必须走 src/platform 的 Platform trait，不要散落 cfg(target_os)；
+- 关闭窗口必须走 src/ui/window.rs 的隐藏逻辑，不能销毁 NSWindow；
 - 应用名固定为 picViewerApp，lib crate 为 picviewer，不要再改名；
 - 除产品名外，UI 文案保持 qView 英文原文；
 - 新增解码格式/依赖前先说明。
@@ -603,9 +615,13 @@ cargo run --offline --example snapshot --features snapshot
   - 实现 P0-2 视口：fit/original/zoom/pan/滚轮/拖拽/捏合/中键、crop mode、
     scrollzoom/fractionalzoom/cursorzoom/scalefactor、windowresizemode 与屏幕百分比；
   - 实现 P0-3 文件夹导航：扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机、方向键；
-  - 新增 `src/image_document.rs`、`src/viewport.rs`、`src/folder.rs`；累计 27 个单测；
+  - 新增 `src/image_document.rs`、`src/viewport.rs`、`src/folder.rs`、`src/platform/`；累计 30 个单测 + 1 个 ignored；
   - File Info 使用方向校正后的元数据；标题栏 Practical/Verbose 显示真实位置/总数；
   - 新增 200% 视口截图 `docs/screenshots/main-zoomed.png`；
+  - 新增 `src/platform/` 跨平台抽象（Trash/恢复/显示位置/隐藏文件/自然排序），
+    macOS 使用 NSFileManager/CoreFoundation，Windows/Linux 提供对应接口；
+  - 实现 Move to Trash / 永久删除 / Restore from Trash，接通 askdelete 与 afterdelete，
+    菜单 Undo 状态随撤销栈变化；File Info 切图自动刷新并使用内容 MIME；
   - 按 qView 源码对齐差异：日期/大小排序方向、Type=MIME、CoreFoundation 本地化自然排序、
     隐藏文件 + AppleDouble、MIME 内容检测、Extended ±4 预加载与 256MB/2GB 内存缓存、
     缓存 key 含文件大小、8GiB 大图限制、SVG 4096px 渲染、folder/gif 菜单 enablement、

@@ -52,7 +52,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let file_menu = Menu::new("File").items(file_items);
 
     let edit_menu = Menu::new("Edit").items([
-        MenuItem::action("Restore from Trash", RestoreFromTrash).disabled(true),
+        MenuItem::action("Restore from Trash", RestoreFromTrash).disabled(!state.has_undo),
         MenuItem::separator(),
         MenuItem::action("Copy", Copy).disabled(!has_image),
         MenuItem::action("Paste", Paste),

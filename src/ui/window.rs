@@ -1,4 +1,4 @@
-//! macOS window hide/show helpers.
+//! Platform window helpers.
 //!
 //! AppKit on this macOS release has a `_NSTouchBarFinderObservation` KVO bug
 //! that crashes the process when a GPUI/AppKit window is closed. qView's
@@ -40,9 +40,9 @@ mod platform {
         if let Some(ns_window) = ns_window(window) {
             unsafe {
                 let name = if dark {
-                    b"NSAppearanceNameDarkAqua\0".as_ptr() as *const std::os::raw::c_char
+                    c"NSAppearanceNameDarkAqua".as_ptr()
                 } else {
-                    b"NSAppearanceNameAqua\0".as_ptr() as *const std::os::raw::c_char
+                    c"NSAppearanceNameAqua".as_ptr()
                 };
                 let ns_string: *mut objc2::runtime::AnyObject =
                     objc2::msg_send![objc2::class!(NSString), stringWithUTF8String: name];
@@ -100,6 +100,22 @@ pub fn install_hide_on_close(window: &mut Window, cx: &App) {
     #[cfg(target_os = "macos")]
     window.on_window_should_close(cx, |window, _cx| {
         hide_window(window);
+        false
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, cx);
+}
+
+/// Main-window close behavior: honor "Quit on last window closed", otherwise
+/// hide the AppKit window and keep it alive (see the module docs).
+pub fn install_main_window_close(window: &mut Window, cx: &App) {
+    #[cfg(target_os = "macos")]
+    window.on_window_should_close(cx, |window, cx| {
+        if crate::app_state::state(cx).settings().quit_on_last_window {
+            cx.quit();
+        } else {
+            hide_window(window);
+        }
         false
     });
     #[cfg(not(target_os = "macos"))]

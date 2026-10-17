@@ -184,6 +184,27 @@ impl ImageDocument {
     }
 }
 
+/// MIME type for an `image` crate format. SVG is handled by the caller
+/// through `mime_guess` because the image crate has no SVG variant.
+pub fn format_mime(format: ImageFormat) -> Option<&'static str> {
+    match format {
+        ImageFormat::Png => Some("image/png"),
+        ImageFormat::Jpeg => Some("image/jpeg"),
+        ImageFormat::Gif => Some("image/gif"),
+        ImageFormat::WebP => Some("image/webp"),
+        ImageFormat::Tiff => Some("image/tiff"),
+        ImageFormat::Bmp => Some("image/bmp"),
+        ImageFormat::Ico => Some("image/x-icon"),
+        ImageFormat::Pnm => Some("image/x-portable-anymap"),
+        ImageFormat::Tga => Some("image/x-tga"),
+        ImageFormat::Hdr => Some("image/vnd.radiance"),
+        ImageFormat::OpenExr => Some("image/x-exr"),
+        ImageFormat::Farbfeld => Some("image/x-farbfeld"),
+        ImageFormat::Qoi => Some("image/qoi"),
+        _ => None,
+    }
+}
+
 /// Recognized image extensions. Keep this aligned with the codecs supported by
 /// the `image` crate plus SVG. HEIC/JP2/JXL are not decoded yet.
 pub fn is_image_path(path: &Path) -> bool {

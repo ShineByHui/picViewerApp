@@ -2,12 +2,13 @@
 
 这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（版本 7.0）界面与交互结构的项目。
 当前阶段已完成界面复刻和查看器核心 P0（真实解码、缩放/平移、文件夹导航、预加载缓存）；
-旋转、幻灯片、文件操作、联网等仍保留对应的方法/动作块，后续逐步补齐。
+旋转、幻灯片、其余文件操作、联网等仍保留对应的方法/动作块，后续逐步补齐。
 
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）
 - UI 文案保持 qView 的英文原文，以便逐项对照
 - 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
+- 跨平台：macOS 为参考实现；Trash/恢复/文件管理器/隐藏文件/排序等系统服务统一走 `src/platform`，Windows/Linux 已有接口
 
 > **接手开发或新会话请先读 [HANDOFF.md](HANDOFF.md)**，其中记录了当前阶段目标、已完成界面、功能桩位置和下一步计划。
 
@@ -86,6 +87,14 @@
 - **窗口自动尺寸**：`windowresizemode` 为 1（启动时）或 2（每次打开）时按图像尺寸调整窗口，
   并受最小/最大屏幕百分比限制。
 
+## 文件操作（已实现删除/撤销）
+
+- Move to Trash（macOS `NSFileManager`，Linux freedesktop Trash）与永久删除
+- `Restore from Trash` 撤销栈、`askdelete`（含 Do not ask again）、`afterdelete`
+  （Move Back / Do Nothing / Move Forward）已生效
+- 删除/撤销后自动刷新文件夹、菜单 enablement、撤销栈和当前图像
+- 重命名、Open With、Open URL、复制/粘贴等仍未实现；Windows Recycle Bin 后端尚未接入
+
 ## 功能桩（后续实现）
 
 这些动作目前**只保留方法块和日志**，界面已接好，等后续功能阶段实现：
@@ -97,7 +106,6 @@
 | 旋转、镜像、翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | 同上 |
 | 复制 / 粘贴 | 日志桩 | 同上 |
-| 删除到废纸篓 / 永久删除 / 撤销删除 | 确认窗口已就绪，文件操作待实现 | `src/windows.rs` |
 | 重命名文件 | 输入窗口已就绪，文件操作待实现 | `src/dialogs/prompt.rs` |
 | Open URL 下载 | 输入框已就绪，下载待实现 | `src/dialogs/prompt.rs` |
 | Open With 启动应用 | 选择窗口已就绪，启动待实现 | `src/dialogs/open_with.rs` |
@@ -163,10 +171,15 @@ src/
   image_document.rs  图像解码、EXIF 方向、SVG、元数据与错误
   viewport.rs        适配/缩放/平移数学（独立单测）
   folder.rs          目录扫描、排序、前后导航（独立单测）
-  main_window.rs     查看器窗口、解码加载、视口交互、右键菜单、全屏
+  platform/          跨平台服务：Trash/恢复/显示位置/隐藏文件/名称排序
+    mod.rs            Platform trait 与当前平台选择
+    macos.rs          NSFileManager、CoreFoundation、Finder
+    windows.rs        Explorer / Recycle Bin 预留接口
+    linux.rs          freedesktop Trash 规范 / xdg-open
+  main_window.rs     查看器窗口、解码加载、视口交互、删除/撤销、右键菜单、全屏
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
   ui/
-    macos.rs         macOS 原生窗口隐藏/显示/深色外观/Window 菜单排除
+    window.rs        跨平台窗口 facade；macOS 下隐藏代替销毁、深色外观
     menu.rs          浮动右键菜单与下拉弹层
     widgets.rs       按钮、复选框、单选框、下拉框、数字框、文本框等
   dialogs/
@@ -193,7 +206,7 @@ docs/screenshots/    无头渲染出的界面截图
 Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "nextResponder" …
 ```
 
-`src/ui/macos.rs` 因此通过 `raw-window-handle` + `objc2` 直接调用 AppKit：
+`src/ui/window.rs`（macOS 实现）因此通过 `raw-window-handle` + `objc2` 直接调用 AppKit：
 
 - 关闭对话框/主窗口时执行 `orderOut:`，保留 NSWindow，避免触发终场销毁；
 - 再次打开时 `makeKeyAndOrderFront:` 并把窗口带回前台；
@@ -211,8 +224,8 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 
 - 未实现 i18n（界面保持英文原文）；语言设置只会提示重启。
 - 未实现 HEIC/HEIF、JPEG 2000、JXL、AVIF 解码；未做 ICC 色彩管理与 Display P3 转换。
-- SVG 在加载时按固定倍率栅格化，极限放大时会变模糊。
-- 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、文件操作、Open URL、Open With、更新检查。
+- SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
+- 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、重命名、复制/粘贴、Open URL、Open With、更新检查。
 - 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
 - 与上游 qView 源码的完整差距表（已对齐 / 仍未对齐）见 [HANDOFF.md](HANDOFF.md) §7.3。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。

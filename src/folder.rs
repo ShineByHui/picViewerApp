@@ -9,7 +9,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::{image_document::is_image_path, settings::Settings};
+use crate::{
+    image_document::is_image_path,
+    platform::{self, Platform},
+    settings::Settings,
+};
 
 #[derive(Debug, Clone)]
 pub struct Folder {
@@ -30,6 +34,7 @@ impl Folder {
         let dir = fs::canonicalize(&dir).unwrap_or(dir);
         let current = fs::canonicalize(current).unwrap_or_else(|_| current.to_path_buf());
 
+        let platform = platform::current();
         let mut entries = Vec::new();
         if let Ok(read_dir) = fs::read_dir(&dir) {
             for entry in read_dir.flatten() {
@@ -39,7 +44,7 @@ impl Folder {
                 if name.starts_with("._") || !path.is_file() {
                     continue;
                 }
-                if settings.skip_hidden && (name.starts_with('.') || has_hidden_flag(&path)) {
+                if settings.skip_hidden && platform.is_hidden(&path) {
                     continue;
                 }
                 let matched = is_image_path(&path)
@@ -163,12 +168,59 @@ impl Folder {
         self.entries.get(index as usize)
     }
 
+    /// Remove the current image after a delete and return the image to open.
+    ///
+    /// `after_delete`: 0 = Move Back, 1 = Do Nothing, 2 = Move Forward
+    /// (matching qView's ordering).
+    pub fn remove_current(&mut self, after_delete: i32, loop_enabled: bool) -> Option<PathBuf> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        self.entries.remove(self.index);
+        let len = self.entries.len();
+        if len == 0 {
+            self.index = 0;
+            return None;
+        }
+
+        match after_delete {
+            0 => {
+                if self.index > 0 {
+                    self.index -= 1;
+                    Some(self.entries[self.index].clone())
+                } else if loop_enabled {
+                    self.index = len - 1;
+                    Some(self.entries[self.index].clone())
+                } else {
+                    self.index = 0;
+                    None
+                }
+            }
+            1 => {
+                self.index = self.index.min(len - 1);
+                None
+            }
+            _ => {
+                if self.index < len {
+                    Some(self.entries[self.index].clone())
+                } else if loop_enabled {
+                    self.index = 0;
+                    Some(self.entries[self.index].clone())
+                } else {
+                    self.index = len - 1;
+                    None
+                }
+            }
+        }
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| entry == path)
     }
 }
 
 fn sort_entries(entries: &mut [PathBuf], settings: &Settings) {
+    let platform = platform::current();
     let mut records: Vec<Record> = entries
         .iter()
         .map(|path| {
@@ -189,7 +241,7 @@ fn sort_entries(entries: &mut [PathBuf], settings: &Settings) {
     };
 
     records.sort_by(|left, right| {
-        let ordering = compare_records(left, right, settings.sort_mode);
+        let ordering = compare_records(left, right, settings.sort_mode, platform);
         if reverse {
             ordering.reverse()
         } else {
@@ -234,42 +286,20 @@ impl Record {
     }
 }
 
-fn compare_records(left: &Record, right: &Record, sort_mode: i32) -> Ordering {
+fn compare_records(
+    left: &Record,
+    right: &Record,
+    sort_mode: i32,
+    platform: &dyn Platform,
+) -> Ordering {
+    let name = || platform.compare_names(&left.name, &right.name);
     match sort_mode {
-        1 => left
-            .modified
-            .cmp(&right.modified)
-            .then_with(|| natural_cmp(&left.name, &right.name)),
-        2 => left
-            .created
-            .cmp(&right.created)
-            .then_with(|| natural_cmp(&left.name, &right.name)),
-        3 => left
-            .size
-            .cmp(&right.size)
-            .then_with(|| natural_cmp(&left.name, &right.name)),
-        4 => left
-            .mime
-            .cmp(&right.mime)
-            .then_with(|| natural_cmp(&left.name, &right.name)),
+        1 => left.modified.cmp(&right.modified).then_with(name),
+        2 => left.created.cmp(&right.created).then_with(name),
+        3 => left.size.cmp(&right.size).then_with(name),
+        4 => left.mime.cmp(&right.mime).then_with(name),
         5 => left.random_key.cmp(&right.random_key),
-        _ => natural_cmp(&left.name, &right.name),
-    }
-}
-
-fn has_hidden_flag(path: &Path) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::macos::fs::MetadataExt;
-        const UF_HIDDEN: u32 = 0x8000;
-        fs::metadata(path)
-            .map(|metadata| metadata.st_flags() & UF_HIDDEN != 0)
-            .unwrap_or(false)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = path;
-        false
+        _ => name(),
     }
 }
 
@@ -307,7 +337,7 @@ fn detect_decodable_image(path: &Path) -> bool {
 fn mime_for_path(path: &Path, detect_content: bool) -> String {
     if detect_content
         && let Some(format) = detected_format(path)
-        && let Some(mime) = format_mime(format)
+        && let Some(mime) = crate::image_document::format_mime(format)
     {
         return mime.to_string();
     }
@@ -315,142 +345,6 @@ fn mime_for_path(path: &Path, detect_content: bool) -> String {
         .first_or_octet_stream()
         .essence_str()
         .to_string()
-}
-
-fn format_mime(format: image::ImageFormat) -> Option<&'static str> {
-    match format {
-        image::ImageFormat::Png => Some("image/png"),
-        image::ImageFormat::Jpeg => Some("image/jpeg"),
-        image::ImageFormat::Gif => Some("image/gif"),
-        image::ImageFormat::WebP => Some("image/webp"),
-        image::ImageFormat::Tiff => Some("image/tiff"),
-        image::ImageFormat::Bmp => Some("image/bmp"),
-        image::ImageFormat::Ico => Some("image/x-icon"),
-        image::ImageFormat::Pnm => Some("image/x-portable-anymap"),
-        image::ImageFormat::Tga => Some("image/x-tga"),
-        image::ImageFormat::Hdr => Some("image/vnd.radiance"),
-        image::ImageFormat::OpenExr => Some("image/x-exr"),
-        image::ImageFormat::Farbfeld => Some("image/x-farbfeld"),
-        image::ImageFormat::Qoi => Some("image/qoi"),
-        _ => None,
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn locale_natural_cmp(left: &str, right: &str) -> Ordering {
-    use core_foundation_sys::{
-        base::{CFRelease, kCFAllocatorDefault},
-        string::{
-            CFStringCompare, CFStringCreateWithBytes, kCFCompareLocalized, kCFCompareNumerically,
-            kCFStringEncodingUTF8,
-        },
-    };
-
-    if left.is_empty() || right.is_empty() {
-        return fallback_natural_cmp(left, right);
-    }
-
-    unsafe {
-        let left_string = CFStringCreateWithBytes(
-            kCFAllocatorDefault,
-            left.as_ptr(),
-            left.len() as isize,
-            kCFStringEncodingUTF8,
-            0,
-        );
-        let right_string = CFStringCreateWithBytes(
-            kCFAllocatorDefault,
-            right.as_ptr(),
-            right.len() as isize,
-            kCFStringEncodingUTF8,
-            0,
-        );
-        if left_string.is_null() || right_string.is_null() {
-            if !left_string.is_null() {
-                CFRelease(left_string as _);
-            }
-            if !right_string.is_null() {
-                CFRelease(right_string as _);
-            }
-            return fallback_natural_cmp(left, right);
-        }
-
-        let result = CFStringCompare(
-            left_string,
-            right_string,
-            kCFCompareLocalized | kCFCompareNumerically,
-        );
-        CFRelease(left_string as _);
-        CFRelease(right_string as _);
-
-        result.into()
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn locale_natural_cmp(left: &str, right: &str) -> Ordering {
-    fallback_natural_cmp(left, right)
-}
-
-/// Natural ordering helper used on platforms without a native collator.
-pub fn fallback_natural_cmp(left: &str, right: &str) -> Ordering {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    let mut left_index = 0;
-    let mut right_index = 0;
-
-    while left_index < left.len() && right_index < right.len() {
-        let left_byte = left[left_index];
-        let right_byte = right[right_index];
-
-        if left_byte.is_ascii_digit() && right_byte.is_ascii_digit() {
-            let left_end = digit_end(left, left_index);
-            let right_end = digit_end(right, right_index);
-            let left_number = &left[left_index..left_end];
-            let right_number = &right[right_index..right_end];
-            let left_trimmed = trim_leading_zeroes(left_number);
-            let right_trimmed = trim_leading_zeroes(right_number);
-
-            let ordering = left_trimmed
-                .len()
-                .cmp(&right_trimmed.len())
-                .then_with(|| left_trimmed.cmp(right_trimmed));
-            if ordering != Ordering::Equal {
-                return ordering;
-            }
-            left_index = left_end;
-            right_index = right_end;
-        } else {
-            let ordering = left_byte.cmp(&right_byte);
-            if ordering != Ordering::Equal {
-                return ordering;
-            }
-            left_index += 1;
-            right_index += 1;
-        }
-    }
-
-    left.len().cmp(&right.len())
-}
-
-/// Locale-aware natural ordering (QCollator-compatible on macOS).
-pub fn natural_cmp(left: &str, right: &str) -> Ordering {
-    locale_natural_cmp(left, right)
-}
-
-fn digit_end(bytes: &[u8], mut index: usize) -> usize {
-    while index < bytes.len() && bytes[index].is_ascii_digit() {
-        index += 1;
-    }
-    index
-}
-
-fn trim_leading_zeroes(value: &[u8]) -> &[u8] {
-    let mut start = 0;
-    while start + 1 < value.len() && value[start] == b'0' {
-        start += 1;
-    }
-    &value[start..]
 }
 
 fn random_key(path: &Path) -> u64 {
@@ -500,14 +394,6 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
-    }
-
-    #[test]
-    fn natural_sort_orders_numbers_by_value() {
-        assert_eq!(natural_cmp("img2.png", "img10.png"), Ordering::Less);
-        assert_eq!(natural_cmp("img10.png", "img2.png"), Ordering::Greater);
-        assert_eq!(natural_cmp("b", "a"), Ordering::Greater);
-        assert_eq!(natural_cmp("a", "b"), Ordering::Less);
     }
 
     #[test]
@@ -629,6 +515,25 @@ mod tests {
         };
         let folder = Folder::scan(&current, &settings).unwrap();
         assert!(folder.entries().contains(&extensionless));
+    }
+
+    #[test]
+    fn remove_current_follows_after_delete_mode() {
+        let dir = TempDir::new();
+        let one = dir.touch("1.png", b"x");
+        let two = dir.touch("2.png", b"x");
+        let three = dir.touch("3.png", b"x");
+
+        let mut folder = Folder::scan(&two, &Settings::default()).unwrap();
+        assert_eq!(folder.remove_current(2, false).unwrap(), three);
+        assert_eq!(folder.entries(), &[one.clone(), three.clone()]);
+
+        let mut folder = Folder::scan(&two, &Settings::default()).unwrap();
+        assert_eq!(folder.remove_current(0, false).unwrap(), one);
+        assert_eq!(folder.remove_current(1, false), None);
+
+        let mut folder = Folder::scan(&three, &Settings::default()).unwrap();
+        assert_eq!(folder.remove_current(2, true).unwrap(), one);
     }
 
     #[test]

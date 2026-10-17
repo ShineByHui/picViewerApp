@@ -1,5 +1,7 @@
 //! Native-looking confirmation dialog (qView uses QMessageBox).
 
+use std::path::PathBuf;
+
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 use crate::theme::Palette;
@@ -12,6 +14,8 @@ pub struct MessageDialog {
     focus_handle: FocusHandle,
     first_frame: bool,
     focus_requested: bool,
+    alert: bool,
+    delete_action: Option<(PathBuf, bool)>,
 }
 
 impl MessageDialog {
@@ -29,7 +33,15 @@ impl MessageDialog {
             focus_handle: cx.focus_handle(),
             first_frame: true,
             focus_requested: true,
+            alert: false,
+            delete_action: None,
         }
+    }
+
+    pub fn new_alert(message: String, cx: &mut Context<Self>) -> Self {
+        let mut dialog = Self::new(message, None, "OK", cx);
+        dialog.alert = true;
+        dialog
     }
 
     pub fn reset(
@@ -44,11 +56,28 @@ impl MessageDialog {
         self.checked = false;
         self.confirm_label = confirm_label;
         self.focus_requested = true;
+        self.alert = false;
+        self.delete_action = None;
         cx.notify();
     }
 
+    pub fn reset_alert(&mut self, message: String, cx: &mut Context<Self>) {
+        self.message = message;
+        self.checkbox_label = None;
+        self.checked = false;
+        self.confirm_label = "OK";
+        self.alert = true;
+        self.delete_action = None;
+        self.focus_requested = true;
+        cx.notify();
+    }
+
+    pub fn set_delete_action(&mut self, path: PathBuf, permanent: bool) {
+        self.delete_action = Some((path, permanent));
+    }
+
     fn close(&mut self, window: &mut Window) {
-        crate::ui::macos::hide_window(window);
+        crate::ui::window::hide_window(window);
     }
 }
 
@@ -56,8 +85,8 @@ impl gpui_kit::Render for MessageDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            crate::ui::macos::install_hide_on_close(window, cx);
-            crate::ui::macos::configure_dialog_window(window);
+            crate::ui::window::install_hide_on_close(window, cx);
+            crate::ui::window::configure_dialog_window(window);
         }
         if self.focus_requested {
             self.focus_requested = false;
@@ -75,7 +104,7 @@ impl gpui_kit::Render for MessageDialog {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
                 if event.keystroke.key == "escape" {
-                    crate::ui::macos::hide_window(window);
+                    crate::ui::window::hide_window(window);
                 }
             }))
             .p(px(20.))
@@ -103,7 +132,17 @@ impl gpui_kit::Render for MessageDialog {
             ));
         }
 
-        root.child(div().flex_1()).child(
+        root.child(div().flex_1()).child(if self.alert {
+            div().flex().justify_end().child(crate::ui::widgets::button(
+                cx,
+                "message-ok",
+                "OK",
+                true,
+                true,
+                palette,
+                |this, window, _cx| this.close(window),
+            ))
+        } else {
             div()
                 .flex()
                 .justify_end()
@@ -124,14 +163,15 @@ impl gpui_kit::Render for MessageDialog {
                     true,
                     true,
                     palette,
-                    move |this, window, _cx| {
-                        eprintln!(
-                            "picViewerApp: confirmed `{}`; the file operation lands with the viewer core.",
-                            this.confirm_label
-                        );
+                    |this, window, cx| {
+                        let action = this.delete_action.clone();
+                        let remember = this.checked;
                         this.close(window);
+                        if let Some((path, permanent)) = action {
+                            crate::windows::perform_delete(cx, path, permanent, remember);
+                        }
                     },
-                )),
-        )
+                ))
+        })
     }
 }

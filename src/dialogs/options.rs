@@ -125,7 +125,7 @@ impl OptionsDialog {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_bindings(cx);
-        crate::ui::macos::hide_window(window);
+        crate::ui::window::hide_window(window);
     }
 
     fn restore_bindings(&mut self, cx: &mut Context<Self>) {
@@ -1466,10 +1466,10 @@ impl gpui_kit::Render for OptionsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            crate::ui::macos::configure_dialog_window(window);
+            crate::ui::window::configure_dialog_window(window);
             window.focus(&self.focus_handle, cx);
             window.on_window_should_close(cx, |window, cx| {
-                crate::ui::macos::hide_window(window);
+                crate::ui::window::hide_window(window);
                 crate::windows::rebind_keys(cx);
                 false
             });

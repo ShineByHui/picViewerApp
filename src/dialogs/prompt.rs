@@ -103,14 +103,14 @@ impl PromptDialog {
                 );
             }
         }
-        crate::ui::macos::hide_window(window);
+        crate::ui::window::hide_window(window);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, _cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         match key {
             "escape" => {
-                crate::ui::macos::hide_window(window);
+                crate::ui::window::hide_window(window);
                 return;
             }
             "enter" => {
@@ -151,7 +151,7 @@ impl PromptDialog {
     }
 
     fn close(&mut self, window: &mut Window) {
-        crate::ui::macos::hide_window(window);
+        crate::ui::window::hide_window(window);
     }
 }
 
@@ -159,8 +159,8 @@ impl gpui_kit::Render for PromptDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            crate::ui::macos::install_hide_on_close(window, cx);
-            crate::ui::macos::configure_dialog_window(window);
+            crate::ui::window::install_hide_on_close(window, cx);
+            crate::ui::window::configure_dialog_window(window);
         }
         if self.focus_requested {
             self.focus_requested = false;

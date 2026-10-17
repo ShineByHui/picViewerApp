@@ -42,6 +42,11 @@ impl FileInfo {
         if let Ok(meta) = crate::image_document::ImageMeta::read(path) {
             info.width = meta.width;
             info.height = meta.height;
+            if !meta.is_svg {
+                if let Some(mime) = crate::image_document::format_mime(meta.format) {
+                    info.mime = mime.to_string();
+                }
+            }
         }
         info
     }
@@ -146,8 +151,8 @@ impl gpui_kit::Render for InfoDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            crate::ui::macos::install_hide_on_close(window, cx);
-            crate::ui::macos::configure_dialog_window(window);
+            crate::ui::window::install_hide_on_close(window, cx);
+            crate::ui::window::configure_dialog_window(window);
             window.focus(&self.focus_handle, cx);
         }
         let palette = Palette::for_window(window);
@@ -179,7 +184,7 @@ impl gpui_kit::Render for InfoDialog {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
                 if event.keystroke.key == "escape" {
-                    crate::ui::macos::hide_window(window);
+                    crate::ui::window::hide_window(window);
                 }
             }))
             .p(px(16.))

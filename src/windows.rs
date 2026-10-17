@@ -170,9 +170,9 @@ fn dialog_options(title: &'static str, width: f32, height: f32, cx: &mut App) ->
 fn defer_show(handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         let _ = handle.update(cx, |_, window, _| {
-            crate::ui::macos::configure_dialog_window(window);
-            crate::ui::macos::show_window(window);
-            crate::ui::macos::configure_dialog_window(window);
+            crate::ui::window::configure_dialog_window(window);
+            crate::ui::window::show_window(window);
+            crate::ui::window::configure_dialog_window(window);
             window.activate_window();
         });
     });
@@ -321,7 +321,7 @@ pub fn open_open_with_window(cx: &mut App) {
     }
 }
 
-pub fn open_delete_confirmation(cx: &mut App, file_name: String, permanent: bool) {
+pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, permanent: bool) {
     let show_checkbox = !permanent && app_state::state(cx).settings().ask_delete;
     let message = if permanent {
         format!("Are you sure you want to delete {file_name} permanently? This can't be undone.")
@@ -347,14 +347,60 @@ pub fn open_delete_confirmation(cx: &mut App, file_name: String, permanent: bool
         }
         let message = message.clone();
         let checkbox = checkbox.clone();
-        view.update(cx, |this, cx| this.reset(message, checkbox, confirm, cx));
+        let path = path.clone();
+        let _ = window.update(cx, |_, window, _| window.set_window_title("Delete"));
+        view.update(cx, |this, cx| {
+            this.reset(message, checkbox, confirm, cx);
+            this.set_delete_action(path, permanent);
+        });
         defer_show(window, cx);
         return;
     }
 
     let options = dialog_options("Delete", 430., 162., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| MessageDialog::new(message, checkbox, confirm, cx))
+        cx.new(move |cx| {
+            let mut dialog = MessageDialog::new(message, checkbox, confirm, cx);
+            dialog.set_delete_action(path, permanent);
+            dialog
+        })
+    });
+    if let Ok((handle, view)) = opened {
+        let state = cx.global_mut::<AppState>();
+        state.message_window = Some(handle);
+        state.message_view = Some(view);
+        defer_show(handle, cx);
+    }
+}
+
+/// Execute a confirmed delete against the current main window.
+pub fn perform_delete(cx: &mut App, path: PathBuf, permanent: bool, remember: bool) {
+    if remember && !permanent {
+        let state = cx.global_mut::<AppState>();
+        state.prefs.options.ask_delete = false;
+        state.save();
+    }
+    if let Some(view) = cx.global::<AppState>().main_view.clone() {
+        view.update(cx, |main, cx| main.perform_delete(path, permanent, cx));
+    }
+}
+
+/// Show a simple OK-only error dialog, reusing the message window slot.
+pub fn open_alert(cx: &mut App, message: String) {
+    let (window, view) = {
+        let state = cx.global::<AppState>();
+        (state.message_window, state.message_view.clone())
+    };
+    if let (Some(window), Some(view)) = (window, view) {
+        let _ = window.update(cx, |_, window, _| window.set_window_title("Error"));
+        view.update(cx, |this, cx| this.reset_alert(message, cx));
+        defer_show(window, cx);
+        return;
+    }
+
+    let options = dialog_options("Error", 460., 170., cx);
+    let opened = gpui_kit::open_window(options, cx, |_, cx| {
+        cx.new(move |cx| MessageDialog::new_alert(message, cx))
     });
     if let Ok((handle, view)) = opened {
         let state = cx.global_mut::<AppState>();
@@ -370,14 +416,14 @@ fn active_window(cx: &mut App) -> Option<gpui_kit::AnyWindowHandle> {
 
 fn close_window(cx: &mut App) {
     if let Some(handle) = active_window(cx) {
-        let _ = handle.update(cx, |_, window, _| crate::ui::macos::hide_window(window));
+        let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
     }
 }
 
 fn close_all_windows(cx: &mut App) {
     let windows = cx.windows();
     for handle in windows {
-        let _ = handle.update(cx, |_, window, _| crate::ui::macos::hide_window(window));
+        let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
     }
 }
 

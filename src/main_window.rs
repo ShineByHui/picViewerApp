@@ -35,6 +35,12 @@ struct ContextMenuState {
     open_submenu: Option<usize>,
 }
 
+#[derive(Clone)]
+struct DeletedFile {
+    trash_path: PathBuf,
+    original_path: PathBuf,
+}
+
 #[derive(Clone, Copy)]
 struct DragState {
     last: Point<Pixels>,
@@ -75,6 +81,7 @@ pub struct MainWindow {
     cache_bytes: u64,
     cache_budget: u64,
     record_recents: bool,
+    deleted_files: Vec<DeletedFile>,
     preload_inflight: HashSet<PathBuf>,
     preload_mode: i32,
     pending_window_resize: bool,
@@ -109,6 +116,7 @@ impl MainWindow {
             cache_bytes: 0,
             cache_budget: 0,
             record_recents: true,
+            deleted_files: Vec::new(),
             preload_inflight: HashSet::new(),
             preload_mode: 0,
             pending_window_resize: false,
@@ -277,9 +285,11 @@ impl MainWindow {
                 .map(|folder| !folder.is_empty())
                 .unwrap_or(false);
             state.has_animation = document.is_animated();
+            state.has_undo = !self.deleted_files.is_empty();
         }
         cx.set_menus(crate::app_menu::build(cx));
         self.schedule_preload(cx);
+        self.refresh_file_info(cx);
         cx.notify();
     }
 
@@ -302,7 +312,9 @@ impl MainWindow {
                 .map(|folder| !folder.is_empty())
                 .unwrap_or(false);
             state.has_animation = false;
+            state.has_undo = !self.deleted_files.is_empty();
         }
+        self.refresh_file_info(cx);
         cx.notify();
     }
 
@@ -550,18 +562,8 @@ impl MainWindow {
         let Some(path) = self.image_path.as_ref() else {
             return;
         };
-        #[cfg(target_os = "macos")]
-        {
-            let _ = std::process::Command::new("open")
-                .arg("-R")
-                .arg(path)
-                .spawn();
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            if let Some(parent) = path.parent() {
-                let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-            }
+        if let Err(error) = crate::platform::current().reveal_in_file_manager(path) {
+            eprintln!("picViewerApp: {error}");
         }
     }
 
@@ -740,7 +742,136 @@ impl MainWindow {
     }
 
     fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
-        crate::windows::open_delete_confirmation(cx, self.file_name(), permanent);
+        let Some(path) = self.image_path.clone() else {
+            return;
+        };
+        if !permanent && !app_state::state(cx).settings().ask_delete {
+            self.perform_delete(path, false, cx);
+            return;
+        }
+        crate::windows::open_delete_confirmation(cx, path, self.file_name(), permanent);
+    }
+
+    pub fn perform_delete(&mut self, path: PathBuf, permanent: bool, cx: &mut Context<Self>) {
+        if self.image_path.as_ref() != Some(&path) {
+            return;
+        }
+        let platform = crate::platform::current();
+
+        let trash_path = if permanent {
+            if let Err(error) = platform.delete_permanently(&path) {
+                crate::windows::open_alert(cx, error);
+                return;
+            }
+            None
+        } else {
+            match platform.move_to_trash(&path) {
+                Ok(trash_path) => Some(trash_path),
+                Err(error) => {
+                    crate::windows::open_alert(cx, error);
+                    return;
+                }
+            }
+        };
+
+        if let Some(trash_path) = trash_path {
+            self.deleted_files.push(DeletedFile {
+                trash_path,
+                original_path: path.clone(),
+            });
+        }
+        self.remove_cached(&path);
+
+        let settings = app_state::state(cx).settings().clone();
+        let next_path = self.folder.as_mut().and_then(|folder| {
+            if folder.current() == Some(&path) {
+                folder.remove_current(settings.after_delete, settings.loop_folders_enabled)
+            } else {
+                None
+            }
+        });
+        self.clear_current_image(cx);
+        if let Some(next_path) = next_path {
+            self.open_path(next_path, false, cx);
+        }
+    }
+
+    fn undo_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self.deleted_files.pop() else {
+            self.refresh_undo_state(cx);
+            return;
+        };
+        if let Err(error) =
+            crate::platform::current().restore_from_trash(&entry.trash_path, &entry.original_path)
+        {
+            self.deleted_files.push(entry);
+            crate::windows::open_alert(cx, error);
+            self.refresh_undo_state(cx);
+            return;
+        }
+        self.open_path(entry.original_path.clone(), true, cx);
+        self.refresh_undo_state(cx);
+    }
+
+    fn clear_current_image(&mut self, cx: &mut Context<Self>) {
+        self.image_path = None;
+        self.document = None;
+        self.image_error = None;
+        self.title_text = crate::theme::APP_NAME.into();
+        self.image_width = 0;
+        self.image_height = 0;
+        self.image_size_bytes = 0;
+        self.view = ViewState::default();
+        self.drag = None;
+        self.loading = false;
+        self.pending_window_resize = false;
+        {
+            let state = cx.global_mut::<AppState>();
+            state.has_image = false;
+            state.has_animation = false;
+            state.has_folder = self
+                .folder
+                .as_ref()
+                .map(|folder| !folder.is_empty())
+                .unwrap_or(false);
+            state.has_undo = !self.deleted_files.is_empty();
+        }
+        cx.set_menus(crate::app_menu::build(cx));
+        self.refresh_file_info(cx);
+        cx.notify();
+    }
+
+    fn refresh_undo_state(&self, cx: &mut Context<Self>) {
+        cx.global_mut::<AppState>().has_undo = !self.deleted_files.is_empty();
+        cx.set_menus(crate::app_menu::build(cx));
+        cx.notify();
+    }
+
+    fn refresh_file_info(&self, cx: &mut Context<Self>) {
+        let (window, view) = {
+            let state = app_state::state(cx);
+            (state.info_window, state.info_view.clone())
+        };
+        let (Some(window), Some(view)) = (window, view) else {
+            return;
+        };
+        let visible = window
+            .update(cx, |_, window, _| window.is_visible())
+            .unwrap_or(false);
+        if !visible {
+            return;
+        }
+        let mut info = self
+            .image_path
+            .as_deref()
+            .map(FileInfo::from_path)
+            .unwrap_or_default();
+        if let Some(document) = &self.document {
+            info.width = document.meta.width;
+            info.height = document.meta.height;
+            info.frames = document.frame_count();
+        }
+        view.update(cx, |this, cx| this.set_info(info, cx));
     }
 
     fn open_url_dialog(&mut self, cx: &mut Context<Self>) {
@@ -1034,7 +1165,6 @@ impl MainWindow {
                 }));
             };
         }
-        stub!(RestoreFromTrash, "restore from trash");
         stub!(Copy, "copy");
         stub!(Paste, "paste");
         stub!(RotateRight, "rotate right");
@@ -1070,6 +1200,9 @@ impl MainWindow {
         root = root
             .on_action(cx.listener(|this, _: &ReloadFile, _window, cx| {
                 this.reload_file(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RestoreFromTrash, _window, cx| {
+                this.undo_delete(cx);
             }))
             .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, _cx| {
                 this.reveal_in_finder();
@@ -1127,15 +1260,7 @@ impl gpui_kit::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            #[cfg(target_os = "macos")]
-            window.on_window_should_close(cx, |window, cx| {
-                if crate::app_state::state(cx).settings().quit_on_last_window {
-                    cx.quit();
-                } else {
-                    crate::ui::macos::hide_window(window);
-                }
-                false
-            });
+            crate::ui::window::install_main_window_close(window, cx);
             window.focus(&self.focus_handle, cx);
         }
 
@@ -1219,7 +1344,7 @@ impl gpui_kit::Render for MainWindow {
         };
         if self.applied_dark_mode != Some(settings.force_dark_mode) {
             self.applied_dark_mode = Some(settings.force_dark_mode);
-            crate::ui::macos::set_dark_appearance(window, settings.force_dark_mode);
+            crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);
         }
         let title = self.window_title(&settings);
         window.set_window_title(&title);

@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod folder;
 pub mod image_document;
 pub mod main_window;
+pub mod platform;
 pub mod settings;
 pub mod shortcuts;
 #[cfg(feature = "snapshot")]
