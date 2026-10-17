@@ -1,12 +1,14 @@
 //! Simple input dialogs used by Rename and Open URL.
 
+use std::path::PathBuf;
+
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 use crate::theme::Palette;
 
 #[derive(Clone, Debug)]
 pub enum PromptKind {
-    Rename { file_name: String },
+    Rename { path: PathBuf, file_name: String },
     OpenUrl,
 }
 
@@ -39,9 +41,10 @@ impl PromptDialog {
         }
     }
 
-    pub fn rename(file_name: String, cx: &mut Context<Self>) -> Self {
+    pub fn rename(path: PathBuf, file_name: String, cx: &mut Context<Self>) -> Self {
         Self::new(
             PromptKind::Rename {
+                path,
                 file_name: file_name.clone(),
             },
             "File name:",
@@ -61,8 +64,9 @@ impl PromptDialog {
         )
     }
 
-    pub fn reset_rename(&mut self, file_name: String, cx: &mut Context<Self>) {
+    pub fn reset_rename(&mut self, path: PathBuf, file_name: String, cx: &mut Context<Self>) {
         self.kind = PromptKind::Rename {
+            path,
             file_name: file_name.clone(),
         };
         self.label = "File name:";
@@ -88,13 +92,23 @@ impl PromptDialog {
         }
     }
 
-    fn submit(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.kind {
-            PromptKind::Rename { file_name } => {
-                eprintln!(
-                    "picViewerApp: rename `{file_name}` to `{}` is part of the file-operations stage.",
-                    self.value
-                );
+            PromptKind::Rename { path, file_name } => {
+                let new_name = self.value.trim().to_string();
+                if new_name.is_empty() || new_name == *file_name {
+                    crate::ui::window::hide_window(window);
+                    return;
+                }
+                if !crate::platform::current().is_valid_file_name(&new_name) {
+                    crate::windows::open_alert(
+                        cx,
+                        "File names cannot be empty, be '.' or '..', or contain '/' or '\\'."
+                            .to_string(),
+                    );
+                    return;
+                }
+                crate::windows::perform_rename(cx, path.clone(), new_name);
             }
             PromptKind::OpenUrl => {
                 eprintln!(

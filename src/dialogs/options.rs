@@ -499,10 +499,11 @@ impl OptionsDialog {
             },
         );
 
-        let hide_menubar = cfg!(target_os = "macos");
-        let show_titlebar_hide = cfg!(target_os = "macos");
+        let platform = crate::platform::current();
+        let hide_menubar = !platform.show_menu_bar_setting();
+        let show_titlebar_hide = platform.show_hide_titlebar_setting();
         let show_fullscreen_details = true;
-        let show_quit_on_last = cfg!(target_os = "macos");
+        let show_quit_on_last = platform.show_quit_on_last_window_setting();
 
         let mut page = div().flex().flex_col().gap(px(4.));
         page = page.child(bg_row);
@@ -1039,7 +1040,7 @@ impl OptionsDialog {
                         .px(px(6.))
                         .flex()
                         .items_center()
-                        .child(def.readable),
+                        .child(shortcuts::display_name(def)),
                 )
                 .child(
                     div()
@@ -1213,7 +1214,10 @@ impl OptionsDialog {
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(palette.secondary_text))
-                            .child(format!("{} — press a new key combination", def.readable)),
+                            .child(format!(
+                                "{} — press a new key combination",
+                                shortcuts::display_name(&def)
+                            )),
                     )
                     .child(key_field);
                 if let Some(error) = error {

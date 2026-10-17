@@ -164,11 +164,9 @@ impl Settings {
     }
 
     pub fn ctrl_drag_key_name(&self) -> String {
-        if cfg!(target_os = "macos") {
-            "⌘".to_string()
-        } else {
-            "Ctrl".to_string()
-        }
+        crate::platform::current()
+            .primary_modifier_label()
+            .to_string()
     }
 }
 
@@ -313,14 +311,7 @@ pub fn config_path() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("PICVIEWER_CONFIG_DIR") {
         return Some(PathBuf::from(dir).join(CONFIG_FILE_NAME));
     }
-    let home = std::env::var_os("HOME")?;
-    let base = if cfg!(target_os = "macos") {
-        PathBuf::from(home).join("Library/Application Support")
-    } else if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-        PathBuf::from(xdg)
-    } else {
-        PathBuf::from(home).join(".config")
-    };
+    let base = crate::platform::current().config_dir()?;
     Some(base.join(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME))
 }
 

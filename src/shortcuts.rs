@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::platform;
+
 #[derive(Debug, Clone, Copy)]
 pub struct ShortcutDef {
     pub key: &'static str,
@@ -202,7 +204,10 @@ pub fn default_map() -> BTreeMap<String, Vec<String>> {
         .map(|def| {
             (
                 def.key.to_string(),
-                def.defaults.iter().map(|value| value.to_string()).collect(),
+                def.defaults
+                    .iter()
+                    .map(|value| platform::current().default_shortcut(value))
+                    .collect(),
             )
         })
         .collect()
@@ -211,15 +216,30 @@ pub fn default_map() -> BTreeMap<String, Vec<String>> {
 pub fn defaults_for(key: &str) -> Vec<String> {
     DEFS.iter()
         .find(|def| def.key == key)
-        .map(|def| def.defaults.iter().map(|value| value.to_string()).collect())
+        .map(|def| {
+            def.defaults
+                .iter()
+                .map(|value| platform::current().default_shortcut(value))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
-pub fn readable_name(key: &str) -> &'static str {
+pub fn display_name(def: &ShortcutDef) -> String {
+    let platform = platform::current();
+    match def.key {
+        "opencontainingfolder" => platform.show_in_file_manager_label(),
+        "undo" => platform.restore_label().to_string(),
+        "delete" => platform.move_to_trash_label().to_string(),
+        _ => def.readable.to_string(),
+    }
+}
+
+pub fn readable_name(key: &str) -> String {
     DEFS.iter()
         .find(|def| def.key == key)
-        .map(|def| def.readable)
-        .unwrap_or("Unknown")
+        .map(display_name)
+        .unwrap_or_else(|| "Unknown".to_string())
 }
 
 /// Render one stored keystroke (`cmd-shift-o`) with macOS symbols.
@@ -227,25 +247,46 @@ pub fn readable_shortcut(value: &str) -> String {
     if value.trim().is_empty() {
         return String::new();
     }
+    let platform = platform::current();
     match gpui_kit::Keystroke::parse(value) {
         Ok(keystroke) => {
             let mut out = String::new();
-            if keystroke.modifiers.control {
-                out.push('⌃');
+            if platform.uses_shortcut_symbols() {
+                if keystroke.modifiers.control {
+                    out.push('⌃');
+                }
+                if keystroke.modifiers.alt {
+                    out.push('⌥');
+                }
+                if keystroke.modifiers.shift {
+                    out.push('⇧');
+                }
+                if keystroke.modifiers.platform {
+                    out.push('⌘');
+                }
+                if keystroke.modifiers.function {
+                    out.push_str("fn ");
+                }
+                out.push_str(&readable_key(&keystroke.key));
+            } else {
+                if keystroke.modifiers.control {
+                    out.push_str("Ctrl+");
+                }
+                if keystroke.modifiers.alt {
+                    out.push_str("Alt+");
+                }
+                if keystroke.modifiers.shift {
+                    out.push_str("Shift+");
+                }
+                if keystroke.modifiers.platform {
+                    out.push_str(platform.primary_modifier_label());
+                    out.push('+');
+                }
+                if keystroke.modifiers.function {
+                    out.push_str("Fn+");
+                }
+                out.push_str(&readable_key_text(&keystroke.key));
             }
-            if keystroke.modifiers.alt {
-                out.push('⌥');
-            }
-            if keystroke.modifiers.shift {
-                out.push('⇧');
-            }
-            if keystroke.modifiers.platform {
-                out.push('⌘');
-            }
-            if keystroke.modifiers.function {
-                out.push_str("fn ");
-            }
-            out.push_str(&readable_key(&keystroke.key));
             out
         }
         Err(_) => value.to_string(),
@@ -268,6 +309,35 @@ fn readable_key(key: &str) -> String {
         "end" => "↘".into(),
         "pageup" => "⇞".into(),
         "pagedown" => "⇟".into(),
+        "plus" => "+".into(),
+        other if other.len() == 1 => other.to_uppercase(),
+        other => {
+            let mut chars = other.chars();
+            if let Some(first) = chars.next() {
+                format!("{}{}", first.to_uppercase(), chars.as_str().to_uppercase())
+            } else {
+                String::new()
+            }
+        }
+    }
+}
+
+fn readable_key_text(key: &str) -> String {
+    match key {
+        "enter" | "return" => "Enter".into(),
+        "backspace" => "Backspace".into(),
+        "delete" => "Delete".into(),
+        "tab" => "Tab".into(),
+        "escape" => "Esc".into(),
+        "space" => "Space".into(),
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
         "plus" => "+".into(),
         other if other.len() == 1 => other.to_uppercase(),
         other => {
@@ -326,6 +396,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn formatting_matches_qt() {
         assert_eq!(readable_shortcut("cmd-shift-o"), "⇧⌘O");
         assert_eq!(readable_shortcut("cmd-alt-backspace"), "⌥⌘⌫");
@@ -337,13 +408,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn formatting_matches_qt_text() {
+        assert_eq!(readable_shortcut("ctrl-shift-o"), "Ctrl+Shift+O");
+        assert_eq!(
+            readable_shortcut("ctrl-alt-backspace"),
+            "Ctrl+Alt+Backspace"
+        );
+        assert_eq!(readable_shortcut("ctrl-enter"), "Ctrl+Enter");
+        assert_eq!(readable_shortcut("f2"), "F2");
+        assert_eq!(readable_shortcut("left"), "Left");
+        assert_eq!(readable_shortcut("["), "[");
+    }
+
+    #[test]
     fn all_defaults_parse() {
-        for def in DEFS {
-            for value in def.defaults {
+        for values in default_map().values() {
+            for value in values {
                 assert!(
                     gpui_kit::Keystroke::parse(value).is_ok(),
-                    "default shortcut {value} for {} should parse",
-                    def.key
+                    "default shortcut {value} should parse"
                 );
             }
         }

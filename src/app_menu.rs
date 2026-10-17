@@ -5,6 +5,7 @@ use gpui_kit::{App, Menu, MenuItem};
 use crate::{
     actions::*,
     app_state::{self, AppState},
+    platform,
 };
 
 pub fn build(cx: &App) -> Vec<Menu> {
@@ -12,6 +13,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let has_image = state.has_image;
     let has_folder = state.has_folder;
     let has_animation = state.has_animation;
+    let platform = platform::current();
     let macos = cfg!(target_os = "macos");
 
     let recents = recents_menu(state);
@@ -41,7 +43,8 @@ pub fn build(cx: &App) -> Vec<Menu> {
     }
     file_items.extend([
         MenuItem::submenu(open_with),
-        MenuItem::action("Show in Finder", OpenContainingFolder).disabled(!has_image),
+        MenuItem::action(platform.show_in_file_manager_label(), OpenContainingFolder)
+            .disabled(!has_image),
         MenuItem::action("Show File Info", ShowFileInfo).disabled(!has_image),
     ]);
     if !macos {
@@ -52,13 +55,13 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let file_menu = Menu::new("File").items(file_items);
 
     let edit_menu = Menu::new("Edit").items([
-        MenuItem::action("Restore from Trash", RestoreFromTrash).disabled(!state.has_undo),
+        MenuItem::action(platform.restore_label(), RestoreFromTrash).disabled(!state.has_undo),
         MenuItem::separator(),
         MenuItem::action("Copy", Copy).disabled(!has_image),
         MenuItem::action("Paste", Paste),
         MenuItem::action("Rename...", Rename).disabled(!has_image),
         MenuItem::separator(),
-        MenuItem::action("Move to Trash", MoveToTrash).disabled(!has_image),
+        MenuItem::action(platform.move_to_trash_label(), MoveToTrash).disabled(!has_image),
         MenuItem::action("Delete Permanently", DeletePermanently).disabled(!has_image),
     ]);
 

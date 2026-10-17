@@ -51,6 +51,21 @@ pub fn delete_permanently(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|error| format!("could not delete file: {error}"))
 }
 
+/// Shared file-name validation: no separators, no `.`/`..`, no NUL.
+pub fn is_valid_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
+
+/// Shared rename implementation.
+pub fn rename(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::rename(from, to).map_err(|error| format!("could not rename file: {error}"))
+}
+
 /// Shared Trash restoration: rename first, copy across filesystems as a
 /// fallback.
 pub fn restore_from_trash(trash_path: &Path, original_path: &Path) -> Result<(), String> {

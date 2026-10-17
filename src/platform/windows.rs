@@ -28,6 +28,69 @@ impl Platform for WindowsPlatform {
             .map_err(|error| format!("could not reveal file in Explorer: {error}"))
     }
 
+    fn file_manager_name(&self) -> &'static str {
+        "Explorer"
+    }
+
+    fn trash_name(&self) -> &'static str {
+        "Recycle Bin"
+    }
+
+    fn move_to_trash_label(&self) -> &'static str {
+        "Delete"
+    }
+
+    fn restore_label(&self) -> &'static str {
+        "Undo Delete"
+    }
+
+    fn is_valid_file_name(&self, name: &str) -> bool {
+        if !super::common_is_valid_file_name(name) {
+            return false;
+        }
+        if name.ends_with(' ') || name.ends_with('.') {
+            return false;
+        }
+        if name
+            .chars()
+            .any(|ch| matches!(ch, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        {
+            return false;
+        }
+        let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+        !matches!(
+            stem.as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        )
+    }
+
+    fn config_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .map(PathBuf::from)
+    }
+
     fn is_hidden(&self, path: &Path) -> bool {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;

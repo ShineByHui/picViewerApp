@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use common::fallback_natural_cmp;
+pub use common::{fallback_natural_cmp, is_valid_file_name as common_is_valid_file_name};
 
 /// Operating-system services that differ between desktop platforms.
 pub trait Platform: Send + Sync {
@@ -30,6 +30,11 @@ pub trait Platform: Send + Sync {
     /// Permanently delete a file.
     fn delete_permanently(&self, path: &Path) -> Result<(), String> {
         common::delete_permanently(path)
+    }
+
+    /// Rename/move a file within the same filesystem.
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), String> {
+        common::rename(from, to)
     }
 
     /// Restore a previously trashed file.
@@ -46,6 +51,74 @@ pub trait Platform: Send + Sync {
     /// Locale-aware natural name ordering used by the folder model.
     fn compare_names(&self, left: &str, right: &str) -> Ordering {
         fallback_natural_cmp(left, right)
+    }
+
+    /// Whether a plain file name is valid on this platform.
+    fn is_valid_file_name(&self, name: &str) -> bool {
+        common::is_valid_file_name(name)
+    }
+
+    /// Human-readable file manager name ("Finder", "Explorer", ...).
+    fn file_manager_name(&self) -> &'static str {
+        "File Manager"
+    }
+
+    /// Label for the "reveal file" menu item.
+    fn show_in_file_manager_label(&self) -> String {
+        format!("Show in {}", self.file_manager_name())
+    }
+
+    /// Human-readable trash name.
+    fn trash_name(&self) -> &'static str {
+        "Trash"
+    }
+
+    /// Label for the non-permanent delete action.
+    fn move_to_trash_label(&self) -> &'static str {
+        "Move to Trash"
+    }
+
+    /// Label for restoring a deleted file.
+    fn restore_label(&self) -> &'static str {
+        "Restore from Trash"
+    }
+
+    /// Key token used for the primary shortcut modifier (`cmd`/`ctrl`).
+    fn primary_modifier(&self) -> &'static str {
+        "ctrl"
+    }
+
+    /// Display name for the primary shortcut modifier.
+    fn primary_modifier_label(&self) -> &'static str {
+        "Ctrl"
+    }
+
+    /// Whether shortcut hints use macOS glyphs (⌘⌥⇧⌃) or text (Ctrl+...).
+    fn uses_shortcut_symbols(&self) -> bool {
+        false
+    }
+
+    /// Translate a stored default shortcut into this platform's spelling.
+    fn default_shortcut(&self, value: &str) -> String {
+        value.replace("cmd-", &format!("{}-", self.primary_modifier()))
+    }
+
+    /// Platform config directory (before appending the app name).
+    fn config_dir(&self) -> Option<PathBuf>;
+
+    /// Whether the "Show menu bar" setting should be exposed.
+    fn show_menu_bar_setting(&self) -> bool {
+        true
+    }
+
+    /// Whether the hidden-titlebar setting is supported by this platform.
+    fn show_hide_titlebar_setting(&self) -> bool {
+        false
+    }
+
+    /// Whether "Quit on last window closed" is exposed.
+    fn show_quit_on_last_window_setting(&self) -> bool {
+        false
     }
 }
 
@@ -92,6 +165,34 @@ mod tests {
             platform.compare_names("img10.png", "img2.png"),
             Ordering::Greater
         );
+    }
+
+    #[test]
+    fn file_name_validation() {
+        let platform = current();
+        assert!(platform.is_valid_file_name("photo.png"));
+        assert!(!platform.is_valid_file_name(""));
+        assert!(!platform.is_valid_file_name("."));
+        assert!(!platform.is_valid_file_name(".."));
+        assert!(!platform.is_valid_file_name("a/b.png"));
+    }
+
+    #[test]
+    fn rename_round_trip() {
+        let source = std::env::temp_dir().join(format!(
+            "picviewer-rename-source-{}.png",
+            std::process::id()
+        ));
+        let target = std::env::temp_dir().join(format!(
+            "picviewer-rename-target-{}.png",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&target);
+        std::fs::write(&source, b"x").unwrap();
+        current().rename(&source, &target).unwrap();
+        assert!(target.exists());
+        assert!(!source.exists());
+        let _ = std::fs::remove_file(target);
     }
 
     #[test]

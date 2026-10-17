@@ -8,7 +8,7 @@
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）
 - UI 文案保持 qView 的英文原文，以便逐项对照
 - 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
-- 跨平台：macOS 为参考实现；Trash/恢复/文件管理器/隐藏文件/排序等系统服务统一走 `src/platform`，Windows/Linux 已有接口
+- 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 已有接口
 
 > **接手开发或新会话请先读 [HANDOFF.md](HANDOFF.md)**，其中记录了当前阶段目标、已完成界面、功能桩位置和下一步计划。
 
@@ -87,13 +87,14 @@
 - **窗口自动尺寸**：`windowresizemode` 为 1（启动时）或 2（每次打开）时按图像尺寸调整窗口，
   并受最小/最大屏幕百分比限制。
 
-## 文件操作（已实现删除/撤销）
+## 文件操作（删除 / 撤销 / 重命名）
 
 - Move to Trash（macOS `NSFileManager`，Linux freedesktop Trash）与永久删除
 - `Restore from Trash` 撤销栈、`askdelete`（含 Do not ask again）、`afterdelete`
   （Move Back / Do Nothing / Move Forward）已生效
 - 删除/撤销后自动刷新文件夹、菜单 enablement、撤销栈和当前图像
-- 重命名、Open With、Open URL、复制/粘贴等仍未实现；Windows Recycle Bin 后端尚未接入
+- Rename… 已接通：校验同名/非法文件名/目标已存在，重命名后重新加载并刷新文件夹
+- Open With、Open URL、复制/粘贴等仍未实现；Windows Recycle Bin 后端尚未接入
 
 ## 功能桩（后续实现）
 
@@ -106,7 +107,6 @@
 | 旋转、镜像、翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | 同上 |
 | 复制 / 粘贴 | 日志桩 | 同上 |
-| 重命名文件 | 输入窗口已就绪，文件操作待实现 | `src/dialogs/prompt.rs` |
 | Open URL 下载 | 输入框已就绪，下载待实现 | `src/dialogs/prompt.rs` |
 | Open With 启动应用 | 选择窗口已就绪，启动待实现 | `src/dialogs/open_with.rs` |
 | 更新检查 / 站点链接 | 日志桩 | `src/dialogs/about.rs` |
@@ -225,7 +225,7 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 - 未实现 i18n（界面保持英文原文）；语言设置只会提示重启。
 - 未实现 HEIC/HEIF、JPEG 2000、JXL、AVIF 解码；未做 ICC 色彩管理与 Display P3 转换。
 - SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
-- 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、重命名、复制/粘贴、Open URL、Open With、更新检查。
+- 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、复制/粘贴、Open URL、Open With、更新检查。
 - 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
 - 与上游 qView 源码的完整差距表（已对齐 / 仍未对齐）见 [HANDOFF.md](HANDOFF.md) §7.3。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。

@@ -63,6 +63,42 @@ impl Platform for MacPlatform {
                 .unwrap_or(false)
     }
 
+    fn file_manager_name(&self) -> &'static str {
+        "Finder"
+    }
+
+    fn primary_modifier(&self) -> &'static str {
+        "cmd"
+    }
+
+    fn primary_modifier_label(&self) -> &'static str {
+        "⌘"
+    }
+
+    fn uses_shortcut_symbols(&self) -> bool {
+        true
+    }
+
+    fn default_shortcut(&self, value: &str) -> String {
+        value.to_string()
+    }
+
+    fn config_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    }
+
+    fn show_menu_bar_setting(&self) -> bool {
+        false
+    }
+
+    fn show_hide_titlebar_setting(&self) -> bool {
+        true
+    }
+
+    fn show_quit_on_last_window_setting(&self) -> bool {
+        true
+    }
+
     fn compare_names(&self, left: &str, right: &str) -> Ordering {
         use core_foundation_sys::{
             base::{CFRelease, kCFAllocatorDefault},

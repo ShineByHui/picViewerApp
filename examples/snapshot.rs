@@ -140,7 +140,13 @@ fn main() {
 
     // Input and confirmation sheets.
     let (rename_handle, _) = snapshot::open(&mut cx, 380., 140., |_, cx| {
-        cx.new(|cx| PromptDialog::rename("sunset.jpg".to_string(), cx))
+        cx.new(|cx| {
+            PromptDialog::rename(
+                PathBuf::from("/tmp/sunset.jpg"),
+                "sunset.jpg".to_string(),
+                cx,
+            )
+        })
     });
     save(&mut cx, rename_handle, "rename.png");
 

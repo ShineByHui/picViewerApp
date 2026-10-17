@@ -51,6 +51,14 @@ impl Platform for LinuxPlatform {
             .map_err(|error| format!("could not open folder: {error}"))
     }
 
+    fn config_dir(&self) -> Option<PathBuf> {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            Some(PathBuf::from(xdg))
+        } else {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+        }
+    }
+
     fn is_hidden(&self, path: &Path) -> bool {
         path.file_name()
             .map(|name| name.to_string_lossy().starts_with('.'))

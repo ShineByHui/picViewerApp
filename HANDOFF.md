@@ -16,7 +16,7 @@
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（30 passed，1 ignored）、无头截图 ✅。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（32 passed，1 ignored）、无头截图 ✅。
 - Git：基线 commit `35ef210`；P0 改动已在本轮完成（具体提交见 `git log`）。
 
 ---
@@ -86,6 +86,27 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 上游构建需要 Qt；**不需要**为了对照去构建它，读源码 + 看 UI 文件通常就够了。
 如果确实要跑 qView 对照手感，再按 `/Users/hui/code/qView/README` 或 `build.sh` 安装 Qt6 后构建。
 
+## 1.2 跨平台状态（2026-10-18 审计）
+
+已经抽象到 `src/platform/`：
+
+- Trash / 永久删除 / Restore from Trash
+- Rename（同一文件系统内）
+- 文件管理器显示位置（Finder/Explorer/File Manager）
+- 隐藏文件判断（dotfile + macOS `UF_HIDDEN` + Windows hidden attribute）
+- 本地化自然排序（macOS CoreFoundation；其他平台 fallback）
+- 配置目录（macOS Application Support / Windows APPDATA / Linux XDG）
+- 平台文案（Finder/Explorer、Trash/Recycle Bin、Move to Trash/Delete、Restore from Trash/Undo Delete）
+- 文件名合法性校验（默认规则 + Windows 保留名/非法字符）
+- 快捷键主修饰键、默认键位转换（cmd ↔ ctrl）和显示格式（macOS 符号 / 文本）
+
+仍然保留的平台差异：
+
+- Windows Recycle Bin 后端尚未实现（`Platform::move_to_trash` 返回明确错误）
+- 原生菜单结构、Settings 中部分平台专属选项仍按平台显示（这是 UI 差异，不是散落逻辑）
+- `src/ui/window.rs` 的 macOS 窗口隐藏/显示是平台 facade，非 macOS 使用 fallback
+- Linux 实现尚未在 Linux 机器/CI 上编译验证；Windows/Linux 交叉编译也未接入
+
 ## 2. 新会话必须遵守的硬约束
 
 1. **不要再改项目名。**
@@ -142,7 +163,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 30 passed + 1 ignored（image_document 6 + viewport 9 + folder 9 + settings 2 + shortcuts 2 + platform 2；macOS Trash 往返测试需手动 `--ignored`） |
+| `cargo test` | ✅ 32 passed + 1 ignored（image_document 6 + viewport 9 + folder 9 + settings 2 + shortcuts 2 + platform 5；macOS Trash 往返测试需手动 `--ignored`） |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
@@ -242,7 +263,7 @@ src/main.rs
 | `src/app_state.rs` | 全局 `AppState`：`Preferences`、最近文件、设置、窗口句柄、`has_image`/`fullscreen` | ✅ |
 | `src/app_menu.rs` | 原生 macOS 菜单栏（picViewerApp / File / Edit / View / Go / Tools / Window / Help） | ✅ |
 | `src/actions.rs` | 全部 Action 定义 + 根据快捷键表动态注册 key bindings | ✅ Action 定义 |
-| `src/shortcuts.rs` | qView 的 36 条可配置快捷键、macOS 符号格式化、冲突检测 | ✅（含 2 个单测） |
+| `src/shortcuts.rs` | qView 的 36 条可配置快捷键、平台化默认键位/显示格式、冲突检测 | ✅（含 2 个单测） |
 | `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件、配置路径 | ✅ 状态层 |
 | `src/theme.rs` | `APP_NAME`/`APP_VERSION`、深/浅色调色板、尺寸、Material 图标码位 | ✅ |
 | `src/main_window.rs` | 查看器主窗口、异步/同步解码、缓存预加载、视口交互、导航、标题模式、全屏、右键菜单 | ✅ P0 |
@@ -252,12 +273,12 @@ src/main.rs
 | `src/ui/window.rs` | 跨平台窗口 facade；macOS 下隐藏代替销毁、显示、深色外观、关闭策略 | ✅ |
 | `src/ui/menu.rs` | 自绘右键菜单/下拉菜单、子菜单、边缘翻转、悬停/选中 | ✅ |
 | `src/ui/widgets.rs` | 复选框、单选框、下拉框、数字框、按钮、文本框等表单控件 | ✅ |
-| `src/platform/` | 跨平台服务：Trash/恢复/显示位置/隐藏文件/名称排序 | ✅ macOS，Windows/Linux 接口 |
+| `src/platform/` | 跨平台服务：Trash/恢复/重命名/位置显示/隐藏文件/排序/配置目录/文案 | ✅ macOS，Windows/Linux 接口 |
 | `src/dialogs/options.rs` | Settings 四分类 + 快捷键表 + 覆盖弹层（最大的界面文件） | ✅ |
 | `src/dialogs/welcome.rs` | Welcome 窗口 | ✅ |
 | `src/dialogs/about.rs` | About 窗口（标题字号已适配长产品名） | ✅ |
 | `src/dialogs/info.rs` | File Info（实际读取尺寸/大小/MIME；方向校正后的尺寸） | ✅ |
-| `src/dialogs/prompt.rs` | Rename… / Open URL… 输入框 | ✅ UI，操作为桩 |
+| `src/dialogs/prompt.rs` | Rename… / Open URL… 输入框 | ✅ Rename 已实现；Open URL 为桩 |
 | `src/dialogs/message.rs` | 删除确认 / 错误提示（OK-only） | ✅ 已接通文件操作 |
 | `src/dialogs/open_with.rs` | Open With 选择窗口 | ✅ UI，启动应用为桩 |
 | `src/snapshot.rs` | 无头 GPUI 渲染辅助（仅 `snapshot` feature） | ✅ |
@@ -382,7 +403,6 @@ src/main.rs
 | 旋转 / 镜像 / 翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | `MainWindow` + 动画控制 |
 | 复制 / 粘贴 | 日志桩 | `MainWindow::attach_actions` |
-| 重命名文件 | Rename 对话框已就绪，确认后只打印日志 | `src/dialogs/prompt.rs` |
 | Open URL 下载 | 输入框已就绪，确认后只打印日志 | `src/dialogs/prompt.rs` |
 | Open With 启动应用 | 选择窗口已就绪，选择后只打印日志 | `src/dialogs/open_with.rs` |
 | 更新检查 / 官网链接 | 日志桩 | `src/dialogs/about.rs` |
@@ -424,7 +444,6 @@ src/main.rs
 | Save Frame As | `mainwindow.cpp::saveFrameAs` | 仅对动画有意义，未实现 |
 | 动画暂停 / 逐帧 / 速度 | `mainwindow.cpp::pause/nextFrame/*Speed` | GIF/WebP 能播放，但不能控制 |
 | 幻灯片 | `mainwindow.cpp::toggleSlideshow`、`slideshowAction` | `slideshowtimer` / `slideshowreversed` 未生效 |
-| 重命名文件 | `mainwindow.cpp::rename`、`qvrenamedialog` | 只有输入框 UI |
 | Open URL | `mainwindow.cpp::pickUrl/openUrl` | 输入框 UI 已有，下载/进度/错误未实现 |
 | Open With 应用列表/启动 | `openwith.cpp`、`populateOpenWithMenu` | 目前是写死的假列表（Preview/Photos/...），不会真正枚举/启动 |
 | 更新检查 | `updatechecker.cpp`、About/Welcome | Welcome 的开关只保存值，About 的更新状态是静态 |
@@ -448,6 +467,8 @@ src/main.rs
 - 删除/撤销完整接通：Move to Trash、永久删除、Restore from Trash、
   `askdelete`（含 Do not ask again）、`afterdelete`（Move Back / Do Nothing / Move Forward）。
 - File Info：切图时自动刷新；MIME 用实际解码格式（内容检测）替代纯扩展名。
+- Rename… 接通真实文件操作；校验非法名称/目标已存在/同名，成功后重新加载。
+- 平台文案、配置目录、快捷键默认键位与显示格式改为由 `Platform` 提供。
 - Modified / Created 排序：默认新→旧，`sortdescending` 反转为旧→新。
 - Size 排序：默认大→小，`sortdescending` 反转为小→大。
 - Type 排序：改为 MIME type（`mime_guess` + 可选内容检测）。
@@ -565,7 +586,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 1. 打开文件对话框（`cx.prompt_for_paths` 可用）+ 拖拽文件打开；
 2. 旋转/镜像/翻转（作用于 `RenderImage` 或视口变换）+ Save Frame As；
 3. 幻灯片与 GIF/WebP 动画控制（暂停/逐帧/速度）；
-4. 其余文件操作（rename、copy/paste、Open 对话框、拖拽打开；trash/delete/undo 已完成）；
+4. 其余文件操作（copy/paste、Open 对话框、拖拽打开；trash/delete/undo/rename 已完成）；
 5. Open URL 下载、Open With 启动、更新检查；
 6. HEIC/HEIF、JP2、JXL、ICC/Display P3；
 7. i18n、隐藏标题栏、Dock 最近文件、窗口几何持久化；
@@ -615,13 +636,15 @@ cargo run --offline --example snapshot --features snapshot
   - 实现 P0-2 视口：fit/original/zoom/pan/滚轮/拖拽/捏合/中键、crop mode、
     scrollzoom/fractionalzoom/cursorzoom/scalefactor、windowresizemode 与屏幕百分比；
   - 实现 P0-3 文件夹导航：扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机、方向键；
-  - 新增 `src/image_document.rs`、`src/viewport.rs`、`src/folder.rs`、`src/platform/`；累计 30 个单测 + 1 个 ignored；
+  - 新增 `src/image_document.rs`、`src/viewport.rs`、`src/folder.rs`、`src/platform/`；累计 32 个单测 + 1 个 ignored；
   - File Info 使用方向校正后的元数据；标题栏 Practical/Verbose 显示真实位置/总数；
   - 新增 200% 视口截图 `docs/screenshots/main-zoomed.png`；
   - 新增 `src/platform/` 跨平台抽象（Trash/恢复/显示位置/隐藏文件/自然排序），
     macOS 使用 NSFileManager/CoreFoundation，Windows/Linux 提供对应接口；
   - 实现 Move to Trash / 永久删除 / Restore from Trash，接通 askdelete 与 afterdelete，
     菜单 Undo 状态随撤销栈变化；File Info 切图自动刷新并使用内容 MIME；
+  - 实现 Rename…：非法名称/同名/目标存在校验，成功后重新加载并刷新文件夹；
+  - 平台文案、配置目录、快捷键主修饰键/默认键位/显示格式统一由 Platform 提供；
   - 按 qView 源码对齐差异：日期/大小排序方向、Type=MIME、CoreFoundation 本地化自然排序、
     隐藏文件 + AppleDouble、MIME 内容检测、Extended ±4 预加载与 256MB/2GB 内存缓存、
     缓存 key 含文件大小、8GiB 大图限制、SVG 4096px 渲染、folder/gif 菜单 enablement、

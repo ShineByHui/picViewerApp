@@ -237,7 +237,7 @@ pub fn open_info_window(cx: &mut App, info: FileInfo) {
     }
 }
 
-pub fn open_rename_window(cx: &mut App, file_name: String) {
+pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
     let (window, view) = {
         let state = cx.global::<AppState>();
         (state.prompt_window, state.prompt_view.clone())
@@ -251,13 +251,14 @@ pub fn open_rename_window(cx: &mut App, file_name: String) {
             return;
         }
         let file_name = file_name.clone();
-        view.update(cx, |this, cx| this.reset_rename(file_name, cx));
+        let path = path.clone();
+        view.update(cx, |this, cx| this.reset_rename(path, file_name, cx));
         defer_show(window, cx);
         return;
     }
     let options = dialog_options("Rename...", 380., 140., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| PromptDialog::rename(file_name, cx))
+        cx.new(move |cx| PromptDialog::rename(path, file_name, cx))
     });
     if let Ok((handle, view)) = opened {
         let state = cx.global_mut::<AppState>();
@@ -322,16 +323,22 @@ pub fn open_open_with_window(cx: &mut App) {
 }
 
 pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, permanent: bool) {
+    let platform = crate::platform::current();
     let show_checkbox = !permanent && app_state::state(cx).settings().ask_delete;
     let message = if permanent {
         format!("Are you sure you want to delete {file_name} permanently? This can't be undone.")
-    } else if cfg!(target_os = "windows") {
-        format!("Are you sure you want to move {file_name} to the Recycle Bin?")
     } else {
-        format!("Are you sure you want to move {file_name} to the Trash?")
+        format!(
+            "Are you sure you want to move {file_name} to the {}?",
+            platform.trash_name()
+        )
     };
     let checkbox = show_checkbox.then(|| "Do not ask again".to_string());
-    let confirm = if permanent { "Delete" } else { "Move to Trash" };
+    let confirm = if permanent {
+        "Delete"
+    } else {
+        platform.move_to_trash_label()
+    };
 
     let (window, view) = {
         let state = cx.global::<AppState>();
@@ -382,6 +389,49 @@ pub fn perform_delete(cx: &mut App, path: PathBuf, permanent: bool, remember: bo
     }
     if let Some(view) = cx.global::<AppState>().main_view.clone() {
         view.update(cx, |main, cx| main.perform_delete(path, permanent, cx));
+    }
+}
+
+/// Rename the current file and update the viewer.
+pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
+    let Some(parent) = path.parent() else {
+        open_alert(cx, "Could not determine the file's folder.".to_string());
+        return;
+    };
+    if !crate::platform::current().is_valid_file_name(&new_name) {
+        open_alert(
+            cx,
+            "The file name is not valid on this platform.".to_string(),
+        );
+        return;
+    }
+    let target = parent.join(&new_name);
+    if target == path {
+        return;
+    }
+    if target.exists() && !same_file(&path, &target) {
+        open_alert(
+            cx,
+            format!("A file named {} already exists.", target.display()),
+        );
+        return;
+    }
+    if let Err(error) = crate::platform::current().rename(&path, &target) {
+        open_alert(cx, error);
+        return;
+    }
+    if let Some(view) = cx.global::<AppState>().main_view.clone() {
+        view.update(cx, |main, cx| main.perform_rename(path, target, cx));
+    }
+}
+
+fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
+    match (
+        std::fs::canonicalize(left).ok(),
+        std::fs::canonicalize(right).ok(),
+    ) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
     }
 }
 

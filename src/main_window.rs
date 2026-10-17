@@ -734,7 +734,10 @@ impl MainWindow {
     }
 
     fn rename_file(&mut self, cx: &mut Context<Self>) {
-        crate::windows::open_rename_window(cx, self.file_name());
+        let Some(path) = self.image_path.clone() else {
+            return;
+        };
+        crate::windows::open_rename_window(cx, path, self.file_name());
     }
 
     fn open_with(&mut self, cx: &mut Context<Self>) {
@@ -794,6 +797,14 @@ impl MainWindow {
         if let Some(next_path) = next_path {
             self.open_path(next_path, false, cx);
         }
+    }
+
+    pub fn perform_rename(&mut self, old_path: PathBuf, new_path: PathBuf, cx: &mut Context<Self>) {
+        if self.image_path.as_ref() != Some(&old_path) {
+            return;
+        }
+        self.remove_cached(&old_path);
+        self.open_path(new_path, true, cx);
     }
 
     fn undo_delete(&mut self, cx: &mut Context<Self>) {
@@ -939,6 +950,7 @@ impl MainWindow {
             .as_ref()
             .map(|document| document.is_animated())
             .unwrap_or(false);
+        let platform = crate::platform::current();
         let fullscreen = cx.global::<AppState>().fullscreen;
         let mut style_shortcuts = shortcuts.clone();
 
@@ -1094,7 +1106,7 @@ impl MainWindow {
             MenuEntry::submenu("Open With", open_with)
                 .icon(icons::OPEN_IN_NEW)
                 .enabled(has_image),
-            MenuEntry::action("Show in Finder", OpenContainingFolder)
+            MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
                 .icon(icons::FOLDER_OPEN)
                 .enabled(has_image),
             MenuEntry::action("Show File Info", ShowFileInfo)
@@ -1106,7 +1118,7 @@ impl MainWindow {
                 .icon(icons::EDIT)
                 .shortcut(sc("rename").unwrap_or_default())
                 .enabled(has_image),
-            MenuEntry::action("Move to Trash", MoveToTrash)
+            MenuEntry::action(platform.move_to_trash_label(), MoveToTrash)
                 .icon(icons::DELETE)
                 .shortcut(sc("delete").unwrap_or_default())
                 .enabled(has_image),
