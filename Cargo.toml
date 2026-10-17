@@ -1,0 +1,44 @@
+[package]
+name = "picViewerApp"
+version = "0.1.0"
+edition = "2024"
+description = "A qView-style image viewer UI built with Rust and GPUI"
+license = "GPL-3.0-or-later"
+default-run = "picViewerApp"
+
+[[bin]]
+name = "picViewerApp"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = { version = "0.7.3", default-features = false }
+gpui-pre-platform = { version = "=0.3.9", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = "0.25"
+chrono = "0.4"
+mime_guess = "2"
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
+[lib]
+name = "picviewer"
+path = "src/lib.rs"
+
+[features]
+snapshot = ["dep:gpui-pre-platform", "gpui-pre-platform/test-support"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+
+[[example]]
+name = "snapshot"
+required-features = ["snapshot"]

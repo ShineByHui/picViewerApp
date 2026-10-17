@@ -1,0 +1,217 @@
+//! The File Info window, matching qView's QVInfoDialog rows.
+
+use std::{path::Path, time::SystemTime};
+
+use chrono::{DateTime, Local};
+use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
+
+use crate::theme::Palette;
+
+#[derive(Debug, Clone, Default)]
+pub struct FileInfo {
+    pub name: String,
+    pub mime: String,
+    pub location: String,
+    pub size_bytes: u64,
+    pub modified: Option<SystemTime>,
+    pub width: u32,
+    pub height: u32,
+    pub frames: Option<u32>,
+}
+
+impl FileInfo {
+    pub fn from_path(path: &Path) -> Self {
+        let mut info = Self::default();
+        info.name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .to_string();
+        info.location = path
+            .parent()
+            .map(|parent| parent.display().to_string())
+            .unwrap_or_default();
+        info.mime = mime_guess::from_path(path)
+            .first_or_octet_stream()
+            .essence_str()
+            .to_string();
+        if let Ok(metadata) = std::fs::metadata(path) {
+            info.size_bytes = metadata.len();
+            info.modified = metadata.modified().ok();
+        }
+        if let Ok((width, height)) = image::image_dimensions(path) {
+            info.width = width;
+            info.height = height;
+        }
+        info
+    }
+
+    fn dimensions_text(&self) -> String {
+        if self.width == 0 || self.height == 0 {
+            "—".to_string()
+        } else {
+            let megapixels =
+                ((self.width as f64 * self.height as f64) / 1_000_000.0 * 10.0).round() / 10.0;
+            format!("{} x {} ({} MP)", self.width, self.height, megapixels)
+        }
+    }
+
+    fn aspect_text(&self) -> String {
+        if self.width == 0 || self.height == 0 {
+            return "—".to_string();
+        }
+        let gcd = gcd(self.width, self.height);
+        format!("{}:{}", self.width / gcd, self.height / gcd)
+    }
+
+    fn size_text(&self) -> String {
+        if self.size_bytes == 0 {
+            return "—".to_string();
+        }
+        format!(
+            "{} ({} bytes)",
+            format_bytes(self.size_bytes),
+            format_with_commas(self.size_bytes)
+        )
+    }
+
+    fn modified_text(&self) -> String {
+        let Some(modified) = self.modified else {
+            return "—".to_string();
+        };
+        let datetime: DateTime<Local> = modified.into();
+        datetime.format("%Y-%m-%d %H:%M:%S").to_string()
+    }
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let temp = b;
+        b = a % b;
+        a = temp;
+    }
+    a.max(1)
+}
+
+fn format_with_commas(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1000.0;
+    const MB: f64 = KB * 1000.0;
+    const GB: f64 = MB * 1000.0;
+    let bytes_f = bytes as f64;
+    if bytes_f < KB {
+        format!("{bytes} B")
+    } else if bytes_f < MB {
+        format!("{:.1} kB", bytes_f / KB)
+    } else if bytes_f < GB {
+        format!("{:.1} MB", bytes_f / MB)
+    } else {
+        format!("{:.2} GB", bytes_f / GB)
+    }
+}
+
+pub struct InfoDialog {
+    info: FileInfo,
+    focus_handle: FocusHandle,
+    first_frame: bool,
+}
+
+impl InfoDialog {
+    pub fn new(info: FileInfo, cx: &mut Context<Self>) -> Self {
+        Self {
+            info,
+            focus_handle: cx.focus_handle(),
+            first_frame: true,
+        }
+    }
+
+    pub fn set_info(&mut self, info: FileInfo, cx: &mut Context<Self>) {
+        self.info = info;
+        cx.notify();
+    }
+}
+
+impl gpui_kit::Render for InfoDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.first_frame {
+            self.first_frame = false;
+            crate::ui::macos::install_hide_on_close(window, cx);
+            crate::ui::macos::configure_dialog_window(window);
+            window.focus(&self.focus_handle, cx);
+        }
+        let palette = Palette::for_window(window);
+        let rows: [(&str, String); 7] = [
+            ("Name:", self.info.name.clone()),
+            ("Type:", self.info.mime.clone()),
+            ("Location:", self.info.location.clone()),
+            ("Size:", self.info.size_text()),
+            ("Modified:", self.info.modified_text()),
+            ("Dimensions:", self.info.dimensions_text()),
+            ("Aspect Ratio:", self.info.aspect_text()),
+        ];
+
+        let mut form = div().flex().flex_col().gap(px(3.));
+        for (label, value) in rows {
+            form = form.child(info_row(label, value, palette));
+        }
+        if let Some(frames) = self.info.frames {
+            form = form.child(info_row("Frames:", frames.to_string(), palette));
+        }
+
+        div()
+            .id("info-window")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(palette.window_bg))
+            .text_color(rgb(palette.text))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+                if event.keystroke.key == "escape" {
+                    crate::ui::macos::hide_window(window);
+                }
+            }))
+            .p(px(16.))
+            .child(form)
+    }
+}
+
+fn info_row(label: &'static str, value: String, palette: Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .items_start()
+        .w_full()
+        .min_h(px(21.))
+        .child(
+            div()
+                .w(px(86.))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .pr(px(7.))
+                .text_size(px(13.))
+                .text_color(rgb(palette.text))
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(px(13.))
+                .text_color(rgb(palette.text))
+                .cursor_text()
+                .child(value),
+        )
+}

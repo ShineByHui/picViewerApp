@@ -1,0 +1,80 @@
+//! Headless screenshot harness used during local visual verification.
+//! Enabled with `--features snapshot`; never part of the shipped application.
+
+#![cfg(feature = "snapshot")]
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    AnyWindowHandle, App, Bounds, Context, Entity, HeadlessAppContext, Render, WindowBounds,
+    WindowOptions, px, size,
+};
+
+pub type HeadlessContext = HeadlessAppContext;
+
+pub fn context() -> HeadlessAppContext {
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_kit::platform::current_platform(true).text_system(),
+        Arc::new(()),
+        gpui_kit::platform::current_headless_renderer,
+    );
+    cx.update(gpui_kit::init);
+    cx.update(crate::load_fonts);
+    cx.update(crate::app_state::init);
+    cx
+}
+
+pub fn open<V: Render>(
+    cx: &mut HeadlessAppContext,
+    width: f32,
+    height: f32,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<V>,
+) -> (AnyWindowHandle, Entity<V>) {
+    cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Default::default(),
+                    size: size(px(width), px(height)),
+                })),
+                focus: true,
+                show: false,
+                ..Default::default()
+            },
+            cx,
+            build,
+        )
+    })
+    .expect("headless window")
+}
+
+pub fn render(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) {
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.draw(cx).clear(cx);
+    })
+    .expect("render frame");
+    cx.run_until_parked();
+}
+
+pub fn capture(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, path: &str) {
+    render(cx, handle);
+    render(cx, handle);
+    let image = cx.capture_screenshot(handle).expect("capture screenshot");
+    image.save(path).expect("save screenshot");
+    println!("saved {path} ({}x{})", image.width(), image.height());
+}
+
+pub fn update<T: Render + 'static>(
+    cx: &mut HeadlessAppContext,
+    handle: AnyWindowHandle,
+    entity: Entity<T>,
+    f: impl FnOnce(&mut T, &mut gpui_kit::Window, &mut Context<T>),
+) {
+    cx.update_window(handle, |_, window, cx| {
+        entity.update(cx, |this, cx| {
+            f(this, window, cx);
+        });
+    })
+    .expect("update headless window");
+}

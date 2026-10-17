@@ -1,0 +1,201 @@
+# picViewerApp / qView UI 复刻（Rust + GPUI）
+
+这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（版本 7.0）界面与交互结构的项目。
+当前阶段的目标是**先把界面完整复刻出来**；图片查看器的核心功能（缩放、平移、旋转、文件导航、幻灯片、文件操作等）
+在代码中保留了对应的方法/动作块，后续逐步补齐。
+
+- 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
+- 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）
+- UI 文案保持 qView 的英文原文，以便逐项对照
+
+> **接手开发或新会话请先读 [HANDOFF.md](HANDOFF.md)**，其中记录了当前阶段目标、已完成界面、功能桩位置和下一步计划。
+
+## 截图
+
+主窗口 + 右键菜单（带 View 子菜单，靠近窗口右侧时自动向左展开）：
+
+![主窗口与右键菜单](docs/screenshots/main-context-submenu.png)
+
+设置窗口（Image 分类）：
+
+![设置窗口](docs/screenshots/settings-image.png)
+
+| Window | Miscellaneous | Shortcuts |
+| --- | --- | --- |
+| ![Window](docs/screenshots/settings-window.png) | ![Misc](docs/screenshots/settings-misc.png) | ![Shortcuts](docs/screenshots/settings-shortcuts.png) |
+
+快捷键编辑与颜色选择：
+
+| Modify Shortcuts | Select Color |
+| --- | --- |
+| ![Shortcut editor](docs/screenshots/settings-shortcut-editor.png) | ![Color picker](docs/screenshots/settings-color.png) |
+
+欢迎 / 关于 / 文件信息：
+
+| Welcome | About | File Info |
+| --- | --- | --- |
+| ![Welcome](docs/screenshots/welcome.png) | ![About](docs/screenshots/about.png) | ![File Info](docs/screenshots/file-info.png) |
+
+> 截图由无头 GPUI 渲染器生成（`cargo run --example snapshot --features snapshot`），因此不含原生标题栏。
+
+## 当前已复刻的界面
+
+- **主窗口**：qView 的深色画布（默认 `#212121`）、背景色设置、标题栏文本模式
+  （Basic / Minimal / Practical / Verbose）、全屏详情栏、图片按窗口等比显示。
+- **原生 macOS 菜单栏**：picViewerApp / File / Edit / View / Go / Tools / Window / Help，
+  菜单项、分隔线、禁用状态与快捷键等价物与 ActionManager 对齐。
+- **右键上下文菜单**：Open / Open URL / Open Recent / Open With / Show in Finder /
+  Show File Info / Rename / Move to Trash / Next / Previous / View / Tools / Help，
+  带 Material 图标、快捷键提示、悬停高亮、子菜单、窗口边缘自动翻转，ESC / 点击外部关闭。
+- **Settings 窗口**：左侧四个分类（Window / Image / Miscellaneous / Shortcuts），
+  全部表单控件（复选框、单选框、下拉框、数字步进器、颜色按钮、表格），
+  Apply / Cancel / Restore Defaults / OK 的状态与行为。
+- **Shortcuts**：36 条动作快捷键列表、双击编辑、键位捕获、冲突校验、恢复默认、
+  持久化并即时重新注册全局键位。
+- **颜色选择**：macOS 风格调色板弹层。
+- **语言选择**：完整语言列表与 “Restart Required” 提示。
+- **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
+  Open URL…、删除确认、Open With。
+- **行为**：双击切换全屏、ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
+  设置实时应用到主窗口（背景色、标题栏文本、强制深色标题栏）、首次启动欢迎窗口、
+  打开图片后自动写入 Open Recent、`Quit on last window closed` 生效。
+
+## 功能桩（后续实现）
+
+这些动作目前**只保留方法块和日志**，界面已接好，等查看器核心移植后即可填充：
+
+| 区域 | 当前状态 | 位置 |
+| --- | --- | --- |
+| 打开文件对话框 / 最近文件 | 日志桩 | `src/windows.rs`、`src/main_window.rs` |
+| 缩放、平移、原始尺寸、适应窗口 | 日志桩 | `MainWindow::attach_action_stubs` |
+| 旋转、镜像、翻转 | 日志桩 | 同上 |
+| 文件夹内上一张/下一张/首尾/随机 | 日志桩 | 同上 |
+| 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | 同上 |
+| 复制/粘贴、重新加载、Finder 中显示 | 日志桩 | 同上 |
+| 删除到废纸篓 / 永久删除 / 撤销删除 | 确认窗口已就绪，文件操作待实现 | `src/windows.rs` |
+| 重命名文件 | 输入窗口已就绪，文件操作待实现 | `src/dialogs/prompt.rs` |
+| Open URL 下载 | 输入窗口已就绪，下载待实现 | `src/dialogs/prompt.rs` |
+| Open With 启动应用 | 选择窗口已就绪，启动待实现 | `src/dialogs/open_with.rs` |
+| 更新检查 / 站点链接 | 日志桩 | `src/dialogs/about.rs` |
+| 隐藏标题栏、Dock 最近文件、窗口几何持久化 | 设置项已存在，系统集成待实现 | — |
+
+图片显示本身目前使用 GPUI 的 `img()`（支持 PNG/JPEG/GIF/WebP/BMP/TIFF 等由 GPUI 图片加载器支持的格式，
+GIF/WebP 动画由 GPUI 自动播放），作为界面阶段的预览能力；完整解码、颜色空间、SVG、HEIC、
+预加载和缓存策略会在查看器核心中实现。
+
+## 运行
+
+```bash
+# 直接运行（空查看器）
+cargo run --offline
+
+# 启动时显示一张图片
+cargo run --offline -- docs/demo.jpg
+
+# 发布构建
+cargo build --release --offline
+./target/release/picViewerApp docs/demo.jpg
+```
+
+开发用界面开关（方便逐个检查窗口）：
+
+```bash
+cargo run --offline -- --settings
+cargo run --offline -- --welcome
+cargo run --offline -- --about
+```
+
+配置保存在：
+
+```text
+~/Library/Application Support/picViewerApp/settings.json
+```
+
+可用 `PICVIEWER_CONFIG_DIR=/some/dir` 覆盖。删除该目录可重新体验首次启动欢迎窗口。
+
+### 无头 UI 截图
+
+```bash
+cargo run --offline --example snapshot --features snapshot
+```
+
+会使用 GPUI 的 Metal 无头渲染器把每个界面渲染并输出到 `docs/screenshots/`。
+`--features snapshot` 只用于本地/CI 视觉校验，不参与正式二进制。
+
+## 工程结构
+
+```text
+src/
+  main.rs            入口
+  windows.rs         窗口生命周期、全局动作、首次启动、各对话框打开/复用
+  app_state.rs       全局偏好、最近文件、窗口/视图句柄
+  app_menu.rs        原生 macOS 菜单栏
+  actions.rs         全部 Action 定义与动态键位注册
+  shortcuts.rs       qView 快捷键表、macOS 符号格式化、冲突辅助
+  settings.rs        全部 qView 设置项与 JSON 持久化
+  theme.rs           深色画布、浅色/深色对话框配色、Material 图标码位
+  main_window.rs     查看器窗口、右键菜单、全屏、动作桩
+  snapshot.rs        无头渲染辅助（仅 snapshot feature）
+  ui/
+    macos.rs         macOS 原生窗口隐藏/显示/深色外观/Window 菜单排除
+    menu.rs          浮动右键菜单与下拉弹层
+    widgets.rs       按钮、复选框、单选框、下拉框、数字框、文本框等
+  dialogs/
+    options.rs       Settings 四分类 + 快捷键表 + 覆盖弹层
+    welcome.rs       Welcome
+    about.rs         About picViewerApp
+    info.rs          File Info
+    prompt.rs        Rename… / Open URL…
+    message.rs       删除确认
+    open_with.rs     Open With
+assets/fonts/        Lato / Material Icons（来自 qView 资源）
+docs/demo.jpg        截图用示例图片（程序生成）
+docs/screenshots/    无头渲染出的界面截图
+```
+
+## 设计与平台说明
+
+### 为什么窗口关闭是“隐藏”而不是销毁
+
+这台机器是 macOS 27，当前 GPUI/AppKit 组合在销毁 NSWindow 时会触发 AppKit 的
+`_NSTouchBarFinderObservation` KVO 异常并崩溃（同类问题也影响 winit 等应用）：
+
+```text
+Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "nextResponder" …
+```
+
+`src/ui/macos.rs` 因此通过 `raw-window-handle` + `objc2` 直接调用 AppKit：
+
+- 关闭对话框/主窗口时执行 `orderOut:`，保留 NSWindow，避免触发终场销毁；
+- 再次打开时 `makeKeyAndOrderFront:` 并把窗口带回前台；
+- 对话框设置 `setExcludedFromWindowsMenu:`，不污染 Window 菜单；
+- 主窗口默认可强制 `NSAppearanceNameDarkAqua`，让标题栏与 qView 的深色外观一致。
+
+对话框会复用同一个隐藏窗口，并在重新打开时重置为最新状态（设置会重新读取、确认框/重命名框内容会刷新）。
+
+### 菜单
+
+GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/Window/Help 都是系统菜单；
+快捷键等价物由 GPUI 的 keymap 自动显示。右键菜单没有原生 API，由 GPUI 自绘，视觉上模仿 macOS 菜单。
+
+## 已知差异 / 后续
+
+- 未实现 i18n（界面保持英文原文）；语言设置只会提示重启。
+- 未实现 qView 的完整图像核心：颜色空间、裁剪模式、平滑缩放、预加载、海量格式（SVG/HEIC/JP2 等）。
+- 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆、更新检查。
+- Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
+- 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
+- AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
+  （`setExcludedFromWindowsMenu` 未能完全阻止）；不影响主界面和其他菜单项。
+- `Hide titlebar`、Dock 最近文件、窗口几何记忆等少数设置目前只保存状态，未系统级生效。
+- 多窗口时菜单的“是否有图片”状态是全局的；单窗口使用与 qView 的默认场景一致。
+- `--settings` / `--welcome` / `--about` 是开发用启动开关，不属于最终产品界面。
+
+## 致谢与许可
+
+- 上游项目：[qView](https://github.com/jurplel/qView) by jurplel and contributors（GPLv3）。
+  本项目的界面文案、菜单结构、快捷键表、设置项、样式与部分资源取自/参照 qView。
+- 本项目以 **GPL-3.0-or-later** 发布，见 [LICENSE](LICENSE)；分发时请遵守 GPLv3。
+- 字体：Lato（SIL Open Font License 1.1）、Material Icons Outlined（Apache License 2.0）。
+  详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- “qView” 名称与图标归上游作者所有；本项目是用于学习和本地开发的界面复刻，与上游无隶属关系。

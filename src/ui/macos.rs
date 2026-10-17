@@ -1,0 +1,107 @@
+//! macOS window hide/show helpers.
+//!
+//! AppKit on this macOS release has a `_NSTouchBarFinderObservation` KVO bug
+//! that crashes the process when a GPUI/AppKit window is closed. qView's
+//! dialogs behave like closeable windows, so we keep each dialog's native
+//! window alive and `orderOut:` it instead. Reopening calls
+//! `makeKeyAndOrderFront:` on the same window.
+
+use gpui_kit::{App, Window};
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use gpui_kit::Window;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    fn ns_window(window: &Window) -> Option<*mut objc2::runtime::AnyObject> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return None;
+        };
+        let ns_view = appkit.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
+        if ns_view.is_null() {
+            return None;
+        }
+        unsafe {
+            let ns_window: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_view, window];
+            (!ns_window.is_null()).then_some(ns_window)
+        }
+    }
+
+    pub fn hide(window: &mut Window) {
+        if let Some(ns_window) = ns_window(window) {
+            unsafe {
+                let _: () = objc2::msg_send![ns_window, orderOut: std::ptr::null::<objc2::runtime::AnyObject>()];
+            }
+        }
+    }
+
+    pub fn set_dark_appearance(window: &Window, dark: bool) {
+        if let Some(ns_window) = ns_window(window) {
+            unsafe {
+                let name = if dark {
+                    b"NSAppearanceNameDarkAqua\0".as_ptr() as *const std::os::raw::c_char
+                } else {
+                    b"NSAppearanceNameAqua\0".as_ptr() as *const std::os::raw::c_char
+                };
+                let ns_string: *mut objc2::runtime::AnyObject =
+                    objc2::msg_send![objc2::class!(NSString), stringWithUTF8String: name];
+                let appearance: *mut objc2::runtime::AnyObject =
+                    objc2::msg_send![objc2::class!(NSAppearance), appearanceNamed: ns_string];
+                let _: () = objc2::msg_send![ns_window, setAppearance: appearance];
+            }
+        }
+    }
+
+    pub fn configure_dialog(window: &Window) {
+        if let Some(ns_window) = ns_window(window) {
+            unsafe {
+                let _: () = objc2::msg_send![ns_window, setExcludedFromWindowsMenu: true];
+                let app: *mut objc2::runtime::AnyObject =
+                    objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+                let _: () = objc2::msg_send![app, removeWindowsItem: ns_window];
+            }
+        }
+    }
+
+    pub fn show(window: &mut Window) {
+        if let Some(ns_window) = ns_window(window) {
+            unsafe {
+                let nil = std::ptr::null::<objc2::runtime::AnyObject>();
+                let _: () = objc2::msg_send![ns_window, makeKeyAndOrderFront: nil];
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod platform {
+    use gpui_kit::Window;
+
+    pub fn hide(window: &mut Window) {
+        window.remove_window();
+    }
+
+    pub fn show(_window: &mut Window) {}
+
+    pub fn configure_dialog(_window: &Window) {}
+
+    pub fn set_dark_appearance(_window: &Window, _dark: bool) {}
+}
+
+pub use platform::{
+    configure_dialog as configure_dialog_window, hide as hide_window, set_dark_appearance,
+    show as show_window,
+};
+
+/// Make the native close button hide the window instead of destroying it.
+/// Install once per window, during its first render.
+pub fn install_hide_on_close(window: &mut Window, cx: &App) {
+    #[cfg(target_os = "macos")]
+    window.on_window_should_close(cx, |window, _cx| {
+        hide_window(window);
+        false
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, cx);
+}

@@ -1,0 +1,367 @@
+//! Persistent options, modelled on qView's SettingsManager.
+//!
+//! Every option keeps qView's key and default value so the Settings dialog can
+//! reproduce the upstream layout one-to-one. The viewer-specific implementation
+//! of these options is wired up in a later stage; this module owns the state and
+//! the on-disk format.
+
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use crate::shortcuts;
+
+pub const CONFIG_DIR_NAME: &str = "picViewerApp";
+pub const CONFIG_FILE_NAME: &str = "settings.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    // Window
+    #[serde(rename = "bgcolorenabled")]
+    pub bg_color_enabled: bool,
+    #[serde(rename = "bgcolor")]
+    pub bg_color: String,
+    #[serde(rename = "titlebarmode")]
+    pub titlebar_mode: i32,
+    #[serde(rename = "windowresizemode")]
+    pub window_resize_mode: i32,
+    #[serde(rename = "minwindowresizedpercentage")]
+    pub min_window_resized_percentage: i32,
+    #[serde(rename = "maxwindowresizedpercentage")]
+    pub max_window_resized_percentage: i32,
+    #[serde(rename = "hidetitlebar")]
+    pub hide_titlebar: bool,
+    #[serde(rename = "forcedarkmode")]
+    pub force_dark_mode: bool,
+    #[serde(rename = "quitonlastwindow")]
+    pub quit_on_last_window: bool,
+    #[serde(rename = "menubarenabled")]
+    pub menu_bar_enabled: bool,
+    #[serde(rename = "fullscreendetails")]
+    pub fullscreen_details: bool,
+    #[serde(rename = "ctrldragwindow")]
+    pub ctrl_drag_window: bool,
+
+    // Image
+    #[serde(rename = "filteringenabled")]
+    pub filtering_enabled: bool,
+    #[serde(rename = "scalingenabled")]
+    pub scaling_enabled: bool,
+    #[serde(rename = "scalingtwoenabled")]
+    pub scaling_two_enabled: bool,
+    #[serde(rename = "scalefactor")]
+    pub scale_factor: i32,
+    #[serde(rename = "scrollzoom")]
+    pub scroll_zoom: i32,
+    #[serde(rename = "fractionalzoom")]
+    pub fractional_zoom: bool,
+    #[serde(rename = "cursorzoom")]
+    pub cursor_zoom: bool,
+    #[serde(rename = "cropmode")]
+    pub crop_mode: i32,
+    #[serde(rename = "pastactualsizeenabled")]
+    pub past_actual_size_enabled: bool,
+    #[serde(rename = "colorspaceconversion")]
+    pub color_space_conversion: i32,
+
+    // Miscellaneous
+    #[serde(rename = "language")]
+    pub language: String,
+    #[serde(rename = "sortmode")]
+    pub sort_mode: i32,
+    #[serde(rename = "sortdescending")]
+    pub sort_descending: bool,
+    #[serde(rename = "preloadingmode")]
+    pub preloading_mode: i32,
+    #[serde(rename = "loopfoldersenabled")]
+    pub loop_folders_enabled: bool,
+    #[serde(rename = "slideshowreversed")]
+    pub slideshow_reversed: bool,
+    #[serde(rename = "slideshowtimer")]
+    pub slideshow_timer: f64,
+    #[serde(rename = "afterdelete")]
+    pub after_delete: i32,
+    #[serde(rename = "askdelete")]
+    pub ask_delete: bool,
+    #[serde(rename = "allowmimecontentdetection")]
+    pub allow_mime_content_detection: bool,
+    #[serde(rename = "saverecents")]
+    pub save_recents: bool,
+    #[serde(rename = "updatenotifications")]
+    pub update_notifications: bool,
+    #[serde(rename = "skiphidden")]
+    pub skip_hidden: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            bg_color_enabled: true,
+            bg_color: "#212121".to_string(),
+            titlebar_mode: 1,
+            window_resize_mode: 1,
+            min_window_resized_percentage: 20,
+            max_window_resized_percentage: 70,
+            hide_titlebar: false,
+            force_dark_mode: true,
+            quit_on_last_window: false,
+            menu_bar_enabled: false,
+            fullscreen_details: false,
+            ctrl_drag_window: false,
+
+            filtering_enabled: true,
+            scaling_enabled: true,
+            scaling_two_enabled: true,
+            scale_factor: 25,
+            scroll_zoom: 1,
+            fractional_zoom: false,
+            cursor_zoom: true,
+            crop_mode: 0,
+            past_actual_size_enabled: true,
+            color_space_conversion: 1,
+
+            language: "system".to_string(),
+            sort_mode: 0,
+            sort_descending: false,
+            preloading_mode: 1,
+            loop_folders_enabled: true,
+            slideshow_reversed: false,
+            slideshow_timer: 5.0,
+            after_delete: 2,
+            ask_delete: true,
+            allow_mime_content_detection: false,
+            save_recents: true,
+            update_notifications: false,
+            skip_hidden: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Background painted behind the image. qView falls back to the window
+    /// background when the custom colour is disabled.
+    pub fn background_rgb(&self) -> u32 {
+        if self.bg_color_enabled {
+            parse_hex_color(&self.bg_color).unwrap_or(crate::theme::VIEWER_BG)
+        } else {
+            crate::theme::VIEWER_BG
+        }
+    }
+
+    pub fn titlebar_mode_name(&self) -> &'static str {
+        match self.titlebar_mode {
+            0 => "Basic",
+            1 => "Minimal",
+            2 => "Practical",
+            3 => "Verbose",
+            _ => "Minimal",
+        }
+    }
+
+    pub fn ctrl_drag_key_name(&self) -> String {
+        if cfg!(target_os = "macos") {
+            "⌘".to_string()
+        } else {
+            "Ctrl".to_string()
+        }
+    }
+}
+
+pub fn parse_hex_color(value: &str) -> Option<u32> {
+    let value = value.trim().trim_start_matches('#');
+    u32::from_str_radix(value, 16)
+        .ok()
+        .map(|color| color & 0xFFFFFF)
+}
+
+pub fn format_hex_color(color: u32) -> String {
+    format!("#{:06X}", color & 0xFFFFFF)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecentFile {
+    pub name: String,
+    pub path: String,
+}
+
+impl RecentFile {
+    pub fn new(path: impl Into<String>) -> Self {
+        let path = path.into();
+        let name = Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(&path)
+            .to_string();
+        Self { name, path }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub options: Settings,
+    pub shortcuts: BTreeMap<String, Vec<String>>,
+    pub recents: Vec<RecentFile>,
+    pub first_launch: bool,
+    pub config_version: String,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            options: Settings::default(),
+            shortcuts: shortcuts::default_map(),
+            recents: Vec::new(),
+            first_launch: false,
+            config_version: crate::theme::APP_VERSION.to_string(),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn load() -> Self {
+        let Some(path) = config_path() else {
+            return Self::default();
+        };
+        match fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
+                Ok(mut prefs) => {
+                    prefs.ensure_shortcuts();
+                    prefs
+                }
+                Err(error) => {
+                    eprintln!("picViewerApp: could not parse {}: {error}", path.display());
+                    Self::default()
+                }
+            },
+            Err(_) => Self::default(),
+        }
+    }
+
+    fn ensure_shortcuts(&mut self) {
+        // Start from defaults, then apply whatever the user has saved. This
+        // keeps shortcuts added by newer builds visible and drops unknown keys.
+        let mut effective = shortcuts::default_map();
+        for def in shortcuts::DEFS {
+            if let Some(values) = self.shortcuts.get(def.key) {
+                effective.insert(def.key.to_string(), values.clone());
+            }
+        }
+        self.shortcuts = effective;
+    }
+
+    pub fn save(&self) {
+        let Some(path) = config_path() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                eprintln!("picViewerApp: could not create {}: {error}", parent.display());
+                return;
+            }
+        }
+        let Ok(json) = serde_json::to_string_pretty(self) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        let write = || -> std::io::Result<()> {
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            fs::rename(&tmp, &path)?;
+            Ok(())
+        };
+        if let Err(error) = write() {
+            eprintln!("picViewerApp: could not save {}: {error}", path.display());
+        }
+    }
+
+    pub fn add_recent(&mut self, path: &str) {
+        if !self.options.save_recents {
+            return;
+        }
+        let entry = RecentFile::new(path);
+        self.recents.retain(|recent| recent.path != entry.path);
+        self.recents.insert(0, entry);
+        self.recents.truncate(10);
+    }
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("PICVIEWER_CONFIG_DIR") {
+        return Some(PathBuf::from(dir).join(CONFIG_FILE_NAME));
+    }
+    let home = std::env::var_os("HOME")?;
+    let base = if cfg!(target_os = "macos") {
+        PathBuf::from(home).join("Library/Application Support")
+    } else if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        PathBuf::from(xdg)
+    } else {
+        PathBuf::from(home).join(".config")
+    };
+    Some(base.join(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME))
+}
+
+/// Language entries mirroring qView's bundled translations.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("system", "System Language"),
+    ("en", "English (en)"),
+    ("bg", "Български (bg)"),
+    ("bn", "বাংলা (bn)"),
+    ("cs", "Čeština (cs)"),
+    ("de", "Deutsch (de)"),
+    ("es", "Español (es)"),
+    ("et", "Eesti (et)"),
+    ("fr", "Français (fr)"),
+    ("gl", "Galego (gl)"),
+    ("hr", "Hrvatski (hr)"),
+    ("hu", "Magyar (hu)"),
+    ("id", "Bahasa Indonesia (id)"),
+    ("is", "Íslenska (is)"),
+    ("it", "Italiano (it)"),
+    ("ja", "日本語 (ja)"),
+    ("kmr", "Kurdî (kmr)"),
+    ("ko", "한국어 (ko)"),
+    ("nb_NO", "Norsk Bokmål (nb_NO)"),
+    ("nl", "Nederlands (nl)"),
+    ("pl", "Polski (pl)"),
+    ("pt_BR", "Português do Brasil (pt_BR)"),
+    ("pt_PT", "Português (pt_PT)"),
+    ("ru", "Русский (ru)"),
+    ("sl", "Slovenščina (sl)"),
+    ("sv", "Svenska (sv)"),
+    ("tr", "Türkçe (tr)"),
+    ("uk", "Українська (uk)"),
+    ("vi", "Tiếng Việt (vi)"),
+    ("zh_Hans", "简体中文 (zh_Hans)"),
+    ("zh_Hant", "繁體中文 (zh_Hant)"),
+];
+
+pub fn language_index(code: &str) -> usize {
+    LANGUAGES
+        .iter()
+        .position(|(id, _)| *id == code)
+        .unwrap_or(0)
+}
+
+pub const WINDOW_RESIZE_MODES: &[&str] = &["Never", "When launching", "When opening images"];
+pub const TITLEBAR_MODES: &[&str] = &["Basic", "Minimal", "Practical", "Verbose"];
+pub const SCROLL_ZOOM_MODES: &[&str] = &["Zoom", "Auto", "Scroll"];
+pub const CROP_MODES: &[&str] = &["Fit whole image", "Fit height", "Fit width"];
+pub const COLOR_SPACE_MODES: &[&str] = &["Disabled", "Auto-detect", "sRGB", "Display P3"];
+pub const SORT_MODES: &[&str] = &[
+    "Name",
+    "Date Modified",
+    "Date Created",
+    "Size",
+    "Type",
+    "Random",
+];
+pub const PRELOADING_MODES: &[&str] = &["Disabled", "Adjacent", "Extended"];
+pub const SLIDESHOW_DIRECTIONS: &[&str] = &["Forward", "Backward"];
+pub const AFTER_DELETE_MODES: &[&str] = &["Move Back", "Do Nothing", "Move Forward"];

@@ -1,0 +1,102 @@
+//! qView's About window.
+
+use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
+
+use crate::theme::LATO;
+
+const LINK: u32 = 0x03A9F4;
+
+pub struct AboutDialog {
+    focus_handle: FocusHandle,
+    first_frame: bool,
+}
+
+impl AboutDialog {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            first_frame: true,
+        }
+    }
+}
+
+fn link(
+    text: &'static str,
+    on_click: impl Fn(&mut Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id("about-link")
+        .font_family(LATO)
+        .text_size(px(13.))
+        .text_color(rgb(LINK))
+        .cursor_pointer()
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .child(text)
+}
+
+impl gpui_kit::Render for AboutDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.first_frame {
+            self.first_frame = false;
+            crate::ui::macos::install_hide_on_close(window, cx);
+            crate::ui::macos::configure_dialog_window(window);
+            window.focus(&self.focus_handle, cx);
+        }
+
+        div()
+            .id("about-window")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x212121))
+            .text_color(rgb(0xFFFFFF))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+                if event.keystroke.key == "escape" {
+                    crate::ui::macos::hide_window(window);
+                }
+            }))
+            .px(px(26.))
+            .pt(px(20.))
+            .pb(px(20.))
+            .child(
+                div()
+                    .font_family(LATO)
+                    .font_weight(gpui_kit::FontWeight::LIGHT)
+                    // The upstream About screen uses a very large wordmark sized
+                    // for "qView". Fit the longer product name on one line.
+                    .text_size(px(48.))
+                    .child(crate::theme::APP_NAME),
+            )
+            .child(
+                div()
+                    .font_family(LATO)
+                    .text_size(px(21.))
+                    .child(format!("version {}", crate::theme::APP_VERSION)),
+            )
+            .child(div().h(px(8.)))
+            .child(link("interversehq.com/qview", |_, _| {
+                eprintln!("picViewerApp: opening the qView website is a viewer-core TODO.");
+            }))
+            .child(div().h(px(18.)))
+            .child(
+                div()
+                    .font_family(LATO)
+                    .text_size(px(11.5))
+                    .line_height(px(17.))
+                    .text_color(rgb(0xE8E8E8))
+                    .child("Built with Rust + GPUI")
+                    .child(div().child("UI modelled on qView, source under GPLv3"))
+                    .child(div().child("Icon glyph created by Guilhem from the Noun Project"))
+                    .child(div().child("Copyright © 2018-2025 jurplel and qView contributors")),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .font_family(LATO)
+                    .text_size(px(11.5))
+                    .text_color(rgb(0x8A8A8F))
+                    .child("This build is a UI-focused Rust port."),
+            )
+    }
+}

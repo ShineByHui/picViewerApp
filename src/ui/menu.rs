@@ -1,0 +1,491 @@
+//! Floating context menus and combo-box popups.
+//!
+//! GPUI does not expose native app context menus, so qView's right-click menu
+//! is drawn as a macOS-looking floating panel. The native menu bar is built
+//! separately in `menu.rs` using `cx.set_menus`.
+
+use std::{rc::Rc, sync::Arc};
+
+use gpui_kit::{
+    Action, Anchor, AnyElement, Context, ElementId, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+};
+
+use crate::theme::{MATERIAL_ICONS, Palette, icons};
+
+pub const MENU_WIDTH: f32 = 282.;
+pub const MENU_ROW_HEIGHT: f32 = 24.;
+const MENU_PADDING: f32 = 4.;
+const SEPARATOR_HEIGHT: f32 = 9.;
+
+pub struct MenuEntry {
+    pub label: SharedString,
+    pub icon: Option<&'static str>,
+    pub shortcut: Option<SharedString>,
+    pub enabled: bool,
+    pub separator: bool,
+    pub submenu: Option<Vec<MenuEntry>>,
+    pub action: Option<Box<dyn Action>>,
+}
+
+impl MenuEntry {
+    pub fn action(label: impl Into<SharedString>, action: impl Action) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            shortcut: None,
+            enabled: true,
+            separator: false,
+            submenu: None,
+            action: Some(Box::new(action)),
+        }
+    }
+
+    pub fn submenu(label: impl Into<SharedString>, entries: Vec<MenuEntry>) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            shortcut: None,
+            enabled: true,
+            separator: false,
+            submenu: Some(entries),
+            action: None,
+        }
+    }
+
+    pub fn separator() -> Self {
+        Self {
+            label: SharedString::default(),
+            icon: None,
+            shortcut: None,
+            enabled: true,
+            separator: true,
+            submenu: None,
+            action: None,
+        }
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        let shortcut = shortcut.into();
+        if !shortcut.is_empty() {
+            self.shortcut = Some(shortcut);
+        }
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+pub type MenuClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
+pub type MenuHover<T> = Rc<dyn Fn(&mut T, Option<usize>, &mut Window, &mut Context<T>)>;
+pub type MenuSelect<T> = Rc<dyn Fn(&mut T, Box<dyn Action>, &mut Window, &mut Context<T>)>;
+
+/// A full-window click catcher below the menu panel.
+pub fn backdrop<T: 'static>(
+    cx: &mut Context<T>,
+    close: MenuClose<T>,
+    priority: usize,
+) -> AnyElement {
+    let close_right = close.clone();
+    deferred(
+        div()
+            .id("context-menu-backdrop")
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    close(this, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    close_right(this, window, cx);
+                }),
+            ),
+    )
+    .priority(priority)
+    .into_any_element()
+}
+
+pub fn context_menu<T: 'static>(
+    cx: &mut Context<T>,
+    entries: Vec<MenuEntry>,
+    position: Point<Pixels>,
+    open_submenu: Option<usize>,
+    viewport_width: Pixels,
+    palette: Palette,
+    on_hover: MenuHover<T>,
+    on_select: MenuSelect<T>,
+    on_close: MenuClose<T>,
+) -> AnyElement {
+    let panel = menu_panel(
+        cx,
+        entries,
+        open_submenu,
+        position,
+        viewport_width,
+        0,
+        palette,
+        on_hover,
+        on_select,
+        on_close,
+    );
+    deferred(
+        anchored()
+            .position(position)
+            .anchor(Anchor::TopLeft)
+            .snap_to_window_with_margin(px(6.))
+            .child(panel),
+    )
+    .priority(100)
+    .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn menu_panel<T: 'static>(
+    cx: &mut Context<T>,
+    entries: Vec<MenuEntry>,
+    open_submenu: Option<usize>,
+    origin: Point<Pixels>,
+    viewport_width: Pixels,
+    level: usize,
+    palette: Palette,
+    on_hover: MenuHover<T>,
+    on_select: MenuSelect<T>,
+    on_close: MenuClose<T>,
+) -> AnyElement {
+    let mut submenus: Vec<Option<Vec<MenuEntry>>> = Vec::with_capacity(entries.len());
+    let mut row_tops: Vec<f32> = Vec::with_capacity(entries.len());
+    let mut y = MENU_PADDING;
+    for entry in &entries {
+        row_tops.push(y);
+        if entry.separator {
+            y += SEPARATOR_HEIGHT;
+        } else {
+            y += MENU_ROW_HEIGHT;
+        }
+    }
+
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(entries.len());
+    for (index, mut entry) in entries.into_iter().enumerate() {
+        submenus.push(entry.submenu.take());
+        if entry.separator {
+            rows.push(
+                div()
+                    .h(px(1.))
+                    .mx(px(9.))
+                    .my(px(4.))
+                    .bg(rgb(palette.menu_separator))
+                    .into_any_element(),
+            );
+            continue;
+        }
+
+        let has_submenu = submenus[index].is_some();
+        let is_open = open_submenu == Some(index) && has_submenu;
+        let enabled = entry.enabled;
+
+        let icon_slot: AnyElement = if let Some(icon) = entry.icon {
+            div()
+                .w(px(17.))
+                .flex_none()
+                .font_family(MATERIAL_ICONS)
+                .text_size(px(15.))
+                .child(icon)
+                .into_any_element()
+        } else {
+            div().w(px(17.)).flex_none().into_any_element()
+        };
+
+        let shortcut: AnyElement = match &entry.shortcut {
+            Some(shortcut) => div()
+                .flex_none()
+                .pl(px(14.))
+                .text_size(px(13.))
+                .child(shortcut.clone())
+                .into_any_element(),
+            None => div().into_any_element(),
+        };
+
+        let trailing: AnyElement = if has_submenu {
+            div()
+                .flex_none()
+                .pl(px(10.))
+                .font_family(MATERIAL_ICONS)
+                .text_size(px(16.))
+                .child(icons::CHEVRON_RIGHT)
+                .into_any_element()
+        } else {
+            div().w(px(0.)).flex_none().into_any_element()
+        };
+
+        let hover_for_row = on_hover.clone();
+        let select_for_row = on_select.clone();
+        let close_for_row = on_close.clone();
+
+        let mut row = div()
+            .id(("context-menu-row", index as u64 + level as u64 * 1000))
+            .flex()
+            .items_center()
+            .h(px(MENU_ROW_HEIGHT))
+            .mx(px(4.))
+            .px(px(7.))
+            .rounded(px(4.))
+            .text_size(px(13.))
+            .text_color(rgb(if enabled {
+                palette.text
+            } else {
+                palette.disabled_text
+            }))
+            .bg(if is_open {
+                rgb(palette.accent)
+            } else {
+                rgb(palette.menu_bg)
+            })
+            .text_color(if is_open {
+                rgb(palette.on_accent)
+            } else if enabled {
+                rgb(palette.text)
+            } else {
+                rgb(palette.disabled_text)
+            })
+            .when(is_open, |this| this.bg(rgb(palette.accent)))
+            .child(icon_slot)
+            .child(div().flex_1().overflow_hidden().child(entry.label.clone()))
+            .child(shortcut)
+            .child(trailing);
+
+        if enabled {
+            let select = select_for_row.clone();
+            let close = close_for_row.clone();
+            let hover = hover_for_row.clone();
+            let hover_on = hover.clone();
+            let submenu_exists = has_submenu;
+            let row_index = index;
+
+            let click_action = entry.action;
+
+            row = row
+                .cursor_pointer()
+                .hover(move |style| {
+                    style
+                        .bg(rgb(palette.hover))
+                        .text_color(rgb(palette.on_accent))
+                })
+                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                    if *hovered {
+                        if submenu_exists {
+                            hover_on(this, Some(row_index), window, cx);
+                        } else {
+                            hover_on(this, None, window, cx);
+                        }
+                    }
+                }))
+                .on_click(
+                    cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
+                        if has_submenu {
+                            let next = if open_submenu == Some(index) {
+                                None
+                            } else {
+                                Some(index)
+                            };
+                            hover(this, next, window, cx);
+                        } else if let Some(action) = click_action.as_ref() {
+                            select(this, action.boxed_clone(), window, cx);
+                            close(this, window, cx);
+                        }
+                    }),
+                );
+            let _ = select;
+            let _ = close;
+        }
+
+        rows.push(row.into_any_element());
+    }
+
+    let panel = div()
+        .id(("context-menu-panel", level as u64))
+        .flex()
+        .flex_col()
+        .w(px(MENU_WIDTH))
+        .py(px(MENU_PADDING))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(rgb(palette.menu_border))
+        .bg(rgb(palette.menu_bg))
+        .shadow_lg()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(
+                |_: &mut T, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<T>| {
+                    cx.stop_propagation();
+                },
+            ),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(
+                |_: &mut T, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<T>| {
+                    cx.stop_propagation();
+                },
+            ),
+        )
+        .children(rows);
+
+    let panel_element = panel.into_any_element();
+
+    if let Some(index) = open_submenu {
+        if let Some(submenu) = submenus.get_mut(index).and_then(|submenu| submenu.take()) {
+            if !submenu.is_empty() {
+                // Native menus open a submenu to the right, and flip it to the
+                // left of the parent when the window is too narrow.
+                let fits_right = origin.x + px(MENU_WIDTH * 2.) <= viewport_width;
+                let submenu_x = if fits_right {
+                    origin.x + px(MENU_WIDTH - 2.)
+                } else {
+                    origin.x - px(MENU_WIDTH - 2.)
+                };
+                let submenu_position = point(
+                    submenu_x,
+                    origin.y + px(row_tops.get(index).copied().unwrap_or(0.)),
+                );
+                let submenu_element = menu_panel(
+                    cx,
+                    submenu,
+                    None,
+                    submenu_position,
+                    viewport_width,
+                    level + 1,
+                    palette,
+                    on_hover,
+                    on_select,
+                    on_close,
+                );
+                let submenu_layer = deferred(
+                    anchored()
+                        .position(submenu_position)
+                        .anchor(Anchor::TopLeft)
+                        .snap_to_window_with_margin(px(6.))
+                        .child(submenu_element),
+                )
+                .priority(110 + level as usize)
+                .into_any_element();
+                return div()
+                    .flex()
+                    .flex_col()
+                    .children([panel_element, submenu_layer])
+                    .into_any_element();
+            }
+        }
+    }
+
+    panel_element
+}
+
+pub type DropdownSelect<T> = Rc<dyn Fn(&mut T, usize, &mut Window, &mut Context<T>)>;
+pub type DropdownClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
+
+/// A combo-box popup anchored below its closed control. Use inside a
+/// `relative()` wrapper together with the control.
+pub fn dropdown<T: 'static>(
+    cx: &mut Context<T>,
+    id: impl Into<ElementId>,
+    labels: Arc<[&'static str]>,
+    selected: usize,
+    width: f32,
+    offset_y: f32,
+    palette: Palette,
+    on_select: DropdownSelect<T>,
+    on_close: DropdownClose<T>,
+) -> AnyElement {
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(labels.len());
+    for (index, label) in labels.iter().enumerate() {
+        let select = on_select.clone();
+        let close = on_close.clone();
+        let is_selected = index == selected;
+        rows.push(
+            div()
+                .id(("dropdown-row", index as u64))
+                .flex()
+                .items_center()
+                .h(px(22.))
+                .mx(px(3.))
+                .px(px(7.))
+                .rounded(px(4.))
+                .text_size(px(13.))
+                .text_color(rgb(if is_selected {
+                    palette.on_accent
+                } else {
+                    palette.text
+                }))
+                .bg(if is_selected {
+                    rgb(palette.accent)
+                } else {
+                    rgb(palette.menu_bg)
+                })
+                .cursor_pointer()
+                .hover(move |style| {
+                    style
+                        .bg(rgb(palette.hover))
+                        .text_color(rgb(palette.on_accent))
+                })
+                .on_click(
+                    cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
+                        select(this, index, window, cx);
+                        close(this, window, cx);
+                    }),
+                )
+                .child(*label)
+                .into_any_element(),
+        );
+    }
+
+    let close_for_out = on_close.clone();
+    let panel = div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .w(px(width))
+        .py(px(3.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgb(palette.menu_border))
+        .bg(rgb(palette.menu_bg))
+        .shadow_md()
+        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+            close_for_out(this, window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(
+                |_: &mut T, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<T>| {
+                    cx.stop_propagation();
+                },
+            ),
+        )
+        .children(rows);
+
+    deferred(
+        anchored()
+            .anchor(Anchor::TopLeft)
+            .offset(point(px(0.), px(offset_y)))
+            .snap_to_window_with_margin(px(6.))
+            .child(panel),
+    )
+    .priority(200)
+    .into_any_element()
+}

@@ -1,0 +1,144 @@
+//! Renders every picViewerApp screen headlessly and writes PNGs into
+//! `docs/screenshots`. Run with:
+//!
+//! ```sh
+//! cargo run --offline --example snapshot --features snapshot
+//! ```
+
+use std::path::PathBuf;
+
+use gpui_kit::{AppContext, Context, Window, point, px};
+
+use picviewer::{
+    dialogs::{
+        about::AboutDialog,
+        info::{FileInfo, InfoDialog},
+        message::MessageDialog,
+        open_with::OpenWithDialog,
+        options::OptionsDialog,
+        prompt::PromptDialog,
+        welcome::WelcomeDialog,
+    },
+    main_window::MainWindow,
+    snapshot,
+};
+
+fn main() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let shots = manifest.join("docs/screenshots");
+    std::fs::create_dir_all(&shots).expect("create screenshots directory");
+    let demo = manifest.join("docs/demo.jpg");
+
+    let mut cx = snapshot::context();
+
+    let save = |cx: &mut snapshot::HeadlessContext, handle, name: &str| {
+        snapshot::capture(cx, handle, &shots.join(name).to_string_lossy());
+    };
+
+    // Main window, context menu and submenu.
+    let (main_handle, main_view) =
+        snapshot::open(&mut cx, 953., 685., |_, cx| cx.new(MainWindow::new));
+    snapshot::update(
+        &mut cx,
+        main_handle,
+        main_view.clone(),
+        |this: &mut MainWindow, _window: &mut Window, cx: &mut Context<MainWindow>| {
+            this.open_context_menu_at(point(px(560.), px(90.)), cx);
+        },
+    );
+    save(&mut cx, main_handle, "main-context-menu.png");
+
+    let (photo_handle, photo_view) = snapshot::open(&mut cx, 953., 685., {
+        let demo = demo.clone();
+        move |_, cx| cx.new(move |cx| MainWindow::with_image(demo, cx))
+    });
+    snapshot::render(&mut cx, photo_handle);
+    snapshot::update(
+        &mut cx,
+        photo_handle,
+        photo_view,
+        |this: &mut MainWindow, _window: &mut Window, cx: &mut Context<MainWindow>| {
+            this.open_context_menu_at(point(px(560.), px(120.)), cx);
+            this.preview_context_submenu(13, cx);
+        },
+    );
+    save(&mut cx, photo_handle, "main-context-submenu.png");
+
+    // Settings, one capture per category plus both sheets.
+    let (options_handle, options_view) =
+        snapshot::open(&mut cx, 640., 530., |_, cx| cx.new(OptionsDialog::new));
+    for (tab, name) in [
+        (0, "settings-window.png"),
+        (1, "settings-image.png"),
+        (2, "settings-misc.png"),
+        (3, "settings-shortcuts.png"),
+    ] {
+        snapshot::update(
+            &mut cx,
+            options_handle,
+            options_view.clone(),
+            move |this: &mut OptionsDialog,
+                  _window: &mut Window,
+                  cx: &mut Context<OptionsDialog>| {
+                this.preview_tab(tab, cx);
+            },
+        );
+        save(&mut cx, options_handle, name);
+    }
+    snapshot::update(
+        &mut cx,
+        options_handle,
+        options_view.clone(),
+        |this: &mut OptionsDialog, window: &mut Window, cx: &mut Context<OptionsDialog>| {
+            this.preview_shortcut_editor(window, cx);
+        },
+    );
+    save(&mut cx, options_handle, "settings-shortcut-editor.png");
+
+    snapshot::update(
+        &mut cx,
+        options_handle,
+        options_view,
+        |this: &mut OptionsDialog, _window: &mut Window, cx: &mut Context<OptionsDialog>| {
+            this.preview_color_editor(cx);
+        },
+    );
+    save(&mut cx, options_handle, "settings-color.png");
+
+    // Dark welcome/about screens.
+    let (welcome_handle, _) =
+        snapshot::open(&mut cx, 432., 392., |_, cx| cx.new(WelcomeDialog::new));
+    save(&mut cx, welcome_handle, "welcome.png");
+
+    let (about_handle, _) = snapshot::open(&mut cx, 380., 370., |_, cx| cx.new(AboutDialog::new));
+    save(&mut cx, about_handle, "about.png");
+
+    // File info for the demo image.
+    let info = FileInfo::from_path(&demo);
+    let (info_handle, _) = snapshot::open(&mut cx, 420., 252., |_, cx| {
+        cx.new(|cx| InfoDialog::new(info, cx))
+    });
+    save(&mut cx, info_handle, "file-info.png");
+
+    // Input and confirmation sheets.
+    let (rename_handle, _) = snapshot::open(&mut cx, 380., 140., |_, cx| {
+        cx.new(|cx| PromptDialog::rename("sunset.jpg".to_string(), cx))
+    });
+    save(&mut cx, rename_handle, "rename.png");
+
+    let (delete_handle, _) = snapshot::open(&mut cx, 430., 162., |_, cx| {
+        cx.new(|cx| {
+            MessageDialog::new(
+                "Are you sure you want to move sunset.jpg to the Trash?".to_string(),
+                Some("Do not ask again".to_string()),
+                "Move to Trash",
+                cx,
+            )
+        })
+    });
+    save(&mut cx, delete_handle, "delete.png");
+
+    let (open_with_handle, _) =
+        snapshot::open(&mut cx, 460., 330., |_, cx| cx.new(OpenWithDialog::new));
+    save(&mut cx, open_with_handle, "open-with.png");
+}
