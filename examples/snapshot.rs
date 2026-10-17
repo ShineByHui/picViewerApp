@@ -50,19 +50,35 @@ fn main() {
 
     let (photo_handle, photo_view) = snapshot::open(&mut cx, 953., 685., {
         let demo = demo.clone();
-        move |_, cx| cx.new(move |cx| MainWindow::with_image(demo, cx))
+        move |_, cx| {
+            cx.new(move |cx| {
+                let mut window = MainWindow::with_image(demo, cx);
+                window.suppress_window_resize();
+                window
+            })
+        }
     });
     snapshot::render(&mut cx, photo_handle);
     snapshot::update(
         &mut cx,
         photo_handle,
-        photo_view,
+        photo_view.clone(),
         |this: &mut MainWindow, _window: &mut Window, cx: &mut Context<MainWindow>| {
             this.open_context_menu_at(point(px(560.), px(120.)), cx);
             this.preview_context_submenu(13, cx);
         },
     );
     save(&mut cx, photo_handle, "main-context-submenu.png");
+
+    snapshot::update(
+        &mut cx,
+        photo_handle,
+        photo_view,
+        |this: &mut MainWindow, window: &mut Window, cx: &mut Context<MainWindow>| {
+            this.preview_zoom(2.0, window, cx);
+        },
+    );
+    save(&mut cx, photo_handle, "main-zoomed.png");
 
     // Settings, one capture per category plus both sheets.
     let (options_handle, options_view) =

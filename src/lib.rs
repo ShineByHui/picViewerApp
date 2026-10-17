@@ -2,6 +2,8 @@ pub mod actions;
 pub mod app_menu;
 pub mod app_state;
 pub mod dialogs;
+pub mod folder;
+pub mod image_document;
 pub mod main_window;
 pub mod settings;
 pub mod shortcuts;
@@ -9,6 +11,7 @@ pub mod shortcuts;
 pub mod snapshot;
 pub mod theme;
 pub mod ui;
+pub mod viewport;
 pub mod windows;
 
 pub fn load_fonts(cx: &mut gpui_kit::App) {

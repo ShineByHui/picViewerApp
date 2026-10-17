@@ -1,27 +1,43 @@
-//! The image window. This stage reproduces qView's chrome and menu surface;
-//! zooming, panning, navigation and file operations are left as `todo!`-style
-//! stubs until the viewer core is ported.
+//! The image window: qView's chrome plus the viewer core.
+//!
+//! Images are decoded in `image_document`, positioned by the pure `viewport`
+//! math, and navigated through `folder`. File operations and the remaining
+//! viewer features are still intentionally left as action stubs.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::PathBuf,
+    rc::Rc,
+};
 
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point,
-    SharedString, Window, div, img, prelude::*, px, rgb,
+    AnyElement, Context, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, PinchEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, SharedString, Size, Task,
+    Window, div, img, prelude::*, px, rgb, size,
 };
 
 use crate::{
     actions::*,
     app_state::{self, AppState},
     dialogs::info::FileInfo,
+    folder::Folder,
+    image_document::ImageDocument,
+    settings::Settings,
     shortcuts,
     theme::{Palette, icons},
     ui::menu::{self, MenuClose, MenuEntry, MenuHover, MenuSelect},
+    viewport::{self, ViewState},
 };
 
 #[derive(Clone, Copy)]
 struct ContextMenuState {
     position: Point<Pixels>,
     open_submenu: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct DragState {
+    last: Point<Pixels>,
 }
 
 pub struct MainWindow {
@@ -32,6 +48,22 @@ pub struct MainWindow {
     image_width: u32,
     image_height: u32,
     image_size_bytes: u64,
+    image_error: Option<String>,
+    document: Option<ImageDocument>,
+    folder: Option<Folder>,
+    folder_sort_key: Option<(i32, bool, bool)>,
+    view: ViewState,
+    drag: Option<DragState>,
+    loading: bool,
+    load_token: u64,
+    load_task: Option<Task<()>>,
+    cache: HashMap<PathBuf, ImageDocument>,
+    cache_order: VecDeque<PathBuf>,
+    preload_inflight: HashSet<PathBuf>,
+    pending_window_resize: bool,
+    first_image_loaded: bool,
+    launched_with_image: bool,
+    resize_suppressed: bool,
     first_frame: bool,
     applied_dark_mode: Option<bool>,
 }
@@ -46,6 +78,22 @@ impl MainWindow {
             image_width: 0,
             image_height: 0,
             image_size_bytes: 0,
+            image_error: None,
+            document: None,
+            folder: None,
+            folder_sort_key: None,
+            view: ViewState::default(),
+            drag: None,
+            loading: false,
+            load_token: 0,
+            load_task: None,
+            cache: HashMap::new(),
+            cache_order: VecDeque::new(),
+            preload_inflight: HashSet::new(),
+            pending_window_resize: false,
+            first_image_loaded: false,
+            launched_with_image: false,
+            resize_suppressed: false,
             first_frame: true,
             applied_dark_mode: None,
         }
@@ -53,29 +101,513 @@ impl MainWindow {
 
     pub fn with_image(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut window = Self::new(cx);
-        window.set_image(path);
-        cx.global_mut::<AppState>().has_image = true;
-        cx.set_menus(crate::app_menu::build(cx));
+        window.launched_with_image = true;
+        window.set_image(path, cx);
         window
     }
 
-    /// Lightweight display path used by the console argument and the UI
-    /// snapshot harness. The real decoder/viewport lands with the viewer core.
-    pub fn set_image(&mut self, path: PathBuf) {
+    /// Synchronously load an image. Used when opening a window so the first
+    /// frame already has its image; navigation reloads in the background.
+    pub fn set_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = self.prepare_open(path, true, cx);
+        let token = self.load_token;
+        let result = ImageDocument::load(&path);
+        self.finish_load(path, token, result, cx);
+    }
+
+    fn prepare_open(
+        &mut self,
+        path: PathBuf,
+        rescan_folder: bool,
+        cx: &mut Context<Self>,
+    ) -> PathBuf {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let settings = app_state::state(cx).settings().clone();
+        self.image_path = Some(path.clone());
         self.title_text = path
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(crate::theme::APP_NAME)
             .to_string()
             .into();
-        if let Ok((width, height)) = image::image_dimensions(&path) {
-            self.image_width = width;
-            self.image_height = height;
+        self.image_width = 0;
+        self.image_height = 0;
+        self.image_size_bytes = 0;
+        self.image_error = None;
+        self.document = None;
+        self.loading = true;
+        self.drag = None;
+        self.view = ViewState::default();
+        self.pending_window_resize = false;
+        self.load_task = None;
+        self.load_token = self.load_token.wrapping_add(1);
+
+        let needs_scan = rescan_folder
+            || self
+                .folder
+                .as_ref()
+                .and_then(Folder::current)
+                .map(|current| current != &path)
+                .unwrap_or(true);
+        if needs_scan {
+            self.folder = Folder::scan(&path, &settings);
         }
-        if let Ok(metadata) = std::fs::metadata(&path) {
-            self.image_size_bytes = metadata.len();
+        self.folder_sort_key = Some((
+            settings.sort_mode,
+            settings.sort_descending,
+            settings.skip_hidden,
+        ));
+
+        cx.global_mut::<AppState>().has_image = true;
+        cx.set_menus(crate::app_menu::build(cx));
+        cx.notify();
+        path
+    }
+
+    fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
+        let path = self.prepare_open(path, rescan_folder, cx);
+        let token = self.load_token;
+
+        if let Some(document) = self.cache.get(&path).cloned() {
+            self.finish_load(path, token, Ok(document), cx);
+            return;
         }
-        self.image_path = Some(path);
+
+        let background_path = path.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { ImageDocument::load(&background_path) });
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.load_token == token {
+                    this.finish_load(path, token, result, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn finish_load(
+        &mut self,
+        path: PathBuf,
+        token: u64,
+        result: Result<ImageDocument, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if token != self.load_token || self.image_path.as_ref() != Some(&path) {
+            return;
+        }
+        self.loading = false;
+        match result {
+            Ok(document) => self.install_document(document, cx),
+            Err(error) => self.install_error(error, cx),
+        }
+    }
+
+    fn install_document(&mut self, document: ImageDocument, cx: &mut Context<Self>) {
+        let path = document.path.clone();
+        self.image_path = Some(path.clone());
+        self.title_text = document.name.clone().into();
+        self.image_width = document.meta.width;
+        self.image_height = document.meta.height;
+        self.image_size_bytes = document.meta.file_size;
+        self.image_error = None;
+        self.document = Some(document.clone());
+        self.view = ViewState::default();
+        self.pending_window_resize = self.should_resize_window(cx);
+        self.first_image_loaded = true;
+        self.loading = false;
+        self.insert_cache(document);
+
+        cx.global_mut::<AppState>().has_image = true;
+        cx.set_menus(crate::app_menu::build(cx));
+        self.schedule_preload(cx);
+        cx.notify();
+    }
+
+    fn install_error(&mut self, error: String, cx: &mut Context<Self>) {
+        self.loading = false;
+        self.document = None;
+        self.image_error = Some(error);
+        self.image_width = 0;
+        self.image_height = 0;
+        self.image_size_bytes = 0;
+        self.drag = None;
+        self.pending_window_resize = false;
+        self.first_image_loaded = true;
+        cx.global_mut::<AppState>().has_image = true;
+        cx.notify();
+    }
+
+    fn should_resize_window(&self, cx: &Context<Self>) -> bool {
+        if self.resize_suppressed {
+            return false;
+        }
+        match app_state::state(cx).settings().window_resize_mode {
+            2 => true,
+            1 => self.launched_with_image && !self.first_image_loaded,
+            _ => false,
+        }
+    }
+
+    /// Snapshot-only helper: zoom around the viewport centre for a visual
+    /// regression capture.
+    #[cfg(feature = "snapshot")]
+    pub fn preview_zoom(&mut self, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        let Some(document) = &self.document else {
+            return;
+        };
+        let width = document.meta.width as f32;
+        let height = document.meta.height as f32;
+        let settings = app_state::state(cx).settings().clone();
+        let Some(fit) = self.fit_scale(&settings, window) else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        let ratio = window.scale_factor();
+        self.view.zoom_to(
+            fit * factor,
+            None,
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            width,
+            height,
+            viewport::min_scale(ratio),
+            viewport::max_scale(ratio, fit, settings.scaling_two_enabled),
+        );
+        cx.notify();
+    }
+
+    /// Disable the automatic window-to-image resize. Used by the headless
+    /// snapshot harness so captures keep their fixed size.
+    pub fn suppress_window_resize(&mut self) {
+        self.pending_window_resize = false;
+        self.first_image_loaded = true;
+        self.resize_suppressed = true;
+    }
+
+    fn desired_window_size(
+        &self,
+        settings: &Settings,
+        pixel_ratio: f32,
+        display_size: Size<Pixels>,
+    ) -> Option<Size<Pixels>> {
+        let document = self.document.as_ref()?;
+        if document.meta.width == 0 || document.meta.height == 0 {
+            return None;
+        }
+        let ratio = pixel_ratio.max(0.1);
+        let mut width = document.meta.width as f32 / ratio;
+        let mut height = document.meta.height as f32 / ratio;
+
+        let display_width = display_size.width.as_f32().max(1.0);
+        let display_height = display_size.height.as_f32().max(1.0);
+        let min_percentage = settings.min_window_resized_percentage.clamp(1, 100) as f32 / 100.0;
+        let max_percentage = settings.max_window_resized_percentage.clamp(1, 100) as f32 / 100.0;
+        let min_width = display_width * min_percentage;
+        let min_height = display_height * min_percentage;
+        let max_width = display_width * max_percentage;
+        let max_height = display_height * max_percentage;
+
+        if width < min_width && height < min_height {
+            let factor = (min_width / width).min(min_height / height);
+            width *= factor;
+            height *= factor;
+        } else if width > max_width || height > max_height {
+            let factor = (max_width / width).min(max_height / height);
+            width *= factor;
+            height *= factor;
+        }
+
+        width = width.clamp(160.0, display_width);
+        height = height.clamp(120.0, display_height);
+        Some(size(px(width), px(height)))
+    }
+
+    fn insert_cache(&mut self, document: ImageDocument) {
+        let path = document.path.clone();
+        self.cache.insert(path.clone(), document);
+        self.cache_order.retain(|entry| entry != &path);
+        self.cache_order.push_back(path);
+        self.trim_cache();
+    }
+
+    fn trim_cache(&mut self) {
+        while self.cache.len() > 6 {
+            let Some(oldest) = self.cache_order.pop_front() else {
+                break;
+            };
+            if self.image_path.as_ref() == Some(&oldest) {
+                self.cache_order.push_back(oldest);
+                continue;
+            }
+            self.cache.remove(&oldest);
+        }
+    }
+
+    fn schedule_preload(&mut self, cx: &mut Context<Self>) {
+        let settings = app_state::state(cx).settings().clone();
+        if settings.preloading_mode <= 0 {
+            return;
+        }
+        let Some(folder) = &self.folder else {
+            return;
+        };
+        let offsets: &[isize] = if settings.preloading_mode >= 2 {
+            &[-2, -1, 1, 2]
+        } else {
+            &[-1, 1]
+        };
+        let paths: Vec<PathBuf> = offsets
+            .iter()
+            .filter_map(|offset| folder.peek(*offset, settings.loop_folders_enabled).cloned())
+            .collect();
+        for path in paths {
+            self.spawn_preload(path, cx);
+        }
+    }
+
+    fn spawn_preload(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.cache.contains_key(&path) || !self.preload_inflight.insert(path.clone()) {
+            return;
+        }
+        // Avoid holding several gigantic decoded images in the preload cache.
+        if let Ok(meta) = crate::image_document::ImageMeta::read(&path)
+            && (meta.width as u64 * meta.height as u64 > 80_000_000 || meta.file_size > 256 << 20)
+        {
+            self.preload_inflight.remove(&path);
+            return;
+        }
+        let background_path = path.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { ImageDocument::load(&background_path) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, _cx| {
+                this.preload_inflight.remove(&path);
+                if let Ok(document) = result {
+                    this.insert_cache(document);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_recent(&mut self, index: usize, cx: &mut Context<Self>) {
+        let path = app_state::state(cx)
+            .prefs
+            .recents
+            .get(index)
+            .map(|recent| PathBuf::from(&recent.path));
+        if let Some(path) = path {
+            self.open_path(path, true, cx);
+        }
+    }
+
+    fn step_file(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let loop_enabled = app_state::state(cx).settings().loop_folders_enabled;
+        let path = self
+            .folder
+            .as_mut()
+            .and_then(|folder| folder.step(delta, loop_enabled));
+        if let Some(path) = path {
+            self.open_path(path, false, cx);
+        }
+    }
+
+    fn go_first(&mut self, cx: &mut Context<Self>) {
+        let path = self.folder.as_mut().and_then(Folder::first);
+        if let Some(path) = path {
+            self.open_path(path, false, cx);
+        }
+    }
+
+    fn go_last(&mut self, cx: &mut Context<Self>) {
+        let path = self.folder.as_mut().and_then(Folder::last);
+        if let Some(path) = path {
+            self.open_path(path, false, cx);
+        }
+    }
+
+    fn go_random(&mut self, cx: &mut Context<Self>) {
+        let path = self.folder.as_mut().and_then(Folder::random);
+        if let Some(path) = path {
+            self.open_path(path, false, cx);
+        }
+    }
+
+    fn reload_file(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.image_path.clone() else {
+            return;
+        };
+        self.cache.remove(&path);
+        self.open_path(path, true, cx);
+    }
+
+    fn reveal_in_finder(&self) {
+        let Some(path) = self.image_path.as_ref() else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open")
+                .arg("-R")
+                .arg(path)
+                .spawn();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Some(parent) = path.parent() {
+                let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+            }
+        }
+    }
+
+    fn fit_scale(&self, settings: &Settings, window: &Window) -> Option<f32> {
+        let document = self.document.as_ref()?;
+        let viewport = window.viewport_size();
+        Some(viewport::fit_scale(
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            document.meta.width as f32,
+            document.meta.height as f32,
+            settings.crop_mode,
+            settings.past_actual_size_enabled,
+            window.scale_factor(),
+        ))
+    }
+
+    fn zoom_to_scale(
+        &mut self,
+        target: f32,
+        anchor: Option<(f32, f32)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let width = document.meta.width as f32;
+        let height = document.meta.height as f32;
+        if width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        let settings = app_state::state(cx).settings().clone();
+        let Some(fit) = self.fit_scale(&settings, window) else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        let ratio = window.scale_factor();
+        let min = viewport::min_scale(ratio);
+        let max = viewport::max_scale(ratio, fit, settings.scaling_two_enabled);
+        self.view.zoom_to(
+            target,
+            anchor,
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            width,
+            height,
+            min,
+            max,
+        );
+        cx.notify();
+    }
+
+    fn zoom_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
+        let target = self.view.scale * (1.0 + step);
+        self.zoom_to_scale(target, None, window, cx);
+    }
+
+    fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
+        let target = self.view.scale / (1.0 + step);
+        self.zoom_to_scale(target, None, window, cx);
+    }
+
+    fn reset_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = app_state::state(cx).settings().clone();
+        if let Some(fit) = self.fit_scale(&settings, window) {
+            self.view.reset_fit(fit);
+            cx.notify();
+        }
+    }
+
+    fn original_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.view.set_original(window.scale_factor());
+        cx.notify();
+    }
+
+    fn handle_scroll(
+        &mut self,
+        event: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.document.is_none() || self.context_menu.is_some() {
+            return;
+        }
+        let settings = app_state::state(cx).settings().clone();
+        // qView: Zoom mode always zooms; Scroll mode always pans; Auto pans
+        // for touchpads (pixel deltas) and zooms for mouse wheels. Ctrl/⌘
+        // temporarily flips the behaviour.
+        let mut dont_zoom = match settings.scroll_zoom {
+            2 => true,
+            1 => matches!(event.delta, ScrollDelta::Pixels(_)),
+            _ => false,
+        };
+        if event.modifiers.control || event.modifiers.platform {
+            dont_zoom = !dont_zoom;
+        }
+
+        if dont_zoom {
+            let (mut dx, mut dy) = scroll_pixels(event.delta);
+            if event.modifiers.shift {
+                std::mem::swap(&mut dx, &mut dy);
+            }
+            let Some(document) = &self.document else {
+                return;
+            };
+            let width = document.meta.width as f32;
+            let height = document.meta.height as f32;
+            let viewport = window.viewport_size();
+            self.view.pan_by(
+                dx,
+                dy,
+                viewport.width.as_f32(),
+                viewport.height.as_f32(),
+                width,
+                height,
+            );
+        } else {
+            let (_, dy) = scroll_pixels(event.delta);
+            if dy.abs() < 0.01 {
+                return;
+            }
+            let step = settings.scale_factor.max(1) as f32 / 100.0;
+            let factor =
+                if settings.fractional_zoom || matches!(event.delta, ScrollDelta::Pixels(_)) {
+                    let notches = match event.delta {
+                        ScrollDelta::Lines(delta) => delta.y,
+                        ScrollDelta::Pixels(delta) => delta.y.as_f32() / 40.0,
+                    };
+                    (1.0 + step).powf(notches)
+                } else if dy > 0.0 {
+                    1.0 + step
+                } else {
+                    1.0 / (1.0 + step)
+                };
+            let target = self.view.scale * factor;
+            let anchor = settings
+                .cursor_zoom
+                .then_some((event.position.x.as_f32(), event.position.y.as_f32()));
+            self.zoom_to_scale(target, anchor, window, cx);
+        }
+        cx.notify();
     }
 
     fn file_name(&self) -> String {
@@ -88,11 +620,16 @@ impl MainWindow {
     }
 
     fn show_file_info(&mut self, cx: &mut Context<Self>) {
-        let info = self
+        let mut info = self
             .image_path
             .as_deref()
             .map(FileInfo::from_path)
             .unwrap_or_default();
+        if let Some(document) = &self.document {
+            info.width = document.meta.width;
+            info.height = document.meta.height;
+            info.frames = document.frame_count();
+        }
         crate::windows::open_info_window(cx, info);
     }
 
@@ -137,7 +674,9 @@ impl MainWindow {
     }
 
     fn todo(&self, what: &'static str) {
-        eprintln!("picViewerApp: `{what}` is part of the viewer core and will be implemented next.");
+        eprintln!(
+            "picViewerApp: `{what}` is part of the viewer core and will be implemented next."
+        );
     }
 
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -346,12 +885,17 @@ impl MainWindow {
     fn window_title(&self, settings: &crate::settings::Settings) -> SharedString {
         if self.image_path.is_some() {
             let name = self.title_text.clone();
+            let (position, count) = self
+                .folder
+                .as_ref()
+                .map(|folder| (folder.index() + 1, folder.len()))
+                .unwrap_or((1, 1));
             match settings.titlebar_mode {
                 0 => crate::theme::APP_NAME.into(),
                 1 => name,
-                2 => format!("1/1 - {name}").into(),
+                2 => format!("{position}/{count} - {name}").into(),
                 3 => format!(
-                    "1/1 - {name} - {}x{} - {} - {}",
+                    "{position}/{count} - {name} - {}x{} - {} - {}",
                     self.image_width,
                     self.image_height,
                     crate::dialogs::info::format_bytes(self.image_size_bytes),
@@ -365,7 +909,7 @@ impl MainWindow {
         }
     }
 
-    fn attach_action_stubs(
+    fn attach_actions(
         mut root: gpui_kit::Stateful<gpui_kit::Div>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -376,24 +920,13 @@ impl MainWindow {
                 }));
             };
         }
-        stub!(ReloadFile, "reload file");
-        stub!(OpenContainingFolder, "open containing folder");
         stub!(RestoreFromTrash, "restore from trash");
         stub!(Copy, "copy");
         stub!(Paste, "paste");
-        stub!(ZoomIn, "zoom in");
-        stub!(ZoomOut, "zoom out");
-        stub!(ResetZoom, "reset zoom");
-        stub!(OriginalSize, "original size");
         stub!(RotateRight, "rotate right");
         stub!(RotateLeft, "rotate left");
         stub!(Mirror, "mirror");
         stub!(Flip, "flip");
-        stub!(FirstFile, "first file");
-        stub!(PreviousFile, "previous file");
-        stub!(NextFile, "next file");
-        stub!(LastFile, "last file");
-        stub!(RandomFile, "random file");
         stub!(SaveFrameAs, "save frame as");
         stub!(Pause, "pause");
         stub!(NextFrame, "next frame");
@@ -401,18 +934,59 @@ impl MainWindow {
         stub!(ResetSpeed, "reset speed");
         stub!(IncreaseSpeed, "increase speed");
         stub!(ToggleSlideshow, "toggle slideshow");
-        stub!(Recent1, "open recent");
-        stub!(Recent2, "open recent");
-        stub!(Recent3, "open recent");
-        stub!(Recent4, "open recent");
-        stub!(Recent5, "open recent");
-        stub!(Recent6, "open recent");
-        stub!(Recent7, "open recent");
-        stub!(Recent8, "open recent");
-        stub!(Recent9, "open recent");
-        stub!(Recent10, "open recent");
+
+        macro_rules! recent {
+            ($action:ty, $index:literal) => {
+                root = root.on_action(cx.listener(|this, _: &$action, _window, cx| {
+                    this.open_recent($index, cx);
+                }));
+            };
+        }
+        recent!(Recent1, 0);
+        recent!(Recent2, 1);
+        recent!(Recent3, 2);
+        recent!(Recent4, 3);
+        recent!(Recent5, 4);
+        recent!(Recent6, 5);
+        recent!(Recent7, 6);
+        recent!(Recent8, 7);
+        recent!(Recent9, 8);
+        recent!(Recent10, 9);
 
         root = root
+            .on_action(cx.listener(|this, _: &ReloadFile, _window, cx| {
+                this.reload_file(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, _cx| {
+                this.reveal_in_finder();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
+                this.zoom_in(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
+                this.zoom_out(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetZoom, window, cx| {
+                this.reset_zoom(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OriginalSize, window, cx| {
+                this.original_size(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FirstFile, _window, cx| {
+                this.go_first(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousFile, _window, cx| {
+                this.step_file(-1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextFile, _window, cx| {
+                this.step_file(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LastFile, _window, cx| {
+                this.go_last(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RandomFile, _window, cx| {
+                this.go_random(cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowFileInfo, _window, cx| {
                 this.show_file_info(cx);
             }))
@@ -452,6 +1026,58 @@ impl gpui_kit::Render for MainWindow {
         }
 
         let settings = app_state::state(cx).settings().clone();
+
+        let folder_sort_key = (
+            settings.sort_mode,
+            settings.sort_descending,
+            settings.skip_hidden,
+        );
+        if self.folder_sort_key != Some(folder_sort_key) {
+            self.folder_sort_key = Some(folder_sort_key);
+            if let Some(path) = self.image_path.clone() {
+                self.folder = Folder::scan(&path, &settings);
+            }
+        }
+
+        if self.pending_window_resize {
+            self.pending_window_resize = false;
+            if !window.is_fullscreen() {
+                let display_size = window
+                    .display(cx)
+                    .map(|display| display.visible_bounds().size)
+                    .unwrap_or_else(|| window.viewport_size());
+                if let Some(window_size) =
+                    self.desired_window_size(&settings, window.scale_factor(), display_size)
+                {
+                    window.resize(window_size);
+                }
+            }
+        }
+
+        let viewport_size = window.viewport_size();
+        if let Some((image_width, image_height)) = self
+            .document
+            .as_ref()
+            .map(|document| (document.meta.width as f32, document.meta.height as f32))
+        {
+            let fit = viewport::fit_scale(
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+                image_width,
+                image_height,
+                settings.crop_mode,
+                settings.past_actual_size_enabled,
+                window.scale_factor(),
+            );
+            self.view.update_fit(fit);
+            self.view.clamp_pan(
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+                image_width,
+                image_height,
+            );
+        }
+
         let palette = Palette::for_window(window);
         let background = settings.background_rgb();
         let foreground = if perceived_brightness(background) > 0.5 {
@@ -482,35 +1108,100 @@ impl gpui_kit::Render for MainWindow {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     self_focus(window, this, cx);
                     if event.click_count == 2 {
+                        this.drag = None;
                         this.toggle_full_screen(window, cx);
+                    } else if this.document.is_some() {
+                        this.drag = Some(DragState {
+                            last: event.position,
+                        });
                     }
                 }),
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
-                    this.todo("reset zoom (middle click)");
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.reset_zoom(window, cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Navigate(gpui_kit::NavigationDirection::Back),
-                cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
-                    this.todo("previous file (mouse back button)");
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.step_file(-1, cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Navigate(gpui_kit::NavigationDirection::Forward),
-                cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
-                    this.todo("next file (mouse forward button)");
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.step_file(1, cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     self_focus(window, this, cx);
+                    this.drag = None;
                     this.open_context_menu_at(event.position, cx);
                 }),
             )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                let Some(drag) = this.drag else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.drag = None;
+                    return;
+                }
+                let dx = event.position.x.as_f32() - drag.last.x.as_f32();
+                let dy = event.position.y.as_f32() - drag.last.y.as_f32();
+                if dx == 0.0 && dy == 0.0 {
+                    return;
+                }
+                this.drag = Some(DragState {
+                    last: event.position,
+                });
+                let Some((image_width, image_height)) = this
+                    .document
+                    .as_ref()
+                    .map(|document| (document.meta.width as f32, document.meta.height as f32))
+                else {
+                    return;
+                };
+                let viewport = window.viewport_size();
+                this.view.pan_by(
+                    dx,
+                    dy,
+                    viewport.width.as_f32(),
+                    viewport.height.as_f32(),
+                    image_width,
+                    image_height,
+                );
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
+                    this.drag = None;
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
+                    this.drag = None;
+                }),
+            )
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+                this.handle_scroll(event, window, cx);
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, window, cx| {
+                let factor = (1.0 + event.delta).max(0.05);
+                let cursor_zoom = app_state::state(cx).settings().cursor_zoom;
+                let anchor =
+                    cursor_zoom.then_some((event.position.x.as_f32(), event.position.y.as_f32()));
+                let target = this.view.scale * factor;
+                this.zoom_to_scale(target, anchor, window, cx);
+                cx.stop_propagation();
+            }))
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if event.keystroke.key != "escape" {
@@ -529,22 +1220,79 @@ impl gpui_kit::Render for MainWindow {
                 this.toggle_full_screen(window, cx);
             }));
 
-        root = Self::attach_action_stubs(root, cx);
+        root = Self::attach_actions(root, cx);
 
-        let viewport = div()
+        let mut viewport = div()
+            .id("viewer-viewport")
+            .relative()
             .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .when_some(self.image_path.clone(), |this, path| {
-                this.child(
-                    img(path)
-                        .id("viewer-image")
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-            });
+            .overflow_hidden();
+
+        if let Some(document) = &self.document {
+            let image_width = document.meta.width as f32;
+            let image_height = document.meta.height as f32;
+            let (display_width, display_height) = self.view.display_size(image_width, image_height);
+            let (origin_x, origin_y) = self.view.origin(
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+                display_width,
+                display_height,
+            );
+            viewport = viewport.child(
+                div()
+                    .absolute()
+                    .left(px(origin_x))
+                    .top(px(origin_y))
+                    .w(px(display_width.max(1.0)))
+                    .h(px(display_height.max(1.0)))
+                    .child(
+                        img(document.render.clone())
+                            .id("viewer-image")
+                            .size_full()
+                            .object_fit(ObjectFit::Fill),
+                    ),
+            );
+        } else if let Some(error) = &self.image_error {
+            viewport = viewport.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .text_color(rgb(foreground))
+                            .child("Unable to open image"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(0x9A9A9F))
+                            .child(self.title_text.clone()),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(460.))
+                            .text_size(px(11.5))
+                            .text_color(rgb(0x8A8A8F))
+                            .child(error.clone()),
+                    ),
+            );
+        } else if self.loading {
+            viewport = viewport.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .text_color(rgb(0x9A9A9F))
+                    .child("Loading…"),
+            );
+        }
 
         let mut root = root.child(viewport);
 
@@ -607,6 +1355,13 @@ impl gpui_kit::Render for MainWindow {
 fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindow>) {
     if !this.focus_handle.is_focused(window) {
         window.focus(&this.focus_handle, cx);
+    }
+}
+
+fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
+    match delta {
+        ScrollDelta::Pixels(delta) => (delta.x.as_f32(), delta.y.as_f32()),
+        ScrollDelta::Lines(delta) => (delta.x * 40.0, delta.y * 40.0),
     }
 }
 

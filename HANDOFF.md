@@ -1,21 +1,22 @@
 # picViewerApp 项目交接（HANDOFF）
 
-> 最后更新：2026-10-17
+> 最后更新：2026-10-18
 > 本文件用于跨会话/跨 AI 交接。上一个会话因为项目改名（`qView` / `pivViewerApp` → `picViewerApp`）丢失了对话上下文，
 > 因此以仓库代码 + [README.md](README.md) + 本文件为准。
 >
-> 新会话请先读：**本文件 → [README.md](README.md) → `src/windows.rs` / `src/main_window.rs` / `src/actions.rs`**。
+> 新会话请先读：**本文件 → [README.md](README.md) → `src/main_window.rs` / `src/image_document.rs` / `src/viewport.rs` / `src/folder.rs` / `src/windows.rs`**。
 
 ---
 
 ## 0. 30 秒摘要
 
 - 这是一个用 **Rust + GPUI（gpui-kit 0.7.3）** 在 macOS 上复刻 **qView 7.0** 界面与交互结构的项目。
-- **当前阶段只做界面**：界面 shell 已基本完整；图片缩放/平移/旋转/导航/文件操作等功能**故意保留为方法桩和日志**，后续再实现。
-- 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**（修复了原来的拼写错误 `pivViewerApp`，以及二进制名 `qView`）。
+- **界面 shell 已完整**；**查看器核心 P0 已实现**：真实解码（含 EXIF 方向/SVG/动画）、缩放/平移/视口、文件夹扫描排序与前后导航、后台解码 + 相邻预加载缓存。
+- 仍为桩的功能：旋转/镜像/翻转、幻灯片与动画控制、文件操作、文件对话框/拖拽打开、Open URL、Open With、更新检查、i18n 等。
+- 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行，`cargo build` / `cargo test` / 无头截图均通过。
-- ⚠️ **仓库目前还没有任何 commit**（`git log` 为空）。切换会话前建议先提交一次基线，避免再次丢内容。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（23 passed）、无头截图 ✅。
+- Git：基线 commit `35ef210`；P0 改动已在本轮完成（具体提交见 `git log`）。
 
 ---
 
@@ -23,17 +24,17 @@
 
 复刻对象：[qView](https://github.com/jurplel/qView) 7.0（Qt 图片查看器）的 macOS 界面。
 
-当前阶段（用户已明确）：
+阶段历史与当前目标：
 
-1. **先把界面完整复刻/复核好**；
-2. 功能（图像核心、文件操作等）后面再做；
-3. 暂时只需保留对应的方法块/Action 桩，点击时有日志即可；
-4. 不要为了“让它能跑”而提前写功能实现。
+1. 任务最初要求**先把界面完整复刻/复核好**；
+2. 随后用户明确要求实现 P0 的 1/2/3：**图像加载核心、视口（缩放/平移）、文件夹导航**；
+3. P0 已完成（2026-10-18），接下来仍建议继续做界面真机复核，然后进入 P1；
+4. P1 及以后的功能（旋转、幻灯片、文件操作、Open URL、Open With 等）仍必须保持方法桩/日志，不要顺手实现。
 
-因此本阶段的正确工作方式是：
+当前阶段的工作方式：
 
-- 对照 qView 7.0 检查布局、字号、间距、颜色、菜单结构、快捷键、窗口行为；
-- 修 UI 问题、补齐遗漏的界面状态；
+- P0 代码变更需保持菜单/Action/快捷键/对话框接口不变；
+- 仍要对照 qView 7.0 检查布局、字号、间距、颜色、菜单结构、窗口行为；
 - 功能桩保持 `todo` 日志，并确保菜单/快捷键/对话框都能正确触发；
 - 在 README / 本文件的“功能桩”表中记录状态。
 
@@ -47,9 +48,10 @@
    - 应用显示名：`picViewerApp`
    - `qView` 只作为**上游项目名/致谢对象**出现，不再作为本程序名。
 
-2. **本阶段不要实现查看器功能。**
-   - 用户要求先做界面复核；除非用户明确说“开始实现功能”，否则不要把 `todo()` 桩替换成真实逻辑。
-   - 新增动作时继续沿用“界面接好 + 日志桩”的模式。
+2. **不要回退 P0，也不要顺手实现 P1。**
+   - P0（解码、视口、文件夹导航）已经实现，相关 Action 不再是桩；见 §7。
+   - 其余 `todo()` 桩（旋转、幻灯片、文件操作等）仍保持日志，等用户明确指定再做。
+   - 新增动作时继续沿用“界面接好 + 日志桩”的模式，除非该动作属于用户当前明确要求的阶段。
 
 3. **UI 文案除产品名外，保持 qView 的英文原文。**
    - 不要擅自翻译成中文；qView 7.0 的原文用于逐项对照。
@@ -81,25 +83,26 @@
 
 ---
 
-## 3. 当前状态（2026-10-17 已验证）
+## 3. 当前状态（2026-10-18 已验证）
 
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 2 passed（`src/shortcuts.rs` 的快捷键解析/显示测试） |
+| `cargo test` | ✅ 23 passed（image_document 6 + viewport 9 + folder 6 + shortcuts 2） |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
-| `cargo run --package picViewerApp --bin picViewerApp` | ✅ 成功启动，Launch Services 识别为 `picViewerApp` |
-| 无头截图 | ✅ 已用改名后的代码重新生成 `docs/screenshots/*.png` |
-| Git | ⚠️ **无 commit**，全部改动还在工作区/索引中 |
+| `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
+| 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
+| Git | ✅ 基线 commit `35ef210`；P0 改动已在本轮提交 |
 
 补充说明：
 
-- 当前工作区里旧 `pivViewerApp.iml` 在索引中显示为“先添加后删除”，新 `picViewerApp.iml` 尚未跟踪。
-  第一次提交前执行 `git add -A`，让 .iml 文件以重命名形式入库。
+- P0 的异步加载、缓存、拖拽/滚轮/捏合交互目前只有单元测试覆盖纯逻辑；
+  GPUI 交互需要真机手工验证（滚轮缩放、拖拽平移、方向键导航）。
 - 在受限沙箱中运行时，日志可能出现：
   `could not create ~/Library/Application Support/picViewerApp: Operation not permitted`。
   这是沙箱禁止写用户目录造成的，不是程序 bug；IDE 正常运行时首次会创建该目录。
 - 依赖 `block v0.1.6` 会报 future-incompatibility 警告，是上游依赖问题，可忽略。
+- 现在新增了 `usvg` 直接依赖（与 GPUI 已使用的 0.46 版本一致），用于读取 SVG 尺寸。
 
 ---
 
@@ -184,25 +187,28 @@ src/main.rs
 | `src/windows.rs` | 应用启动、全局 Action 注册、主窗口/各对话框打开与复用、窗口关闭/隐藏 | ✅ 界面壳 |
 | `src/app_state.rs` | 全局 `AppState`：`Preferences`、最近文件、设置、窗口句柄、`has_image`/`fullscreen` | ✅ |
 | `src/app_menu.rs` | 原生 macOS 菜单栏（picViewerApp / File / Edit / View / Go / Tools / Window / Help） | ✅ |
-| `src/actions.rs` | 全部 Action 定义 + 根据快捷键表动态注册 key bindings | ✅ Action 桩 |
+| `src/actions.rs` | 全部 Action 定义 + 根据快捷键表动态注册 key bindings | ✅ Action 定义 |
 | `src/shortcuts.rs` | qView 的 36 条可配置快捷键、macOS 符号格式化、冲突检测 | ✅（含 2 个单测） |
 | `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件、配置路径 | ✅ 状态层 |
 | `src/theme.rs` | `APP_NAME`/`APP_VERSION`、深/浅色调色板、尺寸、Material 图标码位 | ✅ |
-| `src/main_window.rs` | 查看器主窗口、标题模式、全屏详情栏、右键菜单、图片预览、Action 桩 | ✅ 界面壳 |
+| `src/main_window.rs` | 查看器主窗口、异步/同步解码、缓存预加载、视口交互、导航、标题模式、全屏、右键菜单 | ✅ P0 |
+| `src/image_document.rs` | 图像解码、EXIF 方向、SVG 栅格化、元数据、错误信息 | ✅ P0（含单测） |
+| `src/viewport.rs` | 适应/原始尺寸/缩放/平移/裁剪的纯数学逻辑 | ✅ P0（含单测） |
+| `src/folder.rs` | 目录扫描、6 种排序、隐藏文件过滤、首/前/后/末/随机导航 | ✅ P0（含单测） |
 | `src/ui/macos.rs` | macOS：隐藏代替销毁、显示、深色外观、对话框配置 | ✅ |
 | `src/ui/menu.rs` | 自绘右键菜单/下拉菜单、子菜单、边缘翻转、悬停/选中 | ✅ |
 | `src/ui/widgets.rs` | 复选框、单选框、下拉框、数字框、按钮、文本框等表单控件 | ✅ |
 | `src/dialogs/options.rs` | Settings 四分类 + 快捷键表 + 覆盖弹层（最大的界面文件） | ✅ |
 | `src/dialogs/welcome.rs` | Welcome 窗口 | ✅ |
 | `src/dialogs/about.rs` | About 窗口（标题字号已适配长产品名） | ✅ |
-| `src/dialogs/info.rs` | File Info（实际读取尺寸/大小/MIME） | ✅ |
+| `src/dialogs/info.rs` | File Info（实际读取尺寸/大小/MIME；方向校正后的尺寸） | ✅ |
 | `src/dialogs/prompt.rs` | Rename… / Open URL… 输入框 | ✅ UI，操作为桩 |
 | `src/dialogs/message.rs` | 删除确认框 | ✅ UI，文件操作待实现 |
 | `src/dialogs/open_with.rs` | Open With 选择窗口 | ✅ UI，启动应用为桩 |
 | `src/snapshot.rs` | 无头 GPUI 渲染辅助（仅 `snapshot` feature） | ✅ |
 | `examples/snapshot.rs` | 渲染全部界面到 `docs/screenshots/` | ✅ |
 | `docs/demo.jpg` | 程序生成的示例图片 | ✅ |
-| `docs/screenshots/` | 视觉基准截图（已按新名字重新生成） | ✅ |
+| `docs/screenshots/` | 视觉基准截图（含 200% 缩放视口） | ✅ |
 
 字体资源：`assets/fonts/`（Lato Regular/Light、Material Icons Outlined），来自 qView 资源，
 许可见 `THIRD_PARTY_NOTICES.md`。
@@ -277,20 +283,45 @@ src/main.rs
 
 ---
 
-## 7. 功能桩清单（后面实现，现在别填）
+### 6.8 查看器核心（P0，已实现）
 
-核心原则：**界面/菜单/快捷键/对话框都已接好，桩只负责 `eprintln!` 日志**。
+- **解码**：`image` crate 静态/多帧解码（JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等；AVIF 暂未启用）；
+  `usvg` + GPUI `SvgRenderer` 支持 SVG；EXIF orientation 已在元数据与像素上应用。
+- **动画**：GIF / 动态 WebP 保留帧延迟，交给 GPUI `img()` 播放。
+- **错误**：解码/权限/格式失败显示文件名 + 具体错误，不空白。
+- **后台加载**：导航时在 `background_executor` 解码，避免卡 UI；token 防止过期结果覆盖新图。
+- **缓存预加载**：当前图 + 相邻图 LRU（最多 6 个），按 `preloadingmode` 取 ±1 或 ±2；
+  超大图（>80MP 或 >256MB）不预加载。
+- **视口**：Zoom In/Out、Reset Zoom（fit）、Original Size（100% 设备像素）、滚轮缩放/滚动、
+  ⌘/Ctrl 翻转行为、光标锚点缩放、拖拽平移、双指捏合、中键重置。
+- **适配模式**：Fit whole / Fit height / Fit width；窗口大小变化时保持逻辑。
+- **窗口自动尺寸**：`windowresizemode` 0/1/2，使用屏幕可见区域与
+  `min/maxwindowresizedpercentage` 限制；截图 harness 用 `suppress_window_resize()` 固定尺寸。
+- **文件夹导航**：Name（自然排序）/Modified/Created/Size/Type/Random，升/降序，`skiphidden`，
+  `loopfoldersenabled`，首/前/后/末/随机；方向键、Home/End、鼠标后退/前进键。
+- **标题栏**：Practical/Verbose 模式显示真实的 `当前位置/总数`。
+
+## 7. 功能状态：已实现 vs 功能桩
+
+### 7.1 已实现（P0，不要回退）
+
+- 图像解码、EXIF 方向、SVG、GIF/WebP 动画、错误视图；
+- 后台解码、相邻预加载、LRU 缓存、大图保护；
+- 缩放/平移/原始尺寸/适应窗口、滚轮/拖拽/捏合/中键；
+- 文件夹扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机；
+- 窗口按图像自动调整尺寸（含屏幕百分比限制）；
+- Reload File、Show in Finder、Open Recent 的真正执行；
+- 标题栏显示 `当前位置/总数`。
+
+### 7.2 仍为功能桩（P1，别顺手填）
 
 | 功能 | 当前实现 | 以后实现位置 |
 | --- | --- | --- |
-| 打开文件对话框 / Open | `register_global_actions` 里打印日志 | `src/windows.rs`（Open action） |
-| Open Recent | 右键/菜单条目可生成，Recent1–10 是桩 | `MainWindow::attach_action_stubs` + 最近文件模型 |
-| 缩放（放大/缩小/重置/原始尺寸/适应窗口） | 日志桩 | `MainWindow::attach_action_stubs` + viewport 状态 |
-| 平移 | 未实现（Welcome 文案提到拖拽，但目前没有） | `MainWindow` viewport |
-| 旋转 / 镜像 / 翻转 | 日志桩 | 同上 |
-| 文件夹导航（首/前/后/末/随机） | 日志桩 | 新建目录/排序模型 + `MainWindow` |
+| 打开文件对话框 / Open | `register_global_actions` 里打印日志（命令行/Open Recent 可用） | `src/windows.rs`（Open action） |
+| 拖拽文件打开 | 未实现 | `MainWindow` / 窗口事件 |
+| 旋转 / 镜像 / 翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | `MainWindow` + 动画控制 |
-| 复制 / 粘贴 / 重新加载 / Show in Finder | 日志桩 | `MainWindow::attach_action_stubs` |
+| 复制 / 粘贴 | 日志桩 | `MainWindow::attach_actions` |
 | 删除到废纸篓 / 永久删除 / 撤销 | 确认框已就绪，确认后只打印日志 | `src/windows.rs` + `src/dialogs/message.rs` |
 | 重命名文件 | Rename 对话框已就绪，确认后只打印日志 | `src/dialogs/prompt.rs` |
 | Open URL 下载 | 输入框已就绪，确认后只打印日志 | `src/dialogs/prompt.rs` |
@@ -298,21 +329,23 @@ src/main.rs
 | 更新检查 / 官网链接 | 日志桩 | `src/dialogs/about.rs` |
 | 隐藏标题栏 / Dock 最近文件 / 窗口几何持久化 | 设置项已保存，未系统级生效 | 平台集成层 |
 | i18n | 设置项与语言列表已存在，界面仍为英文 | 全局文案层 |
+| HEIC/HEIF、JP2、JXL、AVIF、ICC/Display P3 | 无解码/色彩管理 | `src/image_document.rs` |
 
 补充：
 
 - “可工作的” Action：Quit、NewWindow、CloseWindow/CloseAll（隐藏）、Settings、About、Welcome、
   ClearRecents、Hide/Hide Others/Show All、Minimize/Zoom/BringAllToFront、ToggleFullScreen、
-  ShowFileInfo、以及打开 Rename/Open URL/Open With/删除确认这些对话框。
+  ShowFileInfo、Zoom In/Out/Reset/Original、First/Previous/Next/Last/Random、ReloadFile、
+  OpenContainingFolder、Recent1–10，以及打开 Rename/Open URL/Open With/删除确认这些对话框。
 - “未工作的” Action 就是上表：它们**故意**只打印日志。
-- Welcome 里的 “Drag the image / Scroll to zoom / arrow keys switch files” 是照搬 qView 的文案；
-  这些功能在当前 UI 阶段尚未实现，**不要误以为已经可用**。
+- Welcome 里的 “Drag the image / Scroll to zoom / arrow keys switch files” 现在都已实现，
+  Welcome 文案不再是超前宣传。
 
 常用桩位置：
 
 - `src/main_window.rs::MainWindow::todo()`
-- `src/main_window.rs::MainWindow::attach_action_stubs()`（ReloadFile、Copy/Paste、缩放、旋转、导航、幻灯片等）
-- `src/windows.rs::register_global_actions()`（Open、Quit、窗口/菜单动作）
+- `src/main_window.rs::MainWindow::attach_actions()`（旋转、复制/粘贴、幻灯片等）
+- `src/windows.rs::register_global_actions()`（Open action；其他窗口动作）
 - `src/dialogs/{prompt,message,open_with,about}.rs`（确认后的实际逻辑）
 
 ---
@@ -342,8 +375,9 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 - 全局 `AppState` 通过 GPUI 的 global 机制保存：`prefs`、`main_view`、各对话框窗口/视图句柄、
   `has_image`、`fullscreen`。
 - Settings 持久化为 JSON；`AppState::save()` 在修改后调用。
-- 设置应用是分级的：背景色、标题栏模式、强制深色会立即影响主窗口；
-  其他查看器设置目前只保存状态。
+- 设置应用是分级的：背景色、标题栏、强制深色、滚动/缩放/裁剪、预加载、排序、
+  窗口尺寸模式会立即或在下次加载时生效；`filtering`/`scaling`（平滑缩放开关）、
+  语言、隐藏标题栏、Dock 最近文件、窗口几何仍未系统级生效。
 - 对话框复用：`windows.rs` 通过 `raise_existing` / 存储的 handle 判断是否已存在，隐藏时重新显示。
 - 窗口显示统一走 `defer_show`，避免在打开过程中再次操作 NSWindow。
 
@@ -360,56 +394,52 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 
 ### 8.5 已知差异 / 风险
 
-1. **仓库无 commit**：切会话前建议提交基线；否则 `git clean` 会丢全部内容。
-2. `docs/screenshots/` 已按新名字重新生成；如果改了 UI 请重跑截图并检查。
+1. 基线 commit 已存在；P0 完成后请再提交一次，避免切会话丢改动。
+2. `docs/screenshots/` 已重新生成（含缩放截图）；改 UI 后请重跑并检查。
 3. 多窗口时菜单的 `has_image` 是全局状态（单窗口与 qView 默认场景一致）。
 4. AppKit Window 菜单仍可能列出隐藏的对话框（`setExcludedFromWindowsMenu:` 未完全生效）。
 5. `--settings` / `--welcome` / `--about` 是开发开关，不是产品功能。
 6. 只有在受限沙箱里才会出现 `~/Library` 写入告警；正常 IDE/终端运行不会。
 7. Rust edition 2024；`gpui-kit` 0.7.3；`gpui-pre-platform` 精确 0.3.9，别随意升级。
-8. 没有 UI 自动化测试；界面回归主要依赖 snapshot 截图 + 手工检查。
+8. 没有 UI 自动化测试；视口/文件夹纯逻辑有单测，GPUI 交互靠 snapshot + 手工检查。
+9. 解码在后台线程；切换图片很快时旧结果靠 `load_token` 丢弃，别把 token 检查去掉。
+10. `RenderImage` 是整图 RGBA（GIF 为全部帧），大图/长动画内存占用高；缓存上限 6 张，
+    预加载已对 >80MP / >256MB 做跳过。改缓存策略时注意内存。
+11. SVG 是加载时按固定倍率栅格化，极限放大变模糊；HEIC/JP2/JXL/ICC 尚未支持。
+12. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须调用 `suppress_window_resize()`，
+    否则快照窗口会被改成图像尺寸。
 
 ---
 
-## 9. 下一阶段建议
+## 9. 下一步建议
 
-### 第一阶段：界面复核（当前任务）
+### 9.1 先真机复核 P0（当前优先）
 
-按这个顺序检查，发现问题只改 UI，不实现功能：
+单元测试覆盖了纯数学/扫描逻辑，但 GPUI 交互和视觉效果仍需在真机上逐项验证：
 
-- [ ] 空窗口、带图片窗口、四种标题栏模式。
-- [ ] 原生菜单：所有菜单项、快捷键显示、禁用状态、全屏状态。
-- [ ] 右键菜单：三条打开路径、子菜单、悬停、键盘、窗口右/下边缘翻转。
-- [ ] Settings 四个分类逐项对照；Apply / Cancel / Restore Defaults / OK。
-- [ ] Shortcuts 表格：双击编辑、键位捕获、冲突、恢复默认、重启后持久化。
-- [ ] 颜色选择弹层、语言重启提示。
-- [ ] Welcome（首次启动仅一次）、About、File Info、Rename、Open URL、删除确认、Open With。
-- [ ] 系统浅色/深色外观、强制深色、全屏详情栏。
-- [ ] 小窗口（最小 160×120）、长文件名、超长标题模式 3。
-- [ ] 关闭/重新打开窗口、⌘Q、Quit on last window closed、对话框复用。
-- [ ] 修改后重新生成 `docs/screenshots/`，与 qView 7.0 截图逐项比对。
+- [ ] 打开示例图：fit、Original Size、Zoom In/Out、Reset Zoom、中键重置。
+- [ ] 滚轮/触控板：Zoom / Auto / Scroll 三种模式；⌘/Ctrl 翻转；光标锚点；Fractional Zoom 开关。
+- [ ] 拖拽平移与边界钳制；双指捏合；小图在大窗口中的居中。
+- [ ] Crop Mode 三种模式；窗口手动缩放后 fit 是否保持。
+- [ ] Window Resize Mode 0/1/2；Min/Max Window Resized Percentage。
+- [ ] 文件夹导航：方向键、Home/End、随机、循环开关、各排序模式与降序、隐藏文件。
+- [ ] 标题栏 Practical/Verbose 的 `当前位置/总数`、四种标题模式。
+- [ ] 格式：PNG/JPEG/GIF 动画/WebP/SVG/损坏文件/超大图；EXIF 旋转照片。
+- [ ] 预加载与内存：快速连续翻页、Extended 模式、超大图跳过预加载。
+- [ ] UI 复核仍按 §6 的清单对照 qView 7.0；修改视觉后重跑截图。
 
-复核时的注意点：
+### 9.2 P1 及以后（按优先级）
 
-- 不要因为“点了没反应”就去补功能——先确认这是桩（日志）还是 UI 绑定漏了。
-- 产品名字更长，About 标题已经缩到 48px；如果未来改名要重新评估字号/换行。
-- 当前 Welcome 的提示文案超前于实现，属于已知 UI-only 阶段差异，可先保留以便对照上游。
-
-### 第二阶段：查看器核心（等用户明确发话）
-
-建议拆成独立小步，每步都能编译/截图/手工验证：
-
-1. 图像解码与 viewport 模型（缩放/平移/原始尺寸/适应窗口/crop mode）；
-2. 文件夹模型 + 排序 + 首/前/后/末/随机导航；
-3. 文件操作（trash/delete/undo/rename、Show in Finder、Open 对话框、拖拽打开）；
-4. 幻灯片 + GIF/WebP 动画控制（暂停/逐帧/速度）；
+1. 打开文件对话框（`cx.prompt_for_paths` 可用）+ 拖拽文件打开；
+2. 旋转/镜像/翻转（作用于 `RenderImage` 或视口变换）+ Save Frame As；
+3. 幻灯片与 GIF/WebP 动画控制（暂停/逐帧/速度）；
+4. 文件操作（trash/delete/undo/rename、Show in Finder 已有）；
 5. Open URL 下载、Open With 启动、更新检查；
-6. i18n、隐藏标题栏、Dock 最近文件、窗口几何持久化；
-7. 打包/签名（如果需要 .app）。
+6. HEIC/HEIF、JP2、JXL、ICC/Display P3；
+7. i18n、隐藏标题栏、Dock 最近文件、窗口几何持久化；
+8. 打包/签名（如果需要 .app）。
 
-实现功能时替换桩，但保持菜单/快捷键/对话框接口不变；为纯逻辑补单元测试。
-
----
+实现 P1 时替换桩，但保持菜单/快捷键/对话框接口不变；为纯逻辑补单元测试。
 
 ## 10. 给下一个 AI 会话的启动提示（可直接复制）
 
@@ -420,13 +450,18 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 请先完整阅读：
 1) HANDOFF.md
 2) README.md
-3) src/windows.rs、src/main_window.rs、src/actions.rs
+3) src/main_window.rs、src/image_document.rs、src/viewport.rs、src/folder.rs
 
-当前阶段只做 UI 复核，不要实现图片功能：
-- 所有功能动作都是故意留的桩（日志），只有界面/菜单/快捷键/对话框接好；
+当前状态：界面 shell 与查看器核心 P0 已实现（真实解码/EXIF/SVG/动画、缩放平移、
+文件夹排序与前后导航、后台解码与相邻预加载缓存）。P1 功能仍是桩。
+
+请遵守：
+- 先真机复核 P0（HANDOFF §9.1），修 UI/交互问题；
+- 不要顺手实现 §7.2 的 P1 桩，除非我明确指定；
 - 关闭窗口必须走 src/ui/macos.rs 的隐藏逻辑，不能销毁 NSWindow；
 - 应用名固定为 picViewerApp，lib crate 为 picviewer，不要再改名；
-- 除产品名外，UI 文案保持 qView 英文原文。
+- 除产品名外，UI 文案保持 qView 英文原文；
+- 新增解码格式/依赖前先说明。
 
 先运行基线：
 cargo build
@@ -434,15 +469,22 @@ cargo test
 cargo run --offline -- docs/demo.jpg
 cargo run --offline --example snapshot --features snapshot
 
-然后对照 qView 7.0 做界面复核，列出差异并逐项修正；每次改完重新生成截图。
-除非我明确说“开始实现功能”，否则不要填任何功能桩。
+每次改完重新生成截图；如果改了功能状态，同步更新 README/HANDOFF。
 ```
-
----
-
 ## 11. 交接变更记录
 
-- **2026-10-17（当前会话）**
+- **2026-10-18（当前会话）**
+  - 实现 P0-1 图像加载核心：`image` 解码、EXIF 方向、SVG（usvg + GPUI SvgRenderer）、
+    GIF/动态 WebP 帧、错误视图、后台解码、相邻预加载 LRU 缓存、大图保护；
+  - 实现 P0-2 视口：fit/original/zoom/pan/滚轮/拖拽/捏合/中键、crop mode、
+    scrollzoom/fractionalzoom/cursorzoom/scalefactor、windowresizemode 与屏幕百分比；
+  - 实现 P0-3 文件夹导航：扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机、方向键；
+  - 新增 `src/image_document.rs`、`src/viewport.rs`、`src/folder.rs` 及 21 个新单测（总测试数 23）；
+  - File Info 使用方向校正后的元数据；标题栏 Practical/Verbose 显示真实位置/总数；
+  - 新增 200% 视口截图 `docs/screenshots/main-zoomed.png`；
+  - 更新 README 与 HANDOFF 的功能状态。
+
+- **2026-10-17（上一会话）**
   - 修复项目名拼写：`pivViewerApp` → `picViewerApp`；
   - 二进制 `qView` → `picViewerApp`，`default-run`、lib crate `piviewer` → `picviewer` 同步；
   - 入口 `src/main.rs` 调用 `picviewer::windows::run()`；

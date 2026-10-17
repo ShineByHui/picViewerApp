@@ -1,8 +1,8 @@
 # picViewerApp / qView UI 复刻（Rust + GPUI）
 
 这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（版本 7.0）界面与交互结构的项目。
-当前阶段的目标是**先把界面完整复刻出来**；图片查看器的核心功能（缩放、平移、旋转、文件导航、幻灯片、文件操作等）
-在代码中保留了对应的方法/动作块，后续逐步补齐。
+当前阶段已完成界面复刻和查看器核心 P0（真实解码、缩放/平移、文件夹导航、预加载缓存）；
+旋转、幻灯片、文件操作、联网等仍保留对应的方法/动作块，后续逐步补齐。
 
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）
@@ -23,6 +23,10 @@
 | Window | Miscellaneous | Shortcuts |
 | --- | --- | --- |
 | ![Window](docs/screenshots/settings-window.png) | ![Misc](docs/screenshots/settings-misc.png) | ![Shortcuts](docs/screenshots/settings-shortcuts.png) |
+
+放大/平移视口（200%）：
+
+![Zoomed viewer](docs/screenshots/main-zoomed.png)
 
 快捷键编辑与颜色选择：
 
@@ -58,30 +62,49 @@
   Open URL…、删除确认、Open With。
 - **行为**：双击切换全屏、ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
   设置实时应用到主窗口（背景色、标题栏文本、强制深色标题栏）、首次启动欢迎窗口、
-  打开图片后自动写入 Open Recent、`Quit on last window closed` 生效。
+  通过命令行参数 / Open Recent 打开的图片会写入 Open Recent、`Quit on last window closed` 生效。
+
+## 查看器核心（P0，已实现）
+
+- **真实解码**：使用 `image` crate 解码 JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等格式，
+  用 `usvg` + GPUI `SvgRenderer` 支持 SVG；读取 EXIF 方向并自动校正宽高。
+- **错误状态**：解码失败时在画布中显示文件名和具体错误，不会静默空白。
+- **动画**：GIF / 动态 WebP 的多帧与帧延迟直接交给 GPUI `img()` 播放。
+- **预加载 / 缓存**：后台线程解码，当前图像 + 相邻文件的小型 LRU 缓存；
+  预加载模式遵循 Settings（Disabled / Adjacent / Extended）。
+- **视口**：Zoom In/Out、Reset Zoom（适应窗口）、Original Size（100% 物理像素）、
+  滚轮缩放/滚动、⌘/Ctrl 切换、光标位置缩放、拖拽平移、双指捏合缩放、中键重置缩放。
+- **裁剪模式**：Fit whole image / Fit height / Fit width；窗口缩放后保持当前模式。
+- **设置生效**：`scrollzoom`、`scalefactor`、`fractionalzoom`、`cursorzoom`、
+  `cropmode`、`pastactualsizeenabled`、`scalingtwoenabled`、`windowresizemode` 与
+  最小/最大窗口尺寸百分比。
+- **文件夹导航**：扫描当前目录、按 Name/Modified/Created/Size/Type/Random 排序、
+  升序/降序、跳过隐藏文件、首张/上一张/下一张/末张/随机、循环开关、方向键与 Home/End。
+- **窗口自动尺寸**：`windowresizemode` 为 1（启动时）或 2（每次打开）时按图像尺寸调整窗口，
+  并受最小/最大屏幕百分比限制。
 
 ## 功能桩（后续实现）
 
-这些动作目前**只保留方法块和日志**，界面已接好，等查看器核心移植后即可填充：
+这些动作目前**只保留方法块和日志**，界面已接好，等后续功能阶段实现：
 
 | 区域 | 当前状态 | 位置 |
 | --- | --- | --- |
-| 打开文件对话框 / 最近文件 | 日志桩 | `src/windows.rs`、`src/main_window.rs` |
-| 缩放、平移、原始尺寸、适应窗口 | 日志桩 | `MainWindow::attach_action_stubs` |
-| 旋转、镜像、翻转 | 日志桩 | 同上 |
-| 文件夹内上一张/下一张/首尾/随机 | 日志桩 | 同上 |
+| 打开文件对话框 | 日志桩（命令行/Open Recent 可打开文件） | `src/windows.rs`（Open action） |
+| 拖拽文件打开 | 未实现 | `MainWindow` / 窗口事件 |
+| 旋转、镜像、翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | 同上 |
-| 复制/粘贴、重新加载、Finder 中显示 | 日志桩 | 同上 |
+| 复制 / 粘贴 | 日志桩 | 同上 |
 | 删除到废纸篓 / 永久删除 / 撤销删除 | 确认窗口已就绪，文件操作待实现 | `src/windows.rs` |
 | 重命名文件 | 输入窗口已就绪，文件操作待实现 | `src/dialogs/prompt.rs` |
-| Open URL 下载 | 输入窗口已就绪，下载待实现 | `src/dialogs/prompt.rs` |
+| Open URL 下载 | 输入框已就绪，下载待实现 | `src/dialogs/prompt.rs` |
 | Open With 启动应用 | 选择窗口已就绪，启动待实现 | `src/dialogs/open_with.rs` |
 | 更新检查 / 站点链接 | 日志桩 | `src/dialogs/about.rs` |
 | 隐藏标题栏、Dock 最近文件、窗口几何持久化 | 设置项已存在，系统集成待实现 | — |
 
-图片显示本身目前使用 GPUI 的 `img()`（支持 PNG/JPEG/GIF/WebP/BMP/TIFF 等由 GPUI 图片加载器支持的格式，
-GIF/WebP 动画由 GPUI 自动播放），作为界面阶段的预览能力；完整解码、颜色空间、SVG、HEIC、
-预加载和缓存策略会在查看器核心中实现。
+图像解码使用 `image` crate（静态图）与 GPUI `SvgRenderer`（SVG），
+GIF/WebP 动画由 GPUI `img()` 播放。EXIF 方向、透明通道、预加载与相邻文件缓存已实现。
+尚未支持：HEIC/HEIF、JPEG 2000、JXL、AVIF、ICC 色彩管理/Display P3 转换；
+超大图像会在后台解码但不会自动降采样。
 
 ## 运行
 
@@ -134,7 +157,10 @@ src/
   shortcuts.rs       qView 快捷键表、macOS 符号格式化、冲突辅助
   settings.rs        全部 qView 设置项与 JSON 持久化
   theme.rs           深色画布、浅色/深色对话框配色、Material 图标码位
-  main_window.rs     查看器窗口、右键菜单、全屏、动作桩
+  image_document.rs  图像解码、EXIF 方向、SVG、元数据与错误
+  viewport.rs        适配/缩放/平移数学（独立单测）
+  folder.rs          目录扫描、排序、前后导航（独立单测）
+  main_window.rs     查看器窗口、解码加载、视口交互、右键菜单、全屏
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
   ui/
     macos.rs         macOS 原生窗口隐藏/显示/深色外观/Window 菜单排除
@@ -181,8 +207,10 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 ## 已知差异 / 后续
 
 - 未实现 i18n（界面保持英文原文）；语言设置只会提示重启。
-- 未实现 qView 的完整图像核心：颜色空间、裁剪模式、平滑缩放、预加载、海量格式（SVG/HEIC/JP2 等）。
-- 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆、更新检查。
+- 未实现 HEIC/HEIF、JPEG 2000、JXL、AVIF 解码；未做 ICC 色彩管理与 Display P3 转换。
+- SVG 在加载时按固定倍率栅格化，极限放大时会变模糊。
+- 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、文件操作、Open URL、Open With、更新检查。
+- 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框

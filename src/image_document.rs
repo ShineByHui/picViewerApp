@@ -1,0 +1,373 @@
+//! Image loading, decoding and metadata.
+//!
+//! The UI used to rely on GPUI's `img(path)` loader. The viewer now needs the
+//! metadata up front (for fit/zoom and File Info), a readable error state, and
+//! a decoded image it can keep around for preloading. This module owns that
+//! work; decoding happens on a background thread from `MainWindow`.
+
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
+
+use gpui_kit::{RenderImage, SvgRenderer};
+use image::{
+    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader,
+    codecs::{gif::GifDecoder, webp::WebPDecoder},
+    metadata::Orientation,
+};
+
+/// Metadata shared by the viewer, the title bar and the File Info dialog.
+#[derive(Clone, Debug)]
+pub struct ImageMeta {
+    pub format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    pub file_size: u64,
+    pub modified: Option<SystemTime>,
+    pub is_svg: bool,
+}
+
+impl ImageMeta {
+    /// Read image dimensions without decoding all pixels.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let metadata =
+            fs::metadata(path).map_err(|err| format!("could not read metadata: {err}"))?;
+        let file_size = metadata.len();
+        let modified = metadata.modified().ok();
+
+        if is_svg(path) {
+            let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+            let (width, height) = svg_dimensions(&bytes)?;
+            return Ok(Self {
+                format: ImageFormat::from_extension("svg").unwrap_or(ImageFormat::Png),
+                width,
+                height,
+                frames: 1,
+                file_size,
+                modified,
+                is_svg: true,
+            });
+        }
+
+        let reader = ImageReader::open(path)
+            .map_err(|err| format!("could not open image: {err}"))?
+            .with_guessed_format()
+            .map_err(|err| format!("could not detect image format: {err}"))?;
+        let format = reader
+            .format()
+            .ok_or_else(|| "unsupported or unknown image format".to_string())?;
+        let mut decoder = reader
+            .into_decoder()
+            .map_err(|err| format!("could not create decoder: {err}"))?;
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let (width, height) = decoder.dimensions();
+        let (width, height) = oriented_dimensions(width, height, orientation);
+
+        Ok(Self {
+            format,
+            width,
+            height,
+            frames: 1,
+            file_size,
+            modified,
+            is_svg: false,
+        })
+    }
+}
+
+/// A fully decoded image. `render` is ready for GPUI's `img()` element.
+#[derive(Clone)]
+pub struct ImageDocument {
+    pub path: PathBuf,
+    pub name: String,
+    pub meta: ImageMeta,
+    pub render: Arc<RenderImage>,
+}
+
+impl ImageDocument {
+    /// Decode an image. Safe to call from a background executor.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+        let mut meta = ImageMeta::read(path)?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+
+        if meta.is_svg {
+            let render = decode_svg(&bytes)?;
+            meta.frames = 1;
+            return Ok(Self {
+                path: path.to_path_buf(),
+                name,
+                meta,
+                render,
+            });
+        }
+
+        let format =
+            image::guess_format(&bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
+        let frames = match format {
+            ImageFormat::Gif => decode_gif(&bytes)?,
+            ImageFormat::WebP => decode_webp(&bytes)?,
+            _ => decode_static(&bytes, format)?,
+        };
+        let (width, height) = first_frame_dimensions(&frames)?;
+
+        meta.format = format;
+        meta.width = width;
+        meta.height = height;
+        meta.frames = frames.len() as u32;
+
+        Ok(Self {
+            path: path.to_path_buf(),
+            name,
+            meta,
+            render: Arc::new(RenderImage::new(frames)),
+        })
+    }
+
+    pub fn is_animated(&self) -> bool {
+        self.meta.frames > 1
+    }
+
+    /// Frame count as reported by the decoder; `None` for images without
+    /// multi-frame information.
+    pub fn frame_count(&self) -> Option<u32> {
+        self.is_animated().then_some(self.meta.frames)
+    }
+}
+
+/// Recognized image extensions. Keep this aligned with the codecs supported by
+/// the `image` crate plus SVG. HEIC/JP2/JXL are not decoded yet.
+pub fn is_image_path(path: &Path) -> bool {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    if extension.eq_ignore_ascii_case("svg") {
+        return true;
+    }
+    // `image` 0.25 without `avif-native` can recognize .avif but has no
+    // decoder, so keep AVIF out of folder lists until decoding is enabled.
+    if extension.eq_ignore_ascii_case("avif") {
+        return false;
+    }
+    image::ImageFormat::from_extension(extension)
+        .map(|format| format.reading_enabled())
+        .unwrap_or(false)
+}
+
+fn is_svg(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("svg"))
+        .unwrap_or(false)
+}
+
+fn decode_static(bytes: &[u8], format: ImageFormat) -> Result<Vec<Frame>, String> {
+    let reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|err| format!("could not create decoder: {err}"))?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)
+        .map_err(|err| format!("could not decode image: {err}"))?;
+    image.apply_orientation(orientation);
+    let mut frame = Frame::new(image.into_rgba8());
+    swap_rgba_to_bgra(frame.buffer_mut());
+    Ok(vec![frame])
+}
+
+fn decode_gif(bytes: &[u8]) -> Result<Vec<Frame>, String> {
+    let decoder = GifDecoder::new(Cursor::new(bytes))
+        .map_err(|err| format!("could not decode GIF: {err}"))?;
+    let mut frames = Vec::new();
+    for frame in decoder.into_frames() {
+        match frame {
+            Ok(mut frame) => {
+                swap_rgba_to_bgra(frame.buffer_mut());
+                frames.push(frame);
+            }
+            Err(err) => eprintln!("picViewerApp: skipping GIF frame: {err}"),
+        }
+    }
+    if frames.is_empty() {
+        return Err("GIF contained no decodable frames".to_string());
+    }
+    Ok(frames)
+}
+
+fn decode_webp(bytes: &[u8]) -> Result<Vec<Frame>, String> {
+    let mut decoder = WebPDecoder::new(Cursor::new(bytes))
+        .map_err(|err| format!("could not decode WebP: {err}"))?;
+    if !decoder.has_animation() {
+        return decode_static(bytes, ImageFormat::WebP);
+    }
+
+    let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
+    let mut frames = Vec::new();
+    for frame in decoder.into_frames() {
+        match frame {
+            Ok(mut frame) => {
+                swap_rgba_to_bgra(frame.buffer_mut());
+                frames.push(frame);
+            }
+            Err(err) => eprintln!("picViewerApp: skipping WebP frame: {err}"),
+        }
+    }
+    if frames.is_empty() {
+        return Err("WebP contained no decodable frames".to_string());
+    }
+    Ok(frames)
+}
+
+fn decode_svg(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
+    let (width, height) = svg_dimensions(bytes)?;
+    let longest = width.max(height) as f32;
+    // Rasterise at a modest multiple of the intrinsic size: enough for Retina
+    // displays and casual zooming, while keeping the texture bounded.
+    let scale = if longest <= 512.0 {
+        2.0
+    } else if longest <= 2048.0 {
+        1.0
+    } else {
+        0.5
+    };
+    let renderer = SvgRenderer::new(Arc::new(()));
+    renderer
+        .render_single_frame(bytes, scale)
+        .map_err(|err| format!("could not render SVG: {err}"))
+}
+
+fn svg_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())
+        .map_err(|err| format!("could not parse SVG: {err}"))?;
+    let size = tree.size();
+    let width = size.width().round().max(1.0) as u32;
+    let height = size.height().round().max(1.0) as u32;
+    Ok((width, height))
+}
+
+fn first_frame_dimensions(frames: &[Frame]) -> Result<(u32, u32), String> {
+    let frame = frames
+        .first()
+        .ok_or_else(|| "image contained no frames".to_string())?;
+    let (width, height) = frame.buffer().dimensions();
+    Ok((width, height))
+}
+
+fn oriented_dimensions(width: u32, height: u32, orientation: Orientation) -> (u32, u32) {
+    match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => (height, width),
+        _ => (width, height),
+    }
+}
+
+fn swap_rgba_to_bgra(buffer: &mut image::RgbaImage) {
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, Rgba};
+
+    fn temp_path(extension: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "picviewer-image-test-{}-{}.{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            extension
+        ))
+    }
+
+    #[test]
+    fn reads_png_metadata_and_decodes() {
+        let path = temp_path("png");
+        let image = ImageBuffer::from_pixel(7, 3, Rgba([10u8, 20, 30, 255]));
+        image.save(&path).unwrap();
+
+        let meta = ImageMeta::read(&path).unwrap();
+        assert_eq!((meta.width, meta.height), (7, 3));
+        assert_eq!(meta.frames, 1);
+
+        let document = ImageDocument::load(&path).unwrap();
+        assert_eq!((document.meta.width, document.meta.height), (7, 3));
+        assert_eq!(document.frame_count(), None);
+        assert_eq!(document.render.size(0).width.0, 7);
+        assert_eq!(document.render.size(0).height.0, 3);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn reports_broken_images() {
+        let path = temp_path("png");
+        fs::write(&path, b"this is not an image").unwrap();
+        assert!(ImageMeta::read(&path).is_err());
+        assert!(ImageDocument::load(&path).is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn decodes_svg_to_a_render_image() {
+        let path = temp_path("svg");
+        fs::write(
+            &path,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        let document = ImageDocument::load(&path).unwrap();
+        assert_eq!((document.meta.width, document.meta.height), (64, 32));
+        assert_eq!(document.meta.frames, 1);
+        assert!(document.render.size(0).width.0 > 0);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn decodes_the_bundled_demo_jpeg() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/demo.jpg");
+        let document = ImageDocument::load(&path).unwrap();
+        assert!(document.meta.width > 0);
+        assert!(document.meta.height > 0);
+        assert_eq!(document.frame_count(), None);
+    }
+
+    #[test]
+    fn parses_svg_dimensions() {
+        let path = temp_path("svg");
+        fs::write(
+            &path,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"></svg>"#,
+        )
+        .unwrap();
+        let meta = ImageMeta::read(&path).unwrap();
+        assert_eq!((meta.width, meta.height), (120, 80));
+        assert!(meta.is_svg);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn recognises_supported_extensions() {
+        assert!(is_image_path(Path::new("photo.JPG")));
+        assert!(is_image_path(Path::new("animation.webp")));
+        assert!(is_image_path(Path::new("vector.svg")));
+        assert!(!is_image_path(Path::new("notes.txt")));
+        assert!(!is_image_path(Path::new("photo.heic")));
+        assert!(!is_image_path(Path::new("photo.avif")));
+    }
+}

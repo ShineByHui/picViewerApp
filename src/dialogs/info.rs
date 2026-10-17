@@ -39,9 +39,9 @@ impl FileInfo {
             info.size_bytes = metadata.len();
             info.modified = metadata.modified().ok();
         }
-        if let Ok((width, height)) = image::image_dimensions(path) {
-            info.width = width;
-            info.height = height;
+        if let Ok(meta) = crate::image_document::ImageMeta::read(path) {
+            info.width = meta.width;
+            info.height = meta.height;
         }
         info
     }

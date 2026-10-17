@@ -261,7 +261,10 @@ impl Preferences {
         };
         if let Some(parent) = path.parent() {
             if let Err(error) = fs::create_dir_all(parent) {
-                eprintln!("picViewerApp: could not create {}: {error}", parent.display());
+                eprintln!(
+                    "picViewerApp: could not create {}: {error}",
+                    parent.display()
+                );
                 return;
             }
         }
