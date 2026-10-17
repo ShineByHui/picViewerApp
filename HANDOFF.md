@@ -400,6 +400,63 @@ src/main.rs
 - `src/windows.rs::register_global_actions()`（Open action；其他窗口动作）
 - `src/dialogs/{prompt,message,open_with,about}.rs`（确认后的实际逻辑）
 
+
+### 7.3 与上游 qView 源码的功能差距（2026-10-18 对照）
+
+对照对象：`/Users/hui/code/qView`（qView 7.0，`main@464506e`）。下面只列**仍未实现**或**行为不完全一致**的部分。
+
+#### 仍未实现
+
+| 功能 | 上游位置 | 说明 |
+| --- | --- | --- |
+| 打开文件对话框 / 多选打开 | `qvapplication.cpp::pickFile` | 目前只能用命令行 / Open Recent |
+| 拖拽文件打开 | `qvgraphicsview.cpp::dropEvent`、`loadMimeData` | 不支持把文件拖进窗口 |
+| 复制 / 粘贴 | `mainwindow.cpp::copy/paste`、`qvgraphicsview.cpp::getMimeData` | 复制图片+路径、粘贴图片/文件/URL 都未实现 |
+| 旋转 / 镜像 / 翻转 | `mainwindow.cpp::rotate*`、`qvimagecore.cpp::rotateImage` | 三个动作仍是日志桩 |
+| Save Frame As | `mainwindow.cpp::saveFrameAs` | 仅对动画有意义，未实现 |
+| 动画暂停 / 逐帧 / 速度 | `mainwindow.cpp::pause/nextFrame/*Speed` | GIF/WebP 能播放，但不能控制 |
+| 幻灯片 | `mainwindow.cpp::toggleSlideshow`、`slideshowAction` | `slideshowtimer` / `slideshowreversed` 未生效 |
+| 删除到废纸篓 / 永久删除 / 撤销 | `mainwindow.cpp::askDeleteFile/deleteFile/undoDelete` | 只有确认框 UI |
+| 重命名文件 | `mainwindow.cpp::rename`、`qvrenamedialog` | 只有输入框 UI |
+| Open URL | `mainwindow.cpp::pickUrl/openUrl` | 输入框 UI 已有，下载/进度/错误未实现 |
+| Open With 应用列表/启动 | `openwith.cpp`、`populateOpenWithMenu` | 目前是写死的假列表（Preview/Photos/...），不会真正枚举/启动 |
+| 更新检查 | `updatechecker.cpp`、About/Welcome | Welcome 的开关只保存值，About 的更新状态是静态 |
+| i18n / 语言切换 | `settingsmanager.cpp::loadTranslation`、`i18n/` | 语言设置只提示重启，界面仍英文 |
+| 隐藏标题栏 | `mainwindow.cpp::settingsUpdated` + Cocoa vibrancy | `hidetitlebar` 只保存，不生效 |
+| Ctrl/⌘ 拖拽移动窗口 | `qvgraphicsview.cpp::mousePressEvent` + `ctrldragwindow` | 未实现 |
+| 窗口几何持久化 | `mainwindow.cpp` 的 `restoreGeometry` / `saveGeometry` | 重启后窗口位置/大小不恢复 |
+| 从 Finder 打开文件 | `qvapplication.cpp::QFileOpenEvent` | 没有系统文件打开事件；也没有 `.app` 文件关联 |
+| Dock 菜单 / Dock 最近文件 | `qvapplication.cpp` dockMenu、`QVCocoaFunctions::setDockRecents` | 未实现 |
+| 多文件打开 / 最近活动窗口复用 | `qvapplication.cpp::pickFile/getMainWindow` | 多选文件会开多个窗口；目前只取第一个命令行参数 |
+| CLI `--help` / `--version` | `main.cpp` | 目前只有 `--settings`/`--welcome`/`--about` 开发开关 |
+| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | 我们仍是 GPUI 自绘菜单（视觉接近，但无系统菜单树） |
+| Window 菜单窗口列表 | `QVCocoaFunctions::setWindowMenu` | 目前是静态 Minimize/Zoom/Bring All |
+| File Info 跟随导航刷新 | `mainwindow.cpp::fileChanged` | File Info 打开后再切图不会自动更新 |
+| 窗口标题的文件路径/proxy icon | `mainwindow.cpp::updateWindowFilePath` | 只设置了标题文本 |
+| .app 打包/图标/文件关联/签名 | 构建配置 | 未做 |
+
+#### 已实现但与上游有差异
+
+| 项目 | 当前行为 | 上游行为 |
+| --- | --- | --- |
+| Modified / Created 排序 | 默认旧→新 | 默认新→旧；`sortdescending` 才反过来 |
+| Size 排序 | 默认小→大 | 默认大→小 |
+| Type 排序 | 按扩展名 | 按 MIME type |
+| Name 排序 | ASCII 自然排序 | `QCollator` 本地化自然排序 |
+| 隐藏文件 | 只跳过 `.` 开头 | 跳过 `.` + macOS hidden 标志；忽略 `._*` AppleDouble |
+| MIME 内容检测 | 未实现 | `allowmimecontentdetection` 可识别无扩展名图片 |
+| 预加载 Extended | ±2 张 | ±4 张；adjacent 缓存上限 256MB，extended 2GB |
+| 缓存失效 | 只按路径 | 路径 + 文件大小 + 目标色彩空间 |
+| 过滤/平滑缩放 | GPU 默认采样 | `filteringenabled` / `scalingenabled` / 超 5000% 切换 |
+| SVG | 按固定倍率栅格化 | 按最大屏幕尺寸高分辨率渲染 |
+| 大图保护 | 后台解码，无 allocation limit | Qt6 设置 8GiB allocation limit |
+| 错误提示 | 文件名 + 错误字符串 | 额外显示错误码（`Error N`） |
+| 滚轮模式 | 按 `scrollzoom` + 修饰键近似 | 按触摸板/鼠标设备类型判定 Auto |
+| 窗口尺寸 | 已按屏幕百分比近似 | `setWindowSize` 还考虑窗口边框、标题栏/菜单栏遮挡 |
+| 菜单 enablement | 基本按是否有图片 | 还区分 folder / gif / undo / window 状态 |
+| 最近文件 | 打开时追加、菜单可点 | 还会移除不存在的文件、去重、显示文件图标、Dock 最近文件 |
+
+
 ---
 
 ## 8. 关键实现说明与坑

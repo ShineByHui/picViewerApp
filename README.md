@@ -212,6 +212,7 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 - SVG 在加载时按固定倍率栅格化，极限放大时会变模糊。
 - 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、文件操作、Open URL、Open With、更新检查。
 - 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
+- 与上游 qView 源码的完整差距表见 [HANDOFF.md](HANDOFF.md) §7.3。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
