@@ -135,6 +135,31 @@ impl Platform for MacPlatform {
         controller.noteNewRecentDocumentURL(&url);
     }
 
+    fn set_represented_file(&self, path: Option<&Path>) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSApplication;
+        use objc2_foundation::{NSString, NSURL};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        let Some(window) = app.mainWindow().or_else(|| app.keyWindow()) else {
+            return;
+        };
+        match path {
+            Some(path) => {
+                let ns_path = NSString::from_str(&path.to_string_lossy());
+                window.setRepresentedURL(Some(&NSURL::fileURLWithPath(&ns_path)));
+                window.setRepresentedFilename(&ns_path);
+            }
+            None => {
+                window.setRepresentedURL(None);
+                window.setRepresentedFilename(&NSString::from_str(crate::theme::APP_NAME));
+            }
+        }
+    }
+
     fn set_titlebar_hidden(&self, hidden: bool) {
         use objc2::MainThreadMarker;
         use objc2_app_kit::{NSApplication, NSWindowStyleMask, NSWindowTitleVisibility};

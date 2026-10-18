@@ -1,0 +1,48 @@
+name: Cross-platform check
+
+# The GUI crates cannot be built for a foreign desktop target on every host, so
+# this job only validates the platform backends that have no GUI dependencies.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  platform-backends:
+    name: Platform backends (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libx11-xcb-dev \
+            libxkbcommon-x11-dev \
+            libvulkan-dev \
+            pkg-config
+
+      - name: Build and test the platform layer
+        run: cargo test --locked --lib platform::
+
+      - name: Check the whole crate
+        run: cargo check --locked --all-targets

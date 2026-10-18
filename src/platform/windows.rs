@@ -1,8 +1,8 @@
 //! Windows implementation.
 //!
-//! Trash support is intentionally left as an explicit error until the Recycle
-//! Bin implementation is added; the rest of the application already talks to
-//! this trait, so no UI code needs to change when it lands.
+//! Recycle Bin operations use the cross-platform `trash` crate, which talks to
+//! the Shell API (`IFileOperation`/`SHFileOperationW`) and exposes the original
+//! path needed for undo.
 
 use std::{
     path::{Path, PathBuf},
@@ -16,8 +16,28 @@ pub(crate) static PLATFORM: WindowsPlatform = WindowsPlatform;
 pub(crate) struct WindowsPlatform;
 
 impl Platform for WindowsPlatform {
-    fn move_to_trash(&self, _path: &Path) -> Result<PathBuf, String> {
-        Err("moving files to the Recycle Bin is not implemented yet".to_string())
+    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String> {
+        // The undo stack needs a handle on the recycled item. `trash` resolves
+        // the item by matching the original path after the delete, which also
+        // works when the Recycle Bin renames a duplicate.
+        trash::delete(path)
+            .map_err(|error| format!("could not move file to the Recycle Bin: {error}"))?;
+        Ok(path.to_path_buf())
+    }
+
+    fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
+        let items = trash::os_limited::list()
+            .map_err(|error| format!("could not list the Recycle Bin: {error}"))?;
+        let matching: Vec<trash::TrashItem> = items
+            .into_iter()
+            .filter(|item| item.original_path() == original_path)
+            .collect();
+        if matching.is_empty() {
+            // Fall back to a plain move in case the item was restored elsewhere.
+            return super::common::restore_from_trash(trash_path, original_path);
+        }
+        trash::os_limited::restore_all(matching)
+            .map_err(|error| format!("could not restore file from the Recycle Bin: {error}"))
     }
 
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {

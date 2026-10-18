@@ -5,6 +5,10 @@
 > 因此以仓库代码 + [README.md](README.md) + 本文件为准。
 >
 > 新会话请先读：**本文件 → [README.md](README.md) → `src/main_window.rs` / `src/image_document.rs` / `src/viewport.rs` / `src/folder.rs` / `src/windows.rs`**。
+>
+> CI：`.github/workflows/ci.yml`（三平台 build/test/clippy/fmt）+
+> `check-cross.yml`（平台层交叉验证）。本地交叉编译 GPUI 需要 `llvm-rc`（Windows）
+> 和交叉 C 工具链（Linux），所以完整构建只在 CI 的对应 runner 上跑。
 
 ---
 
@@ -405,7 +409,6 @@ src/main.rs
 | --- | --- | --- |
 | i18n 细节 | 主要界面已中文化；MIME、日期、技术错误等仍可能英文 | `src/i18n.rs` + 各 UI 文件 |
 | 更新 feed | `Check for Updates…` 已实现，需 `PICVIEWER_UPDATE_URL` | `src/windows.rs` |
-| Windows Recycle Bin | 接口已就绪，后端未实现 | `src/platform/windows.rs` |
 | 正式打包/签名/公证 | `scripts/bundle-macos.sh` 生成 `.app` + 文件关联；仅 ad-hoc 签名 | `scripts/` |
 | Linux/Windows 安装包 | 未做 | — |
 | 原生 Cocoa 右键菜单 / Window 菜单动态列表 | 自绘菜单 / 静态 Window 菜单 | 平台集成层 |
@@ -417,6 +420,10 @@ src/main.rs
   删除前可写检查与失败回滚、文件对话框目录记忆、启动更新检查 4 小时节流、About 显示最新版本。
 - ICC 色彩管理已接入：内嵌 profile → 目标 profile（display / sRGB / P3）用 `qcms` 转换，
   缓存 key 含色彩模式（对齐 qView 的 `getPixmapCacheKey`）。
+- Windows/Linux 回收站改用 `trash` crate（Windows 走 Shell API，Linux 走 freedesktop），
+  撤销通过 `trash::os_limited::list` 找到原路径后 `restore_all`。
+- Dock 菜单（New Window / Open）、标题栏 proxy icon（`setRepresentedURL`）已接入。
+- 文件对话框没有原生类型过滤，选择后由 `filter_selected_images` 过滤并提示跳过数量。
 - 缩放画质已接入：`src/resample.rs` 按 `filteringenabled` / `scalingenabled` 选择
   Lanczos3 或 Nearest，默认走 `fast_image_resize`（SIMD），关闭 feature 时回退
   `image::imageops::resize`；50ms debounce、3× 上限、接近原尺寸时跳过，对齐 qView。
@@ -437,7 +444,6 @@ src/main.rs
 | 多文件打开 / 最近活动窗口复用 | `qvapplication.cpp::pickFile/getMainWindow` | Open 多选和 CLI 多文件都会开多个窗口；active-window 路由已实现 |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 自绘菜单（视觉接近，但无系统菜单树）；菜单项已 i18n |
 | Window 菜单窗口列表 | `QVCocoaFunctions::setWindowMenu` | 目前是静态 Minimize/Zoom/Bring All |
-| 窗口标题的文件路径/proxy icon | `mainwindow.cpp::updateWindowFilePath` | 只设置了标题文本 |
 | .app 正式签名/公证 | 构建配置 | `scripts/bundle-macos.sh` 已做 `.app`/图标/文件关联/ad-hoc 签名 |
 
 #### 本轮已对齐（2026-10-18）
@@ -674,7 +680,7 @@ cargo run --offline --example snapshot --features snapshot
   平台修饰键显示、Delete/F11 等差异仍未逐项对照。
 - **窗口生命周期/菜单仍是 macOS 优先**：`ui/window.rs` 的 mac 隐藏策略、
   原生菜单结构和 Settings 可见项在 Windows/Linux 还没有实机验证。
-- **Windows Recycle Bin 尚未实现**；Linux Trash 未在 Linux 实机/CI 验证。
+- Windows/Linux 回收站走 `trash` crate，已交叉编译验证；仍缺 CI 实机运行。
 - **性能迁移细节**：每次切图都会同步写 recents JSON（qView 延迟 500ms 批量保存）；
   启动图片是同步解码；预加载目标正在解码时可能重复解码。
 - **大图/动画内存**：当前整图 RGBA，动画为全部帧；Qt 版有 8GiB 限制和 QCache
@@ -723,7 +729,7 @@ cargo run --offline --example snapshot --features snapshot
   `filteringenabled` / `scalingenabled` 仍受 GPUI 限制。
 - **文件对话框**：GPUI `prompt_for_paths` 没有图片类型过滤器，用户可选任意文件。
 - **系统集成**：隐藏标题栏、窗口几何、Finder 打开、Dock 最近文件、CLI、`.app`/文件关联已接；
-  Ctrl/⌘ 拖拽移窗已接；Window 菜单动态列表、标题栏 proxy icon、正式签名/公证仍未做。
+  Ctrl/⌘ 拖拽移窗、标题栏 proxy icon 已接；Window 菜单动态列表、正式签名/公证仍未做。
 - **File Info / 最近文件**：日期仍未按 locale 格式化；最近文件图标与 qView 不同。
 - **Windows Recycle Bin**：接口已就绪，Windows 后端仍返回未实现错误。
 

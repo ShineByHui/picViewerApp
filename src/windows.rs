@@ -64,6 +64,7 @@ pub fn run() {
         })
         .detach();
         cx.set_menus(app_menu::build(cx));
+        install_dock_menu(cx);
 
         let initial_files: Vec<PathBuf> = std::env::args()
             .skip(1)
@@ -133,6 +134,16 @@ fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
     }
 }
 
+/// Dock menu, mirroring qView's New Window + Open entries.
+fn install_dock_menu(cx: &mut App) {
+    use gpui_kit::MenuItem;
+
+    cx.set_dock_menu(vec![
+        MenuItem::action(crate::i18n::t("New Window"), actions::NewWindow),
+        MenuItem::action(crate::i18n::t("Open..."), actions::Open),
+    ]);
+}
+
 pub fn rebind_keys(cx: &mut App) {
     let shortcut_map = app_state::state(cx).prefs.shortcuts.clone();
     cx.clear_key_bindings();
@@ -152,6 +163,20 @@ pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<Ma
                 .read_with(cx, |main, _| main.image_path_ref() == Some(path))
                 .unwrap_or(false)
         })
+}
+
+/// Split selected paths into images and everything else (directories included).
+fn filter_selected_images(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut images = Vec::new();
+    let mut skipped = Vec::new();
+    for path in paths {
+        if path.is_dir() || crate::image_document::is_image_path(&path) {
+            images.push(path);
+        } else {
+            skipped.push(path);
+        }
+    }
+    (images, skipped)
 }
 
 /// Directory to start file dialogs in: the last used one, else the current
@@ -1065,11 +1090,30 @@ pub fn open_file_dialog(cx: &mut App) {
 
     cx.spawn(async move |cx| match receiver.await {
         Ok(Ok(Some(paths))) => {
-            let mut paths = paths;
             if paths.is_empty() {
                 return;
             }
-            let first = paths.remove(0);
+            if let Some(chosen) = paths.first().cloned() {
+                cx.update(|cx| remember_dialog_directory(cx, &chosen));
+            }
+            // GPUI's prompt has no name filters, so apply qView's extension
+            // filter after the fact and tell the user what was skipped.
+            let (paths, skipped) = filter_selected_images(paths);
+            if !skipped.is_empty() {
+                cx.update(|cx| {
+                    open_alert(
+                        cx,
+                        crate::i18n::tf(
+                            "Skipped {} unsupported file(s).",
+                            &[&skipped.len().to_string()],
+                        ),
+                    );
+                });
+            }
+            let mut paths = paths.into_iter();
+            let Some(first) = paths.next() else {
+                return;
+            };
             let main_view = cx.update(|cx| crate::windows::active_main_view(cx));
             if let Some(view) = main_view {
                 view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));

@@ -100,14 +100,13 @@
 
 - Open 对话框（多选，GPUI 跨平台路径选择器）
 - 拖拽文件打开、复制/粘贴（路径 + 位图）
-- Move to Trash（macOS `NSFileManager`，Linux freedesktop Trash）与永久删除
+- Move to Trash（macOS `NSFileManager`；Windows 回收站与 Linux freedesktop Trash 走 `trash` crate）与永久删除
 - `Restore from Trash` 撤销栈、`askdelete`（含 Do not ask again）、`afterdelete`
   （Move Back / Do Nothing / Move Forward）已生效
 - 删除/撤销后自动刷新文件夹、菜单 enablement、撤销栈和当前图像
 - Rename… 已接通：校验同名/非法文件名/目标已存在，重命名后重新加载并刷新文件夹
 - Open URL：后台下载（64MB 上限）到临时文件后打开
 - Open With：右键子菜单直接列出应用（自然排序），对话框可用 Other… 选择任意应用
-- Windows Recycle Bin 后端尚未接入
 
 ## 仍待实现
 
@@ -115,7 +114,6 @@
 | --- | --- | --- |
 | 更新检查 | 已有 `Check for Updates…`；需通过 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
 | i18n 细节 | 主要界面已中文化；技术错误、MIME、日期格式等仍可能英文 | `src/i18n.rs` |
-| Windows Recycle Bin | 接口已就绪，后端未实现 | `src/platform/windows.rs` |
 | 正式签名/公证 | 仅有 ad-hoc 签名脚本 | `scripts/bundle-macos.sh` |
 
 缩放质量由 `src/resample.rs` 在 CPU 侧实现：`filteringenabled` 选择 Lanczos3 / Nearest，
@@ -240,6 +238,14 @@ open dist/picViewerApp.app
 脚本生成 `dist/picViewerApp.app`、`Info.plist`（图片文件关联/单实例）和图标，
 并在可用时做 ad-hoc codesign。正式分发仍需 Developer ID 签名与公证。
 
+## 跨平台 CI
+
+`.github/workflows/ci.yml` 在 macOS / Ubuntu / Windows 上跑构建、测试、clippy 和 fmt；
+`check-cross.yml` 额外验证 `src/platform` 在三个目标上的编译。
+
+Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
+`libxkbcommon-x11`、`libvulkan` 和 `pkg-config`。
+
 ## 已知差异 / 后续
 
 - 简体中文已覆盖菜单、设置、欢迎/关于/信息/对话框；技术错误细节、MIME、应用名等仍可能保留英文。
@@ -254,6 +260,7 @@ open dist/picViewerApp.app
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
   （`setExcludedFromWindowsMenu` 未能完全阻止）；不影响主界面和其他菜单项。
 - `.app` 打包脚本只做 ad-hoc 签名；正式签名/公证和 Linux/Windows 安装包仍待补。
+- GPUI 的 `prompt_for_paths` 没有文件类型过滤，选择后由应用侧过滤并提示跳过数量。
 - 多窗口已改为 active-window 菜单/操作路由；窗口注册表不做关闭清理（窗口通常只隐藏）。
 - `--settings` / `--welcome` / `--about` 是开发用启动开关，不属于最终产品界面。
 

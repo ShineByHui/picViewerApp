@@ -38,6 +38,9 @@ objc2-core-graphics = { version = "0.3", features = ["CGColorSpace", "CGDirectDi
 objc2-core-foundation = "0.3"
 core-foundation-sys = "0.8"
 
+[target.'cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))'.dependencies]
+trash = "5"
+
 [lib]
 name = "picviewer"
 path = "src/lib.rs"

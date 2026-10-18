@@ -111,6 +111,7 @@ pub struct MainWindow {
     recents_dirty: bool,
     recents_save_task: Option<Task<()>>,
     applied_hide_titlebar: Option<bool>,
+    applied_represented: Option<Option<PathBuf>>,
     color_mode: crate::image_document::ColorSpaceMode,
     pending_geometry: Option<crate::settings::WindowGeometry>,
     geometry_save_task: Option<Task<()>>,
@@ -166,6 +167,7 @@ impl MainWindow {
             recents_dirty: false,
             recents_save_task: None,
             applied_hide_titlebar: None,
+            applied_represented: None,
             color_mode: crate::image_document::ColorSpaceMode::Disabled,
             pending_geometry: None,
             geometry_save_task: None,
@@ -2049,6 +2051,10 @@ impl gpui_kit::Render for MainWindow {
         if window.is_window_active() && self.applied_hide_titlebar != Some(settings.hide_titlebar) {
             crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
             self.applied_hide_titlebar = Some(settings.hide_titlebar);
+        }
+        if window.is_window_active() && self.applied_represented != Some(self.image_path.clone()) {
+            crate::platform::current().set_represented_file(self.image_path.as_deref());
+            self.applied_represented = Some(self.image_path.clone());
         }
         let bounds = window.bounds();
         let key = (

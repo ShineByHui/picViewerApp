@@ -330,5 +330,6 @@
 "Loading…": "正在加载…",
 "Can't delete {}: {}": "无法删除 {}：{}",
 "Can't delete {}:\nNo write permission or file is read-only.": "无法删除 {}：\n没有写入权限或文件为只读。",
-"Latest version: {}": "最新版本：{}"
+"Latest version: {}": "最新版本：{}",
+"Skipped {} unsupported file(s).": "已跳过 {} 个不支持的文件。"
 }

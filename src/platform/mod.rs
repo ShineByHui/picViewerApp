@@ -151,6 +151,10 @@ pub trait Platform: Send + Sync {
 
     /// Add a file to the platform's recent-documents list (Dock menu, etc.).
     fn note_recent_document(&self, _path: &Path) {}
+
+    /// Set the represented file of the active window, which drives the titlebar
+    /// proxy icon on macOS.
+    fn set_represented_file(&self, _path: Option<&Path>) {}
 }
 
 /// The implementation for the current target.
