@@ -5,11 +5,13 @@ use std::{
     cmp::Ordering,
     path::{Path, PathBuf},
     process::Command,
+    sync::{Mutex, OnceLock},
 };
 
 use super::{OpenWithApp, Platform};
 
 pub(crate) static PLATFORM: MacPlatform = MacPlatform;
+static OPEN_WITH_APPS: OnceLock<Mutex<Vec<OpenWithApp>>> = OnceLock::new();
 
 pub(crate) struct MacPlatform;
 
@@ -84,6 +86,12 @@ impl Platform for MacPlatform {
     }
 
     fn list_open_with_apps(&self, _path: &Path) -> Vec<OpenWithApp> {
+        let cache = OPEN_WITH_APPS.get_or_init(|| Mutex::new(Vec::new()));
+        if let Ok(apps) = cache.lock()
+            && !apps.is_empty()
+        {
+            return apps.clone();
+        }
         let mut apps = Vec::new();
         let mut roots = vec![
             PathBuf::from("/Applications"),
@@ -97,6 +105,9 @@ impl Platform for MacPlatform {
         }
         apps.sort_by_key(|app| app.name.to_lowercase());
         apps.dedup_by(|left, right| left.path == right.path);
+        if let Ok(mut cache) = cache.lock() {
+            *cache = apps.clone();
+        }
         apps
     }
 

@@ -87,25 +87,65 @@ pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<Ma
         .main_windows
         .clone()
         .into_iter()
-        .find(|view| view.read(cx).image_path_ref() == Some(path))
+        .find(|view| {
+            view.downgrade()
+                .read_with(cx, |main, _| main.image_path_ref() == Some(path))
+                .unwrap_or(false)
+        })
 }
 
 /// The main window that actions should target. Prefer the window that most
 /// recently rendered while active, then the most recently opened one.
 pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     let state = cx.global::<AppState>();
+    if let Some(view) = state.active_main.clone()
+        && entity_is_alive(&view, cx)
+    {
+        return Some(view);
+    }
     state
+        .main_windows
+        .iter()
+        .rev()
+        .find(|view| entity_is_alive(view, cx))
+        .cloned()
+}
+
+pub fn entity_is_alive(view: &Entity<MainWindow>, cx: &App) -> bool {
+    view.downgrade().read_with(cx, |_, _| ()).is_ok()
+}
+
+/// Drop references to closed main windows and repair `active_main`.
+pub fn prune_main_windows(cx: &mut App) {
+    let windows = cx.global::<AppState>().main_windows.clone();
+    let alive: Vec<Entity<MainWindow>> = windows
+        .into_iter()
+        .filter(|view| view.downgrade().read_with(cx, |_, _| ()).is_ok())
+        .collect();
+    let state = cx.global_mut::<AppState>();
+    state.main_windows = alive.clone();
+    let active_alive = state
         .active_main
-        .clone()
-        .or_else(|| state.main_windows.last().cloned())
+        .as_ref()
+        .map(|view| {
+            alive
+                .iter()
+                .any(|candidate| candidate.entity_id() == view.entity_id())
+        })
+        .unwrap_or(false);
+    if !active_alive {
+        state.active_main = alive.last().cloned();
+    }
 }
 
 pub fn refresh_menus(cx: &mut App) {
+    prune_main_windows(cx);
     cx.global_mut::<AppState>().prefs.audit_recents();
     cx.set_menus(app_menu::build(cx));
 }
 
 pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity<MainWindow> {
+    prune_main_windows(cx);
     let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(640.), px(480.)), cx));
     let has_file = file.is_some();
     let recent_path = file.as_ref().map(|path| path.display().to_string());
@@ -572,7 +612,7 @@ pub fn open_url(cx: &mut App, url: String) {
         cx.update(move |cx| {
             if let Some(view) = active_main_view(cx) {
                 let path = path_for_open.clone();
-                view.update(cx, |main, cx| main.open_path_from_dialog(path, cx));
+                view.update(cx, |main, cx| main.open_temporary_path(path, cx));
             } else {
                 open_main_window(cx, Some(path_for_open));
             }
@@ -796,6 +836,7 @@ fn clear_recents(cx: &mut App) {
 
 pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::Quit, cx| {
+        cx.global_mut::<AppState>().save();
         cx.quit();
     });
     cx.on_action(|_: &actions::NewWindow, cx| {

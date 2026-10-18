@@ -111,9 +111,18 @@ pub fn install_hide_on_close(window: &mut Window, cx: &App) {
 pub fn install_main_window_close(window: &mut Window, cx: &App) {
     #[cfg(target_os = "macos")]
     window.on_window_should_close(cx, |window, cx| {
+        let windows = cx
+            .global::<crate::app_state::AppState>()
+            .main_windows
+            .clone();
+        for view in windows {
+            view.update(cx, |main, cx| main.stop_slideshow_on_close(cx));
+        }
         if crate::app_state::state(cx).settings().quit_on_last_window {
+            cx.global_mut::<crate::app_state::AppState>().save();
             cx.quit();
         } else {
+            cx.global_mut::<crate::app_state::AppState>().save();
             hide_window(window);
         }
         false

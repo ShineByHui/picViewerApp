@@ -73,6 +73,19 @@ impl Folder {
         })
     }
 
+    /// Scan a directory and place the cursor on its first image.
+    pub fn scan_directory(dir: &Path, settings: &Settings) -> Option<Self> {
+        let probe = dir.join(".picviewer-directory-probe");
+        let mut folder = Self::scan(&probe, settings)?;
+        folder.entries.retain(|path| path != &probe);
+        if folder.entries.is_empty() {
+            return None;
+        }
+        folder.dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        folder.index = 0;
+        Some(folder)
+    }
+
     pub fn entries(&self) -> &[PathBuf] {
         &self.entries
     }
@@ -394,6 +407,16 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn scans_a_directory_and_selects_the_first_image() {
+        let dir = TempDir::new();
+        dir.touch("b.png", b"x");
+        dir.touch("a.png", b"x");
+        let folder = Folder::scan_directory(dir.path(), &Settings::default()).unwrap();
+        assert_eq!(folder.len(), 2);
+        assert_eq!(folder.current().unwrap().file_name().unwrap(), "a.png");
     }
 
     #[test]

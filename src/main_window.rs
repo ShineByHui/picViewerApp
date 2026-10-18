@@ -92,6 +92,9 @@ pub struct MainWindow {
     animation_task: Option<Task<()>>,
     slideshow_active: bool,
     slideshow_task: Option<Task<()>>,
+    temporary_files: HashSet<PathBuf>,
+    recents_dirty: bool,
+    recents_save_task: Option<Task<()>>,
     preload_inflight: HashSet<PathBuf>,
     preload_mode: i32,
     pending_window_resize: bool,
@@ -134,6 +137,9 @@ impl MainWindow {
             animation_task: None,
             slideshow_active: false,
             slideshow_task: None,
+            temporary_files: HashSet::new(),
+            recents_dirty: false,
+            recents_save_task: None,
             preload_inflight: HashSet::new(),
             preload_mode: 0,
             pending_window_resize: false,
@@ -266,6 +272,10 @@ impl MainWindow {
         self.preload_mode = settings.preloading_mode;
         self.remove_cached(&path);
         self.image_path = Some(path.clone());
+        if is_temporary_image(&path) {
+            self.temporary_files.insert(path.clone());
+            self.cleanup_temporary_files(&path);
+        }
         self.title_text = document.name.clone().into();
         self.image_width = document.meta.width;
         self.image_height = document.meta.height;
@@ -280,9 +290,10 @@ impl MainWindow {
         self.trim_cache();
 
         if self.record_recents {
-            let state = cx.global_mut::<AppState>();
-            state.prefs.add_recent(&path.display().to_string());
-            state.save();
+            cx.global_mut::<AppState>()
+                .prefs
+                .add_recent(&path.display().to_string());
+            self.schedule_recents_save(cx);
         }
 
         self.publish_menu_state(cx);
@@ -497,6 +508,7 @@ impl MainWindow {
     }
 
     fn open_recent(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.stop_slideshow(cx);
         let path = app_state::state(cx)
             .prefs
             .recents
@@ -792,6 +804,7 @@ impl MainWindow {
     }
 
     pub fn open_path_from_dialog(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.stop_slideshow(cx);
         self.open_path(path, true, cx);
     }
 
@@ -799,6 +812,7 @@ impl MainWindow {
         if self.image_path.as_ref() != Some(&old_path) {
             return;
         }
+        self.stop_slideshow(cx);
         self.remove_cached(&old_path);
         self.open_path(new_path, true, cx);
     }
@@ -947,6 +961,43 @@ impl MainWindow {
             }
             Err(error) => crate::windows::open_alert(cx, error),
         }
+    }
+
+    fn schedule_recents_save(&mut self, cx: &mut Context<Self>) {
+        self.recents_dirty = true;
+        if self.recents_save_task.is_some() {
+            return;
+        }
+        self.recents_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.recents_save_task = None;
+                if this.recents_dirty {
+                    this.recents_dirty = false;
+                    cx.global_mut::<AppState>().save();
+                }
+            });
+        }));
+    }
+
+    fn cleanup_temporary_files(&mut self, keep: &std::path::Path) {
+        let stale: Vec<PathBuf> = self
+            .temporary_files
+            .iter()
+            .filter(|path| path.as_path() != keep)
+            .cloned()
+            .collect();
+        for path in stale {
+            self.temporary_files.remove(&path);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    pub fn open_temporary_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.stop_slideshow(cx);
+        self.open_path(path, true, cx);
     }
 
     fn stop_animation(&mut self) {
@@ -1142,6 +1193,12 @@ impl MainWindow {
         }));
     }
 
+    pub fn stop_slideshow_on_close(&mut self, cx: &mut Context<Self>) {
+        if self.slideshow_active {
+            self.stop_slideshow(cx);
+        }
+    }
+
     fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
         self.slideshow_active = false;
         self.slideshow_task = None;
@@ -1261,7 +1318,21 @@ impl MainWindow {
     }
 
     pub fn open_dropped_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let mut paths = paths.into_iter();
+        self.stop_slideshow(cx);
+        let settings = app_state::state(cx).settings().clone();
+        let mut resolved = Vec::new();
+        for path in paths {
+            if path.is_dir() {
+                if let Some(first) = Folder::scan_directory(&path, &settings)
+                    .and_then(|folder| folder.entries().first().cloned())
+                {
+                    resolved.push(first);
+                }
+            } else {
+                resolved.push(path);
+            }
+        }
+        let mut paths = resolved.into_iter();
         if let Some(first) = paths.next() {
             self.open_path(first, true, cx);
         }
@@ -1647,18 +1718,23 @@ impl MainWindow {
                 this.original_size(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FirstFile, _window, cx| {
+                this.stop_slideshow(cx);
                 this.go_first(cx);
             }))
             .on_action(cx.listener(|this, _: &PreviousFile, _window, cx| {
+                this.stop_slideshow(cx);
                 this.step_file(-1, cx);
             }))
             .on_action(cx.listener(|this, _: &NextFile, _window, cx| {
+                this.stop_slideshow(cx);
                 this.step_file(1, cx);
             }))
             .on_action(cx.listener(|this, _: &LastFile, _window, cx| {
+                this.stop_slideshow(cx);
                 this.go_last(cx);
             }))
             .on_action(cx.listener(|this, _: &RandomFile, _window, cx| {
+                this.stop_slideshow(cx);
                 this.go_random(cx);
             }))
             .on_action(cx.listener(|this, _: &ShowFileInfo, _window, cx| {
@@ -2062,4 +2138,19 @@ fn perceived_brightness(color: u32) -> f32 {
     let g = ((color >> 8) & 0xFF) as f32;
     let b = (color & 0xFF) as f32;
     (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
+}
+
+impl Drop for MainWindow {
+    fn drop(&mut self) {
+        for path in self.temporary_files.drain() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn is_temporary_image(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.starts_with("picviewer-url-") || name.starts_with("picviewer-clipboard-"))
+        .unwrap_or(false)
 }
