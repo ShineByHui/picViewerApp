@@ -32,8 +32,21 @@ Used for the settings category icons and the custom context-menu icons.
 ## Rust crates
 
 The application depends on `gpui-kit` (which brings in GPUI/GPUI Base), `serde`,
-`serde_json`, `image`, `chrono`, `mime_guess`, `raw-window-handle`, `smallvec`, `futures`, `usvg`, and on macOS `objc2`.
-Their licenses are listed in their respective crates and in `Cargo.lock`.
+`serde_json`, `image`, `chrono`, `mime_guess`, `raw-window-handle`, `smallvec`,
+`futures`, `url`, `usvg`, and on macOS `objc2` / `objc2-app-kit` /
+`objc2-core-graphics`. Their licenses are listed in their respective crates and
+in `Cargo.lock`.
+
+Notable additions:
+
+- `jxl-oxide` (MIT/Apache-2.0): JPEG XL decoding
+- `heic-decoder` (MIT/Apache-2.0): HEIC/HEIF decoding
+- `hayro-jpeg2000` (MIT/Apache-2.0): JPEG 2000 decoding
+- `avif-rust` (MIT): AVIF decoding
+- `qcms` (MIT): ICC color management transforms
+- `fast_image_resize` (MIT OR Apache-2.0): SIMD image resampling for the
+  filtering/scaling settings (optional `fast-resize` feature)
+- `trash` (MIT): Recycle Bin / freedesktop Trash on Windows and Linux
 
 ## qView translation catalogs
 
@@ -45,22 +58,12 @@ The JSON maps are generated from the upstream `.ts` catalogs; menu mnemonics and
 empty/unfinished translations are stripped. They are used for menu/context-menu
 localization.
 
-## Image decoders
-
-- `jxl-oxide` (MIT/Apache-2.0): JPEG XL decoding
-- `heic-decoder` (MIT/Apache-2.0): HEIC/HEIF decoding
-- `hayro-jpeg2000` (MIT/Apache-2.0): JPEG 2000 decoding
-- `avif-rust` (MIT): AVIF decoding
-
-The crates are used as dependencies and retain their own copyright notices.
-
-- `qcms` (MIT): ICC color management transforms
-
 ## App icon
 
 - File: `assets/AppIcon.icns`
 - Source: qView `dist/mac/qView.icns` (GPL-3.0-or-later)
-- Used by `scripts/bundle-macos.sh` for the generated `.app`.
+- Used by `scripts/bundle-macos.sh` for the generated `.app` and by
+  `scripts/bundle-linux.sh` for the hicolor icon.
 
 ## Demo image
 

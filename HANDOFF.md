@@ -1,7 +1,7 @@
 # picViewerApp 项目交接（HANDOFF）
 
-> 最后更新：2026-10-18
-> 本文件用于跨会话/跨 AI 交接。上一个会话因为项目改名（`qView` / `pivViewerApp` → `picViewerApp`）丢失了对话上下文，
+> 最后更新：2026-10-18（最新提交 `94aeac9`）
+> 本文件用于跨会话/跨 AI 交接。项目早期因为改名（`qView` / `pivViewerApp` → `picViewerApp`）丢过上下文，
 > 因此以仓库代码 + [README.md](README.md) + 本文件为准。
 >
 > 新会话请先读：**本文件 → [README.md](README.md) → `src/main_window.rs` / `src/image_document.rs` / `src/viewport.rs` / `src/folder.rs` / `src/windows.rs`**。
@@ -16,12 +16,16 @@
 
 - 这是一个用 **Rust + GPUI（gpui-kit 0.7.3）** 在 macOS 上复刻 **qView 7.0** 界面与交互结构的项目。
 - **界面 shell 已完整**；**查看器核心 P0 已实现**：真实解码（含 EXIF 方向/SVG/动画）、缩放/平移/视口、文件夹扫描排序与前后导航、后台解码 + 相邻预加载缓存。
-- 已完成：打开/拖拽/复制粘贴、旋转/镜像/翻转、动画控制、幻灯片、Open URL、Open With、可配置更新检查、简体中文全界面、系统集成；剩余见 §7.2。
+- 已完成：打开/拖拽/复制粘贴、旋转/镜像/翻转、动画控制、幻灯片、Open URL、Open With、可配置更新检查、简体中文全界面、系统集成。
+- **近期补齐的三块大件**：
+  1. **ICC 色彩管理**（`qcms`）+ **缩放重采样**（`src/resample.rs`，静态图和动画帧都生效）；
+  2. **Windows/Linux 回收站**（`trash` crate）+ 三平台 CI；
+  3. **三平台打包脚本**，`scripts/bundle.sh` 一条命令出产物，**不需要证书**。
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（49 passed，1 ignored）、无头截图 ✅。
-- Git：最新工作见 `git log`；当前提交包含快修、系统集成、i18n、格式解码。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（49 passed，1 ignored）、无头截图 ✅、打包 ✅。
+- Git：远端 `origin` = Gitee（`https://gitee.com/1099764422/picViewerApp.git`），`main` 已同步到 `94aeac9`。
 
 ---
 
@@ -103,13 +107,21 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 - 平台文案（Finder/Explorer、Trash/Recycle Bin、Move to Trash/Delete、Restore from Trash/Undo Delete）
 - 文件名合法性校验（默认规则 + Windows 保留名/非法字符）
 - 快捷键主修饰键、默认键位转换（cmd ↔ ctrl）和显示格式（macOS 符号 / 文本）
+- 标题栏隐藏、标题栏 proxy icon（`set_represented_file`）、Dock 最近文件
+
+回收站/撤销的具体后端：
+
+- macOS：`NSFileManager` moveItemToTrash，撤销走文件 rename
+- Windows：`trash` crate → Shell `IFileOperation`，撤销走 `os_limited::list` + `restore_all`
+- Linux：`trash` crate → freedesktop 规范（含跨挂载点回收站），撤销同上
 
 仍然保留的平台差异：
 
-- Windows Recycle Bin 后端尚未实现（`Platform::move_to_trash` 返回明确错误）
 - 原生菜单结构、Settings 中部分平台专属选项仍按平台显示（这是 UI 差异，不是散落逻辑）
 - `src/ui/window.rs` 的 macOS 窗口隐藏/显示是平台 facade，非 macOS 使用 fallback
-- Linux 实现尚未在 Linux 机器/CI 上编译验证；Windows/Linux 交叉编译也未接入
+- Windows/Linux 后端只在隔离 harness 里做过交叉编译验证（`x86_64-pc-windows-msvc`、
+  `x86_64-unknown-linux-gnu` 均通过），**还没有在真机上运行过**；本地整包交叉编译受
+  `llvm-rc`（Windows）和交叉 C 工具链（Linux）限制，只有 CI runner 能跑完整构建
 
 ## 2. 新会话必须遵守的硬约束
 
@@ -167,16 +179,20 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 49 passed + 1 ignored（image_document 10 + viewport 9 + folder 9 + settings 3 + shortcuts 2 + platform 6 + i18n 2 + windows 2 + menu 1 + resample 5；macOS Trash 往返测试需手动 `--ignored`） |
+| `cargo test` | ✅ 49 passed + 1 ignored（image_document 10 + viewport 9 + folder 9 + platform 7 + resample 5 + settings 3 + i18n 2 + shortcuts 2 + windows 2 + ui::menu 1；其中 platform 含 1 个需手动 `--ignored` 的 macOS Trash 往返测试） |
+| `cargo test --no-default-features` | ✅ 同样 49 passed（验证 `image::imageops::resize` 保底后端） |
+| `cargo clippy --all-targets` | ✅ 无代码警告（只有上游 `block` crate 的 future-incompat 提示） |
+| `./scripts/bundle.sh` | ✅ 产出 `.app` + `picViewerApp-7.0-macos.zip`，解压后可正常启动 |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
-| Git | ✅ 基线 commit `35ef210`；P0 改动已在本轮提交 |
+| Git | ✅ 最新 `94aeac9`，已推送 Gitee `origin/main` |
 
 补充说明：
 
-- P0 的异步加载、缓存、拖拽/滚轮/捏合交互目前只有单元测试覆盖纯逻辑；
-  GPUI 交互需要真机手工验证（滚轮缩放、拖拽平移、方向键导航）。
+- 纯逻辑（视口数学、文件夹排序、重采样目标尺寸、ICC 模式映射）有单测；
+  GPUI 交互仍需真机手工验证（滚轮缩放、拖拽平移、方向键导航）。
+- CI workflow 已提交但**还没在真实 runner 上跑过**，首次执行可能要补依赖。
 - 在受限沙箱中运行时，日志可能出现：
   `could not create ~/Library/Application Support/picViewerApp: Operation not permitted`。
   这是沙箱禁止写用户目录造成的，不是程序 bug；IDE 正常运行时首次会创建该目录。
@@ -237,6 +253,30 @@ cargo run --offline --example snapshot --features snapshot
 
 输出到 `docs/screenshots/`，用于视觉回归；`snapshot` feature 不进入正式二进制。
 
+### 打包
+
+```bash
+./scripts/bundle.sh                 # 按当前系统自动分派，release
+PROFILE=debug ./scripts/bundle.sh   # debug 产物
+SIGN=0 ./scripts/bundle.sh          # macOS 连 ad-hoc 签名都跳过
+```
+
+| 平台 | 脚本 | 产物 |
+| --- | --- | --- |
+| macOS | `bundle-macos.sh` | `dist/picViewerApp.app` + `picViewerApp-7.0-macos.zip` |
+| Linux | `bundle-linux.sh` | `dist/picViewerApp-7.0-linux-<arch>/` + `.tar.gz` |
+| Windows | `bundle-windows.ps1` | `dist\picViewerApp-7.0-windows-<arch>\` + `.zip` |
+
+**都不需要证书。** `dist/` 已在 `.gitignore` 中。
+`CODESIGN_IDENTITY` / `NOTARIZE=1` 只在将来要公开发布时才需要。
+
+### 交叉编译验证
+
+本机（macOS）无法整包交叉编译 GPUI：Windows 需要 `llvm-rc`，Linux 需要交叉 C 工具链。
+目前的做法是把 `src/platform/{windows,linux}.rs` 放进隔离 harness，
+用 `--target x86_64-pc-windows-msvc` / `x86_64-unknown-linux-gnu` 单独验证编译。
+完整三平台构建交给 CI。
+
 ### 启动链路
 
 ```text
@@ -265,19 +305,21 @@ src/main.rs
 | `src/lib.rs` | 模块声明 + `load_fonts()` | ✅ |
 | `src/windows.rs` | 应用启动、全局 Action 注册、窗口/对话框复用、删除执行与错误提示 | ✅ |
 | `src/app_state.rs` | 全局 `AppState`：`Preferences`、最近文件、设置、窗口句柄、`has_image`/`fullscreen` | ✅ |
-| `src/app_menu.rs` | 原生 macOS 菜单栏（picViewerApp / File / Edit / View / Go / Tools / Window / Help） | ✅ |
+| `src/app_menu.rs` | 原生 macOS 菜单栏 + Dock 菜单 + Window 菜单窗口列表 | ✅ |
 | `src/actions.rs` | 全部 Action 定义 + 根据快捷键表动态注册 key bindings | ✅ Action 定义 |
 | `src/shortcuts.rs` | qView 的 36 条可配置快捷键、平台化默认键位/显示格式、冲突检测 | ✅（含 2 个单测） |
 | `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件、配置路径 | ✅ 状态层 |
 | `src/theme.rs` | `APP_NAME`/`APP_VERSION`、深/浅色调色板、尺寸、Material 图标码位 | ✅ |
-| `src/main_window.rs` | 查看器主窗口、异步/同步解码、缓存预加载、视口交互、导航、标题模式、全屏、右键菜单 | ✅ P0 |
-| `src/image_document.rs` | 图像解码、EXIF 方向、SVG 栅格化、元数据、错误信息 | ✅ P0（含单测） |
+| `src/main_window.rs` | 查看器主窗口、异步/同步解码、缓存预加载、视口交互、导航、标题模式、全屏、右键菜单、缩放重采样调度 | ✅ P0 |
+| `src/image_document.rs` | 图像解码、EXIF 方向、SVG 栅格化、ICC 色彩管理、元数据、错误信息 | ✅ P0（含单测） |
+| `src/resample.rs` | 缩放重采样：目标尺寸计算 + `fast_image_resize`/`image` 双后端 | ✅（含 5 个单测） |
+| `src/i18n.rs` | 翻译表加载（`assets/i18n/*.json`）、`t`/`tf`、系统语言探测 | ✅（含 2 个单测） |
 | `src/viewport.rs` | 适应/原始尺寸/缩放/平移/裁剪的纯数学逻辑 | ✅ P0（含单测） |
 | `src/folder.rs` | 目录扫描、6 种排序、隐藏文件过滤、首/前/后/末/随机导航 | ✅ P0（含单测） |
 | `src/ui/window.rs` | 跨平台窗口 facade；macOS 下隐藏代替销毁、显示、深色外观、关闭策略 | ✅ |
 | `src/ui/menu.rs` | 自绘右键菜单/下拉菜单、子菜单、边缘翻转、悬停/选中 | ✅ |
 | `src/ui/widgets.rs` | 复选框、单选框、下拉框、数字框、按钮、文本框等表单控件 | ✅ |
-| `src/platform/` | 跨平台服务：Trash/恢复/重命名/位置显示/隐藏文件/排序/配置目录/文案 | ✅ macOS，Windows/Linux 接口 |
+| `src/platform/` | 跨平台服务：Trash/恢复/重命名/位置显示/隐藏文件/排序/配置目录/文案/标题栏/proxy icon | ✅ 三平台后端 |
 | `src/dialogs/options.rs` | Settings 四分类 + 快捷键表 + 覆盖弹层（最大的界面文件） | ✅ |
 | `src/dialogs/welcome.rs` | Welcome 窗口 | ✅ |
 | `src/dialogs/about.rs` | About 窗口（标题字号已适配长产品名） | ✅ |
@@ -367,12 +409,15 @@ src/main.rs
 
 ### 6.8 查看器核心（P0，已实现）
 
-- **解码**：`image` crate 静态/多帧解码（JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等；AVIF 暂未启用）；
-  `usvg` + GPUI `SvgRenderer` 支持 SVG；EXIF orientation 已在元数据与像素上应用。
-- **动画**：GIF / 动态 WebP 保留帧延迟，交给 GPUI `img()` 播放。
+- **解码**：`image` crate 静态/多帧解码（JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等）；
+  纯 Rust 解码 HEIC/HEIF、JP2、JXL、AVIF；`usvg` + GPUI `SvgRenderer` 支持 SVG；
+  EXIF orientation 已在元数据与像素上应用。
+- **色彩**：内嵌 ICC profile → 目标 profile（display / sRGB / P3）用 `qcms` 转换。
+- **动画**：GIF / 动态 WebP 保留帧延迟，由查看器自己的帧循环驱动（便于暂停/逐帧/调速），
+  当前帧也会经过缩放重采样。
 - **错误**：解码/权限/格式失败显示文件名 + 具体错误，不空白。
 - **后台加载**：导航时在 `background_executor` 解码，避免卡 UI；token 防止过期结果覆盖新图。
-- **缓存预加载**：当前图 + 相邻图 LRU（最多 6 个），按 `preloadingmode` 取 ±1 或 ±2；
+- **缓存预加载**：当前图 + 相邻图 LRU（最多 6 个），`preloadingmode` 0=关 / 1=±1 / 2=±4；
   超大图（>80MP 或 >256MB）不预加载。
 - **视口**：Zoom In/Out、Reset Zoom（fit）、Original Size（100% 设备像素）、滚轮缩放/滚动、
   ⌘/Ctrl 翻转行为、光标锚点缩放、拖拽平移、双指捏合、中键重置。
@@ -401,16 +446,21 @@ src/main.rs
 - 删除/撤销/重命名；旋转/镜像/翻转；动画暂停/逐帧/调速；幻灯片；Save Frame As；
 - Open URL 下载、Open With 应用枚举/启动、可配置更新检查；
 - 菜单/右键菜单 i18n（qView 翻译表）；多窗口 active-window 路由；
-- 标题栏显示 `当前位置/总数`。
+- 标题栏显示 `当前位置/总数`；
+- ICC 色彩管理（display / sRGB / Display P3）；
+- 缩放重采样（`filteringenabled` / `scalingenabled`），静态图 + 动画帧；
+- Windows/Linux 回收站与撤销；Dock 菜单、标题栏 proxy icon、Window 菜单窗口列表；
+- 三平台打包脚本（无需证书）。
 
 ### 7.2 仍待实现
 
 | 功能 | 当前实现 | 以后实现位置 |
 | --- | --- | --- |
 | i18n 细节 | 主要界面已中文化；MIME、日期、技术错误等仍可能英文 | `src/i18n.rs` + 各 UI 文件 |
-| 更新 feed | `Check for Updates…` 已实现，需 `PICVIEWER_UPDATE_URL` | `src/windows.rs` |
+| 更新 feed | 手动 + 启动自动检查（4h 节流）已实现，需 `PICVIEWER_UPDATE_URL` | `src/windows.rs` |
 | 系统级安装器（deb/rpm/msi） | 未做，`scripts/bundle.sh` 产出 tar.gz / zip | `scripts/` |
-| 原生 Cocoa 右键菜单 / Window 菜单动态列表 | 自绘菜单 / 静态 Window 菜单 | 平台集成层 |
+| 原生 Cocoa 右键菜单 | GPUI 无 API，仍是自绘菜单 | `src/ui/menu.rs` |
+| CI 首跑 | workflow 已提交，尚未在真实 runner 验证 | `.github/workflows/` |
 
 补充：
 
@@ -446,10 +496,10 @@ src/main.rs
 
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
-| Ctrl/⌘ 拖拽移动窗口 | `qvgraphicsview.cpp::mousePressEvent` + `ctrldragwindow` | 未实现 |
 | 多文件打开 / 最近活动窗口复用 | `qvapplication.cpp::pickFile/getMainWindow` | Open 多选和 CLI 多文件都会开多个窗口；active-window 路由已实现 |
-| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 自绘菜单（视觉接近，但无系统菜单树）；菜单项已 i18n |
-| Window 菜单窗口列表 | `QVCocoaFunctions::setWindowMenu` | 目前是静态 Minimize/Zoom/Bring All |
+| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘（视觉接近，无系统菜单树）；菜单项已 i18n |
+| 文件对话框类型过滤 | `QFileDialog::getOpenFileNames` 的 name filter | GPUI `prompt_for_paths` 无 filter 参数，只能选完再过滤 |
+| 系统级安装器 | — | 只有 tar.gz / zip，没有 deb/rpm/msi |
 
 #### 本轮已对齐（2026-10-18）
 
@@ -480,18 +530,20 @@ src/main.rs
   Next/Previous 等按 qView 的 folder/gif 状态启用。
 - 最近文件：启动/打开时清理不存在文件、去重、限制 10 条；每次成功打开都会记录。
 - 快照 harness 不再写入用户的 recents 配置。
+- Dock 最近文件（`NSDocumentController.noteNewRecentDocumentURL`）和 Dock 右键菜单
+  （`cx.set_dock_menu`：New Window / Open）已接入。
 
 #### 仍未对齐（实现或平台限制）
 
 | 项目 | 当前行为 | 上游行为 / 原因 |
 | --- | --- | --- |
-| Windows Recycle Bin | `Platform::move_to_trash` 在 Windows 返回未实现错误 | 需要补 IFileOperation/SHFileOperation；删除接口已抽象好 |
-| 过滤 / 平滑缩放 | GPUI 只能使用默认纹理采样；`filteringenabled` / `scalingenabled` 仍不生效 | qView 有 Smooth/Fast 和 expensive scaling；需要自定义 GPUI 渲染器 |
+| 缩放实现层 | CPU 重采样（`fast_image_resize` / `image` 兜底） | qView 用 Qt `SmoothTransformation`；结果接近，但本项目多一次内存拷贝 |
+| 动画帧缩放 | 逐帧同步重采样，单帧预算 4MP | qView 无此预算；超出预算时本项目回退 GPU 采样 |
 | SVG 分辨率 | 固定 4096 px 上限 + 32× 上采样 | qView 使用最大屏幕尺寸，小 SVG 可能渲染得更大 |
 | 错误提示 | 文件名 + 错误字符串 | Qt 额外显示 `Error N` 数字码；image crate 无对应码 |
 | 滚轮 Auto | 按 `ScrollDelta::Pixels` / `Lines` 推断触摸板 vs 鼠标 | qView 读取设备类型；GPUI 事件没有可靠的设备类型 |
 | 窗口自动尺寸 | 用屏幕可见区域 + min/max 百分比近似 | qView 还扣除窗口边框、标题栏、菜单栏遮挡 |
-| 最近文件图标 / Dock 最近文件 | 通用图片图标；Dock 未接 | qView 用系统文件图标并同步 Dock recents |
+| 最近文件图标 | 通用图片图标 | qView 用系统文件图标（`QFileIconProvider`） |
 | File Info 日期本地化 | 固定 `%Y-%m-%d %H:%M:%S` | qView 使用 QLocale 日期时间格式 |
 | 预加载等待复用 | 若目标正在预加载，会再发起一次解码 | qView 会等待已有 preload 结果 |
 
@@ -508,7 +560,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 ```
 
 `_NSTouchBarFinderObservation` KVO 异常会导致进程崩溃（winit 等也有同类问题）。
-因此 `src/ui/macos.rs` 通过 `raw-window-handle` + `objc2` 直接调用 AppKit：
+因此 `src/ui/window.rs`（macOS 分支）通过 `raw-window-handle` + `objc2` 直接调用 AppKit：
 
 - 关闭 = `orderOut:`，保留 NSWindow；
 - 再打开 = `makeKeyAndOrderFront:` 并激活到前台；
@@ -520,7 +572,8 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 ### 8.2 状态与设置
 
 - 全局 `AppState` 通过 GPUI 的 global 机制保存：`prefs`、`active_main`、`main_windows`、
-  各对话框窗口/视图句柄、`has_image`、`fullscreen`、`any_slideshow`。
+  `window_titles`（Window 菜单用）、各对话框窗口/视图句柄、`has_image`、`fullscreen`、
+  `any_slideshow`、`latest_update_version`。
 - Settings 持久化为 JSON；`AppState::save()` 在修改后调用。
 - 设置应用是分级的：背景色、标题栏、强制深色、滚动/缩放/裁剪、预加载、排序、
   窗口尺寸模式会立即或在下次加载时生效；隐藏标题栏、Dock 最近文件、窗口几何已接入；
@@ -544,25 +597,35 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 1. 基线 commit 已存在；P0 完成后请再提交一次，避免切会话丢改动。
 2. `docs/screenshots/` 已重新生成（含缩放截图）；改 UI 后请重跑并检查。
 3. 多窗口菜单已按 active-window 同步；`any_slideshow` 仍是应用级标志。
-4. AppKit Window 菜单仍可能列出隐藏的对话框（`setExcludedFromWindowsMenu:` 未完全生效）。
+4. Window 菜单的窗口列表是本项目自己生成的（AppKit 的 `setWindowsMenu:` 在菜单被翻译后不会生效）；
+   对话框仍设置了 `setExcludedFromWindowsMenu:` 作为双保险。
 5. `--settings` / `--welcome` / `--about` 是开发开关，不是产品功能。
 6. 只有在受限沙箱里才会出现 `~/Library` 写入告警；正常 IDE/终端运行不会。
 7. Rust edition 2024；`gpui-kit` 0.7.3；`gpui-pre-platform` 精确 0.3.9，别随意升级。
 8. 没有 UI 自动化测试；视口/文件夹纯逻辑有单测，GPUI 交互靠 snapshot + 手工检查。
 9. 解码在后台线程；切换图片很快时旧结果靠 `load_token` 丢弃，别把 token 检查去掉。
-10. `RenderImage` 是整图 RGBA（GIF 为全部帧），大图/长动画内存占用高；缓存上限 6 张，
+10. `RenderImage` 是整图 BGRA（GIF 为全部帧），大图/长动画内存占用高；缓存上限 6 张，
     预加载已对 >80MP / >256MB 做跳过。改缓存策略时注意内存。
 11. SVG 是加载时按固定倍率栅格化，极限放大变模糊；HEIC/JP2/JXL/AVIF、ICC、缩放重采样均已支持。
+    `RenderImage` 始终是 BGRA，重采样在 BGRA 上做（四通道等价，不必转回 RGBA）。
 12. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须调用 `suppress_window_resize()`，
     否则快照窗口会被改成图像尺寸。
 
 ---
 
 ## 9. 下一步建议
-1. Open URL 进度/取消、Open With 按文件类型筛选、File Info 最近文件图标；
-2. 动画帧的缩放重采样（目前交给 GPU 线性采样）；
-3. 正式签名/公证、Linux/Windows 安装包；
-4. Windows Recycle Bin、三平台 CI、qView 配置迁移。
+
+按性价比排序（功能面已经基本追平 qView，剩下的多是工程债）：
+
+1. **CI 首跑**：`.github/workflows/` 已提交但没跑过。先在真实 runner 上跑一轮，
+   大概率要补 Linux 依赖或 Windows 的 `llvm-rc`。
+2. **Open URL 进度/取消**：当前只有下载 + 临时文件清理，没有进度窗口。
+3. **Open With 按文件类型筛选**：现在是扫描 `/Applications` 全量列表，
+   qView 用 LaunchServices 查关联应用。
+4. **File Info 日期本地化 + 最近文件图标**：QLocale 日期格式、系统文件图标。
+5. **配置迁移器**：读 qView 的 QSettings / 最近文件，`config_version` 目前只写不读。
+6. **性能债**：启动同步解码（大图阻塞首帧）、预加载 in-flight 去重、动画每帧整帧分配。
+7. **系统级安装器**：deb/rpm/msi（tar.gz / zip 已有）。
 
 ## 10. 给下一个 AI 会话的启动提示（可直接复制）
 
@@ -579,11 +642,12 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 遇到行为/文案/设置语义不确定时，先查它，不要凭记忆猜；不要修改该仓库。
 
 当前状态：界面 shell、查看器核心、文件操作、变换/动画/幻灯片、Open URL/With、
-简体中文全界面、系统集成、HEIC/JP2/JXL/AVIF 已实现；剩余项见 §7.2。
+简体中文全界面、系统集成、HEIC/JP2/JXL/AVIF、ICC 色彩管理、缩放重采样、
+Windows/Linux 回收站、三平台打包均已实现；剩余项见 §7.2 / §9。
 
 请遵守：
-- 先真机复核 P0（HANDOFF §9.1），修 UI/交互问题；
-- 新功能先对照 §7.2 / §12，避免重复实现；
+- 先跑通基线（§3 / §4），再按 §9 的顺序挑活；
+- 新功能先对照 §7.2 / §7.3 / §9，避免重复实现；
 - 平台相关能力必须走 src/platform 的 Platform trait，不要散落 cfg(target_os)；
 - 关闭窗口必须走 src/ui/window.rs 的隐藏逻辑，不能销毁 NSWindow；
 - 应用名固定为 picViewerApp，lib crate 为 picviewer，不要再改名；
@@ -595,10 +659,33 @@ cargo build
 cargo test
 cargo run --offline -- docs/demo.jpg
 cargo run --offline --example snapshot --features snapshot
+./scripts/bundle.sh
 
 每次改完重新生成截图；如果改了功能状态，同步更新 README/HANDOFF。
 ```
 ## 11. 交接变更记录
+
+- **2026-10-18（ICC / 重采样 / 跨平台 / 打包）** — 最新，`94aeac9`
+  - **ICC 色彩管理**（`qcms`）：从 PNG/JPEG/WebP/GIF/TIFF/HEIC 提取内嵌 profile，
+    按 `colorspaceconversion` 转到显示器 profile / sRGB / Display P3；未标记图片按 sRGB；
+    缓存 key 加入色彩模式。实测 P3 标记红 `(234,51,35)` → sRGB `(255,0,0)`，与 ColorSync 一致。
+  - **缩放重采样**（`src/resample.rs`）：双层后端——默认 `fast-resize` feature 走
+    `fast_image_resize`（x86_64 用 AVX2/SSE4.1、arm64 用 Neon、其他架构标量），
+    `--no-default-features` 回退 `image::imageops::resize`；
+    50ms debounce、3× 上限、接近原尺寸跳过、平滑放大交给 GPU，对齐 qView `scaleExpensively()`。
+  - **动画帧重采样**：动画也走同一路径，单帧预算 4MP（`ANIMATION_RESAMPLE_BUDGET`）。
+  - **Windows/Linux 回收站**：改用 `trash` crate（Windows → Shell `IFileOperation`，
+    Linux → freedesktop），撤销用 `os_limited::list` + `restore_all`；两个目标均交叉编译验证。
+  - **Window 菜单窗口列表**：GPUI 只在菜单名正好是 `Window` 时接 `setWindowsMenu:`，
+    翻译后失效，改为按 `main_windows` 生成 `FocusWindow0..7`。
+  - **Dock 菜单 / 标题栏 proxy icon**：`set_dock_menu`、`setRepresentedURL`。
+  - **文件对话框**：GPUI 无 filter，选完由 `filter_selected_images` 过滤并提示跳过数量。
+  - **三平台打包**：`scripts/bundle.sh` 统一入口；macOS（hardened runtime + ad-hoc 签名，
+    `SIGN=0` 可跳过）+ zip、Linux（tar.gz + desktop entry + hicolor）、Windows（zip）。
+    **都不需要证书**。
+  - **CI**：`.github/workflows/ci.yml`（三平台 build/test/clippy/fmt）+
+    `check-cross.yml`（平台层交叉验证）。**尚未在实际 runner 上跑过**。
+  - 测试从 42 → 50（49 passed + 1 ignored）。
 
 - **2026-10-18（本轮收尾）**
   - 六项快修：拖文件夹首图、手动导航/关窗停幻灯片、URL/剪贴板临时文件清理、
@@ -661,15 +748,18 @@ cargo run --offline --example snapshot --features snapshot
 
 ### 12.1 仍缺的功能（按迁移优先级）
 
-已完成的 1–4 项：拖拽/剪贴板、变换/动画/幻灯片、Open URL/Open With/更新/i18n、多窗口路由。
-剩余：
+§12 最初列的五项**已全部完成**：系统集成（隐藏标题栏/窗口几何/Finder 事件/Dock 菜单
+与最近文件/CLI）、i18n 全覆盖、格式与色彩（HEIC/JP2/JXL/AVIF/ICC/缩放重采样）、
+打包分发（三平台脚本 + 文件关联）、Windows Recycle Bin + 三平台 CI。
 
-1. **系统集成**：隐藏标题栏、窗口几何、Finder 文件打开事件、Dock 菜单/最近文件、
-   CLI `--help/--version`。
-2. **i18n 全覆盖**：Settings/About/Welcome/各对话框仍为英文。
-3. **格式/色彩**：已支持 HEIC/HEIF、JP2、JXL、AVIF、ICC、缩放重采样。
-4. **打包/分发**：`.app`、图标、Info.plist、文件类型关联、签名/公证；Windows/Linux 包。
-5. **Windows Recycle Bin + 三平台 CI**。
+当前剩余的都偏工程债，详见 §9：
+
+1. CI 首跑（workflow 未在真实 runner 验证）；
+2. Open URL 进度/取消、Open With 按文件类型筛选；
+3. File Info 日期本地化、最近文件系统图标；
+4. qView 配置迁移器；
+5. 性能债（启动同步解码、预加载去重、动画整帧分配）；
+6. 系统级安装器（deb/rpm/msi）。
 
 ### 12.2 迁移特有的差异（不只是功能缺失）
 
@@ -678,17 +768,19 @@ cargo run --offline --example snapshot --features snapshot
   `~/Library/Application Support/picViewerApp/settings.json` 等 JSON。
   键名已经基本对齐，但没有导入器；`config_version` 目前只写不读。
 - **应用身份变了**：包名/二进制/配置目录从 qView 改为 picViewerApp；
-  macOS 文件关联、Finder 打开事件、Dock 身份都还没接。
+  macOS 文件关联（`Info.plist` 的 UTI 列表）、Finder 打开事件、Dock 最近文件都已接，
+  但用户从 qView 迁过来时历史记录不会跟过来。
 - **多窗口路由已改为 active-window**：`AppState.active_main` + `main_windows`；
   仍需注意窗口注册表不做关闭清理、`any_slideshow` 仍是应用级标志。
 - **快捷键只做了 cmd→ctrl 的基础转换**：Windows/Linux 的 qView 默认键位、
   平台修饰键显示、Delete/F11 等差异仍未逐项对照。
 - **窗口生命周期/菜单仍是 macOS 优先**：`ui/window.rs` 的 mac 隐藏策略、
-  原生菜单结构和 Settings 可见项在 Windows/Linux 还没有实机验证。
+  原生菜单结构和 Settings 可见项在 Windows/Linux 还没有实机验证
+  （平台后端本身已交叉编译通过）。
 - Windows/Linux 回收站走 `trash` crate，已交叉编译验证；仍缺 CI 实机运行。
 - **性能迁移细节**：每次切图都会同步写 recents JSON（qView 延迟 500ms 批量保存）；
   启动图片是同步解码；预加载目标正在解码时可能重复解码。
-- **大图/动画内存**：当前整图 RGBA，动画为全部帧；Qt 版有 8GiB 限制和 QCache
+- **大图/动画内存**：当前整图 BGRA，动画为全部帧；Qt 版有 8GiB 限制和 QCache
   内存预算，我们已有预算但缺少降采样/分段加载。
 
 ### 12.3 架构建议
@@ -706,17 +798,28 @@ cargo run --offline --example snapshot --features snapshot
   在渲染前用 `src/resample.rs` 重采样。
 - **性能**：recents 写入做 500ms debounce；预加载去重并支持取消；启动大图可先显示
   低分辨率占位，再后台换原图。
-- **CI/打包**：加入 macOS/Linux/Windows 交叉编译矩阵；Linux/Windows 至少 `cargo check`；
-  视觉回归继续用 snapshot，补 GPUI 交互测试。
+- **CI/打包**：已加三平台矩阵（`.github/workflows/`）；视觉回归继续用 snapshot，
+  还缺 GPUI 交互自动化测试。
 - **安全**：Open URL 下载要限制大小/类型并校验；文件操作注意符号链接、只读文件、
   目标覆盖和 Trash 失败后的回滚。
 
 ### 12.4 推荐顺序
 
-1. 隐藏标题栏、窗口几何、Finder/Dock 集成、打包；
-2. i18n 覆盖剩余窗口；
-3. filtering/scaling 画质（ICC 已接入）；
-4. Windows Recycle Bin + 三平台 CI。
+原四项已完成（隐藏标题栏/窗口几何/Finder-Dock 集成/打包、i18n、filtering-scaling、
+Windows Recycle Bin + 三平台 CI）。新的顺序见 §9。
+
+### 12.5 重采样与 ICC 的实现要点（新）
+
+- **ICC**：解码阶段取内嵌 profile（`image` 的 `icc_profile()`、HEIC 的 `metadata.icc_profile`），
+  用 `qcms::Transform::new(src, dst, BGRA8, Perceptual)` 原地转换。
+  内置目标（sRGB / Display P3）用 CoreGraphics 取 ICC 字节；Auto-detect 用
+  `CGDisplayCopyColorSpace(CGMainDisplayID())`。源与目标相同时直接跳过。
+- **重采样**：`src/resample.rs` 的 `target_size()` 是纯函数（可单测），
+  负责 3× 上限、`scalingtwoenabled`、1px 容差、保持宽高比；
+  `resize_rgba()` 是双后端入口，`fast-resize` feature 决定走 SIMD 还是 `image` 兜底。
+- **两层缓存**：静态图用 `resampled`（后台任务 + generation 防竞态），
+  动画用 `animation_resampled`（渲染时同步、单帧预算 4MP）。
+- **别把 BGRA 换成 RGBA**：`RenderImage` 全程 BGRA，重采样对四通道等价，来回转换只是浪费。
 
 ## 13. 剩余对齐审计（2026-10-18 复审）
 
@@ -727,40 +830,44 @@ cargo run --offline --example snapshot --features snapshot
 - **拖拽文件夹**：已打开首图。
 - **Open URL**：已有下载/临时文件清理；仍没有 qView 的进度/取消窗口；内容类型只做扩展名推断。
 - **幻灯片**：手动翻页/关闭窗口会停止；隐藏窗口的 timer 已停止。
-- **更新检查**：只有手动 `Check for Updates…`；`updatenotifications` 设置尚未触发自动检查；
-  About/Welcome 的更新状态仍是静态的；必须配置 `PICVIEWER_UPDATE_URL`。
+- **更新检查**：手动 + 启动自动检查（受 `updatenotifications` 控制、4 小时节流）
+  都已接；仍需 `PICVIEWER_UPDATE_URL` 指向 JSON feed；About 会显示最新版本。
 - **i18n**：主要界面已中文化；MIME、日期、技术错误/应用名仍可能英文；语言切换需要重启。
-- **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC、缩放重采样已接入；
-  `filteringenabled` / `scalingenabled` 仍受 GPUI 限制。
-- **文件对话框**：GPUI `prompt_for_paths` 没有图片类型过滤器，用户可选任意文件。
-- **系统集成**：隐藏标题栏、窗口几何、Finder 打开、Dock 最近文件、CLI、`.app`/文件关联已接；
-  Ctrl/⌘ 拖拽移窗、标题栏 proxy icon 已接；Window 菜单动态列表、正式签名/公证仍未做。
+- **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC、缩放重采样均已接入，
+  `filteringenabled` / `scalingenabled` 对静态图和动画都生效。
+- **文件对话框**：GPUI `prompt_for_paths` 没有图片类型过滤器，选完由应用侧过滤并提示跳过数量。
+- **系统集成**：隐藏标题栏、窗口几何、Finder 打开、Dock 菜单与最近文件、CLI、
+  `.app`/文件关联、Ctrl/⌘ 拖拽移窗、标题栏 proxy icon、Window 菜单窗口列表都已接。
 - **File Info / 最近文件**：日期仍未按 locale 格式化；最近文件图标与 qView 不同。
-- **Windows Recycle Bin**：接口已就绪，Windows 后端仍返回未实现错误。
+- **Windows/Linux**：回收站与撤销已实现，但只在 harness 里交叉编译验证，没跑过真机。
 
 ### 13.2 工程 / 性能债
 
 - **启动解码**：`with_image` 仍在主线程同步解码，大图会阻塞首帧。
 - **预加载重复**：目标文件正在解码时没有 in-flight 去重。
-- **动画**：每帧 `frame_image` 都会分配整帧 RGBA；暂停时用 50ms 轮询任务。
+- **动画**：每帧 `frame_image` 都会分配整帧 RGBA；暂停时用 50ms 轮询任务；
+  开着重采样时每帧还要多做一次 CPU 缩放（有 4MP 预算兜底）。
 - **窗口注册表**：已做失效 entity 清理；`any_slideshow` 仍是应用级标志。
 - **配置迁移**：qView QSettings/最近文件仍无导入器；`config_version` 只写不读。
 - **平台抽象**：`Platform` 已同时承担文件、配置、文案、快捷键、Open With，建议拆分。
-- **CI/测试**：只有 macOS 本机测试；Linux/Windows 未编译验证；无 GPUI UI 自动化。
+- **CI/测试**：三平台 workflow 已提交但未跑过；Windows/Linux 平台后端只在 harness 里
+  交叉编译验证；仍无 GPUI UI 自动化测试。
 - **格式解码**：新增 HEIC/JP2/JXL/AVIF 依赖纯 Rust crate，尚未做超大图前置限制/模糊测试。
 - **安全**：URL 下载只限 64MB，未校验真实图片类型；临时文件权限/清理需处理。
 
 ### 13.3 建议顺序
 
-1. **收尾快修**：Open URL 进度/取消、Open With 关联应用子菜单、File Info 日期/最近文件图标。
-2. **动画缩放**：目前动画帧仍由 GPU 线性采样。
-3. **打包发布**：Developer ID 签名/公证、Linux/Windows 安装包、CI 矩阵。
-4. **跨平台**：Windows Recycle Bin、Linux 实机验证、配置迁移器。
+1. **CI 首跑**：让三平台 workflow 真跑一次，修依赖问题。
+2. **收尾快修**：Open URL 进度/取消、Open With 关联应用子菜单、File Info 日期/最近文件图标。
+3. **跨平台实机**：Linux/Windows 上真跑一遍，补配置迁移器。
+4. **分发**：系统级安装器（deb/rpm/msi）；正式签名/公证只在需要公开发布时才做。
 
 ## 14. 文档索引
 
 - [README.md](README.md)：项目说明、截图、运行方式、工程结构、设计说明。
 - [HANDOFF.md](HANDOFF.md)：本文件，跨会话交接。
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：字体与上游 qView 的第三方声明。
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：字体、上游 qView 与 Rust 依赖的第三方声明。
 - [LICENSE](LICENSE)：GPL-3.0-or-later。
 - `docs/screenshots/`：当前界面的视觉基准。
+- `scripts/bundle*.sh` / `.ps1`：三平台打包。
+- `.github/workflows/`：三平台 CI 与交叉检查。

@@ -2,15 +2,17 @@
 
 这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（版本 7.0）界面与交互结构的项目。
 当前已完成界面复刻、查看器核心、打开/拖拽/剪贴板、删除/撤销/重命名、旋转/镜像/翻转、
-动画控制/幻灯片、Open URL/Open With、更新检查入口、系统集成和简体中文界面。
+动画控制/幻灯片、Open URL/Open With、更新检查、系统集成、简体中文界面、ICC 色彩管理、
+缩放画质、跨平台回收站和三平台打包。功能面已基本追平上游 qView 7.0。
 
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；默认界面语言为简体中文
 - UI 文案以英文为源字符串；默认简体中文，菜单/设置/欢迎/关于/信息/对话框均已接入 qView 翻译表
 - 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
-- 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 已有接口
+- 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 后端已实现并交叉编译验证
 - 色彩管理：按 `colorspaceconversion` 设置做 ICC 变换（Disabled / Auto-detect / sRGB / Display P3）
-- 缩放画质：按 `filteringenabled` / `scalingenabled` 在 CPU 侧重采样（SIMD 可选，纯 Rust 保底）
+- 缩放画质：按 `filteringenabled` / `scalingenabled` 在 CPU 侧重采样（SIMD 可选，纯 Rust 保底），静态图和动画帧都生效
+- 打包：`scripts/bundle.sh` 一条命令出三平台产物，**不需要任何证书**
 
 > **接手开发或新会话请先读 [HANDOFF.md](HANDOFF.md)**，其中记录了当前阶段目标、已完成界面、功能桩位置和下一步计划。
 
@@ -112,8 +114,10 @@
 
 | 区域 | 当前状态 | 位置 |
 | --- | --- | --- |
-| 更新检查 | 已有 `Check for Updates…`；需通过 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
+| 更新 feed | 手动 `Check for Updates…` + 启动自动检查（4 小时节流，受 `updatenotifications` 控制）；需 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
 | i18n 细节 | 主要界面已中文化；技术错误、MIME、日期格式等仍可能英文 | `src/i18n.rs` |
+| 系统级安装器 | 只有 tar.gz / zip，没有 deb/rpm/msi | `scripts/` |
+| CI 首跑 | `.github/workflows/` 已提交，尚未在真实 runner 上跑过 | `.github/workflows/` |
 
 缩放质量由 `src/resample.rs` 在 CPU 侧实现：`filteringenabled` 选择 Lanczos3 / Nearest，
 默认启用 `fast-resize` feature 走 `fast_image_resize` 的 SIMD 路径，关闭后回退到
@@ -121,7 +125,8 @@
 
 图像解码使用 `image` crate（静态图）与 GPUI `SvgRenderer`（SVG），
 GIF/WebP 动画由查看器自己的帧循环播放，以便暂停/逐帧/调速。EXIF 方向、透明通道、预加载与相邻文件缓存已实现。
-尚未支持：超大图像不会自动降采样；动画帧不做缩放重采样（保持原图交给 GPU）。
+动画帧也走同一套重采样（单帧预算 4MP，超出该预算时回退到 GPU 采样，避免播放卡顿）。
+尚未支持：超大图像不会自动降采样。
 
 ## 运行
 
@@ -170,20 +175,22 @@ src/
   main.rs            入口
   windows.rs         窗口生命周期、全局动作、首次启动、各对话框打开/复用
   app_state.rs       全局偏好、最近文件、窗口/视图句柄
-  app_menu.rs        原生 macOS 菜单栏
+  app_menu.rs        原生 macOS 菜单栏、Dock 菜单、Window 菜单窗口列表
   actions.rs         全部 Action 定义与动态键位注册
   shortcuts.rs       qView 快捷键表、macOS 符号格式化、冲突辅助
   settings.rs        全部 qView 设置项与 JSON 持久化
   theme.rs           深色画布、浅色/深色对话框配色、Material 图标码位
-  image_document.rs  图像解码、EXIF 方向、SVG、元数据与错误
+  image_document.rs  图像解码、EXIF 方向、SVG、ICC 色彩管理、元数据与错误
+  resample.rs        缩放重采样（fast_image_resize / image fallback 双后端）
+  i18n.rs            翻译表加载与查找（assets/i18n/*.json）
   viewport.rs        适配/缩放/平移数学（独立单测）
   folder.rs          目录扫描、排序、前后导航（独立单测）
   platform/          跨平台服务：Trash/恢复/显示位置/隐藏文件/名称排序
     mod.rs            Platform trait 与当前平台选择
     macos.rs          NSFileManager、CoreFoundation、Finder
-    windows.rs        Explorer / Recycle Bin 预留接口
-    linux.rs          freedesktop Trash 规范 / xdg-open
-  main_window.rs     查看器窗口、解码加载、视口交互、删除/撤销、右键菜单、全屏
+    windows.rs        回收站（trash crate → Shell API）/ Explorer
+    linux.rs          freedesktop Trash（trash crate）/ xdg-open
+  main_window.rs     查看器窗口、解码加载、视口交互、删除/撤销、右键菜单、全屏、缩放重采样
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
   ui/
     window.rs        跨平台窗口 facade；macOS 下隐藏代替销毁、深色外观
@@ -288,7 +295,7 @@ Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
 ## 已知差异 / 后续
 
 - 简体中文已覆盖菜单、设置、欢迎/关于/信息/对话框；技术错误细节、MIME、应用名等仍可能保留英文。
-- ICC 色彩管理和缩放重采样已接入；动画帧仍交给 GPU 线性采样。
+- ICC 色彩管理和缩放重采样已接入；动画帧也有重采样，但受 4MP 单帧预算限制。
 - SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
 - 更新检查需要配置 `PICVIEWER_UPDATE_URL`；未内置发布 feed。
 - 隐藏标题栏、Dock 最近文件、窗口几何、标题栏 proxy icon 已接入；三平台打包脚本已完成。
@@ -296,9 +303,11 @@ Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
   迁移差异与架构建议见 §12。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
-- AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
-  （`setExcludedFromWindowsMenu` 未能完全阻止）；不影响主界面和其他菜单项。
-- 三平台打包脚本均已就绪且无需证书；只有系统级安装器（deb/rpm/msi）和正式分发签名未做。
+- Window 菜单的窗口列表由本项目自己生成（`FocusWindow0..7`）。GPUI 只在菜单名正好是
+  `Window` 时才接 AppKit 的 `setWindowsMenu:`，翻译成「窗口」后自动列表会失效。
+- 被隐藏的对话框仍可能出现在 AppKit 的自动窗口列表里（`setExcludedFromWindowsMenu` 未完全阻止）。
+- 三平台打包脚本均已就绪且无需证书；没有系统级安装器（deb/rpm/msi）。
+- Windows/Linux 后端只在隔离 harness 里做过交叉编译验证，还没有在真机上跑过；等 CI 首次执行确认。
 - GPUI 的 `prompt_for_paths` 没有文件类型过滤，选择后由应用侧过滤并提示跳过数量。
 - 多窗口已改为 active-window 菜单/操作路由；窗口注册表不做关闭清理（窗口通常只隐藏）。
 - `--settings` / `--welcome` / `--about` 是开发用启动开关，不属于最终产品界面。
