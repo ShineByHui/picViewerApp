@@ -3,15 +3,25 @@
 
 use std::{
     cmp::Ordering,
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use super::{OpenWithApp, Platform};
 
 pub(crate) static PLATFORM: MacPlatform = MacPlatform;
-static OPEN_WITH_APPS: OnceLock<Mutex<Vec<OpenWithApp>>> = OnceLock::new();
+/// Open-with lists keyed by lowercase file extension. LaunchServices lookups
+/// are a few milliseconds each, and the File menu is rebuilt on every image.
+/// Entries expire so changing the default handler is picked up without a
+/// restart.
+type OpenWithCache = HashMap<String, (Instant, Vec<OpenWithApp>)>;
+type AppIcon = (u32, u32, Vec<u8>);
+static APP_ICON_CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<AppIcon>>>> = OnceLock::new();
+static OPEN_WITH_CACHE: OnceLock<Mutex<OpenWithCache>> = OnceLock::new();
+const OPEN_WITH_CACHE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) struct MacPlatform;
 
@@ -85,30 +95,44 @@ impl Platform for MacPlatform {
         value.to_string()
     }
 
-    fn list_open_with_apps(&self, _path: &Path) -> Vec<OpenWithApp> {
-        let cache = OPEN_WITH_APPS.get_or_init(|| Mutex::new(Vec::new()));
-        if let Ok(apps) = cache.lock()
-            && !apps.is_empty()
+    fn list_open_with_apps(&self, path: &Path, limit: Option<usize>) -> Vec<OpenWithApp> {
+        let key = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        let cache = OPEN_WITH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(cache) = cache.lock()
+            && let Some((cached_at, apps)) = cache.get(&key)
+            && cached_at.elapsed() < OPEN_WITH_CACHE_TTL
         {
-            return apps.clone();
+            return match limit {
+                Some(limit) => apps.iter().take(limit).cloned().collect(),
+                None => apps.clone(),
+            };
         }
-        let mut apps = Vec::new();
-        let mut roots = vec![
-            PathBuf::from("/Applications"),
-            PathBuf::from("/System/Applications"),
-        ];
-        if let Some(home) = std::env::var_os("HOME") {
-            roots.push(PathBuf::from(home).join("Applications"));
-        }
-        for root in roots {
-            collect_apps(&root, 0, &mut apps);
-        }
-        apps.sort_by(|left, right| super::common_natural_cmp(&left.name, &right.name));
-        apps.dedup_by(|left, right| left.path == right.path);
+        let apps = launch_services_apps(path).unwrap_or_else(scan_app_folders);
         if let Ok(mut cache) = cache.lock() {
-            *cache = apps.clone();
+            cache.insert(key, (Instant::now(), apps.clone()));
         }
-        apps
+        match limit {
+            Some(limit) => apps.into_iter().take(limit).collect(),
+            None => apps,
+        }
+    }
+
+    fn app_icon_rgba(&self, app: &Path) -> Option<AppIcon> {
+        let cache = APP_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(cache) = cache.lock()
+            && let Some(icon) = cache.get(app)
+        {
+            return icon.clone();
+        }
+        let icon = load_app_icon(app);
+        if let Ok(mut cache) = cache.lock() {
+            cache.insert(app.to_path_buf(), icon.clone());
+        }
+        icon
     }
 
     fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
@@ -252,6 +276,135 @@ impl Platform for MacPlatform {
     }
 }
 
+/// Ask LaunchServices which applications can open this file, with the default
+/// handler first.
+fn launch_services_apps(path: &Path) -> Option<Vec<OpenWithApp>> {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+
+    let path_str = path.to_str()?;
+    let (default_path, mut app_paths) = autoreleasepool(|_pool| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let file_url = NSURL::fileURLWithPath(&NSString::from_str(path_str));
+        let default_path = workspace
+            .URLForApplicationToOpenURL(&file_url)
+            .as_deref()
+            .and_then(url_to_path);
+        let mut app_paths = Vec::new();
+        for url in workspace.URLsForApplicationsToOpenURL(&file_url).iter() {
+            if let Some(app_path) = url_to_path(&url)
+                && !app_paths.contains(&app_path)
+            {
+                app_paths.push(app_path);
+            }
+        }
+        (default_path, app_paths)
+    });
+    if app_paths.is_empty() {
+        return None;
+    }
+
+    let current_bundle = current_app_bundle();
+    app_paths.retain(|app_path| {
+        current_bundle.as_ref() != Some(app_path)
+            && app_path.file_name().and_then(|name| name.to_str())
+                != Some(concat!(env!("CARGO_PKG_NAME"), ".app"))
+    });
+
+    let mut apps: Vec<OpenWithApp> = app_paths
+        .into_iter()
+        .map(|app_path| OpenWithApp {
+            name: app_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("Application")
+                .to_string(),
+            subtitle: app_path
+                .parent()
+                .map(|parent| parent.display().to_string())
+                .unwrap_or_default(),
+            path: app_path,
+        })
+        .collect();
+    // qView sorts naturally and then moves the default handler to the top.
+    apps.sort_by(|left, right| super::common_natural_cmp(&left.name, &right.name));
+    if let Some(default_path) = default_path
+        && let Some(index) = apps.iter().position(|app| app.path == default_path)
+        && index > 0
+    {
+        let default = apps.remove(index);
+        apps.insert(0, default);
+    }
+    Some(apps)
+}
+
+/// `/Applications`, `/System/Applications` and `~/Applications` scan, used when
+/// LaunchServices returns nothing (or a file has no extension).
+fn scan_app_folders() -> Vec<OpenWithApp> {
+    let mut apps = Vec::new();
+    let mut roots = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/System/Applications"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join("Applications"));
+    }
+    for root in roots {
+        collect_apps(&root, 0, &mut apps);
+    }
+    apps.sort_by(|left, right| super::common_natural_cmp(&left.name, &right.name));
+    apps.dedup_by(|left, right| left.path == right.path);
+    apps
+}
+
+/// Render an application bundle icon into 32x32 RGBA.
+///
+/// NSImage's TIFF preview can use 16-bit float samples that the `image` TIFF
+/// decoder rejects, so AppKit re-encodes it as PNG first.
+fn load_app_icon(app: &Path) -> Option<AppIcon> {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
+    use objc2_foundation::{NSDictionary, NSString};
+
+    let path = app.to_str()?;
+    let png = autoreleasepool(|_pool| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let ns_path = NSString::from_str(path);
+        let image = workspace.iconForFile(&ns_path);
+        let tiff = image.TIFFRepresentation()?;
+        let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+        let properties = NSDictionary::new();
+        // SAFETY: `properties` is an empty, correctly typed dictionary.
+        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties) }
+            .map(|data| data.to_vec())
+    })?;
+    let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok()?;
+    let resized = image::imageops::resize(
+        &decoded.to_rgba8(),
+        32,
+        32,
+        image::imageops::FilterType::Lanczos3,
+    );
+    Some((resized.width(), resized.height(), resized.into_raw()))
+}
+
+fn url_to_path(url: &objc2_foundation::NSURL) -> Option<PathBuf> {
+    use objc2::rc::autoreleasepool;
+    let ns_path = url.path()?;
+    let text = unsafe { autoreleasepool(|pool| ns_path.to_str(pool).to_owned()) };
+    Some(PathBuf::from(text))
+}
+
+/// The `.app` bundle containing the running executable, so it can be excluded
+/// from its own Open With menu.
+fn current_app_bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors()
+        .find(|ancestor| ancestor.extension().and_then(|ext| ext.to_str()) == Some("app"))
+        .map(Path::to_path_buf)
+}
+
 fn collect_apps(directory: &Path, depth: usize, apps: &mut Vec<OpenWithApp>) {
     if depth > 2 || apps.len() > 200 {
         return;
@@ -283,6 +436,29 @@ fn collect_apps(directory: &Path, depth: usize, apps: &mut Vec<OpenWithApp>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
+    fn launch_services_provides_app_icons() {
+        let apps = PLATFORM.list_open_with_apps(Path::new("docs/demo.jpg"), Some(1));
+        let app = apps.first().expect("expected at least one handler");
+        let (width, height, rgba) = PLATFORM.app_icon_rgba(&app.path).expect("app icon");
+        assert!(width > 0 && height > 0);
+        assert_eq!(rgba.len(), (width * height * 4) as usize);
+    }
+
+    #[test]
+    #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
+    fn launch_services_lists_apps_for_jpeg() {
+        let apps = PLATFORM.list_open_with_apps(Path::new("docs/demo.jpg"), None);
+        println!(
+            "{} apps, first: {:?}",
+            apps.len(),
+            apps.iter().take(5).map(|app| &app.name).collect::<Vec<_>>()
+        );
+        assert!(!apps.is_empty(), "expected at least one registered handler");
+        assert!(apps.iter().all(|app| app.path.exists()));
+    }
 
     #[test]
     #[ignore = "moves a real temporary file through the macOS Trash"]

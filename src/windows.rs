@@ -1,10 +1,16 @@
 //! Window lifecycle and application wiring.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use gpui_kit::{
-    App, AppContext, Bounds, Entity, PathPromptOptions, TitlebarOptions, WindowBounds, WindowKind,
-    WindowOptions, http_client::AsyncBody, point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, PathPromptOptions, TitlebarOptions,
+    WindowBounds, WindowKind, WindowOptions, http_client::AsyncBody, point, px, size,
 };
 
 use crate::{
@@ -16,6 +22,7 @@ use crate::{
         message::MessageDialog,
         open_with::OpenWithDialog,
         options::OptionsDialog,
+        progress::ProgressDialog,
         prompt::PromptDialog,
         welcome::WelcomeDialog,
     },
@@ -35,6 +42,7 @@ pub fn run() {
         println!("picViewerApp {}", crate::theme::APP_VERSION);
         return;
     }
+    cleanup_stale_temp_files();
     let open_settings = args.iter().any(|arg| arg == "--settings");
     let open_welcome = args.iter().any(|arg| arg == "--welcome");
     let open_about = args.iter().any(|arg| arg == "--about");
@@ -469,9 +477,65 @@ fn dialog_options(title: &'static str, width: f32, height: f32, cx: &mut App) ->
     }
 }
 
+/// Remove `picviewer-url-*` files left behind by a crash. Only files older than
+/// a day are removed, so a concurrently running instance is not disturbed.
+fn cleanup_stale_temp_files() {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("picviewer-url-") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        if now
+            .duration_since(modified)
+            .map(|age| age > MAX_AGE)
+            .unwrap_or(false)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 fn defer_show(handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         let _ = handle.update(cx, |_, window, _| {
+            crate::ui::window::configure_dialog_window(window);
+            crate::ui::window::show_window(window);
+            crate::ui::window::configure_dialog_window(window);
+            window.activate_window();
+        });
+    });
+}
+
+/// Show the progress window on the next tick, unless the transfer finished (a
+/// very fast download) or a newer transfer took the window over.
+fn show_progress_when_ready(
+    window: AnyWindowHandle,
+    view: Entity<ProgressDialog>,
+    generation: u64,
+    cx: &mut App,
+) {
+    cx.defer(move |cx| {
+        let active = view.read_with(cx, |dialog, _| {
+            dialog.owns(generation) && !dialog.is_finished()
+        });
+        if !active {
+            return;
+        }
+        let _ = window.update(cx, |_, window, _| {
             crate::ui::window::configure_dialog_window(window);
             crate::ui::window::show_window(window);
             crate::ui::window::configure_dialog_window(window);
@@ -611,7 +675,7 @@ pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
         let state = cx.global::<AppState>();
         (state.open_with_window, state.open_with_view.clone())
     };
-    let apps = crate::platform::current().list_open_with_apps(&path);
+    let apps = crate::platform::current().list_open_with_apps(&path, None);
     if let (Some(window), Some(view)) = (window, view) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
@@ -796,7 +860,13 @@ fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
 }
 
 /// Download an image URL to a temporary file and open it.
+///
+/// Mirrors qView's Open URL flow: a cancellable progress window, a size cap, and
+/// validation of the downloaded bytes before they reach the viewer.
 pub fn open_url(cx: &mut App, url: String) {
+    const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
+    const CHUNK: usize = 64 * 1024;
+
     if !url.starts_with("http://") && !url.starts_with("https://") {
         open_alert(
             cx,
@@ -804,109 +874,230 @@ pub fn open_url(cx: &mut App, url: String) {
         );
         return;
     }
+
+    let (progress_window, progress_view, cancelled, generation) = open_download_progress(cx);
     let request = cx.http_client().get(&url, AsyncBody::empty(), true);
     cx.spawn(async move |cx| {
         use futures::AsyncReadExt;
 
-        const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
-        let response = match request.await {
-            Ok(response) => response,
-            Err(error) => {
-                cx.update(|cx| {
-                    open_alert(
-                        cx,
-                        crate::i18n::tf("Could not download image: {}", &[&error.to_string()]),
-                    )
-                });
-                return;
+        let outcome: Result<Option<PathBuf>, String> = async {
+            let mut response = request.await.map_err(|error| {
+                crate::i18n::tf("Could not download image: {}", &[&error.to_string()])
+            })?;
+            if !response.status().is_success() {
+                return Err(crate::i18n::tf(
+                    "Download failed with HTTP {}.",
+                    &[&response.status().to_string()],
+                ));
             }
-        };
-        if !response.status().is_success() {
-            cx.update(|cx| {
-                open_alert(
-                    cx,
-                    crate::i18n::tf(
-                        "Download failed with HTTP {}.",
-                        &[&response.status().to_string()],
-                    ),
-                )
-            });
-            return;
-        }
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_string();
-        let mut response = response;
-        let mut bytes = Vec::new();
-        let mut body = response.body_mut().take(MAX_DOWNLOAD + 1);
-        if let Err(error) = body.read_to_end(&mut bytes).await {
-            cx.update(|cx| {
-                open_alert(
-                    cx,
-                    crate::i18n::tf("Could not read image: {}", &[&error.to_string()]),
-                )
-            });
-            return;
-        }
-        if bytes.len() as u64 > MAX_DOWNLOAD {
-            cx.update(|cx| open_alert(cx, "Image download exceeded 64 MB.".to_string()));
-            return;
-        }
+            let content_type = response
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let total = response
+                .headers()
+                .get("content-length")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok());
+            // Fail before downloading anything when the server already says the
+            // body is too large.
+            if total.is_some_and(|total| total > MAX_DOWNLOAD) {
+                return Err("Image download exceeded 64 MB.".to_string());
+            }
 
-        let extension = image_extension_from(&content_type, &url);
-        let path = std::env::temp_dir().join(format!(
-            "picviewer-url-{}.{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-            extension
-        ));
-        if let Err(error) = std::fs::write(&path, bytes) {
-            cx.update(|cx| {
-                open_alert(
-                    cx,
-                    crate::i18n::tf("Could not save downloaded image: {}", &[&error.to_string()]),
-                )
-            });
-            return;
-        }
-        let path_for_open = path.clone();
-        cx.update(move |cx| {
-            if let Some(view) = aim_main_view(cx) {
-                let path = path_for_open.clone();
-                view.update(cx, |main, cx| main.open_temporary_path(path, cx));
-            } else {
-                open_main_window(cx, Some(path_for_open));
+            let body = response.body_mut();
+            let mut bytes = Vec::with_capacity(total.unwrap_or(0).min(MAX_DOWNLOAD) as usize);
+            let mut buffer = vec![0u8; CHUNK];
+            let mut received = 0u64;
+            loop {
+                if cancelled.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                let read = body.read(&mut buffer).await.map_err(|error| {
+                    crate::i18n::tf("Could not read image: {}", &[&error.to_string()])
+                })?;
+                if read == 0 {
+                    break;
+                }
+                received = received.saturating_add(read as u64);
+                if received > MAX_DOWNLOAD {
+                    return Err("Image download exceeded 64 MB.".to_string());
+                }
+                bytes.extend_from_slice(&buffer[..read]);
+                if let Some(view) = &progress_view {
+                    view.update(cx, |dialog, cx| {
+                        dialog.set_progress(generation, received, total, cx);
+                    });
+                }
             }
-        });
+            if cancelled.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+
+            // Trust the bytes, not the server's Content-Type.
+            let mime = crate::image_document::sniff_image(&bytes)
+                .ok_or_else(|| "Downloaded data is not a supported image.".to_string())?;
+            let extension = image_extension_from(mime, &content_type, &url);
+            let path = std::env::temp_dir().join(format!(
+                "picviewer-url-{}.{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0),
+                extension
+            ));
+            std::fs::write(&path, &bytes).map_err(|error| {
+                crate::i18n::tf("Could not save downloaded image: {}", &[&error.to_string()])
+            })?;
+            // Keep downloaded images private to the current user.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+            if cancelled.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_file(&path);
+                return Ok(None);
+            }
+            Ok(Some(path))
+        }
+        .await;
+
+        // Only the transfer that still owns the window may finish and hide it.
+        let owns_window = progress_view
+            .as_ref()
+            .map(|view| view.read_with(cx, |dialog, _| dialog.owns(generation)))
+            .unwrap_or(true);
+        if owns_window {
+            if let Some(view) = &progress_view {
+                view.update(cx, |dialog, _cx| dialog.finish());
+            }
+            if let Some(window) = progress_window {
+                let _ = window.update(cx, |_, window, _| crate::ui::window::hide_window(window));
+            }
+        }
+        match outcome {
+            Ok(Some(path)) => {
+                cx.update(move |cx| {
+                    if let Some(view) = aim_main_view(cx) {
+                        let path = path.clone();
+                        view.update(cx, |main, cx| main.open_temporary_path(path, cx));
+                    } else {
+                        open_main_window(cx, Some(path));
+                    }
+                });
+            }
+            Ok(None) => {}
+            Err(message) => {
+                cx.update(|cx| open_alert(cx, message));
+            }
+        }
     })
     .detach();
 }
 
-fn image_extension_from(content_type: &str, url: &str) -> String {
-    let content_type = content_type.split(';').next().unwrap_or("").trim();
-    match content_type {
-        "image/jpeg" => "jpg".into(),
-        "image/png" => "png".into(),
-        "image/gif" => "gif".into(),
-        "image/webp" => "webp".into(),
-        "image/bmp" => "bmp".into(),
-        "image/tiff" => "tiff".into(),
-        "image/svg+xml" => "svg".into(),
-        "image/avif" => "avif".into(),
-        _ => {
-            let without_query = url.split(['?', '#']).next().unwrap_or(url);
-            std::path::Path::new(without_query)
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .map(|extension| extension.to_ascii_lowercase())
-                .unwrap_or_else(|| "img".to_string())
-        }
+/// Show (or reuse) the download progress window and return its cancel flag.
+fn open_download_progress(
+    cx: &mut App,
+) -> (
+    Option<AnyWindowHandle>,
+    Option<Entity<ProgressDialog>>,
+    Arc<AtomicBool>,
+    u64,
+) {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let generation = {
+        let state = cx.global_mut::<AppState>();
+        state.progress_generation = state.progress_generation.wrapping_add(1);
+        state.progress_generation
+    };
+    // Abort whatever the window was showing before it is reused.
+    if let Some(previous) = cx.global::<AppState>().progress_cancel.clone() {
+        previous.store(true, Ordering::SeqCst);
     }
+    let existing = {
+        let state = cx.global::<AppState>();
+        match (state.progress_window, state.progress_view.clone()) {
+            (Some(window), Some(view)) => Some((window, view)),
+            _ => None,
+        }
+    };
+    if let Some((window, view)) = existing {
+        let _ = window.update(cx, |_, window, _| {
+            window.set_window_title(&crate::i18n::t("Open URL..."));
+        });
+        view.update(cx, |dialog, cx| {
+            dialog.reset(cancelled.clone(), generation, "Downloading image...");
+            cx.notify();
+        });
+        cx.global_mut::<AppState>().progress_cancel = Some(cancelled.clone());
+        show_progress_when_ready(window, view.clone(), generation, cx);
+        return (Some(window), Some(view), cancelled, generation);
+    }
+
+    let options = dialog_options("Open URL...", 440., 168., cx);
+    let opened = gpui_kit::open_window(options, cx, {
+        let cancelled = cancelled.clone();
+        move |_, cx| {
+            cx.new(move |cx| {
+                ProgressDialog::new("Downloading image...", cancelled.clone(), generation, cx)
+            })
+        }
+    });
+    match opened {
+        Ok((window, view)) => {
+            let state = cx.global_mut::<AppState>();
+            state.progress_window = Some(window);
+            state.progress_view = Some(view.clone());
+            state.progress_cancel = Some(cancelled.clone());
+            show_progress_when_ready(window, view.clone(), generation, cx);
+            (Some(window), Some(view), cancelled, generation)
+        }
+        Err(_) => (None, None, cancelled, generation),
+    }
+}
+
+fn image_extension_from(mime: &str, content_type: &str, url: &str) -> String {
+    if let Some(extension) = extension_for_mime(mime) {
+        return extension.to_string();
+    }
+    let content_type = content_type.split(';').next().unwrap_or("").trim();
+    if let Some(extension) = extension_for_mime(content_type) {
+        return extension.to_string();
+    }
+    let without_query = url.split(['?', '#']).next().unwrap_or(url);
+    std::path::Path::new(without_query)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .unwrap_or_else(|| "img".to_string())
+}
+
+fn extension_for_mime(mime: &str) -> Option<&'static str> {
+    Some(match mime.trim().to_ascii_lowercase().as_str() {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/tiff" => "tiff",
+        "image/svg+xml" => "svg",
+        "image/avif" => "avif",
+        "image/heic" => "heic",
+        "image/jp2" => "jp2",
+        "image/jxl" => "jxl",
+        "image/x-icon" => "ico",
+        "image/x-portable-anymap" => "pnm",
+        "image/vnd-ms.dds" => "dds",
+        "image/qoi" => "qoi",
+        "image/vnd.radiance" => "hdr",
+        "image/x-exr" => "exr",
+        "image/x-farbfeld" => "ff",
+        "image/x-tga" => "tga",
+        _ => return None,
+    })
 }
 
 /// Query a small JSON update feed. The feed URL is supplied at runtime so the
@@ -1238,6 +1429,30 @@ pub fn register_global_actions(cx: &mut App) {
     cx.on_action(move |_: &actions::FocusWindow7, cx| {
         focus_main_window(cx, 7);
     });
+    cx.on_action(move |_: &actions::FocusWindow8, cx| {
+        focus_main_window(cx, 8);
+    });
+    cx.on_action(move |_: &actions::FocusWindow9, cx| {
+        focus_main_window(cx, 9);
+    });
+    cx.on_action(move |_: &actions::FocusWindow10, cx| {
+        focus_main_window(cx, 10);
+    });
+    cx.on_action(move |_: &actions::FocusWindow11, cx| {
+        focus_main_window(cx, 11);
+    });
+    cx.on_action(move |_: &actions::FocusWindow12, cx| {
+        focus_main_window(cx, 12);
+    });
+    cx.on_action(move |_: &actions::FocusWindow13, cx| {
+        focus_main_window(cx, 13);
+    });
+    cx.on_action(move |_: &actions::FocusWindow14, cx| {
+        focus_main_window(cx, 14);
+    });
+    cx.on_action(move |_: &actions::FocusWindow15, cx| {
+        focus_main_window(cx, 15);
+    });
     cx.on_action(|_: &actions::BringAllToFront, cx| {
         cx.activate(true);
     });
@@ -1312,15 +1527,22 @@ mod tests {
     }
 
     #[test]
-    fn image_extensions_follow_content_type_then_url() {
+    fn image_extensions_prefer_sniffed_mime() {
         assert_eq!(
-            image_extension_from("image/jpeg; charset=binary", ""),
+            image_extension_from("image/png", "image/jpeg; charset=binary", ""),
+            "png"
+        );
+        assert_eq!(
+            image_extension_from("image/x-unknown", "image/jpeg; charset=binary", ""),
             "jpg"
         );
         assert_eq!(
-            image_extension_from("", "https://example.com/a.PNG?x=1"),
+            image_extension_from("", "", "https://example.com/a.PNG?x=1"),
             "png"
         );
-        assert_eq!(image_extension_from("", "https://example.com/image"), "img");
+        assert_eq!(
+            image_extension_from("image/x-unknown", "", "https://example.com/image"),
+            "img"
+        );
     }
 }

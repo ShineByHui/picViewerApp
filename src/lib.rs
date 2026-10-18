@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod animation;
 pub mod app_menu;
 pub mod app_state;
 pub mod dialogs;

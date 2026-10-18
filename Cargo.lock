@@ -4335,11 +4335,12 @@ dependencies = [
 
 [[package]]
 name = "picViewerApp"
-version = "0.1.0"
+version = "7.0.0"
 dependencies = [
  "avif-rust",
  "chrono",
  "core-foundation-sys",
+ "crc32fast",
  "fast_image_resize",
  "futures",
  "gpui-kit",

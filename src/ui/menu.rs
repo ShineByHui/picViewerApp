@@ -8,7 +8,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     Action, Anchor, AnyElement, Context, ElementId, MouseButton, MouseDownEvent, Pixels, Point,
-    SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    RenderImage, SharedString, Window, anchored, deferred, div, img, point, prelude::*, px, rgb,
 };
 
 use crate::theme::{MATERIAL_ICONS, Palette, icons};
@@ -21,6 +21,9 @@ const SEPARATOR_HEIGHT: f32 = 9.;
 pub struct MenuEntry {
     pub label: SharedString,
     pub icon: Option<&'static str>,
+    /// Real image icon (used for Open With application icons). Takes priority
+    /// over the Material glyph in `icon`.
+    pub icon_image: Option<Arc<RenderImage>>,
     pub shortcut: Option<SharedString>,
     pub enabled: bool,
     pub separator: bool,
@@ -33,6 +36,7 @@ impl MenuEntry {
         Self {
             label: label.into(),
             icon: None,
+            icon_image: None,
             shortcut: None,
             enabled: true,
             separator: false,
@@ -45,6 +49,7 @@ impl MenuEntry {
         Self {
             label: label.into(),
             icon: None,
+            icon_image: None,
             shortcut: None,
             enabled: true,
             separator: false,
@@ -57,6 +62,7 @@ impl MenuEntry {
         Self {
             label: SharedString::default(),
             icon: None,
+            icon_image: None,
             shortcut: None,
             enabled: true,
             separator: true,
@@ -67,6 +73,11 @@ impl MenuEntry {
 
     pub fn icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn icon_image(mut self, image: Arc<RenderImage>) -> Self {
+        self.icon_image = Some(image);
         self
     }
 
@@ -200,7 +211,16 @@ fn menu_panel<T: 'static>(
         let is_open = open_submenu == Some(index) && has_submenu;
         let enabled = entry.enabled;
 
-        let icon_slot: AnyElement = if let Some(icon) = entry.icon {
+        let icon_slot: AnyElement = if let Some(image) = entry.icon_image.clone() {
+            div()
+                .w(px(17.))
+                .h(px(17.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(img(image).w(px(16.)).h(px(16.)))
+                .into_any_element()
+        } else if let Some(icon) = entry.icon {
             div()
                 .w(px(17.))
                 .flex_none()

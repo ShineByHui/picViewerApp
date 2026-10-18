@@ -16,9 +16,11 @@ use picviewer::{
         message::MessageDialog,
         open_with::OpenWithDialog,
         options::OptionsDialog,
+        progress::ProgressDialog,
         prompt::PromptDialog,
         welcome::WelcomeDialog,
     },
+    image_document::ImageDocument,
     main_window::MainWindow,
     platform::OpenWithApp,
     snapshot,
@@ -133,8 +135,30 @@ fn main() {
     let (about_handle, _) = snapshot::open(&mut cx, 380., 370., |_, cx| cx.new(AboutDialog::new));
     save(&mut cx, about_handle, "about.png");
 
-    // File info for the demo image.
-    let info = FileInfo::from_path(&demo);
+    // Download progress window (Open URL).
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (progress_handle, progress_view) = snapshot::open(&mut cx, 440., 168., |_, cx| {
+        cx.new(|cx| ProgressDialog::new("Downloading image...", cancelled.clone(), 0, cx))
+    });
+    snapshot::update(
+        &mut cx,
+        progress_handle,
+        progress_view,
+        |this: &mut ProgressDialog, _window: &mut Window, cx: &mut Context<ProgressDialog>| {
+            this.set_progress(0, 1_500_000, Some(4_000_000), cx);
+        },
+    );
+    save(&mut cx, progress_handle, "open-url.png");
+
+    // File info for the demo image. The real window fills dimensions and the
+    // decoded MIME from the loaded document; do the same here.
+    let info = {
+        let mut info = FileInfo::from_path(&demo);
+        if let Ok(document) = ImageDocument::load(&demo) {
+            info.apply_document(&document);
+        }
+        info
+    };
     let (info_handle, _) = snapshot::open(&mut cx, 420., 252., |_, cx| {
         cx.new(|cx| InfoDialog::new(info, cx))
     });

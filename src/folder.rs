@@ -31,8 +31,9 @@ impl Folder {
         } else {
             dir
         };
-        let dir = fs::canonicalize(&dir).unwrap_or(dir);
-        let current = fs::canonicalize(current).unwrap_or_else(|_| current.to_path_buf());
+        // Keep symlinked entries as they are; only make paths absolute.
+        let dir = std::path::absolute(&dir).unwrap_or(dir);
+        let current = std::path::absolute(current).unwrap_or_else(|_| current.to_path_buf());
 
         let platform = platform::current();
         let mut entries = Vec::new();
@@ -81,7 +82,7 @@ impl Folder {
         if folder.entries.is_empty() {
             return None;
         }
-        folder.dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        folder.dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
         folder.index = 0;
         Some(folder)
     }
@@ -407,6 +408,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_preserves_symlink_paths() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new();
+        let real = dir.touch("real.jpg", b"x");
+        let link = dir.path().join("link.jpg");
+        symlink(&real, &link).unwrap();
+
+        let folder = Folder::scan(&link, &Settings::default()).unwrap();
+        assert_eq!(folder.current().map(PathBuf::as_path), Some(link.as_path()));
+        assert!(folder.entries().iter().any(|entry| entry == &link));
     }
 
     #[test]

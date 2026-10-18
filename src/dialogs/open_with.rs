@@ -1,8 +1,10 @@
 //! qView's "Open With" application picker.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui_kit::{
+    Context, FocusHandle, KeyDownEvent, RenderImage, Window, div, img, prelude::*, px, rgb,
+};
 
 use crate::{
     i18n,
@@ -13,6 +15,8 @@ use crate::{
 
 pub struct OpenWithDialog {
     apps: Vec<OpenWithApp>,
+    /// 32px application icons, parallel to `apps`.
+    icons: Vec<Option<Arc<RenderImage>>>,
     target: Option<PathBuf>,
     selected: usize,
     focus_handle: FocusHandle,
@@ -22,6 +26,7 @@ pub struct OpenWithDialog {
 
 impl OpenWithDialog {
     pub fn reset(&mut self, apps: Vec<OpenWithApp>, target: PathBuf, cx: &mut Context<Self>) {
+        self.icons = icons_for(&apps);
         self.apps = apps;
         self.target = Some(target);
         self.selected = 0;
@@ -30,8 +35,10 @@ impl OpenWithDialog {
     }
 
     pub fn new(apps: Vec<OpenWithApp>, target: PathBuf, cx: &mut Context<Self>) -> Self {
+        let icons = icons_for(&apps);
         Self {
             apps,
+            icons,
             target: Some(target),
             selected: 0,
             focus_handle: cx.focus_handle(),
@@ -101,6 +108,7 @@ impl gpui_kit::Render for OpenWithDialog {
 
         for (index, app) in self.apps.iter().enumerate() {
             let selected = index == self.selected;
+            let icon = self.icons.get(index).cloned().flatten();
             list = list.child(
                 div()
                     .id(("open-with-row", index as u64))
@@ -126,12 +134,21 @@ impl gpui_kit::Render for OpenWithDialog {
                             cx.notify();
                         }),
                     )
-                    .child(
-                        div()
+                    .child(match icon {
+                        Some(icon) => div()
+                            .w(px(20.))
+                            .h(px(20.))
+                            .flex_none()
+                            .child(img(icon).w(px(20.)).h(px(20.)))
+                            .into_any_element(),
+                        None => div()
+                            .w(px(20.))
+                            .flex_none()
                             .font_family(MATERIAL_ICONS)
                             .text_size(px(20.))
-                            .child("\u{e8b6}"),
-                    )
+                            .child("\u{e8b6}")
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex()
@@ -205,4 +222,16 @@ impl gpui_kit::Render for OpenWithDialog {
                     )),
             )
     }
+}
+
+fn icons_for(apps: &[OpenWithApp]) -> Vec<Option<Arc<RenderImage>>> {
+    apps.iter()
+        .map(|app| {
+            crate::platform::current()
+                .app_icon_rgba(&app.path)
+                .and_then(|(width, height, rgba)| {
+                    crate::image_document::render_image_from_rgba(width, height, rgba)
+                })
+        })
+        .collect()
 }

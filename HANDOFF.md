@@ -311,7 +311,8 @@ src/main.rs
 | `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件、配置路径 | ✅ 状态层 |
 | `src/theme.rs` | `APP_NAME`/`APP_VERSION`、深/浅色调色板、尺寸、Material 图标码位 | ✅ |
 | `src/main_window.rs` | 查看器主窗口、异步/同步解码、缓存预加载、视口交互、导航、标题模式、全屏、右键菜单、缩放重采样调度 | ✅ P0 |
-| `src/image_document.rs` | 图像解码、EXIF 方向、SVG 栅格化、ICC 色彩管理、元数据、错误信息 | ✅ P0（含单测） |
+| `src/image_document.rs` | 图像解码（含 APNG 逐帧合成）、EXIF 方向、SVG 栅格化、ICC 色彩管理、元数据、错误信息 | ✅ P0（含单测） |
+| `src/animation.rs` | 大动画按需解码：`FrameStore`、6 帧窗口、解码工作线程、朝向组合 | ✅（含单测） |
 | `src/resample.rs` | 缩放重采样：目标尺寸计算 + `fast_image_resize`/`image` 双后端 | ✅（含 5 个单测） |
 | `src/i18n.rs` | 翻译表加载（`assets/i18n/*.json`）、`t`/`tf`、系统语言探测 | ✅（含 2 个单测） |
 | `src/viewport.rs` | 适应/原始尺寸/缩放/平移/裁剪的纯数学逻辑 | ✅ P0（含单测） |
@@ -323,10 +324,11 @@ src/main.rs
 | `src/dialogs/options.rs` | Settings 四分类 + 快捷键表 + 覆盖弹层（最大的界面文件） | ✅ |
 | `src/dialogs/welcome.rs` | Welcome 窗口 | ✅ |
 | `src/dialogs/about.rs` | About 窗口（标题字号已适配长产品名） | ✅ |
-| `src/dialogs/info.rs` | File Info（实际读取尺寸/大小/MIME；方向校正后的尺寸） | ✅ |
+| `src/dialogs/info.rs` | File Info（尺寸/MIME 取自已解码文档，只 stat 文件；方向校正后的尺寸） | ✅ |
 | `src/dialogs/prompt.rs` | Rename… / Open URL… 输入框 | ✅ Rename / Open URL 均已接通 |
 | `src/dialogs/message.rs` | 删除确认 / 错误提示（OK-only） | ✅ 已接通文件操作 |
 | `src/dialogs/open_with.rs` | Open With 选择窗口 | ✅ 枚举/Other…/启动应用 |
+| `src/dialogs/progress.rs` | Open URL 下载进度（百分比、取消、关闭即取消） | ✅ |
 | `src/snapshot.rs` | 无头 GPUI 渲染辅助（仅 `snapshot` feature） | ✅ |
 | `examples/snapshot.rs` | 渲染全部界面到 `docs/screenshots/` | ✅ |
 | `docs/demo.jpg` | 程序生成的示例图片 | ✅ |
@@ -344,8 +346,8 @@ src/main.rs
 ### 6.1 主窗口
 
 - 默认 640×480，最小 160×120，纯深色画布（默认 `#212121`，可在 Settings 改背景色）。
-- 图片按窗口等比显示（`img()` + `ObjectFit::Contain`）；当前支持 GPUI 图片加载器能解的格式
-  （PNG/JPEG/GIF/WebP/BMP/TIFF 等，GIF/WebP 动画由 GPUI 自动播放）。
+- 图片按窗口等比显示（`img()` + `ObjectFit::Contain`）；解码由 `image_document` 负责
+  （PNG/JPEG/GIF/WebP/APNG/BMP/TIFF 等，GIF/WebP/APNG 动画由查看器自己的帧循环播放）。
 - 标题栏四种模式（`titlebar_mode`）：
   - `0` Basic：只显示 `picViewerApp`
   - `1` Minimal：只显示文件名
@@ -413,8 +415,15 @@ src/main.rs
   纯 Rust 解码 HEIC/HEIF、JP2、JXL、AVIF；`usvg` + GPUI `SvgRenderer` 支持 SVG；
   EXIF orientation 已在元数据与像素上应用。
 - **色彩**：内嵌 ICC profile → 目标 profile（display / sRGB / P3）用 `qcms` 转换。
-- **动画**：GIF / 动态 WebP 保留帧延迟，由查看器自己的帧循环驱动（便于暂停/逐帧/调速），
-  当前帧也会经过缩放重采样。
+- **动画**：GIF / 动态 WebP / APNG 保留帧延迟，由查看器自己的帧循环驱动（便于暂停/逐帧/调速），
+  当前帧也会经过缩放重采样。APNG 由内置解码器按 `fcTL` 逐帧装配 + `dispose_op`/`blend_op`
+  合成到画布。GIF/WebP/APNG 解码成功后 >128 MiB 的动画走 `src/animation.rs` 的按需解码
+  （窗口 + 解码线程，见 §14）；其余仍整段解码。播放时若下一帧尚未解码会短暂等待
+  （最多 500ms）而不是直接跳帧，并在画布右上角显示「正在解码下一帧…」。
+  2 GiB / 10000 帧上限仍然生效；暂停/速度 0 时帧任务直接取消。
+- **旋转延续**：`MainWindow::rotation` 记录累计角度，`open_path`/`set_image`/预加载在
+  **后台解码任务**里调用 `ImageDocument::rotated()` 套用，换图不丢朝向（qView
+  `currentRotation`）；缓存条目带角度，旋转后整体失效并重新预热。镜像/翻转不延续。
 - **错误**：解码/权限/格式失败显示文件名 + 具体错误，不空白。
 - **后台加载**：导航时在 `background_executor` 解码，避免卡 UI；token 防止过期结果覆盖新图。
 - **缓存预加载**：当前图 + 相邻图 LRU（最多 6 个），`preloadingmode` 0=关 / 1=±1 / 2=±4；
@@ -436,15 +445,15 @@ src/main.rs
 
 ### 7.1 已实现（P0，不要回退）
 
-- 图像解码、EXIF 方向、SVG、GIF/WebP 动画、错误视图；
+- 图像解码、EXIF 方向、SVG、GIF/WebP/APNG 动画、错误视图；
 - 后台解码、相邻预加载、LRU 缓存、大图保护；
 - 缩放/平移/原始尺寸/适应窗口、滚轮/拖拽/捏合/中键；
 - 文件夹扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机；
 - 窗口按图像自动调整尺寸（含屏幕百分比限制）；
 - 原生 Open 对话框（多选，GPUI `prompt_for_paths`）、拖拽打开、复制/粘贴（路径 + 位图 + URL）、
   Reload File、Show in Finder、Open Recent 的真正执行；
-- 删除/撤销/重命名；旋转/镜像/翻转；动画暂停/逐帧/调速；幻灯片；Save Frame As；
-- Open URL 下载、Open With 应用枚举/启动、可配置更新检查；
+- 删除/撤销/重命名；旋转/镜像/翻转（旋转角度跨图延续）；动画暂停/逐帧/调速；幻灯片；Save Frame As；
+- Open URL 下载、Open With 应用枚举/启动（File 菜单 + 右键菜单）、可配置更新检查；
 - 菜单/右键菜单 i18n（qView 翻译表）；多窗口 active-window 路由；
 - 标题栏显示 `当前位置/总数`；
 - ICC 色彩管理（display / sRGB / Display P3）；
@@ -484,7 +493,7 @@ src/main.rs
   Lanczos3 或 Nearest，默认走 `fast_image_resize`（SIMD），关闭 feature 时回退
   `image::imageops::resize`；50ms debounce、3× 上限、接近原尺寸时跳过，对齐 qView。
 - 默认语言为 `zh_Hans`，菜单/设置/欢迎/关于/信息/对话框均已接入 `i18n::t`。
-- 解码支持新增 HEIC/HEIF、JP2/J2K、JXL、AVIF（纯 Rust）。
+- 解码支持新增 HEIC/HEIF（含 `.heics`/`.heifs`/`.hif`）、JP2/J2K、JXL、AVIF、APNG、SVGZ。
 - 多窗口操作通过 `AppState.active_main` / `main_windows` 路由；窗口关闭会清理失效 entity。
 - Open With 缓存应用列表；拖拽文件夹打开首图；recents 500ms debounce；临时图片自动清理。
 
@@ -496,7 +505,6 @@ src/main.rs
 
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
-| 多文件打开 / 最近活动窗口复用 | `qvapplication.cpp::pickFile/getMainWindow` | Open 多选和 CLI 多文件都会开多个窗口；active-window 路由已实现 |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘（视觉接近，无系统菜单树）；菜单项已 i18n |
 | 文件对话框类型过滤 | `QFileDialog::getOpenFileNames` 的 name filter | GPUI `prompt_for_paths` 无 filter 参数，只能选完再过滤 |
 | 系统级安装器 | — | 只有 tar.gz / zip，没有 deb/rpm/msi |
@@ -604,9 +612,11 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 7. Rust edition 2024；`gpui-kit` 0.7.3；`gpui-pre-platform` 精确 0.3.9，别随意升级。
 8. 没有 UI 自动化测试；视口/文件夹纯逻辑有单测，GPUI 交互靠 snapshot + 手工检查。
 9. 解码在后台线程；切换图片很快时旧结果靠 `load_token` 丢弃，别把 token 检查去掉。
-10. `RenderImage` 是整图 BGRA（GIF 为全部帧），大图/长动画内存占用高；缓存上限 6 张，
+10. `RenderImage` 是整图 BGRA；GIF/WebP 超过 128 MiB 走 §14 的窗口化按需解码，
+    APNG 仍是全部帧；缓存上限 6 张，
     预加载已对 >80MP / >256MB 做跳过。改缓存策略时注意内存。
-11. SVG 是加载时按固定倍率栅格化，极限放大变模糊；HEIC/JP2/JXL/AVIF、ICC、缩放重采样均已支持。
+11. SVG 是加载时按固定倍率栅格化，极限放大变模糊；HEIC/JP2/JXL/AVIF/APNG/SVGZ、
+    ICC、缩放重采样均已支持。
     `RenderImage` 始终是 BGRA，重采样在 BGRA 上做（四通道等价，不必转回 RGBA）。
 12. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须调用 `suppress_window_resize()`，
     否则快照窗口会被改成图像尺寸。
@@ -619,13 +629,12 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 
 1. **CI 首跑**：`.github/workflows/` 已提交但没跑过。先在真实 runner 上跑一轮，
    大概率要补 Linux 依赖或 Windows 的 `llvm-rc`。
-2. **Open URL 进度/取消**：当前只有下载 + 临时文件清理，没有进度窗口。
-3. **Open With 按文件类型筛选**：现在是扫描 `/Applications` 全量列表，
-   qView 用 LaunchServices 查关联应用。
-4. **File Info 日期本地化 + 最近文件图标**：QLocale 日期格式、系统文件图标。
-5. **配置迁移器**：读 qView 的 QSettings / 最近文件，`config_version` 目前只写不读。
-6. **性能债**：启动同步解码（大图阻塞首帧）、预加载 in-flight 去重、动画每帧整帧分配。
-7. **系统级安装器**：deb/rpm/msi（tar.gz / zip 已有）。
+2. **Open With 应用图标**：列表已按 LaunchServices 过滤并把默认应用置顶，
+   但菜单项仍是 Material 图标，不是应用自身图标（`MenuEntry` 只接受字形）。
+3. **File Info 日期本地化 + 最近文件图标**：QLocale 日期格式、系统文件图标。
+4. **配置迁移器**：读 qView 的 QSettings / 最近文件，`config_version` 目前只写不读。
+5. **性能债**：静态大图仍是整文件读入后解码；超大动画的打开仍需完整扫描一遍收集帧延迟。
+6. **系统级安装器**：deb/rpm/msi（tar.gz / zip 已有）。
 
 ## 10. 给下一个 AI 会话的启动提示（可直接复制）
 
@@ -665,7 +674,106 @@ cargo run --offline --example snapshot --features snapshot
 ```
 ## 11. 交接变更记录
 
-- **2026-10-18（ICC / 重采样 / 跨平台 / 打包）** — 最新，`94aeac9`
+- **2026-10-18（符号链接 / 预加载 / 线程健康 / 缓冲提示）** — 最新
+  - **符号链接语义**：`prepare_open` 与 `Folder::scan` 从 `canonicalize` 改为 `std::path::absolute`，
+    不再解析链接。删除/重命名作用于链接本身（此前会误操作真实文件），
+    文件夹导航停留在链接所在目录，标题栏显示链接名。新增 `#[cfg(unix)]` 单测。
+  - **预加载**：跳过 >16 MiB 的 GIF/WebP/APNG——这类文件要完整扫描一遍才能拿到帧延迟，
+    而且大多会被 32 MiB 的解码缓存上限拒绝；实际打开时仍按需解码。
+  - **解码线程健康**：`LazyAnimation` 增加 `alive` 标志（线程退出/panic 时置 false），
+    发送失败会自动重启线程；`ensure()` 改为 200ms 分片轮询，线程死亡时立即返回而不是等满 10s。
+  - **缓冲提示**：lazy 动画等下一帧时在画布右上角显示「正在解码下一帧…」，
+    `current_render` 用 `frame_ready` 判断；单测覆盖就绪/未就绪。
+  - 测试 64 → 65（符号链接扫描 + lazy 就绪断言）。
+
+- **2026-10-18（APNG 按需解码 / 启动后台化 / 应用图标 / 杂项）**
+  - **APNG 接入按需解码**：`parse_apng` 改为输出压缩数据 ranges，新增 `ApngFrames`
+    逐帧合成器并接入 `FrameEnumerator`；APNG 帧数/延迟不再需要解完整段像素。
+  - **缓冲感知播放**：动画 tick 在推进前检查下一帧是否已解码，未就绪最多等 500ms；
+    `FrameWindow::nearest` 在回绕到 0 帧时优先返回上一循环的末帧。
+  - **启动后台化**：`with_image` 改为调用 `open_path`，窗口先出现、图片后台解码，
+    不再阻塞首帧。
+  - **Open With 应用图标**：自绘右键菜单与 Open With 窗口显示应用真实图标（32px）。
+    macOS 用 `NSWorkspace.iconForFile` + AppKit 转 PNG（NSImage 的 TIFF 可能是
+    16-bit float，`image` 解不了）。原生 File 菜单受 GPUI `MenuItem` 限制仍只有文字。
+  - **杂项**：预加载复用 header 探测（不再解析两次）；应用列表按需只取前 8；
+    Window 菜单扩到 16 个；`any_slideshow` 改名为 `active_slideshow`；
+    Cargo 版本对齐 7.0.0；下载临时文件权限 0600；Copy 先写路径、位图后台补上，
+    启动时清理 24h 前的残留临时文件（已有）。
+  - 测试 62 → 64（APNG lazy、回绕回退、应用图标手测）；共 3 个 `#[ignore]` 手测。
+
+- **2026-10-18（大动画按需解码）**
+  - 新增 `src/animation.rs`：`FrameStore`、6 帧窗口、专用解码线程、`Orientation` 组合。
+    GIF/动态 WebP 解码后超过 128 MiB 时不再整段常驻，只保留压缩字节 + 窗口，
+    播放时按位置顺序解码并预取；≤128 MiB 的动画保持原来的整段路径。
+  - `ImageDocument` 的帧访问改为 `FrameStore`；`frame_image` 对 lazy 文档命中窗口即返回，
+    未命中发预取并回退到最近帧；保存/复制用阻塞 `ensure()` 取准确帧。
+  - 内部统一 BGRA 后再做 qcms 变换；旋转/镜像按 D4 组合，窗口帧就地变换，
+    后续帧由工作线程带朝向解码。
+  - 窗口淘汰改为按“离当前帧距离”，修复后退 seek 时新帧被立刻淘汰的问题。
+  - 单测：eager/lazy 分支、后退 seek、旋转后新解码帧、窗口淘汰、朝向组合；
+    测试 60 → 62。APNG 的按需解码留待下一轮（见 §14）。
+
+- **2026-10-18（动画帧零拷贝 / Open URL 收尾 / 缓存内存）**
+  - **每帧独立 RenderImage**：`ImageDocument` 由单个多帧 `RenderImage` 改为
+    `Vec<Arc<RenderImage>>`；`frame_image()` / `current_render()` 只做 `Arc::clone`，
+    动画 tick 不再复制整帧，也不再需要 `animation_render` 缓存。测试断言 `Arc::ptr_eq`。
+  - **预加载内存**：解码后超过 32 MiB 的动画不再进入预加载缓存（避免浏览文件夹时
+    把整段动画钉在内存里）；单窗口播放逻辑不变。
+  - **Open URL 收尾**：无 `Content-Length` 时进度条显示为暗色全宽（不确定态）；
+    响应头声明 `total > 64MB` 时立即失败，不再读到超限；启动时清理 24 小时前的
+    `picviewer-url-*` 残留临时文件。
+  - **LaunchServices 缓存**：按扩展名缓存改为 30 秒 TTL，运行中修改默认应用会被刷新。
+  - 测试保持 60（在现有 APNG 用例中加入 `Arc::ptr_eq` 零拷贝断言）。
+
+- **2026-10-18（Open URL / Open With / 旋转后台化 / 动画帧）**
+  - **Open URL**：新增 `ProgressDialog`（百分比 + 已下载/总量 + Cancel），
+    分块读取并实时更新；Cancel 或关闭窗口都会置取消标志中止传输。下载完成前用
+    `sniff_image` 校验魔数（PNG/JPEG/GIF/WebP/AVIF/HEIC/JP2/JXL/SVG 等），
+    扩展名从字节推断而不是 Content-Type。并发下载用 generation 防止旧任务覆盖新进度。
+  - **Open With**：macOS 改为 `NSWorkspace::URLsForApplicationsToOpenURL:`
+    （只列能打开该类型的应用，默认应用置顶），按扩展名缓存；LaunchServices 无结果时
+    回退到扫描 `/Applications`。应用图标未做（菜单只支持字形图标）。
+  - **旋转后台化**：`ImageDocument::rotated()` + `ImageTransform::for_rotation()`，
+    在解码任务里应用；缓存改为 `CachedDocument { rotation, document }`，
+    旋转后清空并重新预加载。`install_document` 不再做像素工作；
+    若加载期间用户又旋转，`finish_load` 会补上角度差。
+  - **动画帧去双拷贝**：`frame_image` 直接复用存储的 BGRA 字节，
+    不再 BGRA→RGBA→BGRA 两次全帧遍历。
+  - **保存/复制异步化**：`Save Frame As` 与 Copy 的 PNG 编码移到后台 executor；
+    Copy 用 `clipboard_generation` 防止慢编码覆盖更新的剪贴板内容。
+  - **File Info 回退**：解码失败时（`document` 为空）点开信息窗口会按需探测 header，
+    正常浏览路径仍只 stat。
+  - 测试 58 → 60（新增 sniff、rotated、扩展名推断；另加一个 `#[ignore]`
+    LaunchServices 手测，实机 14 个关联应用、Preview 置顶）。
+
+- **2026-10-18（健壮性 / UI 线程 / 暂停零唤醒）**
+  - **动画解码预算**：新增 `AnimationBudget`（2 GiB / 10000 帧），GIF/WebP 边解边记账，
+    APNG 用 `acTL.num_frames` 与画布尺寸提前拒绝；不再"先解完再检查"。
+  - **消除 UI 线程重 I/O**：`ImageMeta::read_with_bytes` 复用 `load_with` 已读的字节
+    （HEIC/AVIF/JXL/JP2 之前每张图读两遍）；File Info 改为 `FileInfo::apply_document`
+    取自已解码文档，只 `stat` 文件；预加载的体积/尺寸探测移到后台线程。
+  - **暂停零唤醒**：暂停或速度为 0 时直接取消动画任务，恢复/调速时重建；
+    速度下限 25% → 0..1000，且跨图保留（对齐 qView）。
+  - **格式/清理**：支持 `.svgz`、`.heics`/`.heifs`/`.hif`、`.jpe`/`.jfi`；
+    删除 `is_image_path` 里不可达的 AVIF 分支；`png_chunks` 在 `IEND` 停止；
+    Win/Linux 隐藏无效的 "Show menu bar" 开关（GPUI 不渲染菜单）。
+  - 测试 53 → 58（动画预算、超帧声明、IEND 尾部数据、扩展名、元数据复用字节、GIF 帧延时单位）。
+
+- **2026-10-18（APNG / 旋转延续 / File ▸ Open With）**
+  - **APNG**：`image` crate 只解首帧，新增内置 APNG 解码（`decode_apng`）：
+    解析 `fcTL`/`fdAT`，每帧装配成独立 PNG 交给 `image` 解码，再按
+    `dispose_op` / `blend_op` 合成到画布；支持子矩形帧与 alpha 叠加。
+    `crc32fast` 负责每帧 CRC（替代逐位实现，24 帧 22 MB 样本 136 ms → 35 ms）。
+  - **帧延迟单位修复**：`image::Delay::numer_denom_ms()` 返回的就是毫秒分数，
+    原实现又乘了 1000，真实 GIF/动态 WebP 会慢 1000 倍（100 ms 帧被算成 100 s）。
+  - **旋转延续**：`MainWindow::rotation` + `apply_persisted_rotation`，换图保留朝向；
+    镜像/翻转仍只影响当前图（与 qView 一致）。
+  - **File ▸ Open With**：`AppState.active_image_path` 随 active-window 发布，
+    原生菜单与右键菜单一样列出应用（最多 8 个）+ `Other…`。
+  - 测试 50 → 53（新增 APNG 两帧、子帧 alpha 合成、静态 PNG 不算动画、旋转映射）。
+
+- **2026-10-18（ICC / 重采样 / 跨平台 / 打包）**，`94aeac9`
   - **ICC 色彩管理**（`qcms`）：从 PNG/JPEG/WebP/GIF/TIFF/HEIC 提取内嵌 profile，
     按 `colorspaceconversion` 转到显示器 profile / sRGB / Display P3；未标记图片按 sRGB；
     缓存 key 加入色彩模式。实测 P3 标记红 `(234,51,35)` → sRGB `(255,0,0)`，与 ColorSync 一致。
@@ -825,15 +933,18 @@ Windows Recycle Bin + 三平台 CI）。新的顺序见 §9。
 
 ### 13.1 用户可见差异
 
-- **Open With 右键菜单**：已直接列出应用（最多 8 个）+ `Other…`；
-  列表仍是扫描 `/Applications` 得到的全部应用，未按文件类型筛选 LaunchServices 关联应用。
+- **Open With**：File 菜单与右键菜单都直接列出应用（最多 8 个）+ `Other…`；
+  列表来自 LaunchServices（`URLsForApplicationsToOpenURL:`），只含能打开当前文件的应用，
+  默认应用置顶；右键菜单与 Open With 窗口显示应用自身图标（32px），
+  原生 File 菜单仍是文字（GPUI `MenuItem` 没有图标字段）。
 - **拖拽文件夹**：已打开首图。
-- **Open URL**：已有下载/临时文件清理；仍没有 qView 的进度/取消窗口；内容类型只做扩展名推断。
+- **Open URL**：已有可取消的进度窗口（关闭窗口同样中止）、64MB 上限，
+  并按字节魔数校验类型（`sniff_image`）后再落盘。
 - **幻灯片**：手动翻页/关闭窗口会停止；隐藏窗口的 timer 已停止。
 - **更新检查**：手动 + 启动自动检查（受 `updatenotifications` 控制、4 小时节流）
   都已接；仍需 `PICVIEWER_UPDATE_URL` 指向 JSON feed；About 会显示最新版本。
 - **i18n**：主要界面已中文化；MIME、日期、技术错误/应用名仍可能英文；语言切换需要重启。
-- **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC、缩放重采样均已接入，
+- **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、APNG、ICC、缩放重采样均已接入，
   `filteringenabled` / `scalingenabled` 对静态图和动画都生效。
 - **文件对话框**：GPUI `prompt_for_paths` 没有图片类型过滤器，选完由应用侧过滤并提示跳过数量。
 - **系统集成**：隐藏标题栏、窗口几何、Finder 打开、Dock 菜单与最近文件、CLI、
@@ -843,17 +954,17 @@ Windows Recycle Bin + 三平台 CI）。新的顺序见 §9。
 
 ### 13.2 工程 / 性能债
 
-- **启动解码**：`with_image` 仍在主线程同步解码，大图会阻塞首帧。
-- **预加载重复**：目标文件正在解码时没有 in-flight 去重。
-- **动画**：每帧 `frame_image` 都会分配整帧 RGBA；暂停时用 50ms 轮询任务；
-  开着重采样时每帧还要多做一次 CPU 缩放（有 4MP 预算兜底）。
+- **动画**：每帧已独立存成 `RenderImage`，切帧零拷贝；GIF/WebP/APNG 超过 128 MiB 都已按需解码
+  （§14）。预加载会跳过 >16 MiB 的 GIF/WebP/APNG（扫描延迟太贵），工作线程有存活检查、
+  线程死亡后按需重启。剩余：开着重采样时每帧多做一次 CPU 缩放（4MP 预算兜底）。暂停不轮询。
 - **窗口注册表**：已做失效 entity 清理；`any_slideshow` 仍是应用级标志。
 - **配置迁移**：qView QSettings/最近文件仍无导入器；`config_version` 只写不读。
 - **平台抽象**：`Platform` 已同时承担文件、配置、文案、快捷键、Open With，建议拆分。
 - **CI/测试**：三平台 workflow 已提交但未跑过；Windows/Linux 平台后端只在 harness 里
   交叉编译验证；仍无 GPUI UI 自动化测试。
 - **格式解码**：新增 HEIC/JP2/JXL/AVIF 依赖纯 Rust crate，尚未做超大图前置限制/模糊测试。
-- **安全**：URL 下载只限 64MB，未校验真实图片类型；临时文件权限/清理需处理。
+- **安全**：URL 下载已按魔数校验、64MB 上限、启动清理 24h 前的残留临时文件；
+  临时文件权限（0600）仍可再收紧。
 
 ### 13.3 建议顺序
 
@@ -862,10 +973,39 @@ Windows Recycle Bin + 三平台 CI）。新的顺序见 §9。
 3. **跨平台实机**：Linux/Windows 上真跑一遍，补配置迁移器。
 4. **分发**：系统级安装器（deb/rpm/msi）；正式签名/公证只在需要公开发布时才做。
 
-## 14. 文档索引
+## 14. 动画按需解码（GIF / WebP / APNG 均已接入）
+
+**背景**：整段动画全帧常驻内存时，1080p×60 帧约 500 MiB。目标是把“全部帧”换成
+“压缩字节 + 当前 6 帧窗口 + 按播放位置解码”。
+
+**约束**：`image::Frames<'a>` 内部是 `Box<dyn Iterator<Item = ImageResult<Frame>> + 'a>`，
+**没有 `Send`**，不能放进跨线程共享的 `Mutex`。所以解码器放在专用 `std::thread` 里，
+UI 只通过 `mpsc` 发请求、通过共享 `FrameWindow` 读帧。
+
+**实现**（`src/animation.rs` + `src/image_document.rs`）：
+
+1. `FrameStore::{ All(Vec<Arc<RenderImage>>), Lazy(Arc<LazyAnimation>) }`；
+   `ImageDocument::frame_image` 命中即 `Arc` 克隆。
+2. GIF/WebP：`scan_image_animation` 流式解码一遍拿 `delays`/帧数，累计 >128 MiB 后只留前 6 帧。
+   APNG：`parse_apng` 先解析 `fcTL`/`fdAT`（存 `(start,end)` ranges，不复制压缩数据），
+   用画布×帧数预估决定是否 lazy，再按需解码。
+3. 工作线程持有 `FrameEnumerator`（`image::Frames` 或 `ApngFrames`），按 `Ensure { target, done }`
+   顺序解码；窗口按“离当前帧距离”淘汰；`target < next` 时重建解码器（循环/后退）。
+4. UI：`frame()` 未命中发 `index + 3` 预取并返回最近帧（回绕时优先上一循环末帧）；
+   动画 tick 检查下一帧是否就绪，未就绪最多等 500ms 再前进；
+   `Save Frame As` / Copy 走 `ensure()`（≤10s）取准确帧。
+5. 颜色：内部统一 BGRA；ICC 在扫描时建 qcms transform，工作线程内建自己的（非 `Send`）。
+6. 旋转/镜像：`Orientation`（rotation + mirrored）按 D4 组合；复制窗口就地变换，
+   后续帧由工作线程带着组合朝向解码。
+
+**门槛与回退**：128 MiB；以内保持整段解码的原路径。首次请求 lazy 文档时才启动线程。
+**验证**：单测覆盖 eager/lazy（GIF 与 APNG）、种子帧、越窗解码、预取、保存 PNG、
+后退 seek、旋转后新解码帧、窗口淘汰、朝向组合；原生菜单无法显示应用图标的限制见 §13.1。
+
+## 15. 文档索引
 
 - [README.md](README.md)：项目说明、截图、运行方式、工程结构、设计说明。
-- [HANDOFF.md](HANDOFF.md)：本文件，跨会话交接。
+- [HANDOFF.md](HANDOFF.md)：本文件，跨会话交接；§14 是动画按需解码的实现说明（APNG 仍是整段解码）。
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：字体、上游 qView 与 Rust 依赖的第三方声明。
 - [LICENSE](LICENSE)：GPL-3.0-or-later。
 - `docs/screenshots/`：当前界面的视觉基准。

@@ -1,0 +1,596 @@
+//! Lazily decoded animation frames.
+//!
+//! Long or high-resolution animations are kept as compressed bytes plus a small
+//! window of decoded frames. A dedicated worker thread owns the (not `Send`)
+//! `image` frame iterator and decodes sequentially on request; the UI only ever
+//! touches `Arc<RenderImage>`s in the shared window, so switching frames stays a
+//! pointer clone.
+
+use std::{
+    collections::BTreeMap,
+    io::Cursor,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    time::{Duration, Instant},
+};
+
+use gpui_kit::RenderImage;
+use image::{
+    AnimationDecoder, Frame, ImageFormat, RgbaImage,
+    codecs::{gif::GifDecoder, webp::WebPDecoder},
+};
+
+use crate::image_document::{ApngFrames, ImageTransform};
+
+/// Decoded frames kept around the playhead. Small enough to bound memory,
+/// large enough that a look-ahead decode hides the worker latency.
+pub const WINDOW: usize = 6;
+/// How far ahead of the playhead to decode.
+pub const LOOKAHEAD: usize = 3;
+/// Animations whose decoded frames fit under this stay fully decoded (the fast
+/// path); larger ones are decoded on demand.
+pub const DEFAULT_LAZY_THRESHOLD: u64 = 128 * 1024 * 1024;
+
+/// Builds the per-frame post-processing closure inside the worker thread, so
+/// non-`Send` transform state (qcms) never crosses thread boundaries.
+pub type FrameProcessorFactory = Arc<dyn Fn() -> Box<dyn FnMut(Frame) -> Frame> + Send + Sync>;
+
+/// Every decoded frame, either fully materialised or lazily produced.
+#[derive(Clone)]
+pub enum FrameStore {
+    All(Vec<Arc<RenderImage>>),
+    Lazy(Arc<LazyAnimation>),
+}
+
+impl FrameStore {
+    pub fn frame(&self, index: usize) -> Option<Arc<RenderImage>> {
+        match self {
+            Self::All(frames) => frames.get(index).cloned(),
+            Self::Lazy(lazy) => lazy.frame(index),
+        }
+    }
+
+    pub fn first(&self) -> Option<Arc<RenderImage>> {
+        match self {
+            Self::All(frames) => frames.first().cloned(),
+            Self::Lazy(lazy) => lazy.frame(0),
+        }
+    }
+
+    pub fn prefetch(&self, index: usize) {
+        if let Self::Lazy(lazy) = self {
+            lazy.request(index + LOOKAHEAD);
+        }
+    }
+
+    pub fn is_ready(&self, index: usize) -> bool {
+        match self {
+            Self::All(frames) => index < frames.len(),
+            Self::Lazy(lazy) => lazy.is_ready(index),
+        }
+    }
+
+    /// Blocking lookup used by Save Frame As / Copy, which need one exact frame.
+    pub fn frame_blocking(&self, index: usize) -> Option<Arc<RenderImage>> {
+        match self {
+            Self::All(frames) => frames.get(index).cloned(),
+            Self::Lazy(lazy) => lazy.ensure(index),
+        }
+    }
+
+    pub fn memory_estimate(&self) -> u64 {
+        match self {
+            Self::All(frames) => frames.iter().map(render_bytes).sum(),
+            Self::Lazy(lazy) => lazy.memory_estimate(),
+        }
+    }
+
+    pub fn transformed(&self, transform: ImageTransform) -> Option<FrameStore> {
+        match self {
+            Self::All(frames) => {
+                let mut out = Vec::with_capacity(frames.len());
+                for frame in frames {
+                    let rgba = render_to_rgba(frame)?;
+                    out.push(rgba_to_render(apply_single(rgba, transform)));
+                }
+                Some(Self::All(out))
+            }
+            Self::Lazy(lazy) => Some(Self::Lazy(lazy.transformed(transform))),
+        }
+    }
+}
+
+/// Orientation accumulated by successive rotate/mirror/flip commands.
+///
+/// Stored as `rotate(rotation) after mirror(mirrored)`; `then` composes a new
+/// operation on the right, matching the eager path's "apply to the current
+/// pixels" order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Orientation {
+    pub rotation: u16,
+    pub mirrored: bool,
+}
+
+impl Orientation {
+    pub fn then(self, transform: ImageTransform) -> Self {
+        match transform {
+            ImageTransform::Rotate90 => Self {
+                rotation: (self.rotation + 90) % 360,
+                ..self
+            },
+            ImageTransform::Rotate180 => Self {
+                rotation: (self.rotation + 180) % 360,
+                ..self
+            },
+            ImageTransform::Rotate270 => Self {
+                rotation: (self.rotation + 270) % 360,
+                ..self
+            },
+            // mirror after rotate: H R(r) = R(-r) H
+            ImageTransform::Mirror => Self {
+                rotation: (360 - self.rotation) % 360,
+                mirrored: !self.mirrored,
+            },
+            // flip is H composed with a half turn: V R(r) = R(180 - r) H
+            ImageTransform::Flip => Self {
+                rotation: (180 + 360 - self.rotation) % 360,
+                mirrored: !self.mirrored,
+            },
+        }
+    }
+
+    pub fn apply(self, image: RgbaImage) -> RgbaImage {
+        let image = if self.mirrored {
+            image::imageops::flip_horizontal(&image)
+        } else {
+            image
+        };
+        match self.rotation % 360 {
+            90 => image::imageops::rotate90(&image),
+            180 => image::imageops::rotate180(&image),
+            270 => image::imageops::rotate270(&image),
+            _ => image,
+        }
+    }
+}
+
+fn apply_single(image: RgbaImage, transform: ImageTransform) -> RgbaImage {
+    match transform {
+        ImageTransform::Rotate90 => image::imageops::rotate90(&image),
+        ImageTransform::Rotate180 => image::imageops::rotate180(&image),
+        ImageTransform::Rotate270 => image::imageops::rotate270(&image),
+        ImageTransform::Mirror => image::imageops::flip_horizontal(&image),
+        ImageTransform::Flip => image::imageops::flip_vertical(&image),
+    }
+}
+
+fn swap_to_bgra(buffer: &mut RgbaImage) {
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+}
+
+fn render_bytes(frame: &Arc<RenderImage>) -> u64 {
+    let size = frame.size(0);
+    (size.width.0.max(0) as u64)
+        .saturating_mul(size.height.0.max(0) as u64)
+        .saturating_mul(4)
+}
+
+fn render_to_rgba(frame: &Arc<RenderImage>) -> Option<RgbaImage> {
+    let size = frame.size(0);
+    let width = u32::try_from(size.width.0).ok()?;
+    let height = u32::try_from(size.height.0).ok()?;
+    let mut bytes = frame.as_bytes(0)?.to_vec();
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    RgbaImage::from_raw(width, height, bytes)
+}
+
+fn bgra_to_render(frame: Frame) -> Arc<RenderImage> {
+    Arc::new(RenderImage::new(vec![frame]))
+}
+
+fn rgba_to_render(mut rgba: RgbaImage) -> Arc<RenderImage> {
+    swap_to_bgra(&mut rgba);
+    Arc::new(RenderImage::new(vec![Frame::new(rgba)]))
+}
+
+/// Decoded frames around the playhead, keyed by frame index.
+struct FrameWindow {
+    frames: BTreeMap<usize, Arc<RenderImage>>,
+    capacity: usize,
+}
+
+impl FrameWindow {
+    fn new(capacity: usize) -> Self {
+        Self {
+            frames: BTreeMap::new(),
+            capacity,
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<Arc<RenderImage>> {
+        self.frames.get(&index).cloned()
+    }
+
+    fn insert(&mut self, index: usize, frame: Arc<RenderImage>) {
+        self.frames.insert(index, frame);
+        // Evict by distance from the newest frame, not by key order: after a
+        // backwards seek the freshly decoded low indices must stay resident.
+        while self.frames.len() > self.capacity {
+            let farthest = self
+                .frames
+                .keys()
+                .max_by_key(|&&key| key.abs_diff(index))
+                .copied();
+            let Some(farthest) = farthest else {
+                break;
+            };
+            self.frames.remove(&farthest);
+        }
+    }
+
+    fn nearest(&self, index: usize) -> Option<Arc<RenderImage>> {
+        // Prefer a decoded frame at or before the playhead; when the playhead
+        // wrapped to 0, fall back to the tail (the previous loop's last frame)
+        // instead of jumping forward to the next one.
+        self.frames
+            .range(..=index)
+            .next_back()
+            .or_else(|| self.frames.iter().next_back())
+            .map(|(_, frame)| frame.clone())
+    }
+
+    fn entries(&self) -> Vec<(usize, Arc<RenderImage>)> {
+        self.frames.iter().map(|(i, f)| (*i, f.clone())).collect()
+    }
+
+    fn bytes(&self) -> u64 {
+        self.frames.values().map(render_bytes).sum()
+    }
+}
+
+struct Request {
+    target: usize,
+    done: Option<Sender<()>>,
+}
+
+pub struct LazyAnimation {
+    bytes: Arc<[u8]>,
+    format: ImageFormat,
+    processor: FrameProcessorFactory,
+    orientation: Orientation,
+    window: Arc<Mutex<FrameWindow>>,
+    sender: Mutex<Option<Sender<Request>>>,
+    /// False once the worker thread exited (normally or by panicking).
+    alive: Arc<AtomicBool>,
+    frame_count: u32,
+}
+
+impl LazyAnimation {
+    /// `seed` holds the first decoded frames (BGRA, already colour-converted) so
+    /// the first render has something to show before the worker catches up.
+    pub fn new(
+        bytes: Arc<[u8]>,
+        format: ImageFormat,
+        processor: FrameProcessorFactory,
+        frame_count: u32,
+        seed: Vec<Frame>,
+    ) -> Arc<Self> {
+        let mut window = FrameWindow::new(WINDOW);
+        for (index, frame) in seed.into_iter().take(WINDOW).enumerate() {
+            window.insert(index, bgra_to_render(frame));
+        }
+        Arc::new(Self {
+            bytes,
+            format,
+            processor,
+            orientation: Orientation::default(),
+            window: Arc::new(Mutex::new(window)),
+            sender: Mutex::new(None),
+            alive: Arc::new(AtomicBool::new(false)),
+            frame_count,
+        })
+    }
+
+    pub fn frame_count(&self) -> u32 {
+        self.frame_count
+    }
+
+    /// Current frame, or the closest decoded one while the worker catches up.
+    pub fn frame(&self, index: usize) -> Option<Arc<RenderImage>> {
+        if let Some(frame) = self.window.lock().ok().and_then(|w| w.get(index)) {
+            return Some(frame);
+        }
+        self.request(index + LOOKAHEAD);
+        self.window.lock().ok().and_then(|w| w.nearest(index))
+    }
+
+    pub fn is_ready(&self, index: usize) -> bool {
+        self.window
+            .lock()
+            .map(|window| window.get(index).is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn request(&self, target: usize) {
+        let _ = self.sender().send(Request { target, done: None });
+    }
+
+    /// Block until `index` is decoded; used by Save Frame As / Copy.
+    pub fn ensure(&self, index: usize) -> Option<Arc<RenderImage>> {
+        if let Some(frame) = self.window.lock().ok().and_then(|w| w.get(index)) {
+            return Some(frame);
+        }
+        let (done_tx, done_rx) = mpsc::channel();
+        if !self.send(Request {
+            target: index + LOOKAHEAD,
+            done: Some(done_tx),
+        }) {
+            return None;
+        }
+        // Poll in slices so a dead worker is noticed promptly instead of
+        // blocking the caller for the full timeout.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match done_rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    if !self.alive.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                        break;
+                    }
+                }
+            }
+        }
+        self.window.lock().ok().and_then(|w| w.get(index))
+    }
+
+    pub fn memory_estimate(&self) -> u64 {
+        self.bytes.len() as u64 + self.window.lock().map(|window| window.bytes()).unwrap_or(0)
+    }
+
+    /// Apply a transform to the window (so the current frame is available
+    /// immediately) and to all future frames.
+    pub fn transformed(&self, transform: ImageTransform) -> Arc<Self> {
+        let mut window = FrameWindow::new(WINDOW);
+        if let Ok(current) = self.window.lock() {
+            for (index, frame) in current.entries() {
+                if let Some(rgba) = render_to_rgba(&frame) {
+                    window.insert(index, rgba_to_render(apply_single(rgba, transform)));
+                }
+            }
+        }
+        Arc::new(Self {
+            bytes: self.bytes.clone(),
+            format: self.format,
+            processor: self.processor.clone(),
+            orientation: self.orientation.then(transform),
+            window: Arc::new(Mutex::new(window)),
+            sender: Mutex::new(None),
+            alive: Arc::new(AtomicBool::new(false)),
+            frame_count: self.frame_count,
+        })
+    }
+
+    fn sender(&self) -> Sender<Request> {
+        let mut guard = match self.sender.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(sender) = guard.as_ref() {
+            if self.alive.load(Ordering::SeqCst) {
+                return sender.clone();
+            }
+            // The worker died (panic); fall through and start a new one.
+            *guard = None;
+        }
+        let (tx, rx) = mpsc::channel();
+        let worker = Worker {
+            bytes: self.bytes.clone(),
+            format: self.format,
+            processor: self.processor.clone(),
+            orientation: self.orientation,
+            window: self.window.clone(),
+        };
+        self.alive.store(true, Ordering::SeqCst);
+        let alive = self.alive.clone();
+        let _ = std::thread::Builder::new()
+            .name("picviewer-animation".to_string())
+            .stack_size(1024 * 1024)
+            .spawn(move || {
+                let _guard = AliveGuard(alive);
+                worker.run(rx);
+            });
+        *guard = Some(tx.clone());
+        tx
+    }
+
+    /// Send a request, restarting the worker once if it has died.
+    fn send(&self, mut request: Request) -> bool {
+        for _ in 0..2 {
+            match self.sender().send(request) {
+                Ok(()) => return true,
+                Err(error) => request = error.0,
+            }
+        }
+        false
+    }
+}
+
+struct AliveGuard(Arc<AtomicBool>);
+
+impl Drop for AliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+struct Worker {
+    bytes: Arc<[u8]>,
+    format: ImageFormat,
+    processor: FrameProcessorFactory,
+    orientation: Orientation,
+    window: Arc<Mutex<FrameWindow>>,
+}
+
+impl Worker {
+    fn run(self, rx: Receiver<Request>) {
+        let mut processor = (self.processor)();
+        let mut enumerator: Option<FrameEnumerator> = None;
+        let mut next = 0usize;
+
+        while let Ok(request) = rx.recv() {
+            // Seeking backwards (loop wrap, manual step) needs a fresh decoder
+            // because GIF/WebP state is built sequentially from frame 0.
+            if request.target < next {
+                enumerator = None;
+            }
+            if enumerator.is_none() {
+                match FrameEnumerator::new(&self.bytes, self.format) {
+                    Ok(fresh) => {
+                        enumerator = Some(fresh);
+                        next = 0;
+                    }
+                    Err(_) => {
+                        if let Some(done) = request.done {
+                            let _ = done.send(());
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            let mut decoded_error = false;
+            while next <= request.target {
+                let Some(frame) = enumerator.as_mut().and_then(FrameEnumerator::next) else {
+                    decoded_error = true;
+                    break;
+                };
+                // Decoders yield RGBA; switch to GPUI's BGRA before the qcms
+                // transform (which is configured for BGRA8).
+                let mut buffer = frame.into_buffer();
+                swap_to_bgra(&mut buffer);
+                let frame = processor(Frame::new(buffer));
+                let buffer = self.orientation.apply(frame.into_buffer());
+                let render = bgra_to_render(Frame::new(buffer));
+                if let Ok(mut window) = self.window.lock() {
+                    window.insert(next, render);
+                }
+                next += 1;
+            }
+            if decoded_error {
+                // Truncated/corrupt tail: stop here but leave `next` as-is so a
+                // later seek can restart from scratch.
+                enumerator = None;
+            }
+            if let Some(done) = request.done {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+enum FrameEnumerator {
+    Image(image::Frames<'static>),
+    Apng(ApngFrames),
+}
+
+impl FrameEnumerator {
+    fn new(bytes: &Arc<[u8]>, format: ImageFormat) -> Result<Self, String> {
+        match format {
+            ImageFormat::Gif => {
+                let decoder = GifDecoder::new(Cursor::new(bytes.clone()))
+                    .map_err(|error| format!("could not decode GIF: {error}"))?;
+                let frames: image::Frames<'static> = decoder.into_frames();
+                Ok(Self::Image(frames))
+            }
+            ImageFormat::WebP => {
+                let mut decoder = WebPDecoder::new(Cursor::new(bytes.clone()))
+                    .map_err(|error| format!("could not decode WebP: {error}"))?;
+                if !decoder.has_animation() {
+                    return Err("WebP is not animated".to_string());
+                }
+                let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
+                let frames: image::Frames<'static> = decoder.into_frames();
+                Ok(Self::Image(frames))
+            }
+            ImageFormat::Png => Ok(Self::Apng(ApngFrames::new(bytes.clone())?)),
+            other => Err(format!("lazy decoding is not supported for {other:?}")),
+        }
+    }
+
+    fn next(&mut self) -> Option<Frame> {
+        match self {
+            Self::Image(frames) => frames.next().and_then(Result::ok),
+            Self::Apng(frames) => frames.next_frame(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{ImageBuffer, Rgba};
+
+    use super::*;
+
+    fn probe() -> RgbaImage {
+        // 3x2 with distinct pixels so every orientation is distinguishable.
+        ImageBuffer::from_fn(3, 2, |x, y| {
+            Rgba([(x * 40) as u8, (y * 80) as u8, ((x + y) * 20) as u8, 255])
+        })
+    }
+
+    #[test]
+    fn orientation_composes_in_application_order() {
+        let transforms = [
+            ImageTransform::Rotate90,
+            ImageTransform::Rotate180,
+            ImageTransform::Rotate270,
+            ImageTransform::Mirror,
+            ImageTransform::Flip,
+        ];
+        for first in transforms {
+            for second in transforms {
+                let stepwise = apply_single(apply_single(probe(), first), second);
+                let composed = Orientation::default()
+                    .then(first)
+                    .then(second)
+                    .apply(probe());
+                assert_eq!(
+                    stepwise.as_raw(),
+                    composed.as_raw(),
+                    "{first:?} then {second:?} must match"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn window_prefers_previous_frame_when_playhead_wrapped() {
+        let mut window = FrameWindow::new(3);
+        let tail = rgba_to_render(probe());
+        window.insert(2, rgba_to_render(probe()));
+        window.insert(3, tail.clone());
+        // Playhead wrapped to 0; the last frame of the previous loop is the
+        // best thing to show until frame 0 decodes.
+        let nearest = window.nearest(0).expect("fallback frame");
+        assert!(Arc::ptr_eq(&nearest, &tail));
+    }
+
+    #[test]
+    fn window_evicts_oldest_and_finds_nearest() {
+        let mut window = FrameWindow::new(2);
+        window.insert(0, rgba_to_render(probe()));
+        window.insert(1, rgba_to_render(probe()));
+        window.insert(2, rgba_to_render(probe()));
+        assert!(window.get(0).is_none(), "oldest frame is evicted");
+        assert!(window.get(2).is_some());
+        let nearest = window.nearest(1).expect("nearest frame");
+        assert_eq!(nearest.size(0).width.0, 3);
+    }
+}

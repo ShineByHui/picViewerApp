@@ -1,6 +1,6 @@
 [package]
 name = "picViewerApp"
-version = "0.1.0"
+version = "7.0.0"
 edition = "2024"
 description = "A qView-style image viewer UI built with Rust and GPUI"
 license = "GPL-3.0-or-later"
@@ -21,6 +21,8 @@ mime_guess = "2"
 raw-window-handle = "0.6"
 smallvec = "1"
 futures = "0.3"
+# APNG frames are re-wrapped as standalone PNGs, so every frame needs a CRC32.
+crc32fast = "1"
 url = "2"
 usvg = { version = "0.46", default-features = false }
 jxl-oxide = { version = "0.12", features = ["image"] }
@@ -33,7 +35,7 @@ fast_image_resize = { version = "6.1", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSResponder", "NSDocumentController"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSResponder", "NSDocumentController", "NSWorkspace", "NSBitmapImageRep"] }
 objc2-core-graphics = { version = "0.3", features = ["CGColorSpace", "CGDirectDisplay", "CGDisplayConfiguration", "CGDataProvider"] }
 objc2-core-foundation = "0.3"
 core-foundation-sys = "0.8"

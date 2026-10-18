@@ -20,6 +20,10 @@ pub struct FileInfo {
 }
 
 impl FileInfo {
+    /// Filesystem-only snapshot: name, location, size and modification time.
+    /// Dimensions and the decoded MIME come from [`FileInfo::apply_document`],
+    /// which avoids probing (and, for HEIC/AVIF/JXL, re-reading) the file on
+    /// the UI thread every time the user switches images.
     pub fn from_path(path: &Path) -> Self {
         let mut info = Self {
             name: path
@@ -41,17 +45,29 @@ impl FileInfo {
             info.size_bytes = metadata.len();
             info.modified = metadata.modified().ok();
         }
-        if let Ok(meta) = crate::image_document::ImageMeta::read(path) {
-            info.width = meta.width;
-            info.height = meta.height;
-            if let Some(mime) = meta
-                .mime_override
-                .or_else(|| crate::image_document::format_mime(meta.format))
-            {
-                info.mime = mime.to_string();
-            }
-        }
         info
+    }
+
+    /// Fill in the values that are already known from the decoded document.
+    pub fn apply_document(&mut self, document: &crate::image_document::ImageDocument) {
+        self.apply_meta(&document.meta);
+        self.frames = document.frame_count();
+    }
+
+    /// Fill in dimensions and the decoded MIME from header metadata. Used as a
+    /// fallback when the image failed to decode, so no pixels are involved.
+    pub fn apply_meta(&mut self, meta: &crate::image_document::ImageMeta) {
+        self.width = meta.width;
+        self.height = meta.height;
+        if meta.frames > 1 {
+            self.frames = Some(meta.frames);
+        }
+        if let Some(mime) = meta
+            .mime_override
+            .or_else(|| crate::image_document::format_mime(meta.format))
+        {
+            self.mime = mime.to_string();
+        }
     }
 
     fn dimensions_text(&self) -> String {

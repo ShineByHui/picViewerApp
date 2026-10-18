@@ -52,9 +52,15 @@ pub trait Platform: Send + Sync {
         common::rename(from, to)
     }
 
-    /// Applications that can open `path`, for the Open With picker.
-    fn list_open_with_apps(&self, _path: &Path) -> Vec<OpenWithApp> {
+    /// Applications that can open `path`, for the Open With picker and menus.
+    /// `limit` caps how many entries are cloned out of a cached list.
+    fn list_open_with_apps(&self, _path: &Path, _limit: Option<usize>) -> Vec<OpenWithApp> {
         Vec::new()
+    }
+
+    /// 32px RGBA icon for an application bundle, used by the Open With menus.
+    fn app_icon_rgba(&self, _app: &Path) -> Option<(u32, u32, Vec<u8>)> {
+        None
     }
 
     /// Open `path` with a specific application.
@@ -132,8 +138,12 @@ pub trait Platform: Send + Sync {
     fn config_dir(&self) -> Option<PathBuf>;
 
     /// Whether the "Show menu bar" setting should be exposed.
+    ///
+    /// GPUI only renders application menus on macOS; on Windows/Linux
+    /// `set_menus` stores the menu tree without drawing it, so the toggle would
+    /// have no effect. Expose it again once an in-window menu bar exists.
     fn show_menu_bar_setting(&self) -> bool {
-        true
+        false
     }
 
     /// Whether the hidden-titlebar setting is supported by this platform.

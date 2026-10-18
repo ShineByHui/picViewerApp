@@ -51,6 +51,14 @@ struct ContextMenuState {
     open_submenu: Option<usize>,
 }
 
+/// A prefetched document plus the rotation it was decoded with. Rotating the
+/// viewer invalidates every entry, because the cache stores rotated pixels.
+#[derive(Clone)]
+struct CachedDocument {
+    rotation: u16,
+    document: ImageDocument,
+}
+
 #[derive(Clone)]
 struct DeletedFile {
     trash_path: PathBuf,
@@ -85,6 +93,9 @@ pub struct MainWindow {
     image_size_bytes: u64,
     image_error: Option<String>,
     document: Option<ImageDocument>,
+    /// Accumulated rotation in degrees, applied to every newly loaded image so
+    /// the orientation carries over while browsing (qView's `currentRotation`).
+    rotation: u16,
     folder: Option<Folder>,
     folder_sort_key: Option<(i32, bool, bool)>,
     view: ViewState,
@@ -92,7 +103,7 @@ pub struct MainWindow {
     loading: bool,
     load_token: u64,
     load_task: Option<Task<()>>,
-    cache: HashMap<PathBuf, ImageDocument>,
+    cache: HashMap<PathBuf, CachedDocument>,
     cache_order: VecDeque<PathBuf>,
     cache_bytes: u64,
     cache_budget: u64,
@@ -101,7 +112,8 @@ pub struct MainWindow {
     animation_frame: usize,
     animation_paused: bool,
     animation_speed: i32,
-    animation_render: Option<(usize, Arc<RenderImage>)>,
+    /// True while a lazily decoded animation is waiting for the next frame.
+    animation_buffering: bool,
     /// Texture resampled to the current display size (qView's `scaleExpensively`).
     resampled: Option<(ResampleKey, Arc<RenderImage>)>,
     /// Target size requested for the current zoom, shared by stills and frames.
@@ -118,6 +130,9 @@ pub struct MainWindow {
     temporary_files: HashSet<PathBuf>,
     recents_dirty: bool,
     recents_save_task: Option<Task<()>>,
+    /// Bumped on every copy so a slow background PNG encode cannot overwrite a
+    /// newer clipboard entry.
+    clipboard_generation: u64,
     applied_hide_titlebar: Option<bool>,
     applied_represented: Option<Option<PathBuf>>,
     color_mode: crate::image_document::ColorSpaceMode,
@@ -146,6 +161,7 @@ impl MainWindow {
             image_size_bytes: 0,
             image_error: None,
             document: None,
+            rotation: 0,
             folder: None,
             folder_sort_key: None,
             view: ViewState::default(),
@@ -162,7 +178,7 @@ impl MainWindow {
             animation_frame: 0,
             animation_paused: false,
             animation_speed: 100,
-            animation_render: None,
+            animation_buffering: false,
             resampled: None,
             resample_target: None,
             animation_resampled: None,
@@ -176,6 +192,7 @@ impl MainWindow {
             temporary_files: HashSet::new(),
             recents_dirty: false,
             recents_save_task: None,
+            clipboard_generation: 0,
             applied_hide_titlebar: None,
             applied_represented: None,
             color_mode: crate::image_document::ColorSpaceMode::Disabled,
@@ -196,7 +213,9 @@ impl MainWindow {
     pub fn with_image(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut window = Self::new(cx);
         window.launched_with_image = true;
-        window.set_image(path, cx);
+        // Decode in the background so the window appears immediately; the
+        // viewer shows its loading state until the first frame is installed.
+        window.open_path(path, true, cx);
         window
     }
 
@@ -206,8 +225,10 @@ impl MainWindow {
         let path = self.prepare_open(path, true, cx);
         let token = self.load_token;
         let mode = color_mode(cx);
-        let result = ImageDocument::load_with(&path, mode);
-        self.finish_load(path, token, result, cx);
+        let rotation = self.rotation;
+        let result =
+            ImageDocument::load_with(&path, mode).and_then(|document| document.rotated(rotation));
+        self.finish_load(path, token, rotation, result, cx);
     }
 
     fn prepare_open(
@@ -216,7 +237,10 @@ impl MainWindow {
         rescan_folder: bool,
         cx: &mut Context<Self>,
     ) -> PathBuf {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        // Make the path absolute without resolving symlinks: deleting or
+        // renaming must affect the link the user opened, not its target, and
+        // folder navigation must stay in the link's directory (like qView).
+        let path = std::path::absolute(&path).unwrap_or(path);
         let settings = app_state::state(cx).settings().clone();
         cx.global_mut::<AppState>().prefs.audit_recents();
         self.image_path = Some(path.clone());
@@ -271,21 +295,25 @@ impl MainWindow {
         let path = self.prepare_open(path, rescan_folder, cx);
         let token = self.load_token;
 
-        if let Some(document) = self.take_cached(&path, cx) {
-            self.finish_load(path, token, Ok(document), cx);
+        let rotation = self.rotation;
+        if let Some(document) = self.take_cached(&path, rotation, cx) {
+            self.finish_load(path, token, rotation, Ok(document), cx);
             return;
         }
 
         let background_path = path.clone();
         let mode = color_mode(cx);
-        let task = cx
-            .background_executor()
-            .spawn(async move { ImageDocument::load_with(&background_path, mode) });
+        let task = cx.background_executor().spawn(async move {
+            // Rotating on the executor keeps big images and long animations
+            // from stalling the UI when the viewer is rotated.
+            ImageDocument::load_with(&background_path, mode)
+                .and_then(|document| document.rotated(rotation))
+        });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 if this.load_token == token {
-                    this.finish_load(path, token, result, cx);
+                    this.finish_load(path, token, rotation, result, cx);
                 }
             })
             .ok();
@@ -296,6 +324,7 @@ impl MainWindow {
         &mut self,
         path: PathBuf,
         token: u64,
+        decoded_rotation: u16,
         result: Result<ImageDocument, String>,
         cx: &mut Context<Self>,
     ) {
@@ -304,12 +333,27 @@ impl MainWindow {
         }
         self.loading = false;
         match result {
-            Ok(document) => self.install_document(document, cx),
+            Ok(document) => {
+                // The user may have rotated while the background load ran; the
+                // document was decoded with `decoded_rotation`, so apply the
+                // difference before installing it.
+                let delta = (self.rotation + 360 - decoded_rotation % 360) % 360;
+                let document = match document.rotated(delta) {
+                    Ok(document) => document,
+                    Err(error) => {
+                        self.install_error(error, cx);
+                        return;
+                    }
+                };
+                self.install_document(document, cx);
+            }
             Err(error) => self.install_error(error, cx),
         }
     }
 
     fn install_document(&mut self, document: ImageDocument, cx: &mut Context<Self>) {
+        // Loaders apply the persisted rotation before handing the document over
+        // (see `open_path` / `set_image`), so no pixel work happens here.
         let settings = app_state::state(cx).settings().clone();
         let path = document.path.clone();
         self.cache_budget = preload_budget(settings.preloading_mode);
@@ -351,6 +395,7 @@ impl MainWindow {
         self.loading = false;
         self.document = None;
         self.stop_animation();
+        self.animation_buffering = false;
         self.image_error = Some(error);
         self.image_width = 0;
         self.image_height = 0;
@@ -454,8 +499,18 @@ impl MainWindow {
         Some(size(px(width), px(height)))
     }
 
-    fn take_cached(&mut self, path: &PathBuf, cx: &Context<Self>) -> Option<ImageDocument> {
-        let document = self.cache.get(path).cloned()?;
+    fn take_cached(
+        &mut self,
+        path: &PathBuf,
+        rotation: u16,
+        cx: &Context<Self>,
+    ) -> Option<ImageDocument> {
+        let cached = self.cache.get(path)?;
+        if cached.rotation != rotation {
+            self.remove_cached(path);
+            return None;
+        }
+        let document = cached.document.clone();
         let current_size = std::fs::metadata(path).ok().map(|metadata| metadata.len());
         if current_size != Some(document.meta.file_size) {
             self.remove_cached(path);
@@ -470,8 +525,10 @@ impl MainWindow {
     }
 
     fn remove_cached(&mut self, path: &PathBuf) {
-        if let Some(document) = self.cache.remove(path) {
-            self.cache_bytes = self.cache_bytes.saturating_sub(document.memory_estimate());
+        if let Some(cached) = self.cache.remove(path) {
+            self.cache_bytes = self
+                .cache_bytes
+                .saturating_sub(cached.document.memory_estimate());
         }
         self.cache_order.retain(|entry| entry != path);
     }
@@ -482,7 +539,7 @@ impl MainWindow {
         self.cache_bytes = 0;
     }
 
-    fn insert_cache(&mut self, document: ImageDocument) {
+    fn insert_cache(&mut self, document: ImageDocument, rotation: u16) {
         if self.cache_budget == 0 || self.image_path.as_ref() == Some(&document.path) {
             return;
         }
@@ -490,10 +547,17 @@ impl MainWindow {
         if bytes == 0 || bytes > self.cache_budget / 2 {
             return;
         }
+        // Preloading a long animation would pin hundreds of megabytes for a file
+        // the user may never open; above 32 MiB decoded it is re-decoded instead.
+        const MAX_PRELOADED_ANIMATION_BYTES: u64 = 32 * 1024 * 1024;
+        if document.is_animated() && bytes > MAX_PRELOADED_ANIMATION_BYTES {
+            return;
+        }
         self.remove_cached(&document.path);
         let path = document.path.clone();
         self.cache_bytes = self.cache_bytes.saturating_add(bytes);
-        self.cache.insert(path.clone(), document);
+        self.cache
+            .insert(path.clone(), CachedDocument { rotation, document });
         self.cache_order.push_back(path);
         self.trim_cache();
     }
@@ -503,8 +567,10 @@ impl MainWindow {
             let Some(oldest) = self.cache_order.pop_front() else {
                 break;
             };
-            if let Some(document) = self.cache.remove(&oldest) {
-                self.cache_bytes = self.cache_bytes.saturating_sub(document.memory_estimate());
+            if let Some(cached) = self.cache.remove(&oldest) {
+                self.cache_bytes = self
+                    .cache_bytes
+                    .saturating_sub(cached.document.memory_estimate());
             }
         }
     }
@@ -531,25 +597,50 @@ impl MainWindow {
         if self.cache.contains_key(&path) || !self.preload_inflight.insert(path.clone()) {
             return;
         }
-        // qView skips files larger than half of the cache budget.
-        if let Ok(meta) = crate::image_document::ImageMeta::read(&path)
-            && (meta.file_size > self.cache_budget / 2
-                || meta.width as u64 * meta.height as u64 * 4 > self.cache_budget)
-        {
-            self.preload_inflight.remove(&path);
-            return;
-        }
         let background_path = path.clone();
+        let budget = self.cache_budget;
+        let rotation = self.rotation;
         let mode = color_mode(cx);
-        let task = cx
-            .background_executor()
-            .spawn(async move { ImageDocument::load_with(&background_path, mode) });
+        let task = cx.background_executor().spawn(async move {
+            // qView skips files larger than half of the cache budget. Probe the
+            // header on the background thread: for HEIC/AVIF/JXL this reads the
+            // whole file, which must not happen while the UI is painting.
+            let probe = crate::image_document::ImageMeta::read(&background_path);
+            if let Ok(meta) = &probe {
+                if meta.file_size > budget / 2
+                    || meta.width as u64 * meta.height as u64 * 4 > budget
+                {
+                    return None;
+                }
+                // Animations have to be scanned end-to-end to learn their
+                // delays, and big ones are mostly decoded only to be rejected
+                // by the cache anyway. Leave them to on-demand loading.
+                const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
+                let extension = background_path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(|extension| extension.to_ascii_lowercase());
+                let animated = matches!(
+                    meta.format,
+                    image::ImageFormat::Gif | image::ImageFormat::WebP
+                ) || matches!(extension.as_deref(), Some("apng"));
+                if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
+                    return None;
+                }
+            }
+            // Reuse the probe so the header is not parsed twice.
+            let loaded = match probe {
+                Ok(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
+                Err(_) => ImageDocument::load_with(&background_path, mode),
+            };
+            loaded.and_then(|document| document.rotated(rotation)).ok()
+        });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let document = task.await;
             this.update(cx, |this, _cx| {
                 this.preload_inflight.remove(&path);
-                if let Ok(document) = result {
-                    this.insert_cache(document);
+                if let Some(document) = document {
+                    this.insert_cache(document, rotation);
                 }
             })
             .ok();
@@ -765,9 +856,13 @@ impl MainWindow {
             .map(FileInfo::from_path)
             .unwrap_or_default();
         if let Some(document) = &self.document {
-            info.width = document.meta.width;
-            info.height = document.meta.height;
-            info.frames = document.frame_count();
+            info.apply_document(document);
+        } else if let Some(path) = &self.image_path
+            && let Ok(meta) = crate::image_document::ImageMeta::read(path)
+        {
+            // Decode failed, but the header still tells us the dimensions. This
+            // only runs for an explicit "Show File Info", never while browsing.
+            info.apply_meta(&meta);
         }
         crate::windows::open_info_window(cx, info);
     }
@@ -790,7 +885,7 @@ impl MainWindow {
         let Some(path) = self.image_path.clone() else {
             return;
         };
-        let apps = crate::platform::current().list_open_with_apps(&path);
+        let apps = crate::platform::current().list_open_with_apps(&path, None);
         let Some(app) = apps.get(index) else {
             self.open_with(cx);
             return;
@@ -958,8 +1053,9 @@ impl MainWindow {
         if !active {
             return;
         }
+        let desired_path = self.image_path.clone();
         let desired = (
-            self.image_path.is_some(),
+            desired_path.is_some(),
             self.folder
                 .as_ref()
                 .map(|folder| !folder.is_empty())
@@ -972,25 +1068,29 @@ impl MainWindow {
             self.slideshow_active,
             !self.deleted_files.is_empty(),
         );
-        let current = {
+        let (current, current_path) = {
             let state = cx.global::<AppState>();
             (
-                state.has_image,
-                state.has_folder,
-                state.has_animation,
-                state.animation_paused,
-                state.any_slideshow,
-                state.has_undo,
+                (
+                    state.has_image,
+                    state.has_folder,
+                    state.has_animation,
+                    state.animation_paused,
+                    state.active_slideshow,
+                    state.has_undo,
+                ),
+                state.active_image_path.clone(),
             )
         };
-        if active_id != Some(entity_id) || current != desired {
+        if active_id != Some(entity_id) || current != desired || current_path != desired_path {
             let state = cx.global_mut::<AppState>();
             state.active_main = Some(entity);
+            state.active_image_path = desired_path;
             state.has_image = desired.0;
             state.has_folder = desired.1;
             state.has_animation = desired.2;
             state.animation_paused = desired.3;
-            state.any_slideshow = desired.4;
+            state.active_slideshow = desired.4;
             state.has_undo = desired.5;
             cx.set_menus(crate::app_menu::build(cx));
         }
@@ -1016,23 +1116,41 @@ impl MainWindow {
             .map(FileInfo::from_path)
             .unwrap_or_default();
         if let Some(document) = &self.document {
-            info.width = document.meta.width;
-            info.height = document.meta.height;
-            info.frames = document.frame_count();
+            info.apply_document(document);
         }
         view.update(cx, |this, cx| this.set_info(info, cx));
     }
 
     fn apply_transform(&mut self, transform: ImageTransform, cx: &mut Context<Self>) {
+        // Track the rotation that subsequent images inherit; mirror/flip are
+        // per-image only. Rotating with no image loaded is a no-op, like qView.
+        let next_rotation = match transform {
+            ImageTransform::Rotate90 => Some((self.rotation + 90) % 360),
+            ImageTransform::Rotate180 => Some((self.rotation + 180) % 360),
+            ImageTransform::Rotate270 => Some((self.rotation + 270) % 360),
+            ImageTransform::Mirror | ImageTransform::Flip => None,
+        };
         let Some(document) = &self.document else {
             return;
         };
         match document.transformed(transform) {
             Ok(transformed) => {
+                let rotation_changed = next_rotation.is_some_and(|rotation| {
+                    let changed = rotation != self.rotation;
+                    self.rotation = rotation;
+                    changed
+                });
+                if rotation_changed {
+                    // Cached neighbours were decoded with the old orientation.
+                    self.clear_cache();
+                }
                 self.document = Some(transformed.clone());
                 self.image_width = transformed.meta.width;
                 self.image_height = transformed.meta.height;
                 self.reset_animation(cx);
+                if rotation_changed {
+                    self.schedule_preload(cx);
+                }
                 self.view = ViewState::default();
                 self.publish_menu_state(cx);
                 self.refresh_file_info(cx);
@@ -1081,28 +1199,42 @@ impl MainWindow {
 
     fn stop_animation(&mut self) {
         self.animation_task = None;
-        self.animation_render = None;
         self.animation_resampled = None;
         self.animation_frame = 0;
         self.animation_paused = false;
-        self.animation_speed = 100;
+        self.animation_buffering = false;
+        // `animation_speed` is intentionally kept: like qView's QMovie, the
+        // speed carries over to the next animation.
     }
 
     fn reset_animation(&mut self, cx: &mut Context<Self>) {
         self.resampled = None;
         self.resample_generation = self.resample_generation.wrapping_add(1);
         self.stop_animation();
-        if self
+        self.refresh_animation_task(cx);
+    }
+
+    /// Cancel the running frame timer and restart it when playback is possible.
+    /// A paused animation drops its task entirely instead of polling, so it
+    /// costs nothing until it is resumed.
+    fn refresh_animation_task(&mut self, cx: &mut Context<Self>) {
+        self.animation_task = None;
+        let playing = self
             .document
             .as_ref()
             .map(|document| document.is_animated())
             .unwrap_or(false)
-        {
+            && !self.animation_paused
+            && self.animation_speed > 0;
+        if playing {
             self.start_animation_task(cx);
         }
     }
 
     fn start_animation_task(&mut self, cx: &mut Context<Self>) {
+        if self.animation_task.is_some() {
+            return;
+        }
         self.animation_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let delay = this
@@ -1111,8 +1243,8 @@ impl MainWindow {
                         if !document.is_animated() {
                             return None;
                         }
-                        if this.animation_paused {
-                            return Some(Duration::from_millis(50));
+                        if this.animation_paused || this.animation_speed <= 0 {
+                            return None;
                         }
                         let base = document
                             .delays
@@ -1129,6 +1261,35 @@ impl MainWindow {
                     break;
                 };
                 cx.background_executor().timer(delay).await;
+
+                // Lazy animations can decode slower than playback. Wait briefly
+                // for the next frame instead of skipping it outright; give up
+                // after 500 ms so a stuck decoder cannot stall the slideshow.
+                let mut waited_ms = 0u32;
+                loop {
+                    let ready = this
+                        .update(cx, |this, _cx| {
+                            let Some(document) = &this.document else {
+                                return true;
+                            };
+                            if !document.is_animated() || this.animation_paused {
+                                return true;
+                            }
+                            let count = document.meta.frames.max(1) as usize;
+                            let next = (this.animation_frame + 1) % count;
+                            document.prefetch_frame(next);
+                            document.frame_ready(next)
+                        })
+                        .unwrap_or(true);
+                    if ready || waited_ms >= 500 {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await;
+                    waited_ms += 10;
+                }
+
                 let keep = this
                     .update(cx, |this, cx| {
                         let Some(document) = &this.document else {
@@ -1140,8 +1301,9 @@ impl MainWindow {
                         if !this.animation_paused {
                             let count = document.meta.frames.max(1) as usize;
                             this.animation_frame = (this.animation_frame + 1) % count;
-                            this.animation_render = None;
                             this.animation_resampled = None;
+                            // Ask the lazy decoder to run ahead of playback.
+                            document.prefetch_frame(this.animation_frame);
                             cx.notify();
                         }
                         true
@@ -1162,22 +1324,21 @@ impl MainWindow {
             .unwrap_or(false)
         {
             self.animation_paused = !self.animation_paused;
+            self.refresh_animation_task(cx);
             self.publish_menu_state(cx);
             cx.notify();
         }
     }
 
     fn next_animation_frame(&mut self, cx: &mut Context<Self>) {
-        let Some(document) = &self.document else {
-            return;
+        let count = match self.document.as_ref() {
+            Some(document) if document.is_animated() => document.meta.frames.max(1) as usize,
+            _ => return,
         };
-        if !document.is_animated() {
-            return;
-        }
-        let count = document.meta.frames.max(1) as usize;
         self.animation_paused = true;
         self.animation_frame = (self.animation_frame + 1) % count;
-        self.animation_render = None;
+        self.animation_resampled = None;
+        self.refresh_animation_task(cx);
         self.publish_menu_state(cx);
         cx.notify();
     }
@@ -1189,23 +1350,21 @@ impl MainWindow {
             .map(|document| document.is_animated())
             .unwrap_or(false)
         {
-            self.animation_speed = speed.clamp(25, 1000);
+            // qView allows 0 (frame timer stopped) up to 1000%.
+            self.animation_speed = speed.clamp(0, 1000);
+            self.refresh_animation_task(cx);
             cx.notify();
         }
     }
 
     fn save_frame_as(&mut self, cx: &mut Context<Self>) {
-        let Some(document) = &self.document else {
+        let Some(document) = self.document.clone() else {
             return;
         };
         if !document.is_animated() {
             return;
         }
         let frame = self.animation_frame % document.meta.frames.max(1) as usize;
-        let Some(png) = document.frame_png_bytes(frame) else {
-            crate::windows::open_alert(cx, "Could not encode the current frame.".to_string());
-            return;
-        };
         let directory = crate::windows::dialog_directory(cx, self.image_path.as_deref());
         let stem = self
             .image_path
@@ -1217,13 +1376,18 @@ impl MainWindow {
         cx.spawn(async move |_this, cx| match receiver.await {
             Ok(Ok(Some(path))) => {
                 cx.update(|cx| crate::windows::remember_dialog_directory(cx, &path));
-                if let Err(error) = std::fs::write(&path, png) {
-                    cx.update(|cx| {
-                        crate::windows::open_alert(
-                            cx,
-                            crate::i18n::tf("Could not save frame: {}", &[&error.to_string()]),
-                        );
-                    });
+                // Encoding a 4K frame takes long enough to be visible if it ran
+                // on the UI thread; do it (and the write) on the executor.
+                let task = cx.background_executor().spawn(async move {
+                    let Some(png) = document.frame_png_bytes(frame) else {
+                        return Err("Could not encode the current frame.".to_string());
+                    };
+                    std::fs::write(&path, png).map_err(|error| {
+                        crate::i18n::tf("Could not save frame: {}", &[&error.to_string()])
+                    })
+                });
+                if let Err(error) = task.await {
+                    cx.update(|cx| crate::windows::open_alert(cx, error));
                 }
             }
             Ok(Err(error)) => {
@@ -1262,6 +1426,35 @@ impl MainWindow {
                     break;
                 };
                 cx.background_executor().timer(delay).await;
+
+                // Lazy animations can decode slower than playback. Wait briefly
+                // for the next frame instead of skipping it outright; give up
+                // after 500 ms so a stuck decoder cannot stall the slideshow.
+                let mut waited_ms = 0u32;
+                loop {
+                    let ready = this
+                        .update(cx, |this, _cx| {
+                            let Some(document) = &this.document else {
+                                return true;
+                            };
+                            if !document.is_animated() || this.animation_paused {
+                                return true;
+                            }
+                            let count = document.meta.frames.max(1) as usize;
+                            let next = (this.animation_frame + 1) % count;
+                            document.prefetch_frame(next);
+                            document.frame_ready(next)
+                        })
+                        .unwrap_or(true);
+                    if ready || waited_ms >= 500 {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await;
+                    waited_ms += 10;
+                }
+
                 let keep = this
                     .update(cx, |this, cx| {
                         if !this.slideshow_active {
@@ -1345,24 +1538,18 @@ impl MainWindow {
 
     fn current_render(&mut self) -> Option<Arc<RenderImage>> {
         let document = self.document.as_ref()?;
+        // Frames are stored individually, so picking the current one is an
+        // `Arc` clone with no pixel copy.
+        self.animation_buffering = false;
         let frame = if document.is_animated() {
             let count = document.meta.frames.max(1) as usize;
             let index = self.animation_frame % count;
-            if self
-                .animation_render
-                .as_ref()
-                .map(|(cached_index, _)| *cached_index)
-                != Some(index)
-                && let Some(image) = document.frame_image(index)
-            {
-                self.animation_render = Some((index, image));
-            }
-            self.animation_render
-                .as_ref()
-                .map(|(_, image)| image.clone())
-                .unwrap_or_else(|| document.render.clone())
+            self.animation_buffering = document.is_lazily_decoded() && !document.frame_ready(index);
+            document
+                .frame_image(index)
+                .or_else(|| document.first_render())?
         } else {
-            document.render.clone()
+            document.first_render()?
         };
         if document.is_animated() {
             // Animated frames are resampled one at a time, synchronously, at the
@@ -1519,31 +1706,48 @@ impl MainWindow {
         }));
     }
 
-    fn copy_current(&self, cx: &mut Context<Self>) {
-        let Some(document) = &self.document else {
+    fn copy_current(&mut self, cx: &mut Context<Self>) {
+        let Some(document) = self.document.clone() else {
             return;
         };
-        let Some(path) = self.image_path.as_ref() else {
+        let Some(path) = self.image_path.clone() else {
             return;
         };
-        let mut entries = vec![ClipboardEntry::ExternalPaths(ExternalPaths(
-            smallvec::smallvec![path.clone()],
-        ))];
         let frame = if document.is_animated() {
             self.animation_frame % document.meta.frames.max(1) as usize
         } else {
             0
         };
-        if let Some(png) = document.frame_png_bytes(frame) {
-            entries.push(ClipboardEntry::Image(gpui_kit::Image::from_bytes(
-                gpui_kit::ImageFormat::Png,
-                png,
-            )));
-        }
-        entries.push(ClipboardEntry::String(ClipboardString::new(
-            path.display().to_string(),
-        )));
-        cx.write_to_clipboard(ClipboardItem { entries });
+        // Put the path on the clipboard immediately so paste-as-file works
+        // before the PNG finishes encoding; the bitmap is added afterwards.
+        cx.write_to_clipboard(ClipboardItem {
+            entries: clipboard_path_entries(&path),
+        });
+
+        // The generation counter keeps a late bitmap from clobbering a newer copy.
+        self.clipboard_generation = self.clipboard_generation.wrapping_add(1);
+        let generation = self.clipboard_generation;
+        let task = cx
+            .background_executor()
+            .spawn(async move { document.frame_png_bytes(frame) });
+        cx.spawn(async move |this, cx| {
+            let png = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.clipboard_generation != generation {
+                    return;
+                }
+                let Some(png) = png else {
+                    return;
+                };
+                let mut entries = clipboard_path_entries(&path);
+                entries.push(ClipboardEntry::Image(gpui_kit::Image::from_bytes(
+                    gpui_kit::ImageFormat::Png,
+                    png,
+                )));
+                cx.write_to_clipboard(ClipboardItem { entries });
+            });
+        })
+        .detach();
     }
 
     fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
@@ -1673,7 +1877,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn open_with_entry(index: usize, name: &str) -> MenuEntry {
+    fn open_with_entry(index: usize, name: &str, icon: Option<Arc<RenderImage>>) -> MenuEntry {
         let action: Box<dyn gpui_kit::Action> = match index {
             0 => Box::new(OpenWith0),
             1 => Box::new(OpenWith1),
@@ -1686,7 +1890,8 @@ impl MainWindow {
         };
         MenuEntry {
             label: name.into(),
-            icon: Some(icons::OPEN_IN_NEW),
+            icon: icon.is_none().then_some(icons::OPEN_IN_NEW),
+            icon_image: icon,
             shortcut: None,
             enabled: true,
             separator: false,
@@ -1740,6 +1945,7 @@ impl MainWindow {
                 entries.push(MenuEntry {
                     label: recent.name.clone().into(),
                     icon: Some(icons::IMAGE),
+                    icon_image: None,
                     shortcut: None,
                     enabled: true,
                     separator: false,
@@ -1755,6 +1961,7 @@ impl MainWindow {
                 MenuEntry {
                     label: "Empty".into(),
                     icon: None,
+                    icon_image: None,
                     shortcut: None,
                     enabled: false,
                     separator: false,
@@ -1772,9 +1979,15 @@ impl MainWindow {
                 self.image_path
                     .as_deref()
                     .unwrap_or(std::path::Path::new("")),
+                Some(8),
             );
             for (index, app) in apps.iter().take(8).enumerate() {
-                open_with.push(Self::open_with_entry(index, &app.name));
+                let icon = platform
+                    .app_icon_rgba(&app.path)
+                    .and_then(|(width, height, rgba)| {
+                        crate::image_document::render_image_from_rgba(width, height, rgba)
+                    });
+                open_with.push(Self::open_with_entry(index, &app.name, icon));
             }
             if !open_with.is_empty() {
                 open_with.push(MenuEntry::separator());
@@ -2444,6 +2657,22 @@ impl gpui_kit::Render for MainWindow {
 
         let mut root = root.child(viewport);
 
+        if self.animation_buffering {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .bg(gpui_kit::rgba(0x000000AA))
+                    .text_size(px(11.))
+                    .text_color(rgb(0xFFFFFF))
+                    .child(crate::i18n::t("Buffering…")),
+            );
+        }
+
         if fullscreen && settings.fullscreen_details {
             root = root.child(
                 div()
@@ -2534,6 +2763,14 @@ impl Drop for MainWindow {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// Clipboard entries that let other applications paste the file itself.
+fn clipboard_path_entries(path: &std::path::Path) -> Vec<ClipboardEntry> {
+    vec![
+        ClipboardEntry::ExternalPaths(ExternalPaths(smallvec::smallvec![path.to_path_buf()])),
+        ClipboardEntry::String(ClipboardString::new(path.display().to_string())),
+    ]
 }
 
 fn is_temporary_image(path: &std::path::Path) -> bool {

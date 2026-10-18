@@ -46,6 +46,10 @@
 | --- | --- | --- |
 | ![Welcome](docs/screenshots/welcome.png) | ![About](docs/screenshots/about.png) | ![File Info](docs/screenshots/file-info.png) |
 
+Open URL 下载进度（可取消，关闭窗口等同取消）：
+
+![Open URL](docs/screenshots/open-url.png)
+
 > 截图由无头 GPUI 渲染器生成（`cargo run --example snapshot --features snapshot`），因此不含原生标题栏。
 
 ## 当前已复刻的界面
@@ -66,6 +70,7 @@
 - **语言选择**：完整语言列表与 “Restart Required” 提示；默认简体中文，菜单、设置、对话框均已接入翻译。
 - **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
   Open URL…、删除确认、Open With。
+- **启动**：带图启动时窗口先出现、图片在后台解码（显示 Loading…），不再阻塞首帧。
 - **系统集成**：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 最近文件、CLI `--help/--version`；
   提供 `scripts/bundle.sh` 统一入口生成三平台产物。
 - **行为**：原生 Open 对话框（多选）、拖拽文件打开、复制/粘贴（图片、文件路径、URL）、
@@ -78,12 +83,22 @@
 - **色彩管理**：读取 PNG/JPEG/WebP/GIF/TIFF/HEIC 内嵌 ICC；按设置转换到显示器 profile、sRGB 或 Display P3；
   未标记的图片按 sRGB 处理（与 qView 一致）。
 - **真实解码**：使用 `image` crate 解码 JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等格式，
-  纯 Rust 解码 HEIC/HEIF、JPEG 2000、JPEG XL、AVIF，
+  纯 Rust 解码 HEIC/HEIF（含 `.heics`/`.heifs`/`.hif`）、JPEG 2000、JPEG XL、AVIF，
   用 `usvg` + GPUI `SvgRenderer` 支持 SVG（按 4096 px 最长边栅格化）；
   读取 EXIF 方向并自动校正宽高；超过 8GiB 的图像拒绝解码。
 - **错误状态**：解码失败时在画布中显示文件名和具体错误，不会静默空白。
-- **动画**：GIF / 动态 WebP 逐帧控制；Pause/Resume、Next Frame、速度 ±25%、Reset Speed，
-  自定义帧循环保留各帧延迟，幻灯片支持正/反向与 Settings 中的 timer。
+- **动画**：GIF / 动态 WebP / APNG 逐帧控制；Pause/Resume、Next Frame、速度 ±25%、Reset Speed，
+  自定义帧循环保留各帧延迟，速度跨图保留，幻灯片支持正/反向与 Settings 中的 timer。
+  APNG 按 `fcTL` 逐帧解码并执行 `dispose_op` / `blend_op` 合成（子矩形帧、alpha 叠加均支持）。
+  解码时按 2 GiB / 10000 帧上限边解边校验，暂停会直接停掉帧定时器（不再轮询）；
+  每帧单独存成 `RenderImage`，切帧是 `Arc` 克隆，不复制像素。
+  解码后超过 **128 MiB** 的 GIF / 动态 WebP / APNG 改走按需解码：只保留当前 6 帧窗口，
+  专用解码线程按播放位置顺序解码并预取（`src/animation.rs`）；播放落后时会短暂等待
+  下一帧而不是直接跳过，并在右上角显示「正在解码下一帧…」。
+  SVG 支持 gzip 压缩的 `.svgz`。
+- **旋转延续**：旋转角度会沿用到之后打开的图片（qView 的 `currentRotation` 行为），
+  在后台解码任务里套用，不会阻塞界面；缓存条目按角度失效。
+  镜像 / 翻转只作用于当前图片，换图后复位。
 - **预加载 / 缓存**：后台线程解码；Adjacent 预加载 ±1、Extended ±4，
   按解码内存限制缓存（256MB / 2GB），文件大小变化时丢弃旧缓存。
 - **视口**：Zoom In/Out、Reset Zoom（适应窗口）、Original Size（100% 物理像素）、
@@ -101,14 +116,17 @@
 ## 文件操作（打开 / 删除 / 撤销 / 重命名）
 
 - Open 对话框（多选，GPUI 跨平台路径选择器）
-- 拖拽文件打开、复制/粘贴（路径 + 位图）
+- 符号链接按链接本身处理：不解析目标，删除/重命名作用于链接，文件夹导航留在链接所在目录
+- 拖拽文件打开、复制/粘贴（路径立即可粘贴，位图随后补上；带代际防竞态）
 - Move to Trash（macOS `NSFileManager`；Windows 回收站与 Linux freedesktop Trash 走 `trash` crate）与永久删除
 - `Restore from Trash` 撤销栈、`askdelete`（含 Do not ask again）、`afterdelete`
   （Move Back / Do Nothing / Move Forward）已生效
 - 删除/撤销后自动刷新文件夹、菜单 enablement、撤销栈和当前图像
 - Rename… 已接通：校验同名/非法文件名/目标已存在，重命名后重新加载并刷新文件夹
-- Open URL：后台下载（64MB 上限）到临时文件后打开
-- Open With：右键子菜单直接列出应用（自然排序），对话框可用 Other… 选择任意应用
+- Open URL：带进度与取消按钮的下载窗口（关闭窗口同样中止），64MB 上限，
+  按魔数（而非服务器 Content-Type）校验图片类型后再写入临时文件打开
+- Open With：右键菜单与选择窗口都会显示**应用自身的图标**，File 菜单（原生）只有文字
+  （GPUI 的 `MenuItem` 不支持图标）；列表来自 LaunchServices，默认应用置顶、最多 8 个
 
 ## 仍待实现
 
@@ -202,6 +220,7 @@ src/
     about.rs         About picViewerApp
     info.rs          File Info
     prompt.rs        Rename… / Open URL…
+    progress.rs      Open URL 下载进度 / 取消
     message.rs       删除确认
     open_with.rs     Open With
 assets/fonts/        Lato / Material Icons（来自 qView 资源）

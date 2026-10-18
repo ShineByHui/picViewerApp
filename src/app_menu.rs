@@ -17,6 +17,22 @@ fn menu_action(label: impl Into<SharedString>, item_action: impl Action) -> Menu
     MenuItem::action(crate::i18n::t(&label), item_action)
 }
 
+/// One "Open With" entry. The app name is never translated; qView uses the
+/// bundle's display name verbatim.
+fn open_with_action(index: usize, name: &str) -> MenuItem {
+    let label: SharedString = name.to_string().into();
+    match index {
+        0 => MenuItem::action(label, OpenWith0),
+        1 => MenuItem::action(label, OpenWith1),
+        2 => MenuItem::action(label, OpenWith2),
+        3 => MenuItem::action(label, OpenWith3),
+        4 => MenuItem::action(label, OpenWith4),
+        5 => MenuItem::action(label, OpenWith5),
+        6 => MenuItem::action(label, OpenWith6),
+        _ => MenuItem::action(label, OpenWith7),
+    }
+}
+
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
     let has_image = state.has_image;
@@ -27,8 +43,24 @@ pub fn build(cx: &App) -> Vec<Menu> {
 
     let recents = recents_menu(state);
 
-    let open_with =
-        menu("Open With").items([menu_action("Other...", OpenWithOther).disabled(!has_image)]);
+    // qView's File menu fills Open With from the applications registered for
+    // the current file; mirror that instead of only offering "Other...".
+    let mut open_with_items: Vec<MenuItem> = Vec::new();
+    if has_image && let Some(path) = state.active_image_path.as_deref() {
+        for (index, app) in platform
+            .list_open_with_apps(path, Some(8))
+            .iter()
+            .take(8)
+            .enumerate()
+        {
+            open_with_items.push(open_with_action(index, &app.name));
+        }
+    }
+    if !open_with_items.is_empty() {
+        open_with_items.push(MenuItem::separator());
+    }
+    open_with_items.push(menu_action("Other...", OpenWithOther).disabled(!has_image));
+    let open_with = menu("Open With").items(open_with_items);
 
     let mut file_items = Vec::new();
     if macos {
@@ -129,7 +161,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Increase Speed", IncreaseSpeed).disabled(!has_animation),
         MenuItem::separator(),
         menu_action(
-            if state.any_slideshow {
+            if state.active_slideshow {
                 "Stop Slideshow"
             } else {
                 "Start Slideshow"
@@ -203,7 +235,7 @@ fn window_list_menu(state: &AppState) -> Option<Vec<MenuItem>> {
         return None;
     }
     let mut items = Vec::new();
-    for (index, window) in state.main_windows.iter().take(8).enumerate() {
+    for (index, window) in state.main_windows.iter().take(16).enumerate() {
         let title = state
             .window_titles
             .get(&window.entity_id())
@@ -218,7 +250,15 @@ fn window_list_menu(state: &AppState) -> Option<Vec<MenuItem>> {
             4 => MenuItem::action(label, FocusWindow4),
             5 => MenuItem::action(label, FocusWindow5),
             6 => MenuItem::action(label, FocusWindow6),
-            _ => MenuItem::action(label, FocusWindow7),
+            7 => MenuItem::action(label, FocusWindow7),
+            8 => MenuItem::action(label, FocusWindow8),
+            9 => MenuItem::action(label, FocusWindow9),
+            10 => MenuItem::action(label, FocusWindow10),
+            11 => MenuItem::action(label, FocusWindow11),
+            12 => MenuItem::action(label, FocusWindow12),
+            13 => MenuItem::action(label, FocusWindow13),
+            14 => MenuItem::action(label, FocusWindow14),
+            _ => MenuItem::action(label, FocusWindow15),
         };
         items.push(item);
     }
