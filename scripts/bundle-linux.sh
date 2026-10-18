@@ -19,6 +19,11 @@ ARCH="$(uname -m)"
 STAGE="$ROOT/dist/picViewerApp-$VERSION-linux-$ARCH"
 DESKTOP_ID="com.picviewerapp.PicViewerApp"
 
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "bundle-linux.sh must run on Linux" >&2
+  exit 1
+fi
+
 cargo build --release --offline
 
 rm -rf "$STAGE"
@@ -29,13 +34,16 @@ mkdir -p "$STAGE$PREFIX/share/icons/hicolor/256x256/apps"
 cp "$ROOT/target/release/picViewerApp" "$STAGE$PREFIX/bin/picViewerApp"
 chmod +x "$STAGE$PREFIX/bin/picViewerApp"
 
-# Reuse the macOS icon as a PNG for hicolor; skip when not convertible.
+# Reuse the macOS icon as a PNG for hicolor. The icon is optional: when no
+# converter is available, drop it so the desktop entry still installs.
+ICON_PNG="$STAGE$PREFIX/share/icons/hicolor/256x256/apps/$DESKTOP_ID.png"
 if command -v sips >/dev/null 2>&1; then
-  sips -s format png "$ROOT/assets/AppIcon.icns" \
-    --out "$STAGE$PREFIX/share/icons/hicolor/256x256/apps/$DESKTOP_ID.png" >/dev/null
+  sips -s format png "$ROOT/assets/AppIcon.icns" --out "$ICON_PNG" >/dev/null 2>&1 || true
 elif command -v convert >/dev/null 2>&1; then
-  convert "$ROOT/assets/AppIcon.icns[0]" -resize 256x256 \
-    "$STAGE$PREFIX/share/icons/hicolor/256x256/apps/$DESKTOP_ID.png"
+  convert "$ROOT/assets/AppIcon.icns[0]" -resize 256x256 "$ICON_PNG" 2>/dev/null || true
+fi
+if [[ ! -f "$ICON_PNG" ]]; then
+  echo "No icon converter found (install imagemagick for an icon); continuing"
 fi
 
 cat > "$STAGE$PREFIX/share/applications/$DESKTOP_ID.desktop" <<DESKTOP

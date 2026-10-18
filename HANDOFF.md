@@ -409,7 +409,7 @@ src/main.rs
 | --- | --- | --- |
 | i18n 细节 | 主要界面已中文化；MIME、日期、技术错误等仍可能英文 | `src/i18n.rs` + 各 UI 文件 |
 | 更新 feed | `Check for Updates…` 已实现，需 `PICVIEWER_UPDATE_URL` | `src/windows.rs` |
-| 系统级安装器（deb/rpm/msi） | 未做，只有 tar.gz / zip | `scripts/` |
+| 系统级安装器（deb/rpm/msi） | 未做，`scripts/bundle.sh` 产出 tar.gz / zip | `scripts/` |
 | 原生 Cocoa 右键菜单 / Window 菜单动态列表 | 自绘菜单 / 静态 Window 菜单 | 平台集成层 |
 
 补充：
@@ -427,9 +427,9 @@ src/main.rs
 - Window 菜单加了动态窗口列表：GPUI 只在菜单名正好是 `Window` 时才接
   `setWindowsMenu:`，翻译后会失效，所以自己按 `main_windows` 生成
   `FocusWindow0..7` 条目。
-- 打包：`bundle-macos.sh`（hardened runtime + entitlements + 可选公证）、
-  `bundle-linux.sh`（tar.gz + desktop entry + hicolor 图标）、
-  `bundle-windows.ps1`（zip）。
+- 打包：统一入口 `scripts/bundle.sh` 按系统分派，`bundle-macos.sh`（hardened runtime
+  + ad-hoc 签名，`SIGN=0` 可跳过）、`bundle-linux.sh`（tar.gz + desktop entry +
+  hicolor 图标）、`bundle-windows.ps1`（zip）。**都不需要证书**。
 - 缩放画质已接入：`src/resample.rs` 按 `filteringenabled` / `scalingenabled` 选择
   Lanczos3 或 Nearest，默认走 `fast_image_resize`（SIMD），关闭 feature 时回退
   `image::imageops::resize`；50ms debounce、3× 上限、接近原尺寸时跳过，对齐 qView。

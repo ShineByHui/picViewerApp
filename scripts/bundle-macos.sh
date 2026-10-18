@@ -3,23 +3,33 @@ set -euo pipefail
 
 # Build a macOS .app bundle.
 #
+# No certificate is required: the default is an ad-hoc signature, which is
+# enough to run the app locally and through `open`.
+#
 # Usage:
 #   ./scripts/bundle-macos.sh                 # release, ad-hoc signed
 #   PROFILE=debug ./scripts/bundle-macos.sh   # debug build
+#   SIGN=0 ./scripts/bundle-macos.sh          # skip signing entirely
 #   CODESIGN_IDENTITY="Developer ID Application: ..." ./scripts/bundle-macos.sh
 #   NOTARIZE=1 CODESIGN_IDENTITY=... ./scripts/bundle-macos.sh
 #
-# Signing/notarizing needs a Developer ID certificate in the login keychain and,
-# for notarization, `xcrun notarytool` credentials stored as a keychain profile
-# (see NOTARY_PROFILE below).
+# Distribution signing/notarizing needs a Developer ID certificate in the login
+# keychain and, for notarization, `xcrun notarytool` credentials stored as a
+# keychain profile (see NOTARY_PROFILE below). Neither is needed for packaging.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 PROFILE="${PROFILE:-release}"
+SIGN="${SIGN:-1}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-picviewer-notary}"
 ENTITLEMENTS="$ROOT/scripts/entitlements.plist"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "bundle-macos.sh must run on macOS" >&2
+  exit 1
+fi
 
 if [[ "$PROFILE" == "release" ]]; then
   cargo build --release --offline
@@ -86,10 +96,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
+if [[ "$SIGN" == "0" ]]; then
+  echo "Skipping codesign (SIGN=0)"
+elif [[ "$CODESIGN_IDENTITY" == "-" ]]; then
   echo "Signing ad-hoc (set CODESIGN_IDENTITY to sign for distribution)"
-  codesign --force --options runtime --timestamp=none \
-    --entitlements "$ENTITLEMENTS" --sign - "$APP" >/dev/null
+  if ! codesign --force --options runtime --timestamp=none \
+    --entitlements "$ENTITLEMENTS" --sign - "$APP" >/dev/null 2>&1; then
+    echo "ad-hoc codesign failed; the app still runs unsigned" >&2
+  fi
 else
   echo "Signing with: $CODESIGN_IDENTITY"
   codesign --force --options runtime --timestamp \

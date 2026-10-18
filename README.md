@@ -65,7 +65,7 @@
 - **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
   Open URL…、删除确认、Open With。
 - **系统集成**：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 最近文件、CLI `--help/--version`；
-  提供 `scripts/bundle-macos.sh` / `bundle-linux.sh` / `bundle-windows.ps1` 生成三平台产物。
+  提供 `scripts/bundle.sh` 统一入口生成三平台产物。
 - **行为**：原生 Open 对话框（多选）、拖拽文件打开、复制/粘贴（图片、文件路径、URL）、
   双击切换全屏、ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
   设置实时应用到所有主窗口、首次启动欢迎窗口、通过命令行参数 / Open Recent 打开的图片会写入 Open Recent、
@@ -229,22 +229,34 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 
 ## 打包
 
+**不需要任何证书。** 统一入口会按当前系统选择脚本：
+
+```bash
+./scripts/bundle.sh            # release
+PROFILE=debug ./scripts/bundle.sh
+```
+
+| 平台 | 脚本 | 产物 |
+| --- | --- | --- |
+| macOS | `bundle-macos.sh` | `dist/picViewerApp.app` |
+| Linux | `bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/` + `.tar.gz` |
+| Windows | `bundle-windows.ps1` | `dist\picViewerApp-<版本>-windows-<arch>\` + `.zip` |
+
 ### macOS
 
 ```bash
-PROFILE=release ./scripts/bundle-macos.sh
+./scripts/bundle-macos.sh
 open dist/picViewerApp.app
 
-# 正式签名 + 公证（需要开发者证书和 notarytool 凭据）
-CODESIGN_IDENTITY="Developer ID Application: ..." \
-NOTARIZE=1 ./scripts/bundle-macos.sh
+SIGN=0 ./scripts/bundle-macos.sh   # 连 ad-hoc 签名都跳过
 ```
 
-脚本生成 `dist/picViewerApp.app`、`Info.plist`（图标、单实例、图片 UTI 关联）、
-`PkgInfo`，并启用 hardened runtime 签名。默认是 ad-hoc 签名，可直接本机运行；
-设置 `CODESIGN_IDENTITY` 后用真实证书签名并 `spctl` 校验，`NOTARIZE=1` 会调用
-`notarytool` 提交并 staple。公证凭据用
-`xcrun notarytool store-credentials picviewer-notary` 预先保存。
+脚本生成 `dist/picViewerApp.app`、`Info.plist`（图标、单实例、图片 UTI 关联）和
+`PkgInfo`，并用 hardened runtime 做 ad-hoc 签名——本机运行完全够用。
+`dist/` 已在 `.gitignore` 中，不会误提交。
+
+如果将来要正式分发，设置 `CODESIGN_IDENTITY` 会改用真实证书，
+`NOTARIZE=1` 会调用 `notarytool` 提交并 staple；这两步都不是打包的前提。
 
 ### Linux
 
@@ -284,7 +296,7 @@ Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
 - 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
   （`setExcludedFromWindowsMenu` 未能完全阻止）；不影响主界面和其他菜单项。
-- 打包脚本已提供三平台产物；正式分发仍需开发者证书签名/公证（Linux/Windows 安装包未做系统级安装器）。
+- 三平台打包脚本均已就绪且无需证书；只有系统级安装器（deb/rpm/msi）和正式分发签名未做。
 - GPUI 的 `prompt_for_paths` 没有文件类型过滤，选择后由应用侧过滤并提示跳过数量。
 - 多窗口已改为 active-window 菜单/操作路由；窗口注册表不做关闭清理（窗口通常只隐藏）。
 - `--settings` / `--welcome` / `--about` 是开发用启动开关，不属于最终产品界面。
