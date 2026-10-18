@@ -201,7 +201,10 @@ src/
   shortcuts.rs       qView 快捷键表、macOS 符号格式化、冲突辅助
   settings.rs        全部 qView 设置项与 JSON 持久化
   theme.rs           深色画布、浅色/深色对话框配色、Material 图标码位
-  image_document.rs  图像解码、EXIF 方向、SVG、ICC 色彩管理、元数据与错误
+  image_document/    图像解码、EXIF 方向、SVG、ICC 色彩管理、元数据与错误
+    mod.rs           文档加载/变换/静态解码/动画扫描
+    apng.rs          APNG 分块解析、逐帧合成、按需解码器
+    color.rs         ICC 解析、显示配置、qcms 变换
   resample.rs        缩放重采样（fast_image_resize / image fallback 双后端）
   i18n.rs            翻译表加载与查找（assets/i18n/*.json）
   viewport.rs        适配/缩放/平移数学（独立单测）
@@ -211,7 +214,10 @@ src/
     macos.rs          NSFileManager、CoreFoundation、Finder
     windows.rs        回收站（trash crate → Shell API）/ Explorer
     linux.rs          freedesktop Trash（trash crate）/ xdg-open
-  main_window.rs     查看器窗口、解码加载、视口交互、删除/撤销、右键菜单、全屏、缩放重采样
+  main_window/       查看器窗口
+    mod.rs           窗口状态、加载、视口交互、删除/撤销、全屏、缩放重采样
+    animation.rs     播放任务、暂停/速度/下一帧
+    context_menu.rs  右键菜单条目与 Open With 子菜单
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
   ui/
     window.rs        跨平台窗口 facade；macOS 下隐藏代替销毁、深色外观

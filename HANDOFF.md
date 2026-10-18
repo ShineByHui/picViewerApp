@@ -4,7 +4,7 @@
 > 本文件用于跨会话/跨 AI 交接。项目早期因为改名（`qView` / `pivViewerApp` → `picViewerApp`）丢过上下文，
 > 因此以仓库代码 + [README.md](README.md) + 本文件为准。
 >
-> 新会话请先读：**本文件 → [README.md](README.md) → `src/main_window.rs` / `src/image_document.rs` / `src/viewport.rs` / `src/folder.rs` / `src/windows.rs`**。
+> 新会话请先读：**本文件 → [README.md](README.md) → `src/main_window/mod.rs` / `src/image_document/mod.rs` / `src/viewport.rs` / `src/folder.rs` / `src/windows.rs`**。
 >
 > CI：`.github/workflows/ci.yml`（三平台 build/test/clippy/fmt）+
 > `check-cross.yml`（平台层交叉验证）。本地交叉编译 GPUI 需要 `llvm-rc`（Windows）
@@ -310,8 +310,8 @@ src/main.rs
 | `src/shortcuts.rs` | qView 的 36 条可配置快捷键、平台化默认键位/显示格式、冲突检测 | ✅（含 2 个单测） |
 | `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件、配置路径 | ✅ 状态层 |
 | `src/theme.rs` | `APP_NAME`/`APP_VERSION`、深/浅色调色板、尺寸、Material 图标码位 | ✅ |
-| `src/main_window.rs` | 查看器主窗口、异步/同步解码、缓存预加载、视口交互、导航、标题模式、全屏、右键菜单、缩放重采样调度 | ✅ P0 |
-| `src/image_document.rs` | 图像解码（含 APNG 逐帧合成）、EXIF 方向、SVG 栅格化、ICC 色彩管理、元数据、错误信息 | ✅ P0（含单测） |
+| `src/main_window/` | 查看器主窗口：`mod.rs` 状态/加载/视口/全屏，`animation.rs` 播放，`context_menu.rs` 右键菜单 | ✅ P0 |
+| `src/image_document/` | 图像解码与元数据：`mod.rs` 加载/静态解码，`apng.rs` 逐帧合成，`color.rs` ICC | ✅ P0（含单测） |
 | `src/animation.rs` | 大动画按需解码：`FrameStore`、6 帧窗口、解码工作线程、朝向组合 | ✅（含单测） |
 | `src/resample.rs` | 缩放重采样：目标尺寸计算 + `fast_image_resize`/`image` 双后端 | ✅（含 5 个单测） |
 | `src/i18n.rs` | 翻译表加载（`assets/i18n/*.json`）、`t`/`tf`、系统语言探测 | ✅（含 2 个单测） |
@@ -689,6 +689,8 @@ cargo run --offline --example snapshot --features snapshot
   - **幻灯片状态角标**：运行中右下角显示「幻灯片播放中」。
   - **i18n**：补齐新错误与状态文案的中文翻译。
   - **CI**：新增 `cargo clippy --no-default-features -D warnings` 步骤。
+  - **大文件拆分**：`image_document.rs` → `image_document/{mod,apng,color}.rs`；
+    `main_window.rs` → `main_window/{mod,animation,context_menu}.rs`。行为不变，测试全绿。
   - 测试 65 → 72 passed（lib）+ 2 集成测试，4 个 `#[ignore]` 实机手测。
 
 - **2026-10-18（符号链接 / 预加载 / 线程健康 / 缓冲提示）**
