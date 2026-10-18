@@ -238,9 +238,11 @@ PROFILE=debug ./scripts/bundle.sh
 
 | 平台 | 脚本 | 产物 |
 | --- | --- | --- |
-| macOS | `bundle-macos.sh` | `dist/picViewerApp.app` |
+| macOS | `bundle-macos.sh` | `dist/picViewerApp.app` + `picViewerApp-<版本>-macos.zip` |
 | Linux | `bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/` + `.tar.gz` |
 | Windows | `bundle-windows.ps1` | `dist\picViewerApp-<版本>-windows-<arch>\` + `.zip` |
+
+三个平台都会同时产出「可直接运行的目录」和「可分发压缩包」。
 
 ### macOS
 

@@ -127,4 +127,11 @@ if [[ "${NOTARIZE:-0}" == "1" ]]; then
   echo "Notarized and stapled $APP"
 fi
 
+# A zip is what most people expect to download. `--norsrc` drops the AppleDouble
+# `._` entries that `ditto` would otherwise add for extended attributes.
+ZIP="$ROOT/dist/picViewerApp-$VERSION-macos.zip"
+rm -f "$ZIP"
+ditto -c -k --keepParent --norsrc "$APP" "$ZIP"
+
 echo "Bundled $APP"
+echo "Zip     $ZIP"
