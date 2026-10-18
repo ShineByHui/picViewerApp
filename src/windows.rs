@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowKind, WindowOptions, px, size,
+    App, AppContext, Bounds, PathPromptOptions, TitlebarOptions, WindowBounds, WindowKind,
+    WindowOptions, px, size,
 };
 
 use crate::{
@@ -460,6 +461,45 @@ pub fn open_alert(cx: &mut App, message: String) {
     }
 }
 
+/// Show the native multi-file picker and route the selection into windows.
+pub fn open_file_dialog(cx: &mut App) {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: true,
+        prompt: Some("Open Images".into()),
+    });
+
+    cx.spawn(async move |cx| match receiver.await {
+        Ok(Ok(Some(paths))) => {
+            let mut paths = paths;
+            if paths.is_empty() {
+                return;
+            }
+            let first = paths.remove(0);
+            let main_view = cx.update(|cx| cx.global::<AppState>().main_view.clone());
+            if let Some(view) = main_view {
+                let _ = view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
+            } else {
+                cx.update(|cx| {
+                    open_main_window(cx, Some(first));
+                });
+            }
+            for path in paths {
+                cx.update(|cx| {
+                    open_main_window(cx, Some(path));
+                });
+            }
+        }
+        Ok(Ok(None)) => {}
+        Ok(Err(error)) => {
+            cx.update(|cx| open_alert(cx, format!("Could not open file dialog: {error}")));
+        }
+        Err(_) => {}
+    })
+    .detach();
+}
+
 fn active_window(cx: &mut App) -> Option<gpui_kit::AnyWindowHandle> {
     cx.active_window()
 }
@@ -513,8 +553,8 @@ pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::BringAllToFront, cx| {
         cx.activate(true);
     });
-    cx.on_action(|_: &actions::Open, _cx| {
-        eprintln!("picViewerApp: opening files from the file dialog comes with the viewer core.");
+    cx.on_action(|_: &actions::Open, cx| {
+        open_file_dialog(cx);
     });
     cx.on_action(|_: &actions::Settings, cx| {
         open_options_window(cx);

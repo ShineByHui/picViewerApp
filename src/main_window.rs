@@ -799,6 +799,10 @@ impl MainWindow {
         }
     }
 
+    pub fn open_path_from_dialog(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_path(path, true, cx);
+    }
+
     pub fn perform_rename(&mut self, old_path: PathBuf, new_path: PathBuf, cx: &mut Context<Self>) {
         if self.image_path.as_ref() != Some(&old_path) {
             return;

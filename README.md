@@ -62,7 +62,8 @@
 - **语言选择**：完整语言列表与 “Restart Required” 提示。
 - **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
   Open URL…、删除确认、Open With。
-- **行为**：双击切换全屏、ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
+- **行为**：原生 Open 对话框（多选，GPUI `prompt_for_paths`）、双击切换全屏、
+  ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
   设置实时应用到主窗口（背景色、标题栏文本、强制深色标题栏）、首次启动欢迎窗口、
   通过命令行参数 / Open Recent 打开的图片会写入 Open Recent、`Quit on last window closed` 生效。
 
@@ -87,8 +88,9 @@
 - **窗口自动尺寸**：`windowresizemode` 为 1（启动时）或 2（每次打开）时按图像尺寸调整窗口，
   并受最小/最大屏幕百分比限制。
 
-## 文件操作（删除 / 撤销 / 重命名）
+## 文件操作（打开 / 删除 / 撤销 / 重命名）
 
+- Open 对话框（多选，GPUI 跨平台路径选择器）
 - Move to Trash（macOS `NSFileManager`，Linux freedesktop Trash）与永久删除
 - `Restore from Trash` 撤销栈、`askdelete`（含 Do not ask again）、`afterdelete`
   （Move Back / Do Nothing / Move Forward）已生效
@@ -102,7 +104,6 @@
 
 | 区域 | 当前状态 | 位置 |
 | --- | --- | --- |
-| 打开文件对话框 | 日志桩（命令行/Open Recent 可打开文件） | `src/windows.rs`（Open action） |
 | 拖拽文件打开 | 未实现 | `MainWindow` / 窗口事件 |
 | 旋转、镜像、翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | 同上 |
@@ -225,7 +226,7 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 - 未实现 i18n（界面保持英文原文）；语言设置只会提示重启。
 - 未实现 HEIC/HEIF、JPEG 2000、JXL、AVIF 解码；未做 ICC 色彩管理与 Display P3 转换。
 - SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
-- 未实现文件对话框、拖拽打开、旋转/镜像/翻转、幻灯片、复制/粘贴、Open URL、Open With、更新检查。
+- 未实现拖拽打开、旋转/镜像/翻转、幻灯片、复制/粘贴、Open URL、Open With、更新检查。
 - 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
 - 与上游 qView 源码的完整差距表（已对齐 / 仍未对齐）见 [HANDOFF.md](HANDOFF.md) §7.3；
   迁移差异与架构建议见 §12。

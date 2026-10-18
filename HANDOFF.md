@@ -12,7 +12,7 @@
 
 - 这是一个用 **Rust + GPUI（gpui-kit 0.7.3）** 在 macOS 上复刻 **qView 7.0** 界面与交互结构的项目。
 - **界面 shell 已完整**；**查看器核心 P0 已实现**：真实解码（含 EXIF 方向/SVG/动画）、缩放/平移/视口、文件夹扫描排序与前后导航、后台解码 + 相邻预加载缓存。
-- 仍为桩的功能：旋转/镜像/翻转、幻灯片与动画控制、文件操作、文件对话框/拖拽打开、Open URL、Open With、更新检查、i18n 等。
+- 仍为桩的功能：旋转/镜像/翻转、幻灯片与动画控制、拖拽打开、复制/粘贴、Open URL、Open With、更新检查、i18n 等。
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
@@ -378,6 +378,7 @@ src/main.rs
 - **文件夹导航**：Name（自然排序）/Modified/Created/Size/Type/Random，升/降序，`skiphidden`，
   `loopfoldersenabled`，首/前/后/末/随机；方向键、Home/End、鼠标后退/前进键。
 - **标题栏**：Practical/Verbose 模式显示真实的 `当前位置/总数`。
+- **打开文件**：原生多选文件对话框；第一个文件进入当前窗口，其余文件各开新窗口。
 - **删除/撤销**：Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）、
   `afterdelete`（Move Back / Do Nothing / Move Forward）；撤销菜单随栈启用。
 - **平台层**：Trash/恢复/显示位置/隐藏文件/本地化排序统一走 `src/platform/Platform`。
@@ -391,14 +392,13 @@ src/main.rs
 - 缩放/平移/原始尺寸/适应窗口、滚轮/拖拽/捏合/中键；
 - 文件夹扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机；
 - 窗口按图像自动调整尺寸（含屏幕百分比限制）；
-- Reload File、Show in Finder、Open Recent 的真正执行；
+- 原生 Open 对话框（多选，GPUI `prompt_for_paths`）、Reload File、Show in Finder、Open Recent 的真正执行；
 - 标题栏显示 `当前位置/总数`。
 
 ### 7.2 仍为功能桩（P1，别顺手填）
 
 | 功能 | 当前实现 | 以后实现位置 |
 | --- | --- | --- |
-| 打开文件对话框 / Open | `register_global_actions` 里打印日志（命令行/Open Recent 可用） | `src/windows.rs`（Open action） |
 | 拖拽文件打开 | 未实现 | `MainWindow` / 窗口事件 |
 | 旋转 / 镜像 / 翻转 | 日志桩 | `MainWindow::attach_actions` |
 | 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | `MainWindow` + 动画控制 |
@@ -415,7 +415,7 @@ src/main.rs
 - “可工作的” Action：Quit、NewWindow、CloseWindow/CloseAll（隐藏）、Settings、About、Welcome、
   ClearRecents、Hide/Hide Others/Show All、Minimize/Zoom/BringAllToFront、ToggleFullScreen、
   ShowFileInfo、Zoom In/Out/Reset/Original、First/Previous/Next/Last/Random、ReloadFile、
-  OpenContainingFolder、Recent1–10、MoveToTrash、DeletePermanently、RestoreFromTrash，
+  OpenContainingFolder、Recent1–10、MoveToTrash、DeletePermanently、RestoreFromTrash、Open，
   以及打开 Rename/Open URL/Open With 这些对话框。
 - “未工作的” Action 就是上表：它们**故意**只打印日志。
 - Welcome 里的 “Drag the image / Scroll to zoom / arrow keys switch files” 现在都已实现，
@@ -437,7 +437,6 @@ src/main.rs
 
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
-| 打开文件对话框 / 多选打开 | `qvapplication.cpp::pickFile` | 目前只能用命令行 / Open Recent |
 | 拖拽文件打开 | `qvgraphicsview.cpp::dropEvent`、`loadMimeData` | 不支持把文件拖进窗口 |
 | 复制 / 粘贴 | `mainwindow.cpp::copy/paste`、`qvgraphicsview.cpp::getMimeData` | 复制图片+路径、粘贴图片/文件/URL 都未实现 |
 | 旋转 / 镜像 / 翻转 | `mainwindow.cpp::rotate*`、`qvimagecore.cpp::rotateImage` | 三个动作仍是日志桩 |
@@ -583,10 +582,10 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 
 ### 9.2 P1 及以后（按优先级）
 
-1. 打开文件对话框（`cx.prompt_for_paths` 可用）+ 拖拽文件打开；
+1. 拖拽文件打开 + 复制/粘贴；
 2. 旋转/镜像/翻转（作用于 `RenderImage` 或视口变换）+ Save Frame As；
 3. 幻灯片与 GIF/WebP 动画控制（暂停/逐帧/速度）；
-4. 其余文件操作（copy/paste、Open 对话框、拖拽打开；trash/delete/undo/rename 已完成）；
+4. 其余文件操作（copy/paste、拖拽打开；Open/trash/delete/undo/rename 已完成）；
 5. Open URL 下载、Open With 启动、更新检查；
 6. HEIC/HEIF、JP2、JXL、ICC/Display P3；
 7. i18n、隐藏标题栏、Dock 最近文件、窗口几何持久化；
@@ -643,6 +642,7 @@ cargo run --offline --example snapshot --features snapshot
     macOS 使用 NSFileManager/CoreFoundation，Windows/Linux 提供对应接口；
   - 实现 Move to Trash / 永久删除 / Restore from Trash，接通 askdelete 与 afterdelete，
     菜单 Undo 状态随撤销栈变化；File Info 切图自动刷新并使用内容 MIME；
+  - 实现原生 Open 对话框（多选，GPUI `prompt_for_paths`）；
   - 实现 Rename…：非法名称/同名/目标存在校验，成功后重新加载并刷新文件夹；
   - 平台文案、配置目录、快捷键主修饰键/默认键位/显示格式统一由 Platform 提供；
   - 按 qView 源码对齐差异：日期/大小排序方向、Type=MIME、CoreFoundation 本地化自然排序、
@@ -672,7 +672,7 @@ cargo run --offline --example snapshot --features snapshot
 
 完整清单见 §7.2 / §7.3，按用户能感知的顺序：
 
-1. **Open 文件对话框 + 多选打开 + 拖拽打开 + 复制/粘贴**：没有这些，文件工作流仍不完整。
+1. **拖拽打开 + 复制/粘贴**：Open 对话框/多选已完成，拖拽与剪贴板仍缺。
 2. **旋转/镜像/翻转、动画暂停/逐帧/速度、Save Frame As、幻灯片**。
 3. **Open URL 下载、Open With 真实应用列表、更新检查、i18n**。
 4. **系统集成**：隐藏标题栏、窗口几何、Finder 文件打开事件、Dock 菜单/最近文件、
@@ -724,7 +724,7 @@ cargo run --offline --example snapshot --features snapshot
 
 ### 12.4 推荐顺序
 
-1. Open 对话框 + 拖拽 + 复制/粘贴；
+1. 拖拽打开 + 复制/粘贴；
 2. 多窗口 active-window 重构（避免后续功能继续依赖全局 main_view）；
 3. 旋转/镜像 + 动画控制 + 幻灯片；
 4. Open URL / Open With / 更新检查 / i18n；
