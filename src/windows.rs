@@ -87,6 +87,10 @@ pub fn run() {
             open_welcome_window(cx);
         }
 
+        if app_state::state(cx).settings().update_notifications {
+            check_updates(cx, true);
+        }
+
         if open_settings {
             open_options_window(cx);
         }
@@ -116,6 +120,8 @@ fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
     }
     let mut paths = paths.into_iter();
     if let Some(first) = paths.next() {
+        // Finder opens a file into a window; qView only reuses an empty one
+        // when the launch came from a "new document" style entry point.
         if let Some(view) = active_main_view(cx) {
             view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
         } else {
@@ -148,6 +154,45 @@ pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<Ma
         })
 }
 
+/// Directory to start file dialogs in: the last used one, else the current
+/// image's folder, else the home directory.
+pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf {
+    let state = cx.global::<AppState>();
+    if let Some(dir) = state.prefs.last_file_dialog_dir.as_ref()
+        && std::path::Path::new(dir).is_dir()
+    {
+        return PathBuf::from(dir);
+    }
+    if let Some(dir) = fallback
+        && let Some(parent) = dir.parent()
+    {
+        return parent.to_path_buf();
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Remember the folder a save/open dialog ended in.
+pub fn remember_dialog_directory(cx: &mut App, path: &std::path::Path) {
+    let directory = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent()
+            .map(|parent| parent.to_path_buf())
+            .unwrap_or_default()
+    };
+    if directory.as_os_str().is_empty() {
+        return;
+    }
+    let state = cx.global_mut::<AppState>();
+    let value = directory.display().to_string();
+    if state.prefs.last_file_dialog_dir.as_ref() != Some(&value) {
+        state.prefs.last_file_dialog_dir = Some(value);
+        state.save();
+    }
+}
+
 /// The main window that actions should target. Prefer the window that most
 /// recently rendered while active, then the most recently opened one.
 pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
@@ -163,6 +208,45 @@ pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
         .rev()
         .find(|view| entity_is_alive(view, cx))
         .cloned()
+}
+
+/// Open a recent file in a window that has no image yet, matching qView's
+/// `getMainWindow(shouldBeEmpty)` behavior.
+pub fn open_recent(cx: &mut App, index: usize) {
+    let path = cx
+        .global::<AppState>()
+        .prefs
+        .recents
+        .get(index)
+        .map(|recent| PathBuf::from(&recent.path));
+    let Some(path) = path else {
+        return;
+    };
+    if let Some(view) = aim_main_view(cx) {
+        view.update(cx, |main, cx| main.open_path_from_dialog(path, cx));
+    } else {
+        open_main_window(cx, Some(path));
+    }
+}
+
+/// A main window that is not currently showing an image. qView prefers such a
+/// window for Open URL / Open Recent so an existing image is not replaced.
+pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
+    cx.global::<AppState>()
+        .main_windows
+        .clone()
+        .into_iter()
+        .filter(|view| entity_is_alive(view, cx))
+        .find(|view| {
+            view.downgrade()
+                .read_with(cx, |main, _| !main.has_image())
+                .unwrap_or(false)
+        })
+}
+
+/// Prefer an empty window, then the active one.
+pub fn aim_main_view(cx: &App) -> Option<Entity<MainWindow>> {
+    empty_main_view(cx).or_else(|| active_main_view(cx))
 }
 
 pub fn entity_is_alive(view: &Entity<MainWindow>, cx: &App) -> bool {
@@ -382,9 +466,18 @@ pub fn open_about_window(cx: &mut App) {
         return;
     }
     let options = dialog_options("About picViewerApp", 380., 370., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(AboutDialog::new));
-    if let Ok((handle, _)) = opened {
-        cx.global_mut::<AppState>().about_window = Some(handle);
+    let latest = cx.global::<AppState>().latest_update_version.clone();
+    let opened = gpui_kit::open_window(options, cx, move |_, cx| {
+        cx.new(move |cx| {
+            let mut dialog = AboutDialog::new(cx);
+            dialog.set_latest_version(latest.clone(), cx);
+            dialog
+        })
+    });
+    if let Ok((handle, view)) = opened {
+        let state = cx.global_mut::<AppState>();
+        state.about_window = Some(handle);
+        state.about_view = Some(view);
         defer_show(handle, cx);
     }
 }
@@ -738,7 +831,7 @@ pub fn open_url(cx: &mut App, url: String) {
         }
         let path_for_open = path.clone();
         cx.update(move |cx| {
-            if let Some(view) = active_main_view(cx) {
+            if let Some(view) = aim_main_view(cx) {
                 let path = path_for_open.clone();
                 view.update(cx, |main, cx| main.open_temporary_path(path, cx));
             } else {
@@ -773,7 +866,28 @@ fn image_extension_from(content_type: &str, url: &str) -> String {
 
 /// Query a small JSON update feed. The feed URL is supplied at runtime so the
 /// app stays independent of a particular hosting provider.
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 pub fn check_for_updates(cx: &mut App) {
+    check_updates(cx, false);
+}
+
+/// `startup` mirrors qView's 4-hour throttled startup check.
+pub fn check_updates(cx: &mut App, startup: bool) {
+    const STARTUP_INTERVAL_SECS: i64 = 4 * 3600;
+    if startup {
+        let now = unix_now();
+        if let Some(last) = cx.global::<AppState>().prefs.last_update_check
+            && now.saturating_sub(last) < STARTUP_INTERVAL_SECS
+        {
+            return;
+        }
+    }
     let Ok(feed) = std::env::var("PICVIEWER_UPDATE_URL") else {
         open_alert(
             cx,
@@ -838,6 +952,24 @@ pub fn check_for_updates(cx: &mut App) {
                 return;
             }
         };
+        let parsed_latest_version = parsed
+            .get("version")
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+        let now = unix_now();
+        cx.update(move |cx| {
+            {
+                let state = cx.global_mut::<AppState>();
+                state.prefs.last_update_check = Some(now);
+                state.latest_update_version = parsed_latest_version.clone();
+                state.save();
+            }
+            if let Some(view) = cx.global::<AppState>().about_view.clone() {
+                view.update(cx, |dialog, cx| {
+                    dialog.set_latest_version(parsed_latest_version.clone(), cx);
+                });
+            }
+        });
         let latest = parsed
             .get("version")
             .and_then(|value| value.as_str())
@@ -1024,6 +1156,37 @@ pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::Open, cx| {
         open_file_dialog(cx);
     });
+    cx.on_action(move |_: &actions::Recent1, cx| {
+        open_recent(cx, 0);
+    });
+    cx.on_action(move |_: &actions::Recent2, cx| {
+        open_recent(cx, 1);
+    });
+    cx.on_action(move |_: &actions::Recent3, cx| {
+        open_recent(cx, 2);
+    });
+    cx.on_action(move |_: &actions::Recent4, cx| {
+        open_recent(cx, 3);
+    });
+    cx.on_action(move |_: &actions::Recent5, cx| {
+        open_recent(cx, 4);
+    });
+    cx.on_action(move |_: &actions::Recent6, cx| {
+        open_recent(cx, 5);
+    });
+    cx.on_action(move |_: &actions::Recent7, cx| {
+        open_recent(cx, 6);
+    });
+    cx.on_action(move |_: &actions::Recent8, cx| {
+        open_recent(cx, 7);
+    });
+    cx.on_action(move |_: &actions::Recent9, cx| {
+        open_recent(cx, 8);
+    });
+    cx.on_action(move |_: &actions::Recent10, cx| {
+        open_recent(cx, 9);
+    });
+
     cx.on_action(|_: &actions::CheckForUpdates, cx| {
         check_for_updates(cx);
     });

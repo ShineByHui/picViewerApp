@@ -216,6 +216,11 @@ pub struct Preferences {
     pub first_launch: bool,
     pub config_version: String,
     pub window_geometry: Option<WindowGeometry>,
+    /// Directory last used by an open/save dialog, mirroring qView's
+    /// `lastFileDialogDir`.
+    pub last_file_dialog_dir: Option<String>,
+    /// Unix seconds of the last automatic update check.
+    pub last_update_check: Option<i64>,
 }
 
 impl Default for Preferences {
@@ -227,6 +232,8 @@ impl Default for Preferences {
             first_launch: false,
             config_version: crate::theme::APP_VERSION.to_string(),
             window_geometry: None,
+            last_file_dialog_dir: None,
+            last_update_check: None,
         }
     }
 }

@@ -9,6 +9,8 @@ const LINK: u32 = 0x03A9F4;
 pub struct AboutDialog {
     focus_handle: FocusHandle,
     first_frame: bool,
+    /// Mirrors qView's About dialog, which shows the update checker result.
+    latest_version: Option<String>,
 }
 
 impl AboutDialog {
@@ -16,7 +18,13 @@ impl AboutDialog {
         Self {
             focus_handle: cx.focus_handle(),
             first_frame: true,
+            latest_version: None,
         }
+    }
+
+    pub fn set_latest_version(&mut self, version: Option<String>, cx: &mut Context<Self>) {
+        self.latest_version = version;
+        cx.notify();
     }
 }
 
@@ -78,6 +86,15 @@ impl gpui_kit::Render for AboutDialog {
                 cx.open_url("https://interversehq.com/qview/");
             }))
             .child(div().h(px(18.)))
+            .when_some(self.latest_version.clone(), |this, latest| {
+                this.child(
+                    div()
+                        .font_family(LATO)
+                        .text_size(px(11.5))
+                        .text_color(rgb(LINK))
+                        .child(i18n::tf("Latest version: {}", &[&latest])),
+                )
+            })
             .child(
                 div()
                     .font_family(LATO)

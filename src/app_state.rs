@@ -4,7 +4,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Global};
 
 use crate::{
     dialogs::{
-        info::InfoDialog, message::MessageDialog, open_with::OpenWithDialog,
+        about::AboutDialog, info::InfoDialog, message::MessageDialog, open_with::OpenWithDialog,
         options::OptionsDialog, prompt::PromptDialog,
     },
     main_window::MainWindow,
@@ -24,11 +24,14 @@ pub struct AppState {
     pub fullscreen: bool,
     pub any_slideshow: bool,
     pub quit_subscription: Option<gpui_kit::Subscription>,
+    /// Latest version reported by the update feed, shown in About.
+    pub latest_update_version: Option<String>,
     pub active_main: Option<Entity<MainWindow>>,
     pub main_windows: Vec<Entity<MainWindow>>,
     pub options_window: Option<AnyWindowHandle>,
     pub options_view: Option<Entity<OptionsDialog>>,
     pub about_window: Option<AnyWindowHandle>,
+    pub about_view: Option<Entity<AboutDialog>>,
     pub welcome_window: Option<AnyWindowHandle>,
     pub info_window: Option<AnyWindowHandle>,
     pub info_view: Option<Entity<InfoDialog>>,
@@ -60,11 +63,13 @@ impl AppState {
             fullscreen: false,
             any_slideshow: false,
             quit_subscription: None,
+            latest_update_version: None,
             active_main: None,
             main_windows: Vec::new(),
             options_window: None,
             options_view: None,
             about_window: None,
+            about_view: None,
             welcome_window: None,
             info_window: None,
             info_view: None,

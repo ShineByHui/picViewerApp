@@ -37,6 +37,11 @@ pub trait Platform: Send + Sync {
     /// needed to undo the deletion.
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String>;
 
+    /// Reject deletion for read-only files / missing write permission.
+    fn check_deletable(&self, path: &Path) -> Result<(), String> {
+        common::check_deletable(path)
+    }
+
     /// Permanently delete a file.
     fn delete_permanently(&self, path: &Path) -> Result<(), String> {
         common::delete_permanently(path)
@@ -191,6 +196,25 @@ mod tests {
             platform.compare_names("img10.png", "img2.png"),
             Ordering::Greater
         );
+    }
+
+    #[test]
+    fn read_only_files_are_not_deletable() {
+        let path =
+            std::env::temp_dir().join(format!("picviewer-deletable-{}.png", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        assert!(current().check_deletable(&path).is_ok());
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        assert!(current().check_deletable(&path).is_err());
+        #[allow(clippy::permissions_set_readonly_false)]
+        {
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

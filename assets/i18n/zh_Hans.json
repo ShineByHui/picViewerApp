@@ -327,5 +327,8 @@
 "Open Images": "打开图像",
 "Choose an application": "选择应用",
 "bytes": "字节",
-"Loading…": "正在加载…"
+"Loading…": "正在加载…",
+"Can't delete {}: {}": "无法删除 {}：{}",
+"Can't delete {}:\nNo write permission or file is read-only.": "无法删除 {}：\n没有写入权限或文件为只读。",
+"Latest version: {}": "最新版本：{}"
 }

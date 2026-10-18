@@ -65,6 +65,34 @@ pub fn open_with(path: &Path, app: &Path) -> Result<(), String> {
         .map_err(|error| format!("could not launch {}: {error}", app.display()))
 }
 
+/// Shared writability check mirroring qView's "No write permission or file is
+/// read-only" guard.
+pub fn check_deletable(path: &Path) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_string();
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| crate::i18n::tf("Can't delete {}: {}", &[&name, &error.to_string()]))?;
+    if metadata.permissions().readonly() {
+        return Err(crate::i18n::tf(
+            "Can't delete {}:\nNo write permission or file is read-only.",
+            &[&name],
+        ));
+    }
+    // qView checks the file itself, so mirror that instead of only checking the
+    // containing directory (which is what an actual delete/unlink needs).
+    match std::fs::OpenOptions::new().write(true).open(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Err(crate::i18n::tf(
+            "Can't delete {}:\nNo write permission or file is read-only.",
+            &[&name],
+        )),
+        Err(_) => Ok(()),
+    }
+}
+
 /// Shared file-name validation: no separators, no `.`/`..`, no NUL.
 pub fn is_valid_file_name(name: &str) -> bool {
     !name.is_empty()

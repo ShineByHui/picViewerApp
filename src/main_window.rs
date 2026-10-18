@@ -516,18 +516,6 @@ impl MainWindow {
         .detach();
     }
 
-    fn open_recent(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.stop_slideshow(cx);
-        let path = app_state::state(cx)
-            .prefs
-            .recents
-            .get(index)
-            .map(|recent| PathBuf::from(&recent.path));
-        if let Some(path) = path {
-            self.open_path(path, true, cx);
-        }
-    }
-
     fn step_file(&mut self, delta: isize, cx: &mut Context<Self>) {
         let loop_enabled = app_state::state(cx).settings().loop_folders_enabled;
         let path = self
@@ -775,6 +763,10 @@ impl MainWindow {
         let Some(path) = self.image_path.clone() else {
             return;
         };
+        if let Err(error) = crate::platform::current().check_deletable(&path) {
+            crate::windows::open_alert(cx, error);
+            return;
+        }
         if !permanent && !app_state::state(cx).settings().ask_delete {
             self.perform_delete(path, false, cx);
             return;
@@ -787,10 +779,15 @@ impl MainWindow {
             return;
         }
         let platform = crate::platform::current();
+        if let Err(error) = platform.check_deletable(&path) {
+            crate::windows::open_alert(cx, error);
+            return;
+        }
 
         let trash_path = if permanent {
             if let Err(error) = platform.delete_permanently(&path) {
                 crate::windows::open_alert(cx, error);
+                self.refresh_after_failed_delete(&path, cx);
                 return;
             }
             None
@@ -799,6 +796,7 @@ impl MainWindow {
                 Ok(trash_path) => Some(trash_path),
                 Err(error) => {
                     crate::windows::open_alert(cx, error);
+                    self.refresh_after_failed_delete(&path, cx);
                     return;
                 }
             }
@@ -824,6 +822,13 @@ impl MainWindow {
         if let Some(next_path) = next_path {
             self.open_path(next_path, false, cx);
         }
+    }
+
+    /// qView reopens the image when deletion fails so the viewer never sits on
+    /// a half-cleared document.
+    fn refresh_after_failed_delete(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        self.remove_cached(&path.to_path_buf());
+        self.open_path(path.to_path_buf(), true, cx);
     }
 
     pub fn open_path_from_dialog(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -1146,11 +1151,7 @@ impl MainWindow {
             crate::windows::open_alert(cx, "Could not encode the current frame.".to_string());
             return;
         };
-        let directory = self
-            .image_path
-            .as_ref()
-            .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let directory = crate::windows::dialog_directory(cx, self.image_path.as_deref());
         let stem = self
             .image_path
             .as_ref()
@@ -1160,6 +1161,7 @@ impl MainWindow {
         let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
         cx.spawn(async move |_this, cx| match receiver.await {
             Ok(Ok(Some(path))) => {
+                cx.update(|cx| crate::windows::remember_dialog_directory(cx, &path));
                 if let Err(error) = std::fs::write(&path, png) {
                     cx.update(|cx| {
                         crate::windows::open_alert(
@@ -1754,24 +1756,6 @@ impl MainWindow {
         mut root: gpui_kit::Stateful<gpui_kit::Div>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        macro_rules! recent {
-            ($action:ty, $index:literal) => {
-                root = root.on_action(cx.listener(|this, _: &$action, _window, cx| {
-                    this.open_recent($index, cx);
-                }));
-            };
-        }
-        recent!(Recent1, 0);
-        recent!(Recent2, 1);
-        recent!(Recent3, 2);
-        recent!(Recent4, 3);
-        recent!(Recent5, 4);
-        recent!(Recent6, 5);
-        recent!(Recent7, 6);
-        recent!(Recent8, 7);
-        recent!(Recent9, 8);
-        recent!(Recent10, 9);
-
         root = root
             .on_action(cx.listener(|this, _: &ReloadFile, _window, cx| {
                 this.reload_file(cx);
