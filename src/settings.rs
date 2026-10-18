@@ -251,7 +251,7 @@ impl Preferences {
                     prefs
                 }
                 Err(error) => {
-                    eprintln!("picViewerApp: could not parse {}: {error}", path.display());
+                    crate::log_warn!("could not parse {}: {error}", path.display());
                     Self::default()
                 }
             },
@@ -263,6 +263,10 @@ impl Preferences {
                     && crate::migration::import_into(&mut prefs)
                 {
                     prefs.audit_recents();
+                    crate::log_info!(
+                        "imported qView settings and {} recent file(s)",
+                        prefs.recents.len()
+                    );
                     prefs.save();
                 }
                 prefs
@@ -289,10 +293,7 @@ impl Preferences {
         if let Some(parent) = path.parent()
             && let Err(error) = fs::create_dir_all(parent)
         {
-            eprintln!(
-                "picViewerApp: could not create {}: {error}",
-                parent.display()
-            );
+            crate::log_error!("could not create {}: {error}", parent.display());
             return;
         }
         let Ok(json) = serde_json::to_string_pretty(self) else {
@@ -307,7 +308,7 @@ impl Preferences {
             Ok(())
         };
         if let Err(error) = write() {
-            eprintln!("picViewerApp: could not save {}: {error}", path.display());
+            crate::log_error!("could not save {}: {error}", path.display());
         }
     }
 

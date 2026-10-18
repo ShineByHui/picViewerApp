@@ -71,7 +71,7 @@ Open URL 下载进度（可取消，关闭窗口等同取消）：
 - **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info（日期按系统 locale）、
   Rename…、Open URL…、删除确认、Open With。
 - **首次启动迁移**：如果检测到 qView 的 macOS 偏好设置，会自动导入选项与最近文件
-  （快捷键不导入，默认键位本就与 qView 一致）。
+  （Qt 快捷键会尽量转换成 GPUI 键位后导入）。
 - **启动**：带图启动时窗口先出现、图片在后台解码（显示 Loading…），不再阻塞首帧。
 - **系统集成**：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 最近文件、CLI `--help/--version`；
   提供 `scripts/bundle.sh` 统一入口生成三平台产物。
@@ -95,8 +95,9 @@ Open URL 下载进度（可取消，关闭窗口等同取消）：
   APNG 按 `fcTL` 逐帧解码并执行 `dispose_op` / `blend_op` 合成（子矩形帧、alpha 叠加均支持）。
   解码时按 2 GiB / 10000 帧上限边解边校验，暂停会直接停掉帧定时器（不再轮询）；
   每帧单独存成 `RenderImage`，切帧是 `Arc` 克隆，不复制像素。
-  解码后超过 **128 MiB** 的 GIF / 动态 WebP / APNG 改走按需解码：只保留当前 6 帧窗口，
-  专用解码线程按播放位置顺序解码并预取（`src/animation.rs`）；播放落后时会短暂等待
+  解码后超过 **128 MiB** 的 GIF / 动态 WebP / APNG 改走按需解码：打开时只解析容器
+  元数据（帧数/延迟）并解码前 6 帧，之后由专用解码线程按播放位置解码并预取
+  （`src/animation.rs`）；播放落后时会短暂等待
   下一帧而不是直接跳过，并在右上角显示「正在解码下一帧…」。
   SVG 支持 gzip 压缩的 `.svgz`。
 - **旋转延续**：旋转角度会沿用到之后打开的图片（qView 的 `currentRotation` 行为），
@@ -218,6 +219,7 @@ src/
     mod.rs           窗口状态、加载、视口交互、删除/撤销、全屏、缩放重采样
     animation.rs     播放任务、暂停/速度/下一帧
     context_menu.rs  右键菜单条目与 Open With 子菜单
+  logging.rs         分级日志（PICVIEWER_LOG=error|warn|info|debug）
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
   ui/
     window.rs        跨平台窗口 facade；macOS 下隐藏代替销毁、深色外观

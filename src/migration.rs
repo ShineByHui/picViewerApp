@@ -1,8 +1,8 @@
 //! One-shot import of qView's macOS preferences.
 //!
-//! Only runs when this app has no config file yet. Settings and recents are
-//! imported; shortcut overrides are not (qView's Qt key sequence syntax would
-//! need a full translator, and our defaults already mirror qView).
+//! Only runs when this app has no config file yet. Settings, recents and
+//! shortcut overrides are imported; Qt key sequences are translated into GPUI
+//! keystrokes on a best-effort basis.
 
 use std::collections::HashMap;
 
@@ -107,6 +107,82 @@ pub fn import_into(prefs: &mut Preferences) -> bool {
     apply_values(prefs, &values)
 }
 
+/// Translate a Qt key sequence (`Meta+Ctrl+F`, `Del`, `Ctrl+=`) into GPUI's
+/// keystroke syntax (`cmd-ctrl-f`, `delete`, `ctrl-=`).
+fn qt_shortcut_to_gpui(sequence: &str) -> Option<String> {
+    let mut modifiers: Vec<&'static str> = Vec::new();
+    let mut key: Option<String> = None;
+    for token in sequence.trim().split('+') {
+        let token = token.trim().to_ascii_lowercase();
+        if token.is_empty() {
+            return None;
+        }
+        let modifier = match token.as_str() {
+            "meta" | "cmd" | "command" => Some("cmd"),
+            "ctrl" | "control" => Some("ctrl"),
+            "alt" | "option" | "opt" => Some("alt"),
+            "shift" => Some("shift"),
+            _ => None,
+        };
+        if let Some(modifier) = modifier {
+            if !modifiers.contains(&modifier) {
+                modifiers.push(modifier);
+            }
+            continue;
+        }
+        if key.is_some() {
+            // Multi-key sequences are not supported by GPUI bindings.
+            return None;
+        }
+        key = Some(map_qt_key(&token)?);
+    }
+    let mut out = String::new();
+    for modifier in modifiers {
+        out.push_str(modifier);
+        out.push('-');
+    }
+    out.push_str(&key?);
+    Some(out)
+}
+
+fn map_qt_key(token: &str) -> Option<String> {
+    let name = match token {
+        "del" | "delete" => "delete",
+        "backspace" | "back" => "backspace",
+        "return" | "enter" => "enter",
+        "esc" | "escape" => "escape",
+        "space" => "space",
+        "tab" => "tab",
+        "home" => "home",
+        "end" => "end",
+        "left" => "left",
+        "right" => "right",
+        "up" => "up",
+        "down" => "down",
+        "pageup" | "prior" => "pageup",
+        "pagedown" | "next" => "pagedown",
+        "insert" | "ins" => "insert",
+        "menu" | "apps" => "menu",
+        "print" => "print",
+        "pause" => "pause",
+        "capslock" => "capslock",
+        _ => {
+            if token.chars().count() == 1 && token.chars().all(|c| c.is_ascii_graphic()) {
+                return Some(token.to_string());
+            }
+            if let Some(digits) = token.strip_prefix('f')
+                && !digits.is_empty()
+                && digits.len() <= 2
+                && digits.chars().all(|c| c.is_ascii_digit())
+            {
+                return Some(token.to_string());
+            }
+            return None;
+        }
+    };
+    Some(name.to_string())
+}
+
 fn apply_values(prefs: &mut Preferences, values: &HashMap<String, Value>) -> bool {
     let mut changed = false;
     // A migrated user has used qView before: don't show the welcome dialog.
@@ -205,6 +281,25 @@ fn apply_values(prefs: &mut Preferences, values: &HashMap<String, Value>) -> boo
     set_bool!("updatenotifications", update_notifications);
     set_bool!("skiphidden", skip_hidden);
 
+    let mut shortcut_overrides = std::collections::BTreeMap::new();
+    for def in crate::shortcuts::DEFS {
+        let key = format!("shortcuts.{}", def.key);
+        if let Some(Value::List(items)) = values.get(&key) {
+            let converted: Vec<String> = items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(qt_shortcut_to_gpui)
+                .collect();
+            if !converted.is_empty() {
+                shortcut_overrides.insert(def.key.to_string(), converted);
+            }
+        }
+    }
+    if !shortcut_overrides.is_empty() {
+        prefs.shortcuts.extend(shortcut_overrides);
+        changed = true;
+    }
+
     if let Some(Value::List(items)) = values.get("recents.recentFiles") {
         let mut recents = Vec::new();
         for item in items {
@@ -281,6 +376,22 @@ fn read_qview_defaults() -> Option<HashMap<String, Value>> {
                 "recents.lastFileDialogDir".to_string(),
                 Value::Text(directory.to_string()),
             );
+        }
+
+        for def in crate::shortcuts::DEFS {
+            let key = format!("shortcuts.{}", def.key);
+            let Some(array) = defaults.arrayForKey(&NSString::from_str(&key)) else {
+                continue;
+            };
+            let mut items = Vec::new();
+            for item in array.iter() {
+                if let Some(text) = item.downcast_ref::<NSString>() {
+                    items.push(Value::Text(text.to_string()));
+                }
+            }
+            if !items.is_empty() {
+                values.insert(key, Value::List(items));
+            }
         }
 
         if let Some(array) = defaults.arrayForKey(&NSString::from_str("recents.recentFiles")) {
@@ -370,10 +481,43 @@ mod tests {
         assert!(apply_values(&mut prefs, &values));
         assert!(prefs.options.bg_color.starts_with('#'));
         println!(
-            "imported language={} sort={} recents={}",
+            "imported language={} sort={} recents={} shortcuts={}",
             prefs.options.language,
             prefs.options.sort_mode,
-            prefs.recents.len()
+            prefs.recents.len(),
+            prefs.shortcuts.len()
+        );
+    }
+
+    #[test]
+    fn converts_qt_shortcuts() {
+        assert_eq!(
+            qt_shortcut_to_gpui("Meta+Ctrl+F").as_deref(),
+            Some("cmd-ctrl-f")
+        );
+        assert_eq!(qt_shortcut_to_gpui("Del").as_deref(), Some("delete"));
+        assert_eq!(qt_shortcut_to_gpui("Ctrl+=").as_deref(), Some("ctrl-="));
+        assert_eq!(
+            qt_shortcut_to_gpui("Shift+left").as_deref(),
+            Some("shift-left")
+        );
+        assert_eq!(qt_shortcut_to_gpui("F2").as_deref(), Some("f2"));
+        assert_eq!(qt_shortcut_to_gpui("Hyper+X"), None);
+        assert_eq!(qt_shortcut_to_gpui("A+B+C"), None);
+    }
+
+    #[test]
+    fn imports_shortcut_overrides() {
+        let mut prefs = Preferences::default();
+        let mut values = HashMap::new();
+        values.insert(
+            "shortcuts.nextfile".to_string(),
+            Value::List(vec![Value::Text("n".to_string())]),
+        );
+        assert!(apply_values(&mut prefs, &values));
+        assert_eq!(
+            prefs.shortcuts.get("nextfile"),
+            Some(&vec!["n".to_string()])
         );
     }
 

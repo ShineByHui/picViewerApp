@@ -42,6 +42,7 @@ pub fn run() {
         println!("picViewerApp {}", crate::theme::APP_VERSION);
         return;
     }
+    crate::log_info!("starting picViewerApp {}", crate::theme::APP_VERSION);
     cleanup_stale_temp_files();
     let open_settings = args.iter().any(|arg| arg == "--settings");
     let open_welcome = args.iter().any(|arg| arg == "--welcome");
@@ -456,7 +457,7 @@ pub fn open_options_window(cx: &mut App) {
             state.options_view = Some(view);
             defer_show(handle, cx);
         }
-        Err(error) => eprintln!("picViewerApp: could not open Settings window: {error:?}"),
+        Err(error) => crate::log_error!("could not open Settings window: {error:?}"),
     }
 }
 

@@ -4344,6 +4344,7 @@ dependencies = [
  "fast_image_resize",
  "futures",
  "gpui-kit",
+ "gpui-pre",
  "gpui-pre-platform",
  "hayro-jpeg2000",
  "heic-decoder",

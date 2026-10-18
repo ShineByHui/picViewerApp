@@ -308,7 +308,8 @@ src/main.rs
 | `src/app_menu.rs` | 原生 macOS 菜单栏 + Dock 菜单 + Window 菜单窗口列表 | ✅ |
 | `src/actions.rs` | 全部 Action 定义 + 根据快捷键表动态注册 key bindings | ✅ Action 定义 |
 | `src/shortcuts.rs` | qView 的 36 条可配置快捷键、平台化默认键位/显示格式、冲突检测 | ✅（含 2 个单测） |
-| `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件、配置路径 | ✅ 状态层 |
+| `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件、配置路径 | ✅ 状态层（含测试） |
+| `src/logging.rs` | 分级日志，`PICVIEWER_LOG` 控制阈值 | ✅（含测试） |
 | `src/theme.rs` | `APP_NAME`/`APP_VERSION`、深/浅色调色板、尺寸、Material 图标码位 | ✅ |
 | `src/main_window/` | 查看器主窗口：`mod.rs` 状态/加载/视口/全屏，`animation.rs` 播放，`context_menu.rs` 右键菜单 | ✅ P0 |
 | `src/image_document/` | 图像解码与元数据：`mod.rs` 加载/静态解码，`apng.rs` 逐帧合成，`color.rs` ICC | ✅ P0（含单测） |
@@ -633,7 +634,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
    但菜单项仍是 Material 图标，不是应用自身图标（`MenuEntry` 只接受字形）。
 3. **File Info 日期本地化 + 最近文件图标**：QLocale 日期格式、系统文件图标。
 4. **配置迁移器**：读 qView 的 QSettings / 最近文件，`config_version` 目前只写不读。
-5. **性能债**：静态大图仍是整文件读入后解码；超大动画的打开仍需完整扫描一遍收集帧延迟。
+5. **性能债**：静态大图已用 mmap；大动画打开只解析元数据 + 前 6 帧。剩余：动画重采样在 UI 线程、缓存没有全局总量上限。
 6. **系统级安装器**：deb/rpm/msi（tar.gz / zip 已有）。
 
 ## 10. 给下一个 AI 会话的启动提示（可直接复制）
@@ -674,7 +675,21 @@ cargo run --offline --example snapshot --features snapshot
 ```
 ## 11. 交接变更记录
 
-- **2026-10-18（工程债 / 迁移 / mmap / 体验）** — 最新
+- **2026-10-18（UI 测试 / 动画元数据 / 日志 / fuzz / 快捷键迁移）** — 最新
+  - **UI 交互测试**：`tests/ui.rs` 用 GPUI test harness 打开真实 `MainWindow`，
+    验证异步加载与 `right` 键切换文件的完整链路（dev-dep 启用 `gpui-pre/test-support`）。
+  - **大动画快速打开**：新增 GIF 块解析与 WebP `VP8X`/`ANMF` 解析，
+    `load_with` 不再为大动画整段解码来收集 delays；只解码前 6 帧后转 lazy。
+    容器解析失败时回退到原来的整段扫描。
+  - **分级日志**：`src/logging.rs`，`PICVIEWER_LOG` 控制阈值；替换现有 `eprintln!`，
+    启动/迁移/解码错误按级别输出。
+  - **损坏输入测试**：APNG 截断/随机变异、GIF 元数据截断/变异各 300 轮；
+    顺带修复了截断 GCE 的越界 panic。
+  - **快捷键迁移**：qView 的 Qt 键序列（`Meta+Ctrl+F`、`Del`、`Ctrl+=`）转换为 GPUI 键位
+    并合并进默认表；本机 qView 偏好验证导入 36 组快捷键。
+  - 测试 72 → 79 lib（+2 集成 +1 UI），4 个 `#[ignore]` 实机手测。
+
+- **2026-10-18（工程债 / 迁移 / mmap / 体验）**
   - **mmap 解码**：`load_with` 用 `memmap2` 映射文件，静态图不再把整个文件读进堆；
     lazy 动画仍会复制一份压缩字节给工作线程。
   - **解码线程空闲退出**：worker 30s 无请求自动退出（`alive` 置 false），
@@ -697,8 +712,8 @@ cargo run --offline --example snapshot --features snapshot
   - **符号链接语义**：`prepare_open` 与 `Folder::scan` 从 `canonicalize` 改为 `std::path::absolute`，
     不再解析链接。删除/重命名作用于链接本身（此前会误操作真实文件），
     文件夹导航停留在链接所在目录，标题栏显示链接名。新增 `#[cfg(unix)]` 单测。
-  - **预加载**：跳过 >16 MiB 的 GIF/WebP/APNG——这类文件要完整扫描一遍才能拿到帧延迟，
-    而且大多会被 32 MiB 的解码缓存上限拒绝；实际打开时仍按需解码。
+  - **预加载**：跳过 >16 MiB 的 GIF/WebP/APNG——这类文件即便只解析元数据也要读整文件，
+    而且大多会被 32 MiB 的解码缓存上限拒绝；实际打开时按需解码。
   - **解码线程健康**：`LazyAnimation` 增加 `alive` 标志（线程退出/panic 时置 false），
     发送失败会自动重启线程；`ensure()` 改为 200ms 分片轮询，线程死亡时立即返回而不是等满 10s。
   - **缓冲提示**：lazy 动画等下一帧时在画布右上角显示「正在解码下一帧…」，
@@ -1005,7 +1020,8 @@ UI 只通过 `mpsc` 发请求、通过共享 `FrameWindow` 读帧。
 
 1. `FrameStore::{ All(Vec<Arc<RenderImage>>), Lazy(Arc<LazyAnimation>) }`；
    `ImageDocument::frame_image` 命中即 `Arc` 克隆。
-2. GIF/WebP：`scan_image_animation` 流式解码一遍拿 `delays`/帧数，累计 >128 MiB 后只留前 6 帧。
+2. GIF/WebP：先走 `animation_metadata` 直接解析容器（GIF 块 / RIFF ANMF）得到帧数与延迟，
+   超过 128 MiB 时只解码前 6 帧作种子；解析失败或小动画仍走 `scan_image_animation` 整段解码。
    APNG：`parse_apng` 先解析 `fcTL`/`fdAT`（存 `(start,end)` ranges，不复制压缩数据），
    用画布×帧数预估决定是否 lazy，再按需解码。
 3. 工作线程持有 `FrameEnumerator`（`image::Frames` 或 `ApngFrames`），按 `Ensure { target, done }`

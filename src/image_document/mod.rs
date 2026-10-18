@@ -393,6 +393,53 @@ impl ImageDocument {
         let streamed_animation = matches!(format, ImageFormat::Gif)
             || (format == ImageFormat::WebP && webp_is_animated(bytes));
         if streamed_animation {
+            // Large animations can learn frame count/delays by walking the
+            // container instead of decoding every pixel. Only the first window
+            // is decoded for the seed.
+            if let Some(info) = animation_metadata(bytes, format) {
+                let decoded_bytes = (info.width as u64)
+                    .saturating_mul(info.height as u64)
+                    .saturating_mul(4)
+                    .saturating_mul(info.frame_count as u64);
+                if decoded_bytes > MAX_ANIMATION_BYTES {
+                    return Err(format!(
+                        "animated image is too large to decode safely ({} frames, {} MiB, limit {} MiB)",
+                        info.frame_count,
+                        decoded_bytes / (1024 * 1024),
+                        MAX_ANIMATION_BYTES / (1024 * 1024)
+                    ));
+                }
+                if decoded_bytes > lazy_threshold {
+                    let frame_count = info.frame_count;
+                    let seed = decode_animation_prefix(
+                        bytes,
+                        format,
+                        crate::animation::WINDOW.min(frame_count),
+                        icc_pair.as_ref(),
+                    )?;
+                    meta.format = format;
+                    meta.width = info.width;
+                    meta.height = info.height;
+                    meta.frames = frame_count as u32;
+                    meta.mime_override = special_mime(path);
+                    let lazy = LazyAnimation::new(
+                        Arc::<[u8]>::from(bytes),
+                        format,
+                        make_frame_processor(icc_pair),
+                        frame_count as u32,
+                        seed,
+                    );
+                    return Ok(Self {
+                        path: path.to_path_buf(),
+                        name,
+                        meta,
+                        frames: FrameStore::Lazy(lazy),
+                        delays: info.delays,
+                        color_mode: mode,
+                    });
+                }
+            }
+
             let scan = scan_image_animation(bytes, format, lazy_threshold, icc_pair.as_ref())?;
             let (width, height) = (scan.width, scan.height);
             let frame_count = scan.frame_count;
@@ -827,6 +874,198 @@ fn webp_is_animated(bytes: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// Canvas/delays/count read without decoding pixels. For large GIF/WebP files
+/// this replaces the eager scan, so opening one only decodes the first window.
+struct AnimationMeta {
+    width: u32,
+    height: u32,
+    delays: Vec<u32>,
+    frame_count: usize,
+}
+
+fn animation_iterator<'a>(
+    bytes: &'a [u8],
+    format: ImageFormat,
+) -> Result<image::Frames<'a>, String> {
+    use image::AnimationDecoder as _;
+
+    match format {
+        ImageFormat::Gif => Ok(GifDecoder::new(Cursor::new(bytes))
+            .map_err(|err| format!("could not decode GIF: {err}"))?
+            .into_frames()),
+        ImageFormat::WebP => {
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes))
+                .map_err(|err| format!("could not decode WebP: {err}"))?;
+            // Match the eager path: transparent background for compositing.
+            let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
+            Ok(decoder.into_frames())
+        }
+        other => Err(format!("{other:?} is not a streamed animation format")),
+    }
+}
+
+fn animation_metadata(bytes: &[u8], format: ImageFormat) -> Option<AnimationMeta> {
+    match format {
+        ImageFormat::Gif => gif_animation_meta(bytes),
+        ImageFormat::WebP => webp_animation_meta(bytes),
+        _ => None,
+    }
+}
+
+/// Walk GIF blocks, counting image descriptors and recording the delay of the
+/// preceding Graphic Control Extension. Returns None when the stream is not
+/// understood, so the caller can fall back to the full decode.
+fn gif_animation_meta(bytes: &[u8]) -> Option<AnimationMeta> {
+    if bytes.len() < 13 || !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return None;
+    }
+    let width = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
+    let height = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let packed = bytes[10];
+    let mut pos = 13usize;
+    if packed & 0x80 != 0 {
+        pos += 3 * (1usize << ((packed & 0x07) + 1));
+    }
+
+    let mut delays = Vec::new();
+    let mut pending: Option<u32> = None;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            // Extension: label, then length-prefixed sub-blocks.
+            0x21 => {
+                let label = *bytes.get(pos + 1)?;
+                let block = pos + 2;
+                if label == 0xF9 {
+                    let size = *bytes.get(block)? as usize;
+                    if size >= 4 && block + 4 <= bytes.len() {
+                        let centiseconds = u16::from_le_bytes([bytes[block + 2], bytes[block + 3]]);
+                        // Match `image`: a zero delay means the 100 ms default.
+                        pending = Some(if centiseconds == 0 {
+                            100
+                        } else {
+                            (centiseconds as u32 * 10).max(10)
+                        });
+                    }
+                }
+                pos = skip_gif_sub_blocks(bytes, block)?;
+            }
+            // Image descriptor: 9 bytes, optional local table, LZW data.
+            0x2C => {
+                if pos + 10 > bytes.len() {
+                    return None;
+                }
+                let packed = bytes[pos + 9];
+                let mut next = pos + 10;
+                if packed & 0x80 != 0 {
+                    next += 3 * (1usize << ((packed & 0x07) + 1));
+                }
+                // LZW minimum code size, then sub-blocks.
+                bytes.get(next)?;
+                pos = skip_gif_sub_blocks(bytes, next + 1)?;
+                delays.push(pending.take().unwrap_or(100));
+                if delays.len() > MAX_ANIMATION_FRAMES {
+                    return None;
+                }
+            }
+            0x3B => break,
+            _ => return None,
+        }
+    }
+    if delays.is_empty() {
+        return None;
+    }
+    Some(AnimationMeta {
+        width,
+        height,
+        frame_count: delays.len(),
+        delays,
+    })
+}
+
+fn skip_gif_sub_blocks(bytes: &[u8], mut pos: usize) -> Option<usize> {
+    loop {
+        let size = *bytes.get(pos)? as usize;
+        pos = pos.checked_add(1 + size)?;
+        if size == 0 {
+            return (pos <= bytes.len()).then_some(pos);
+        }
+    }
+}
+
+fn le24(bytes: &[u8]) -> u32 {
+    bytes[0] as u32 | (bytes[1] as u32) << 8 | (bytes[2] as u32) << 16
+}
+
+/// Read canvas size from VP8X and durations from ANMF chunks.
+fn webp_animation_meta(bytes: &[u8]) -> Option<AnimationMeta> {
+    if bytes.len() < 12 || !bytes.starts_with(b"RIFF") || &bytes[8..12] != b"WEBP" {
+        return None;
+    }
+    let mut pos = 12usize;
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut delays = Vec::new();
+    while pos + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().ok()?) as usize;
+        let data = pos + 8;
+        if data.checked_add(size)? > bytes.len() {
+            return None;
+        }
+        match &bytes[pos..pos + 4] {
+            b"VP8X" if size >= 10 => {
+                width = 1 + le24(&bytes[data + 4..data + 7]);
+                height = 1 + le24(&bytes[data + 7..data + 10]);
+            }
+            b"ANMF" if size >= 16 => {
+                let duration = le24(&bytes[data + 12..data + 15]);
+                delays.push(if duration == 0 { 100 } else { duration.max(10) });
+                if delays.len() > MAX_ANIMATION_FRAMES {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        pos = data + size + (size & 1);
+    }
+    if delays.is_empty() || width == 0 || height == 0 {
+        return None;
+    }
+    Some(AnimationMeta {
+        width,
+        height,
+        frame_count: delays.len(),
+        delays,
+    })
+}
+
+/// Decode at most `limit` leading frames for a lazy animation seed.
+fn decode_animation_prefix(
+    bytes: &[u8],
+    format: ImageFormat,
+    limit: usize,
+    icc: Option<&(Vec<u8>, Vec<u8>)>,
+) -> Result<Vec<Frame>, String> {
+    let transform = icc.and_then(|(source, target)| icc_transform(source, target));
+    let mut frames = Vec::with_capacity(limit.min(crate::animation::WINDOW));
+    for frame in animation_iterator(bytes, format)?.take(limit) {
+        let Ok(mut frame) = frame else {
+            break;
+        };
+        swap_rgba_to_bgra(frame.buffer_mut());
+        if let Some(transform) = &transform {
+            transform.apply(frame.buffer_mut().as_mut());
+        }
+        frames.push(frame);
+    }
+    if frames.is_empty() {
+        return Err("animation contained no decodable frames".to_string());
+    }
+    Ok(frames)
+}
+
 struct AnimationScan {
     /// All frames for the eager path; the first `WINDOW` frames for lazy ones.
     frames: Vec<Frame>,
@@ -846,8 +1085,6 @@ fn scan_image_animation(
     threshold: u64,
     icc: Option<&(Vec<u8>, Vec<u8>)>,
 ) -> Result<AnimationScan, String> {
-    use image::AnimationDecoder;
-
     let transform = icc.and_then(|(source, target)| icc_transform(source, target));
     let mut frames: Vec<Frame> = Vec::new();
     let mut delays: Vec<u32> = Vec::new();
@@ -856,19 +1093,7 @@ fn scan_image_animation(
     let mut width = 0u32;
     let mut height = 0u32;
 
-    let mut iterator = match format {
-        ImageFormat::Gif => GifDecoder::new(Cursor::new(bytes))
-            .map_err(|err| format!("could not decode GIF: {err}"))?
-            .into_frames(),
-        ImageFormat::WebP => {
-            let mut decoder = WebPDecoder::new(Cursor::new(bytes))
-                .map_err(|err| format!("could not decode WebP: {err}"))?;
-            // Match the eager path: transparent background for compositing.
-            let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
-            decoder.into_frames()
-        }
-        other => return Err(format!("{other:?} is not a streamed animation format")),
-    };
+    let mut iterator = animation_iterator(bytes, format)?;
 
     for frame in iterator.by_ref() {
         let Ok(mut frame) = frame else {
@@ -1469,6 +1694,114 @@ mod tests {
             encoder.encode_frames(list).unwrap();
         }
         bytes
+    }
+
+    fn push_riff_chunk(out: &mut Vec<u8>, fourcc: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(fourcc);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+        if data.len() % 2 == 1 {
+            out.push(0);
+        }
+    }
+
+    #[test]
+    fn apng_parser_survives_truncated_and_mutated_input() {
+        let bytes = apng_bytes(
+            (4, 3),
+            &[0, 1, 2].map(|index| ApngTestFrame {
+                pixels: solid_rgba(4, 3, [index * 60, 10, 200, 255]),
+                width: 4,
+                height: 3,
+                x: 0,
+                y: 0,
+                delay_ms: 100,
+                dispose: 0,
+                blend: 0,
+            }),
+        );
+
+        for end in (0..=bytes.len()).step_by(19) {
+            let _ = parse_apng(&bytes[..end]);
+            let _ = is_apng(&bytes[..end]);
+        }
+
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..300 {
+            let mut copy = bytes.clone();
+            for _ in 0..3 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let index = (state as usize) % copy.len();
+                copy[index] ^= ((state >> 33) as u8) | 1;
+            }
+            let _ = parse_apng(&copy);
+        }
+    }
+
+    #[test]
+    fn gif_metadata_survives_truncated_and_mutated_input() {
+        let bytes = animated_gif_bytes(4);
+        for end in (0..=bytes.len()).step_by(11) {
+            let _ = gif_animation_meta(&bytes[..end]);
+        }
+        let mut state = 0x1234_5678_9ABC_DEF0u64;
+        for _ in 0..300 {
+            let mut copy = bytes.clone();
+            for _ in 0..3 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let index = (state as usize) % copy.len();
+                copy[index] ^= ((state >> 33) as u8) | 1;
+            }
+            let _ = gif_animation_meta(&copy);
+        }
+    }
+
+    #[test]
+    fn gif_metadata_matches_the_decoded_timeline() {
+        let bytes = animated_gif_bytes(5);
+        let meta = gif_animation_meta(&bytes).expect("GIF metadata");
+        assert_eq!(meta.frame_count, 5);
+        assert_eq!(meta.delays, vec![100; 5]);
+        assert_eq!((meta.width, meta.height), (4, 3));
+
+        let path = temp_path("gif");
+        fs::write(&path, &bytes).unwrap();
+        let document = ImageDocument::load(&path).unwrap();
+        assert_eq!(document.delays, meta.delays);
+        assert_eq!(document.meta.frames, meta.frame_count as u32);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn webp_metadata_reads_vp8x_and_anmf() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(b"WEBP");
+
+        let mut vp8x = vec![0u8; 10];
+        vp8x[0] = 0x02; // animation flag
+        vp8x[4..7].copy_from_slice(&9u32.to_le_bytes()[0..3]); // canvas 10x7
+        vp8x[7..10].copy_from_slice(&6u32.to_le_bytes()[0..3]);
+        push_riff_chunk(&mut bytes, b"VP8X", &vp8x);
+
+        let mut anmf = vec![0u8; 16];
+        anmf[12..15].copy_from_slice(&250u32.to_le_bytes()[0..3]);
+        push_riff_chunk(&mut bytes, b"ANMF", &anmf);
+        anmf[12..15].copy_from_slice(&0u32.to_le_bytes()[0..3]);
+        push_riff_chunk(&mut bytes, b"ANMF", &anmf);
+
+        let size = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&size.to_le_bytes());
+
+        let meta = webp_animation_meta(&bytes).expect("WebP metadata");
+        assert_eq!((meta.width, meta.height), (10, 7));
+        assert_eq!(meta.frame_count, 2);
+        assert_eq!(meta.delays, vec![250, 100]);
     }
 
     #[test]

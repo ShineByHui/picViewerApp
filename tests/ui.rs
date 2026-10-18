@@ -1,0 +1,105 @@
+//! End-to-end window interaction: real key bindings, folder navigation and
+//! asynchronous image loading through GPUI's test harness.
+
+use std::{path::PathBuf, time::Duration};
+
+use gpui::TestAppContext;
+use gpui_kit::{
+    AppContext, Bounds, Entity, Point, WindowBounds, WindowHandle, WindowOptions, base::Root, px,
+    size,
+};
+use image::{ImageBuffer, Rgba};
+use picviewer::main_window::MainWindow;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "picviewer-ui-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn write_png(path: &PathBuf, color: [u8; 4]) {
+    ImageBuffer::from_pixel(8, 6, Rgba(color))
+        .save(path)
+        .unwrap();
+}
+
+fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, Entity<MainWindow>) {
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(900.), px(700.)),
+                })),
+                ..Default::default()
+            },
+            cx,
+            |_window, cx| cx.new(|cx| MainWindow::with_image(path, cx)),
+        )
+        .expect("open test window")
+    });
+    (handle.downcast::<Root>().expect("Root window"), view)
+}
+
+#[gpui::test]
+async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
+    let dir = temp_dir("next");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 0, 255, 255]);
+
+    // Keep the global preferences away from the real user config.
+    // SAFETY: this test binary runs a single test, so nothing else reads the
+    // environment while it is being mutated.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, a.clone());
+    // Render once so `attach_actions` binds the window keymap.
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).has_image()));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from)),
+        Some(a.clone()),
+        "the launched image should be the first one"
+    );
+
+    cx.simulate_keystrokes(handle.into(), "right");
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from) == Some(b.clone()))
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppContext) -> bool) {
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if predicate(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(predicate(cx), "timed out waiting for the UI state");
+}

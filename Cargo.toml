@@ -68,3 +68,7 @@ lto = "thin"
 [[example]]
 name = "snapshot"
 required-features = ["snapshot"]
+
+[dev-dependencies]
+# Test-only window harness (headless platform, keystrokes, frame rendering).
+gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }

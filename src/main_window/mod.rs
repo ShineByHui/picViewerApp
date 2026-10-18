@@ -696,7 +696,7 @@ impl MainWindow {
             return;
         };
         if let Err(error) = crate::platform::current().reveal_in_file_manager(path) {
-            eprintln!("picViewerApp: {error}");
+            crate::log_warn!("{error}");
         }
     }
 
