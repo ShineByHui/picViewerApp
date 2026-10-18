@@ -757,6 +757,20 @@ impl MainWindow {
         crate::windows::open_open_with_window(cx, path);
     }
 
+    fn open_with_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.image_path.clone() else {
+            return;
+        };
+        let apps = crate::platform::current().list_open_with_apps(&path);
+        let Some(app) = apps.get(index) else {
+            self.open_with(cx);
+            return;
+        };
+        if let Err(error) = crate::platform::current().open_with(&path, &app.path) {
+            crate::windows::open_alert(cx, error);
+        }
+    }
+
     fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
         let Some(path) = self.image_path.clone() else {
             return;
@@ -1448,6 +1462,28 @@ impl MainWindow {
         cx.notify();
     }
 
+    fn open_with_entry(index: usize, name: &str) -> MenuEntry {
+        let action: Box<dyn gpui_kit::Action> = match index {
+            0 => Box::new(OpenWith0),
+            1 => Box::new(OpenWith1),
+            2 => Box::new(OpenWith2),
+            3 => Box::new(OpenWith3),
+            4 => Box::new(OpenWith4),
+            5 => Box::new(OpenWith5),
+            6 => Box::new(OpenWith6),
+            _ => Box::new(OpenWith7),
+        };
+        MenuEntry {
+            label: name.into(),
+            icon: Some(icons::OPEN_IN_NEW),
+            shortcut: None,
+            enabled: true,
+            separator: false,
+            submenu: None,
+            action: Some(action),
+        }
+    }
+
     fn context_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let state = app_state::state(cx);
         let shortcuts = &state.prefs.shortcuts;
@@ -1519,11 +1555,25 @@ impl MainWindow {
             ]
         };
 
-        let open_with = vec![
+        let mut open_with = Vec::new();
+        if has_image {
+            let apps = platform.list_open_with_apps(
+                self.image_path
+                    .as_deref()
+                    .unwrap_or(std::path::Path::new("")),
+            );
+            for (index, app) in apps.iter().take(8).enumerate() {
+                open_with.push(Self::open_with_entry(index, &app.name));
+            }
+            if !open_with.is_empty() {
+                open_with.push(MenuEntry::separator());
+            }
+        }
+        open_with.push(
             MenuEntry::action("Other...", OpenWithOther)
                 .icon(icons::OPEN_IN_NEW)
                 .enabled(has_image),
-        ];
+        );
 
         let view_entries = vec![
             MenuEntry::action("Zoom In", ZoomIn)
@@ -1815,6 +1865,30 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &OpenWithOther, _window, cx| {
                 this.open_with(cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenWith0, _window, cx| {
+                this.open_with_index(0, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith1, _window, cx| {
+                this.open_with_index(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith2, _window, cx| {
+                this.open_with_index(2, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith3, _window, cx| {
+                this.open_with_index(3, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith4, _window, cx| {
+                this.open_with_index(4, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith5, _window, cx| {
+                this.open_with_index(5, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith6, _window, cx| {
+                this.open_with_index(6, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith7, _window, cx| {
+                this.open_with_index(7, cx);
+            }))
             .on_action(cx.listener(|this, _: &MoveToTrash, _window, cx| {
                 this.delete_file(false, cx);
             }))
@@ -1954,7 +2028,19 @@ impl gpui_kit::Render for MainWindow {
                     if event.click_count == 2 {
                         this.drag = None;
                         this.toggle_full_screen(window, cx);
-                    } else if this.document.is_some() {
+                        return;
+                    }
+                    // qView's "Ctrl + drag to move window": the platform
+                    // modifier (⌘ on macOS, Ctrl elsewhere) drags the whole
+                    // window instead of panning the image.
+                    let ctrl_drag = app_state::state(cx).settings().ctrl_drag_window
+                        && (event.modifiers.platform || event.modifiers.control);
+                    if ctrl_drag && !window.is_fullscreen() {
+                        this.drag = None;
+                        window.start_window_move();
+                        return;
+                    }
+                    if this.document.is_some() {
                         this.drag = Some(DragState {
                             last: event.position,
                         });
@@ -2138,7 +2224,7 @@ impl gpui_kit::Render for MainWindow {
                     .justify_center()
                     .text_size(px(13.))
                     .text_color(rgb(0x9A9A9F))
-                    .child("Loading…"),
+                    .child(crate::i18n::t("Loading…")),
             );
         }
 

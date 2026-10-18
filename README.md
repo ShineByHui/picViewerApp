@@ -102,7 +102,7 @@
 - 删除/撤销后自动刷新文件夹、菜单 enablement、撤销栈和当前图像
 - Rename… 已接通：校验同名/非法文件名/目标已存在，重命名后重新加载并刷新文件夹
 - Open URL：后台下载（64MB 上限）到临时文件后打开
-- Open With：扫描 macOS 应用、可用 Other… 选择任意应用启动
+- Open With：右键子菜单直接列出应用（自然排序），对话框可用 Other… 选择任意应用
 - Windows Recycle Bin 后端尚未接入
 
 ## 仍待实现

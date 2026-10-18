@@ -19,7 +19,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use common::{fallback_natural_cmp, is_valid_file_name as common_is_valid_file_name};
+pub use common::{
+    fallback_natural_cmp, is_valid_file_name as common_is_valid_file_name,
+    natural_cmp as common_natural_cmp,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenWithApp {

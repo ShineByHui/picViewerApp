@@ -74,8 +74,8 @@ impl gpui_kit::Render for AboutDialog {
                 crate::theme::APP_VERSION
             )))
             .child(div().h(px(8.)))
-            .child(link("interversehq.com/qview", |_, _| {
-                eprintln!("picViewerApp: opening the qView website is a viewer-core TODO.");
+            .child(link("interversehq.com/qview", |_, cx| {
+                cx.open_url("https://interversehq.com/qview/");
             }))
             .child(div().h(px(18.)))
             .child(

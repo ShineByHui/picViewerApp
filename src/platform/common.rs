@@ -6,6 +6,11 @@ use std::{
 };
 
 /// Natural ordering fallback: numbers compare by value, text byte-wise.
+/// Natural ordering helper shared by platform backends.
+pub fn natural_cmp(left: &str, right: &str) -> Ordering {
+    fallback_natural_cmp(left, right)
+}
+
 pub fn fallback_natural_cmp(left: &str, right: &str) -> Ordering {
     let left = left.as_bytes();
     let right = right.as_bytes();

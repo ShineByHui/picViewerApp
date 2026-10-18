@@ -544,7 +544,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 ---
 
 ## 9. 下一步建议
-1. Open URL 进度/取消、Open With 关联应用子菜单、File Info 日期/最近文件图标；
+1. Open URL 进度/取消、Open With 按文件类型筛选、File Info 最近文件图标；
 2. ICC/Display P3、filteringenabled/scalingenabled；
 3. 正式签名/公证、Linux/Windows 安装包；
 4. Windows Recycle Bin、三平台 CI、qView 配置迁移。
@@ -706,8 +706,8 @@ cargo run --offline --example snapshot --features snapshot
 
 ### 13.1 用户可见差异
 
-- **Open With 右键菜单**：目前只有 `Other…`；qView 会在子菜单里直接列出关联应用。
-  Open With 对话框则列出所有 `.app`，不是按文件类型筛选的 LaunchServices 关联应用。
+- **Open With 右键菜单**：已直接列出应用（最多 8 个）+ `Other…`；
+  列表仍是扫描 `/Applications` 得到的全部应用，未按文件类型筛选 LaunchServices 关联应用。
 - **拖拽文件夹**：已打开首图。
 - **Open URL**：已有下载/临时文件清理；仍没有 qView 的进度/取消窗口；内容类型只做扩展名推断。
 - **幻灯片**：手动翻页/关闭窗口会停止；隐藏窗口的 timer 已停止。
@@ -718,7 +718,7 @@ cargo run --offline --example snapshot --features snapshot
   `filteringenabled` / `scalingenabled` 仍受 GPUI 限制。
 - **文件对话框**：GPUI `prompt_for_paths` 没有图片类型过滤器，用户可选任意文件。
 - **系统集成**：隐藏标题栏、窗口几何、Finder 打开、Dock 最近文件、CLI、`.app`/文件关联已接；
-  Ctrl/⌘ 拖拽移窗、Window 菜单动态列表、标题栏 proxy icon、正式签名/公证仍未做。
+  Ctrl/⌘ 拖拽移窗已接；Window 菜单动态列表、标题栏 proxy icon、正式签名/公证仍未做。
 - **File Info / 最近文件**：日期仍未按 locale 格式化；最近文件图标与 qView 不同。
 - **Windows Recycle Bin**：接口已就绪，Windows 后端仍返回未实现错误。
 

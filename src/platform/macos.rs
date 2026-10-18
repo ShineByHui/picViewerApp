@@ -103,7 +103,7 @@ impl Platform for MacPlatform {
         for root in roots {
             collect_apps(&root, 0, &mut apps);
         }
-        apps.sort_by_key(|app| app.name.to_lowercase());
+        apps.sort_by(|left, right| super::common_natural_cmp(&left.name, &right.name));
         apps.dedup_by(|left, right| left.path == right.path);
         if let Ok(mut cache) = cache.lock() {
             *cache = apps.clone();
