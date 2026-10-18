@@ -16,7 +16,7 @@
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（40 passed，1 ignored）、无头截图 ✅。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（41 passed，1 ignored）、无头截图 ✅。
 - Git：最新工作见 `git log`；当前提交包含快修、系统集成、i18n、格式解码。
 
 ---
@@ -163,7 +163,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 40 passed + 1 ignored（image_document 8 + viewport 9 + folder 9 + settings 3 + shortcuts 2 + platform 5 + i18n 2 + windows 2；macOS Trash 往返测试需手动 `--ignored`） |
+| `cargo test` | ✅ 41 passed + 1 ignored（image_document 8 + viewport 9 + folder 9 + settings 3 + shortcuts 2 + platform 5 + i18n 2 + windows 2 + menu 1；macOS Trash 往返测试需手动 `--ignored`） |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
@@ -593,7 +593,8 @@ cargo run --offline --example snapshot --features snapshot
   - `scripts/bundle-macos.sh` 生成 `.app`、图标、Info.plist、图片文件关联、ad-hoc 签名；
   - 默认语言改为 `zh_Hans`；菜单、Settings、Welcome/About/Info/对话框全量接入 i18n；
   - 新增纯 Rust HEIC/JP2/JXL/AVIF 解码；HEIC/JP2/AVIF 已用实图验证，JXL 用测试样本验证；
-  - 测试 40 passed + 1 ignored；截图重新生成为简体中文。
+  - 测试 41 passed + 1 ignored；截图重新生成为简体中文；
+  - 修复右键二级菜单在指针移入时立即消失的问题。
 
 - **2026-10-18（本会话）**
   - 多窗口 active-window 路由：`AppState.active_main` / `main_windows`；

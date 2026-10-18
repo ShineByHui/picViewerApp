@@ -279,6 +279,7 @@ fn menu_panel<T: 'static>(
             let row_index = index;
 
             let click_action = entry.action;
+            let row_level = level;
 
             row = row
                 .cursor_pointer()
@@ -288,12 +289,14 @@ fn menu_panel<T: 'static>(
                         .text_color(rgb(palette.on_accent))
                 })
                 .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                    if *hovered {
-                        if submenu_exists {
-                            hover_on(this, Some(row_index), window, cx);
-                        } else {
-                            hover_on(this, None, window, cx);
-                        }
+                    if !*hovered {
+                        return;
+                    }
+                    // Rows inside a submenu must not touch the parent menu's
+                    // `open_submenu`; otherwise merely moving the pointer onto
+                    // the submenu would immediately close it again.
+                    if let Some(next) = hover_submenu_state(row_level, submenu_exists, row_index) {
+                        hover_on(this, next, window, cx);
                     }
                 }))
                 .on_click(
@@ -396,6 +399,20 @@ fn menu_panel<T: 'static>(
     panel_element
 }
 
+/// The submenu state a hovered row asks for.
+///
+/// `None` means "leave the state alone": rows drawn inside an already-open
+/// submenu must not reset the parent menu, or the submenu would disappear the
+/// moment the pointer reaches it. Root rows return `Some(None)` to close any
+/// open submenu when hovering a plain item.
+fn hover_submenu_state(level: usize, has_submenu: bool, row: usize) -> Option<Option<usize>> {
+    if level > 0 {
+        None
+    } else {
+        Some(has_submenu.then_some(row))
+    }
+}
+
 pub type DropdownSelect<T> = Rc<dyn Fn(&mut T, usize, &mut Window, &mut Context<T>)>;
 pub type DropdownClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 
@@ -489,4 +506,17 @@ pub fn dropdown<T: 'static>(
     )
     .priority(200)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hovering_a_submenu_row_does_not_close_it() {
+        assert_eq!(hover_submenu_state(0, true, 3), Some(Some(3)));
+        assert_eq!(hover_submenu_state(0, false, 3), Some(None));
+        assert_eq!(hover_submenu_state(1, false, 0), None);
+        assert_eq!(hover_submenu_state(1, true, 0), None);
+    }
 }
