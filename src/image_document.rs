@@ -160,6 +160,9 @@ pub struct ImageDocument {
     pub render: Arc<RenderImage>,
     /// Frame delays in milliseconds, used by the viewer's animation controls.
     pub delays: Vec<u32>,
+    /// Color conversion mode the pixels were decoded with. Cached documents
+    /// must only be reused for the same mode, like qView's cache key.
+    pub color_mode: ColorSpaceMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,8 +175,14 @@ pub enum ImageTransform {
 }
 
 impl ImageDocument {
-    /// Decode an image. Safe to call from a background executor.
+    /// Decode an image with color conversion disabled.
     pub fn load(path: &Path) -> Result<Self, String> {
+        Self::load_with(path, ColorSpaceMode::Disabled)
+    }
+
+    /// Decode an image, converting into `mode`'s target color space when the
+    /// decoder exposes an ICC profile.
+    pub fn load_with(path: &Path, mode: ColorSpaceMode) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
         let mut meta = ImageMeta::read(path)?;
         if meta.width as u64 * meta.height as u64 * 4 > MAX_DECODED_BYTES {
@@ -192,16 +201,22 @@ impl ImageDocument {
 
         register_decoder_hooks();
         if is_heic(path) {
-            let frames = decode_heic(&bytes)?;
-            return finish_single_frame(path, name, meta, frames);
+            let (mut frames, icc) = decode_heic(&bytes)?;
+            if let Some(target) = target_profile(mode) {
+                apply_color_conversion(&mut frames, icc.as_deref(), &target)?;
+            }
+            return finish_single_frame(path, name, meta, frames, mode);
         }
         if is_avif(path) {
-            let frames = decode_avif(&bytes)?;
-            return finish_single_frame(path, name, meta, frames);
+            let mut frames = decode_avif(&bytes)?;
+            if let Some(target) = target_profile(mode) {
+                apply_color_conversion(&mut frames, None, &target)?;
+            }
+            return finish_single_frame(path, name, meta, frames, mode);
         }
         if is_jxl(path) || is_jp2(path) {
             let frames = decode_hooked(&bytes)?;
-            return finish_single_frame(path, name, meta, frames);
+            return finish_single_frame(path, name, meta, frames, mode);
         }
         if meta.is_svg {
             let render = decode_svg(&bytes)?;
@@ -212,16 +227,21 @@ impl ImageDocument {
                 meta,
                 render,
                 delays: vec![0],
+                color_mode: mode,
             });
         }
 
         let format =
             image::guess_format(&bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
-        let frames = match format {
+        let icc = embedded_icc(&bytes, format);
+        let mut frames = match format {
             ImageFormat::Gif => decode_gif(&bytes)?,
             ImageFormat::WebP => decode_webp(&bytes)?,
             _ => decode_static(&bytes, format)?,
         };
+        if let Some(target) = target_profile(mode) {
+            apply_color_conversion(&mut frames, icc.as_deref(), &target)?;
+        }
         let (width, height) = first_frame_dimensions(&frames)?;
         let decoded_bytes = (width as u64)
             .saturating_mul(height as u64)
@@ -259,6 +279,7 @@ impl ImageDocument {
             meta,
             render: Arc::new(RenderImage::new(frames)),
             delays,
+            color_mode: mode,
         })
     }
 
@@ -317,6 +338,7 @@ impl ImageDocument {
             meta,
             render,
             delays: self.delays.clone(),
+            color_mode: self.color_mode,
         })
     }
 
@@ -340,7 +362,7 @@ impl ImageDocument {
         Some(output.into_inner())
     }
 
-    fn frame_rgba(&self, index: usize) -> Option<image::RgbaImage> {
+    pub fn frame_rgba(&self, index: usize) -> Option<image::RgbaImage> {
         let size = self.render.size(index);
         let width = u32::try_from(size.width.0).ok()?;
         let height = u32::try_from(size.height.0).ok()?;
@@ -443,17 +465,19 @@ fn register_decoder_hooks() {
     });
 }
 
-fn decode_heic(bytes: &[u8]) -> Result<Vec<image::Frame>, String> {
+fn decode_heic(bytes: &[u8]) -> Result<(Vec<image::Frame>, Option<Vec<u8>>), String> {
     let decoded =
         heic_decoder::decode(bytes).map_err(|error| format!("HEIC decode failed: {error}"))?;
+    let icc = decoded.metadata.icc_profile.clone();
     let rgba = decoded
         .to_rgba8()
         .map_err(|error| format!("HEIC color conversion failed: {error}"))?;
     let width = u32::try_from(rgba.width).map_err(|_| "HEIC width overflow".to_string())?;
     let height = u32::try_from(rgba.height).map_err(|_| "HEIC height overflow".to_string())?;
-    let image = image::RgbaImage::from_raw(width, height, rgba.data)
+    let mut image = image::RgbaImage::from_raw(width, height, rgba.data)
         .ok_or_else(|| "HEIC produced an invalid RGBA buffer".to_string())?;
-    Ok(vec![image::Frame::new(image)])
+    swap_rgba_to_bgra(&mut image);
+    Ok((vec![image::Frame::new(image)], icc))
 }
 
 fn decode_avif(bytes: &[u8]) -> Result<Vec<image::Frame>, String> {
@@ -485,6 +509,7 @@ fn finish_single_frame(
     name: String,
     mut meta: ImageMeta,
     frames: Vec<image::Frame>,
+    color_mode: ColorSpaceMode,
 ) -> Result<ImageDocument, String> {
     let (width, height) = first_frame_dimensions(&frames)?;
     let decoded_bytes = (width as u64)
@@ -505,7 +530,194 @@ fn finish_single_frame(
         meta,
         render: Arc::new(RenderImage::new(frames)),
         delays: vec![0; frame_count],
+        color_mode,
     })
+}
+
+/// How decoded colors should be interpreted, mirroring qView's
+/// `colorspaceconversion` setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorSpaceMode {
+    /// Leave pixels untouched.
+    Disabled,
+    /// Convert into the display's own color space.
+    AutoDetect,
+    /// Convert into sRGB.
+    Srgb,
+    /// Convert into Display P3.
+    DisplayP3,
+}
+
+impl ColorSpaceMode {
+    pub fn from_setting(value: i32) -> Self {
+        match value {
+            1 => Self::AutoDetect,
+            2 => Self::Srgb,
+            3 => Self::DisplayP3,
+            _ => Self::Disabled,
+        }
+    }
+}
+
+/// An embedded or target ICC profile used for the conversion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColorProfile {
+    pub icc: Vec<u8>,
+    /// Human readable tag for diagnostics / cache keys.
+    pub name: String,
+}
+
+impl ColorProfile {
+    pub fn srgb() -> Self {
+        Self {
+            icc: Vec::new(),
+            name: "sRGB".to_string(),
+        }
+    }
+
+    pub fn display_p3() -> Self {
+        Self {
+            icc: Vec::new(),
+            name: "Display P3".to_string(),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn cfdata_to_vec(data: &objc2_core_foundation::CFData) -> Option<Vec<u8>> {
+    let length = data.length();
+    if length <= 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; length as usize];
+    unsafe {
+        data.bytes(
+            objc2_core_foundation::CFRange::new(0, length),
+            buffer.as_mut_ptr(),
+        );
+    }
+    Some(buffer)
+}
+
+/// The profile the current display renders in (Auto-detect).
+fn display_profile() -> Option<ColorProfile> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_core_graphics::{CGDisplayCopyColorSpace, CGMainDisplayID};
+
+        let display = CGMainDisplayID();
+        let space = CGDisplayCopyColorSpace(display);
+        let data = objc2_core_graphics::CGColorSpace::icc_data(Some(&space))?;
+        let icc = cfdata_to_vec(&data)?;
+        Some(ColorProfile {
+            icc,
+            name: "Display".to_string(),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Translate the setting into a concrete target profile.
+pub fn target_profile(mode: ColorSpaceMode) -> Option<ColorProfile> {
+    match mode {
+        ColorSpaceMode::Disabled => None,
+        ColorSpaceMode::AutoDetect => display_profile().or_else(|| Some(ColorProfile::srgb())),
+        ColorSpaceMode::Srgb => Some(ColorProfile::srgb()),
+        ColorSpaceMode::DisplayP3 => Some(ColorProfile::display_p3()),
+    }
+}
+
+/// Extract an embedded ICC profile from the container bytes.
+fn embedded_icc(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
+    use image::ImageDecoder as _;
+
+    let reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut decoder = reader.into_decoder().ok()?;
+    match decoder.icc_profile() {
+        Ok(Some(profile)) if !profile.is_empty() => Some(profile),
+        _ => None,
+    }
+}
+
+/// Apply an ICC transform to every frame when the image embeds a profile and a
+/// target profile is configured. Pixels are BGRA8 by the time this runs.
+pub fn apply_color_conversion(
+    frames: &mut [Frame],
+    icc: Option<&[u8]>,
+    target: &ColorProfile,
+) -> Result<(), String> {
+    let Some(source) = icc else {
+        // Untagged images are treated as sRGB, like qView.
+        return match target.name.as_str() {
+            "sRGB" => Ok(()),
+            _ => {
+                let Some(source) = builtin_target_icc(&ColorProfile::srgb()) else {
+                    return Ok(());
+                };
+                let Some(target_icc) = resolved_target_icc(target) else {
+                    return Ok(());
+                };
+                apply_icc_frames(frames, &source, &target_icc)
+            }
+        };
+    };
+    let Some(target_icc) = resolved_target_icc(target) else {
+        return Ok(());
+    };
+    // Nothing to do when source and target are the same profile.
+    if source == target_icc.as_slice() {
+        return Ok(());
+    }
+    apply_icc_frames(frames, source, &target_icc)
+}
+
+fn resolved_target_icc(target: &ColorProfile) -> Option<Vec<u8>> {
+    if target.icc.is_empty() {
+        builtin_target_icc(target)
+    } else {
+        Some(target.icc.clone())
+    }
+}
+
+fn builtin_target_icc(profile: &ColorProfile) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_core_graphics::CGColorSpace;
+
+        let key = match profile.name.as_str() {
+            "Display P3" => unsafe { objc2_core_graphics::kCGColorSpaceDisplayP3 },
+            _ => unsafe { objc2_core_graphics::kCGColorSpaceSRGB },
+        };
+        let space = CGColorSpace::with_name(Some(key))?;
+        let data = CGColorSpace::icc_data(Some(&space))?;
+        cfdata_to_vec(&data)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = profile;
+        None
+    }
+}
+
+fn apply_icc_frames(frames: &mut [Frame], source: &[u8], target: &[u8]) -> Result<(), String> {
+    let source = qcms::Profile::new_from_slice(source, false)
+        .ok_or_else(|| "could not parse source ICC profile".to_string())?;
+    let target = qcms::Profile::new_from_slice(target, false)
+        .ok_or_else(|| "could not parse target ICC profile".to_string())?;
+    let transform = qcms::Transform::new(
+        &source,
+        &target,
+        qcms::DataType::BGRA8,
+        qcms::Intent::Perceptual,
+    )
+    .ok_or_else(|| "could not create the ICC transform".to_string())?;
+    for frame in frames.iter_mut() {
+        transform.apply(frame.buffer_mut().as_mut());
+    }
+    Ok(())
 }
 
 /// Recognized image extensions: `image` codecs, SVG, and the pure-Rust
@@ -777,6 +989,24 @@ mod tests {
         assert_eq!((meta.width, meta.height), (120, 80));
         assert!(meta.is_svg);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn color_mode_maps_setting_values() {
+        assert_eq!(ColorSpaceMode::from_setting(0), ColorSpaceMode::Disabled);
+        assert_eq!(ColorSpaceMode::from_setting(1), ColorSpaceMode::AutoDetect);
+        assert_eq!(ColorSpaceMode::from_setting(2), ColorSpaceMode::Srgb);
+        assert_eq!(ColorSpaceMode::from_setting(3), ColorSpaceMode::DisplayP3);
+        assert_eq!(ColorSpaceMode::from_setting(99), ColorSpaceMode::Disabled);
+    }
+
+    #[test]
+    fn srgb_target_leaves_srgb_pixels_alone() {
+        let mut frame = Frame::new(ImageBuffer::from_pixel(2, 2, Rgba([10u8, 20, 30, 255])));
+        let target = ColorProfile::srgb();
+        // No embedded profile and an sRGB target: no conversion is needed.
+        apply_color_conversion(std::slice::from_mut(&mut frame), None, &target).unwrap();
+        assert_eq!(frame.buffer().get_pixel(0, 0).0, [10, 20, 30, 255]);
     }
 
     #[test]

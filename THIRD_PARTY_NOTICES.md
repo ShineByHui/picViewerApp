@@ -54,6 +54,8 @@ localization.
 
 The crates are used as dependencies and retain their own copyright notices.
 
+- `qcms` (MIT): ICC color management transforms
+
 ## App icon
 
 - File: `assets/AppIcon.icns`

@@ -9,6 +9,7 @@
 - UI 文案以英文为源字符串；默认简体中文，菜单/设置/欢迎/关于/信息/对话框均已接入 qView 翻译表
 - 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
 - 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 已有接口
+- 色彩管理：按 `colorspaceconversion` 设置做 ICC 变换（Disabled / Auto-detect / sRGB / Display P3）
 
 > **接手开发或新会话请先读 [HANDOFF.md](HANDOFF.md)**，其中记录了当前阶段目标、已完成界面、功能桩位置和下一步计划。
 
@@ -71,6 +72,8 @@
 
 ## 查看器核心（P0，已实现）
 
+- **色彩管理**：读取 PNG/JPEG/WebP/GIF/TIFF/HEIC 内嵌 ICC；按设置转换到显示器 profile、sRGB 或 Display P3；
+  未标记的图片按 sRGB 处理（与 qView 一致）。
 - **真实解码**：使用 `image` crate 解码 JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等格式，
   纯 Rust 解码 HEIC/HEIF、JPEG 2000、JPEG XL、AVIF，
   用 `usvg` + GPUI `SvgRenderer` 支持 SVG（按 4096 px 最长边栅格化）；
@@ -111,13 +114,13 @@
 | --- | --- | --- |
 | 更新检查 | 已有 `Check for Updates…`；需通过 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
 | i18n 细节 | 主要界面已中文化；技术错误、MIME、日期格式等仍可能英文 | `src/i18n.rs` |
-| ICC / Display P3 色彩管理 | 未实现 | `src/image_document.rs` |
+| filtering / scaling 画质开关 | 设置项存在，GPUI 无对应 API | `src/main_window.rs` |
 | Windows Recycle Bin | 接口已就绪，后端未实现 | `src/platform/windows.rs` |
 | 正式签名/公证 | 仅有 ad-hoc 签名脚本 | `scripts/bundle-macos.sh` |
 
 图像解码使用 `image` crate（静态图）与 GPUI `SvgRenderer`（SVG），
 GIF/WebP 动画由查看器自己的帧循环播放，以便暂停/逐帧/调速。EXIF 方向、透明通道、预加载与相邻文件缓存已实现。
-尚未支持：ICC 色彩管理 / Display P3 转换；超大图像会在后台解码但不会自动降采样。
+尚未支持：`filteringenabled` / `scalingenabled` 的缩放质量切换；超大图像会在后台解码但不会自动降采样。
 
 ## 运行
 
@@ -236,7 +239,7 @@ open dist/picViewerApp.app
 ## 已知差异 / 后续
 
 - 简体中文已覆盖菜单、设置、欢迎/关于/信息/对话框；技术错误细节、MIME、应用名等仍可能保留英文。
-- 未做 ICC 色彩管理与 Display P3 转换；HEIC/JP2/JXL/AVIF 已接入纯 Rust 解码。
+- ICC 色彩管理已接入；未做的是 `filteringenabled` / `scalingenabled`（GPUI 无缩放质量 API）。
 - SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
 - 更新检查需要配置 `PICVIEWER_UPDATE_URL`；未内置发布 feed。
 - 隐藏标题栏、Dock 最近文件、窗口几何已接入；`.app` 打包脚本已完成，签名/公证仍待做。

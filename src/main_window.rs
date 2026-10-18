@@ -96,6 +96,7 @@ pub struct MainWindow {
     recents_dirty: bool,
     recents_save_task: Option<Task<()>>,
     applied_hide_titlebar: Option<bool>,
+    color_mode: crate::image_document::ColorSpaceMode,
     pending_geometry: Option<crate::settings::WindowGeometry>,
     geometry_save_task: Option<Task<()>>,
     last_window_bounds: Option<(f32, f32, f32, f32)>,
@@ -145,6 +146,7 @@ impl MainWindow {
             recents_dirty: false,
             recents_save_task: None,
             applied_hide_titlebar: None,
+            color_mode: crate::image_document::ColorSpaceMode::Disabled,
             pending_geometry: None,
             geometry_save_task: None,
             last_window_bounds: None,
@@ -171,7 +173,8 @@ impl MainWindow {
     pub fn set_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, true, cx);
         let token = self.load_token;
-        let result = ImageDocument::load(&path);
+        let mode = color_mode(cx);
+        let result = ImageDocument::load_with(&path, mode);
         self.finish_load(path, token, result, cx);
     }
 
@@ -236,15 +239,16 @@ impl MainWindow {
         let path = self.prepare_open(path, rescan_folder, cx);
         let token = self.load_token;
 
-        if let Some(document) = self.take_cached(&path) {
+        if let Some(document) = self.take_cached(&path, cx) {
             self.finish_load(path, token, Ok(document), cx);
             return;
         }
 
         let background_path = path.clone();
+        let mode = color_mode(cx);
         let task = cx
             .background_executor()
-            .spawn(async move { ImageDocument::load(&background_path) });
+            .spawn(async move { ImageDocument::load_with(&background_path, mode) });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -418,10 +422,14 @@ impl MainWindow {
         Some(size(px(width), px(height)))
     }
 
-    fn take_cached(&mut self, path: &PathBuf) -> Option<ImageDocument> {
+    fn take_cached(&mut self, path: &PathBuf, cx: &Context<Self>) -> Option<ImageDocument> {
         let document = self.cache.get(path).cloned()?;
         let current_size = std::fs::metadata(path).ok().map(|metadata| metadata.len());
         if current_size != Some(document.meta.file_size) {
+            self.remove_cached(path);
+            return None;
+        }
+        if document.color_mode != color_mode(cx) {
             self.remove_cached(path);
             return None;
         }
@@ -500,9 +508,10 @@ impl MainWindow {
             return;
         }
         let background_path = path.clone();
+        let mode = color_mode(cx);
         let task = cx
             .background_executor()
-            .spawn(async move { ImageDocument::load(&background_path) });
+            .spawn(async move { ImageDocument::load_with(&background_path, mode) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, _cx| {
@@ -1928,6 +1937,14 @@ impl gpui_kit::Render for MainWindow {
                 .unwrap_or(false);
         }
 
+        if self.color_mode != color_mode(cx) {
+            self.color_mode = color_mode(cx);
+            self.clear_cache();
+            if let Some(path) = self.image_path.clone() {
+                self.open_path(path, false, cx);
+            }
+        }
+
         if self.preload_mode != settings.preloading_mode {
             self.preload_mode = settings.preloading_mode;
             self.cache_budget = preload_budget(settings.preloading_mode);
@@ -2275,6 +2292,13 @@ fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindo
     if !this.focus_handle.is_focused(window) {
         window.focus(&this.focus_handle, cx);
     }
+}
+
+/// Current color conversion mode from the settings.
+fn color_mode(cx: &Context<MainWindow>) -> crate::image_document::ColorSpaceMode {
+    crate::image_document::ColorSpaceMode::from_setting(
+        app_state::state(cx).settings().color_space_conversion,
+    )
 }
 
 fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
