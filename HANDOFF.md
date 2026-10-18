@@ -16,7 +16,7 @@
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（44 passed，1 ignored）、无头截图 ✅。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（49 passed，1 ignored）、无头截图 ✅。
 - Git：最新工作见 `git log`；当前提交包含快修、系统集成、i18n、格式解码。
 
 ---
@@ -163,7 +163,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 44 passed + 1 ignored（image_document 10 + viewport 9 + folder 9 + settings 3 + shortcuts 2 + platform 6 + i18n 2 + windows 2 + menu 1；macOS Trash 往返测试需手动 `--ignored`） |
+| `cargo test` | ✅ 49 passed + 1 ignored（image_document 10 + viewport 9 + folder 9 + settings 3 + shortcuts 2 + platform 6 + i18n 2 + windows 2 + menu 1 + resample 5；macOS Trash 往返测试需手动 `--ignored`） |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
@@ -417,6 +417,9 @@ src/main.rs
   删除前可写检查与失败回滚、文件对话框目录记忆、启动更新检查 4 小时节流、About 显示最新版本。
 - ICC 色彩管理已接入：内嵌 profile → 目标 profile（display / sRGB / P3）用 `qcms` 转换，
   缓存 key 含色彩模式（对齐 qView 的 `getPixmapCacheKey`）。
+- 缩放画质已接入：`src/resample.rs` 按 `filteringenabled` / `scalingenabled` 选择
+  Lanczos3 或 Nearest，默认走 `fast_image_resize`（SIMD），关闭 feature 时回退
+  `image::imageops::resize`；50ms debounce、3× 上限、接近原尺寸时跳过，对齐 qView。
 - 默认语言为 `zh_Hans`，菜单/设置/欢迎/关于/信息/对话框均已接入 `i18n::t`。
 - 解码支持新增 HEIC/HEIF、JP2/J2K、JXL、AVIF（纯 Rust）。
 - 多窗口操作通过 `AppState.active_main` / `main_windows` 路由；窗口关闭会清理失效 entity。
@@ -436,7 +439,6 @@ src/main.rs
 | Window 菜单窗口列表 | `QVCocoaFunctions::setWindowMenu` | 目前是静态 Minimize/Zoom/Bring All |
 | 窗口标题的文件路径/proxy icon | `mainwindow.cpp::updateWindowFilePath` | 只设置了标题文本 |
 | .app 正式签名/公证 | 构建配置 | `scripts/bundle-macos.sh` 已做 `.app`/图标/文件关联/ad-hoc 签名 |
-| filtering / scaling 画质 | `qvgraphicsview.cpp` | GPUI 无对应图片过滤/缩放 API |
 
 #### 本轮已对齐（2026-10-18）
 
@@ -511,7 +513,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 - Settings 持久化为 JSON；`AppState::save()` 在修改后调用。
 - 设置应用是分级的：背景色、标题栏、强制深色、滚动/缩放/裁剪、预加载、排序、
   窗口尺寸模式会立即或在下次加载时生效；隐藏标题栏、Dock 最近文件、窗口几何已接入；
-  `filtering`/`scaling`（平滑缩放开关）仍未实现；ICC 色彩管理已接入。
+  `filtering`/`scaling` 已实现（CPU 重采样），仍受 GPUI 无 GPU 采样器控制的限制。
 - 对话框复用：`windows.rs` 通过 `raise_existing` / 存储的 handle 判断是否已存在，隐藏时重新显示。
 - 窗口显示统一走 `defer_show`，避免在打开过程中再次操作 NSWindow。
 
@@ -539,7 +541,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 9. 解码在后台线程；切换图片很快时旧结果靠 `load_token` 丢弃，别把 token 检查去掉。
 10. `RenderImage` 是整图 RGBA（GIF 为全部帧），大图/长动画内存占用高；缓存上限 6 张，
     预加载已对 >80MP / >256MB 做跳过。改缓存策略时注意内存。
-11. SVG 是加载时按固定倍率栅格化，极限放大变模糊；HEIC/JP2/JXL/AVIF、ICC 色彩管理均已支持。
+11. SVG 是加载时按固定倍率栅格化，极限放大变模糊；HEIC/JP2/JXL/AVIF、ICC、缩放重采样均已支持。
 12. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须调用 `suppress_window_resize()`，
     否则快照窗口会被改成图像尺寸。
 
@@ -547,7 +549,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 
 ## 9. 下一步建议
 1. Open URL 进度/取消、Open With 按文件类型筛选、File Info 最近文件图标；
-2. filtering/scaling 画质开关（受 GPUI 限制）；
+2. 动画帧的缩放重采样（目前交给 GPU 线性采样）；
 3. 正式签名/公证、Linux/Windows 安装包；
 4. Windows Recycle Bin、三平台 CI、qView 配置迁移。
 
@@ -654,7 +656,7 @@ cargo run --offline --example snapshot --features snapshot
 1. **系统集成**：隐藏标题栏、窗口几何、Finder 文件打开事件、Dock 菜单/最近文件、
    CLI `--help/--version`。
 2. **i18n 全覆盖**：Settings/About/Welcome/各对话框仍为英文。
-3. **格式/色彩**：已支持 HEIC/HEIF、JP2、JXL、AVIF、ICC。
+3. **格式/色彩**：已支持 HEIC/HEIF、JP2、JXL、AVIF、ICC、缩放重采样。
 4. **打包/分发**：`.app`、图标、Info.plist、文件类型关联、签名/公证；Windows/Linux 包。
 5. **Windows Recycle Bin + 三平台 CI**。
 
@@ -689,8 +691,8 @@ cargo run --offline --example snapshot --features snapshot
   按 `config_version` 做一次性迁移，失败时保留原配置并提示。
 - **文件对话框/剪贴板/拖拽已用 GPUI 能力**：`prompt_for_paths`、`ClipboardItem`、`ExternalPaths`；
   平台差异继续留在 `platform`。
-- **输入/渲染分离**：旋转作用于 `RenderImage`；ICC 已在解码后转换，filtering/scaling
-  仍需要自定义 GPUI 图片管线。
+- **输入/渲染分离**：旋转作用于 `RenderImage`；ICC 在解码后转换；filtering/scaling
+  在渲染前用 `src/resample.rs` 重采样。
 - **性能**：recents 写入做 500ms debounce；预加载去重并支持取消；启动大图可先显示
   低分辨率占位，再后台换原图。
 - **CI/打包**：加入 macOS/Linux/Windows 交叉编译矩阵；Linux/Windows 至少 `cargo check`；
@@ -717,7 +719,7 @@ cargo run --offline --example snapshot --features snapshot
 - **更新检查**：只有手动 `Check for Updates…`；`updatenotifications` 设置尚未触发自动检查；
   About/Welcome 的更新状态仍是静态的；必须配置 `PICVIEWER_UPDATE_URL`。
 - **i18n**：主要界面已中文化；MIME、日期、技术错误/应用名仍可能英文；语言切换需要重启。
-- **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC 已接入；
+- **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC、缩放重采样已接入；
   `filteringenabled` / `scalingenabled` 仍受 GPUI 限制。
 - **文件对话框**：GPUI `prompt_for_paths` 没有图片类型过滤器，用户可选任意文件。
 - **系统集成**：隐藏标题栏、窗口几何、Finder 打开、Dock 最近文件、CLI、`.app`/文件关联已接；
@@ -740,7 +742,7 @@ cargo run --offline --example snapshot --features snapshot
 ### 13.3 建议顺序
 
 1. **收尾快修**：Open URL 进度/取消、Open With 关联应用子菜单、File Info 日期/最近文件图标。
-2. **缩放画质**：filteringenabled/scalingenabled（需 GPUI 图片管线）。
+2. **动画缩放**：目前动画帧仍由 GPU 线性采样。
 3. **打包发布**：Developer ID 签名/公证、Linux/Windows 安装包、CI 矩阵。
 4. **跨平台**：Windows Recycle Bin、Linux 实机验证、配置迁移器。
 

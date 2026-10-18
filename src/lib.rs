@@ -7,6 +7,7 @@ pub mod i18n;
 pub mod image_document;
 pub mod main_window;
 pub mod platform;
+pub mod resample;
 pub mod settings;
 pub mod shortcuts;
 #[cfg(feature = "snapshot")]

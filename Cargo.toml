@@ -28,6 +28,7 @@ heic-decoder = "0.1"
 hayro-jpeg2000 = "0.4"
 avif-rust = "0.1"
 qcms = "0.3"
+fast_image_resize = { version = "6.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -42,7 +43,11 @@ name = "picviewer"
 path = "src/lib.rs"
 
 [features]
+default = ["fast-resize"]
 snapshot = ["dep:gpui-pre-platform", "gpui-pre-platform/test-support"]
+# SIMD image resampling for filtering/scaling settings; falls back to the
+# pure-Rust `image::imageops::resize` path when disabled.
+fast-resize = ["dep:fast_image_resize"]
 
 [profile.dev]
 opt-level = 1

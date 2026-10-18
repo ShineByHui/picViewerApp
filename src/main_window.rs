@@ -32,6 +32,15 @@ use crate::{
     viewport::{self, ViewState},
 };
 
+/// Cache key for the display-sized texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResampleKey {
+    frame: usize,
+    width: u32,
+    height: u32,
+    smooth: bool,
+}
+
 #[derive(Clone, Copy)]
 struct ContextMenuState {
     position: Point<Pixels>,
@@ -89,6 +98,12 @@ pub struct MainWindow {
     animation_paused: bool,
     animation_speed: i32,
     animation_render: Option<(usize, Arc<RenderImage>)>,
+    /// Texture resampled to the current display size (qView's `scaleExpensively`).
+    resampled: Option<(ResampleKey, Arc<RenderImage>)>,
+    resample_task: Option<Task<()>>,
+    resample_debounce: Option<Task<()>>,
+    resample_generation: u64,
+    last_resample_zoom: Option<(u32, u32)>,
     animation_task: Option<Task<()>>,
     slideshow_active: bool,
     slideshow_task: Option<Task<()>>,
@@ -139,6 +154,11 @@ impl MainWindow {
             animation_paused: false,
             animation_speed: 100,
             animation_render: None,
+            resampled: None,
+            resample_task: None,
+            resample_debounce: None,
+            resample_generation: 0,
+            last_resample_zoom: None,
             animation_task: None,
             slideshow_active: false,
             slideshow_task: None,
@@ -872,6 +892,8 @@ impl MainWindow {
     }
 
     fn clear_current_image(&mut self, cx: &mut Context<Self>) {
+        self.resampled = None;
+        self.resample_generation = self.resample_generation.wrapping_add(1);
         self.image_path = None;
         self.document = None;
         self.stop_animation();
@@ -1046,6 +1068,8 @@ impl MainWindow {
     }
 
     fn reset_animation(&mut self, cx: &mut Context<Self>) {
+        self.resampled = None;
+        self.resample_generation = self.resample_generation.wrapping_add(1);
         self.stop_animation();
         if self
             .document
@@ -1299,24 +1323,142 @@ impl MainWindow {
 
     fn current_render(&mut self) -> Option<Arc<RenderImage>> {
         let document = self.document.as_ref()?;
-        if !document.is_animated() {
-            return Some(document.render.clone());
+        let frame = if document.is_animated() {
+            let count = document.meta.frames.max(1) as usize;
+            let index = self.animation_frame % count;
+            if self
+                .animation_render
+                .as_ref()
+                .map(|(cached_index, _)| *cached_index)
+                != Some(index)
+                && let Some(image) = document.frame_image(index)
+            {
+                self.animation_render = Some((index, image));
+            }
+            self.animation_render
+                .as_ref()
+                .map(|(_, image)| image.clone())
+                .unwrap_or_else(|| document.render.clone())
+        } else {
+            document.render.clone()
+        };
+        // A display-sized texture wins for stills; animations would need one
+        // resample per frame, which is not worth the CPU cost.
+        if document.is_animated() {
+            return Some(frame);
         }
-        let count = document.meta.frames.max(1) as usize;
-        let index = self.animation_frame % count;
-        if self
-            .animation_render
-            .as_ref()
-            .map(|(cached_index, _)| *cached_index)
-            != Some(index)
-            && let Some(image) = document.frame_image(index)
-        {
-            self.animation_render = Some((index, image));
+        if let Some((_, image)) = self.resampled.clone() {
+            return Some(image);
         }
-        self.animation_render
-            .as_ref()
-            .map(|(_, image)| image.clone())
-            .or_else(|| Some(document.render.clone()))
+        Some(frame)
+    }
+
+    /// Debounce resampling by 50ms, like qView's `expensiveScaleTimerNew`.
+    fn schedule_resample(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
+        if self.resample_debounce.is_some() {
+            return;
+        }
+        self.resample_debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.resample_debounce = None;
+                this.request_resample(scale_factor, cx);
+            });
+        }));
+    }
+
+    /// Rebuild the display-sized texture when the viewport zoom changed.
+    ///
+    /// Mirrors qView's `scaleExpensively()`: debounce 50ms, skip near-original
+    /// sizes, and fall back to the full-resolution texture past 3x zoom.
+    fn request_resample(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
+        let Some((image_width, image_height, frame_count)) =
+            self.document.as_ref().map(|document| {
+                (
+                    document.meta.width,
+                    document.meta.height,
+                    document.meta.frames.max(1),
+                )
+            })
+        else {
+            return;
+        };
+        if frame_count > 1 {
+            self.resampled = None;
+            return;
+        }
+        let settings = app_state::state(cx).settings().clone();
+        let zoom = self.view.scale;
+        let display = (
+            image_width as f32 * zoom * scale_factor,
+            image_height as f32 * zoom * scale_factor,
+        );
+        let Some((width, height)) = crate::resample::target_size(
+            image_width,
+            image_height,
+            display,
+            settings.scaling_enabled,
+            settings.scaling_two_enabled,
+            zoom,
+        ) else {
+            self.resampled = None;
+            return;
+        };
+        let frame = if frame_count > 1 {
+            self.animation_frame % frame_count as usize
+        } else {
+            0
+        };
+        let smooth = crate::resample::Resample::from_filtering_enabled(settings.filtering_enabled)
+            == crate::resample::Resample::Smooth;
+        let key = ResampleKey {
+            frame,
+            width,
+            height,
+            smooth,
+        };
+        // Magnifying with the smooth kernel would only double-blur what the GPU
+        // already interpolates, so leave those to the GPU. Nearest resampling is
+        // still worth it: it is what makes pixel art crisp past 100%.
+        if width > image_width && height > image_height && smooth {
+            self.resampled = None;
+            return;
+        }
+        if self.resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
+            return;
+        }
+        // Drop the stale texture so the viewer keeps drawing the original while
+        // the new one is being produced.
+        self.resampled = None;
+        let Some(source) = self.current_render() else {
+            return;
+        };
+        let frames = frame_count as usize;
+        let resample = if smooth {
+            crate::resample::Resample::Smooth
+        } else {
+            crate::resample::Resample::Nearest
+        };
+        self.resample_generation = self.resample_generation.wrapping_add(1);
+        let generation = self.resample_generation;
+        let task = cx.background_executor().spawn(async move {
+            crate::resample::resize_render_image(&source, width, height, resample, frames)
+        });
+        self.resample_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.resample_generation != generation {
+                    return;
+                }
+                this.resample_task = None;
+                if let Some(image) = result {
+                    this.resampled = Some((key, image));
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn copy_current(&self, cx: &mut Context<Self>) {
@@ -1995,6 +2137,15 @@ impl gpui_kit::Render for MainWindow {
                 image_width,
                 image_height,
             );
+            // qView regenerates the scaled pixmap whenever the zoom changes;
+            // debounce so dragging the window does not thrash the CPU.
+            let zoom = self.view.scale;
+            let scale_factor = window.scale_factor();
+            let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
+            if self.last_resample_zoom != Some(zoom_key) {
+                self.last_resample_zoom = Some(zoom_key);
+                self.schedule_resample(scale_factor, cx);
+            }
         }
 
         let palette = Palette::for_window(window);
