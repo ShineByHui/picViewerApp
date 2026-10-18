@@ -12,11 +12,11 @@
 
 - 这是一个用 **Rust + GPUI（gpui-kit 0.7.3）** 在 macOS 上复刻 **qView 7.0** 界面与交互结构的项目。
 - **界面 shell 已完整**；**查看器核心 P0 已实现**：真实解码（含 EXIF 方向/SVG/动画）、缩放/平移/视口、文件夹扫描排序与前后导航、后台解码 + 相邻预加载缓存。
-- 仍为桩的功能：旋转/镜像/翻转、幻灯片与动画控制、拖拽打开、复制/粘贴、Open URL、Open With、更新检查、i18n 等。
+- 已完成：打开/拖拽/复制粘贴、旋转/镜像/翻转、动画控制、幻灯片、Open URL、Open With、可配置更新检查、菜单 i18n；剩余见 §7.2。
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（32 passed，1 ignored）、无头截图 ✅。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（38 passed，1 ignored）、无头截图 ✅。
 - Git：基线 commit `35ef210`；P0 改动已在本轮完成（具体提交见 `git log`）。
 
 ---
@@ -30,14 +30,14 @@
 1. 任务最初要求**先把界面完整复刻/复核好**；
 2. 随后用户明确要求实现 P0 的 1/2/3：**图像加载核心、视口（缩放/平移）、文件夹导航**；
 3. P0 已完成（2026-10-18），接下来仍建议继续做界面真机复核，然后进入 P1；
-4. P1 及以后的功能（旋转、幻灯片、文件操作、Open URL、Open With 等）仍必须保持方法桩/日志，不要顺手实现。
+4. 用户已明确要求继续实现 P1 的推荐项 1–4：多窗口路由、拖拽/剪贴板、旋转/动画/幻灯片、Open URL/Open With/更新/i18n；这些已落地，剩余项见 §7.2。
 
 当前阶段的工作方式：
 
 - P0 代码变更需保持菜单/Action/快捷键/对话框接口不变；
 - 仍要对照 qView 7.0 检查布局、字号、间距、颜色、菜单结构、窗口行为；
-- 功能桩保持 `todo` 日志，并确保菜单/快捷键/对话框都能正确触发；
-- 在 README / 本文件的“功能桩”表中记录状态。
+- 新功能保持菜单/快捷键/对话框接口一致，并补测试；
+- 在 README / 本文件的“仍待实现”表中记录状态。
 
 ---
 
@@ -115,13 +115,13 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
    - 应用显示名：`picViewerApp`
    - `qView` 只作为**上游项目名/致谢对象**出现，不再作为本程序名。
 
-2. **不要回退 P0，也不要顺手实现 P1。**
-   - P0（解码、视口、文件夹导航）已经实现，相关 Action 不再是桩；见 §7。
-   - 其余 `todo()` 桩（旋转、幻灯片、文件操作等）仍保持日志，等用户明确指定再做。
-   - 新增动作时继续沿用“界面接好 + 日志桩”的模式，除非该动作属于用户当前明确要求的阶段。
+2. **不要回退已完成功能。**
+   - 解码、视口、文件夹导航、文件操作、变换、动画/幻灯片、Open URL/With、菜单 i18n 均已实现；见 §7。
+   - 新动作继续沿用“菜单/快捷键/对话框接口一致 + 测试 + 文档”的模式。
 
-3. **UI 文案除产品名外，保持 qView 的英文原文。**
-   - 不要擅自翻译成中文；qView 7.0 的原文用于逐项对照。
+3. **英文仍作为 i18n 源字符串。**
+   - UI 代码写英文源字符串；菜单/右键菜单通过 `crate::i18n::t` 查询 qView 翻译表。
+   - 尚未覆盖的窗口继续使用英文，后续逐项接入 `t()`。
    - 产品名相关的位置使用 `picViewerApp` / `crate::theme::APP_NAME`。
 
 4. **不要销毁 NSWindow（见 §8）。**
@@ -163,7 +163,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ 通过 |
-| `cargo test` | ✅ 32 passed + 1 ignored（image_document 6 + viewport 9 + folder 9 + settings 2 + shortcuts 2 + platform 5；macOS Trash 往返测试需手动 `--ignored`） |
+| `cargo test` | ✅ 38 passed + 1 ignored（image_document 8 + viewport 9 + folder 9 + settings 2 + shortcuts 2 + platform 5 + i18n 2 + windows 2；macOS Trash 往返测试需手动 `--ignored`） |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 已重新生成，新增 `main-zoomed.png`（200% 视口） |
@@ -191,7 +191,7 @@ cd /Users/hui/code/picViewerApp
 # 空查看器
 cargo run --offline
 
-# 启动时显示一张图片（当前通过 CLI 参数载入，in-app 文件对话框还是桩）
+# 启动时显示一张图片（或直接运行后用 Open 对话框）
 cargo run --offline -- docs/demo.jpg
 
 # 发布构建
@@ -278,9 +278,9 @@ src/main.rs
 | `src/dialogs/welcome.rs` | Welcome 窗口 | ✅ |
 | `src/dialogs/about.rs` | About 窗口（标题字号已适配长产品名） | ✅ |
 | `src/dialogs/info.rs` | File Info（实际读取尺寸/大小/MIME；方向校正后的尺寸） | ✅ |
-| `src/dialogs/prompt.rs` | Rename… / Open URL… 输入框 | ✅ Rename 已实现；Open URL 为桩 |
+| `src/dialogs/prompt.rs` | Rename… / Open URL… 输入框 | ✅ Rename / Open URL 均已接通 |
 | `src/dialogs/message.rs` | 删除确认 / 错误提示（OK-only） | ✅ 已接通文件操作 |
-| `src/dialogs/open_with.rs` | Open With 选择窗口 | ✅ UI，启动应用为桩 |
+| `src/dialogs/open_with.rs` | Open With 选择窗口 | ✅ 枚举/Other…/启动应用 |
 | `src/snapshot.rs` | 无头 GPUI 渲染辅助（仅 `snapshot` feature） | ✅ |
 | `examples/snapshot.rs` | 渲染全部界面到 `docs/screenshots/` | ✅ |
 | `docs/demo.jpg` | 程序生成的示例图片 | ✅ |
@@ -336,7 +336,7 @@ src/main.rs
 - 全部表单控件已实现：复选框、单选框、下拉框、数字步进器、颜色按钮、表格、弹层。
 - Apply / Cancel / Restore Defaults / OK 的状态与行为。
 - 颜色选择：macOS 风格调色板弹层。
-- 语言选择：完整语言列表 + “Restart Required” 提示（i18n 本身未实现）。
+- 语言选择：完整语言列表 + “Restart Required” 提示；菜单/右键菜单按 `src/i18n.rs` 显示。
 
 ### 6.5 其他窗口
 
@@ -383,7 +383,7 @@ src/main.rs
   `afterdelete`（Move Back / Do Nothing / Move Forward）；撤销菜单随栈启用。
 - **平台层**：Trash/恢复/显示位置/隐藏文件/本地化排序统一走 `src/platform/Platform`。
 
-## 7. 功能状态：已实现 vs 功能桩
+## 7. 功能状态：已实现 vs 待实现
 
 ### 7.1 已实现（P0，不要回退）
 
@@ -392,42 +392,33 @@ src/main.rs
 - 缩放/平移/原始尺寸/适应窗口、滚轮/拖拽/捏合/中键；
 - 文件夹扫描、6 种排序、隐藏文件、循环、首/前/后/末/随机；
 - 窗口按图像自动调整尺寸（含屏幕百分比限制）；
-- 原生 Open 对话框（多选，GPUI `prompt_for_paths`）、Reload File、Show in Finder、Open Recent 的真正执行；
+- 原生 Open 对话框（多选，GPUI `prompt_for_paths`）、拖拽打开、复制/粘贴（路径 + 位图 + URL）、
+  Reload File、Show in Finder、Open Recent 的真正执行；
+- 删除/撤销/重命名；旋转/镜像/翻转；动画暂停/逐帧/调速；幻灯片；Save Frame As；
+- Open URL 下载、Open With 应用枚举/启动、可配置更新检查；
+- 菜单/右键菜单 i18n（qView 翻译表）；多窗口 active-window 路由；
 - 标题栏显示 `当前位置/总数`。
 
-### 7.2 仍为功能桩（P1，别顺手填）
+### 7.2 仍待实现
 
 | 功能 | 当前实现 | 以后实现位置 |
 | --- | --- | --- |
-| 拖拽文件打开 | 未实现 | `MainWindow` / 窗口事件 |
-| 旋转 / 镜像 / 翻转 | 日志桩 | `MainWindow::attach_actions` |
-| 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | `MainWindow` + 动画控制 |
-| 复制 / 粘贴 | 日志桩 | `MainWindow::attach_actions` |
-| Open URL 下载 | 输入框已就绪，确认后只打印日志 | `src/dialogs/prompt.rs` |
-| Open With 启动应用 | 选择窗口已就绪，选择后只打印日志 | `src/dialogs/open_with.rs` |
-| 更新检查 / 官网链接 | 日志桩 | `src/dialogs/about.rs` |
 | 隐藏标题栏 / Dock 最近文件 / 窗口几何持久化 | 设置项已保存，未系统级生效 | 平台集成层 |
-| i18n | 设置项与语言列表已存在，界面仍为英文 | 全局文案层 |
+| i18n 全覆盖 | 菜单/右键菜单已翻译；Settings/About/Welcome/对话框仍英文 | `src/i18n.rs` + 各 UI 文件 |
 | HEIC/HEIF、JP2、JXL、AVIF、ICC/Display P3 | 无解码/色彩管理 | `src/image_document.rs` |
+| 更新 feed | 已有 `Check for Updates…`，需 `PICVIEWER_UPDATE_URL` | `src/windows.rs` |
+| Windows Recycle Bin | 接口已就绪，后端未实现 | `src/platform/windows.rs` |
+| .app/Windows/Linux 打包、文件关联、签名 | 未做 | 构建配置 |
+| 原生 Cocoa 右键菜单 / Window 菜单动态列表 | 自绘菜单 / 静态 Window 菜单 | 平台集成层 |
+| Finder 打开事件、Dock 菜单、CLI `--help/--version` | 未做 | `src/windows.rs` |
 
 补充：
 
-- “可工作的” Action：Quit、NewWindow、CloseWindow/CloseAll（隐藏）、Settings、About、Welcome、
-  ClearRecents、Hide/Hide Others/Show All、Minimize/Zoom/BringAllToFront、ToggleFullScreen、
-  ShowFileInfo、Zoom In/Out/Reset/Original、First/Previous/Next/Last/Random、ReloadFile、
-  OpenContainingFolder、Recent1–10、MoveToTrash、DeletePermanently、RestoreFromTrash、Open，
-  以及打开 Rename/Open URL/Open With 这些对话框。
-- “未工作的” Action 就是上表：它们**故意**只打印日志。
-- Welcome 里的 “Drag the image / Scroll to zoom / arrow keys switch files” 现在都已实现，
-  Welcome 文案不再是超前宣传。
-
-常用桩位置：
-
-- `src/main_window.rs::MainWindow::todo()`
-- `src/main_window.rs::MainWindow::attach_actions()`（旋转、复制/粘贴、幻灯片等）
-- `src/windows.rs::register_global_actions()`（Open action；其他窗口动作）
-- `src/dialogs/{prompt,open_with,about}.rs`（确认后的实际逻辑）
-
+- “可工作的” Action 已包含：Open、Open URL、Open With、Reload、Show in Finder、Open Recent、
+  Copy/Paste、Rename、Move to Trash/Permanent Delete/Undo、Zoom、Rotate/Mirror/Flip、Pause/NextFrame/Speed、
+  Slideshow、SaveFrameAs、Settings、About、Welcome、CheckForUpdates、窗口/全屏/导航动作。
+- 多窗口操作通过 `AppState.active_main` / `main_windows` 路由；不再依赖单一 `main_view`。
+- i18n 初始化在 `windows::run()`，语言“system”会读取 `LC_ALL/LANG` 或 macOS `AppleLanguages`。
 
 ### 7.3 与上游 qView 源码的功能差距（2026-10-18 对照）
 
@@ -437,30 +428,24 @@ src/main.rs
 
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
-| 拖拽文件打开 | `qvgraphicsview.cpp::dropEvent`、`loadMimeData` | 不支持把文件拖进窗口 |
-| 复制 / 粘贴 | `mainwindow.cpp::copy/paste`、`qvgraphicsview.cpp::getMimeData` | 复制图片+路径、粘贴图片/文件/URL 都未实现 |
-| 旋转 / 镜像 / 翻转 | `mainwindow.cpp::rotate*`、`qvimagecore.cpp::rotateImage` | 三个动作仍是日志桩 |
-| Save Frame As | `mainwindow.cpp::saveFrameAs` | 仅对动画有意义，未实现 |
-| 动画暂停 / 逐帧 / 速度 | `mainwindow.cpp::pause/nextFrame/*Speed` | GIF/WebP 能播放，但不能控制 |
-| 幻灯片 | `mainwindow.cpp::toggleSlideshow`、`slideshowAction` | `slideshowtimer` / `slideshowreversed` 未生效 |
-| Open URL | `mainwindow.cpp::pickUrl/openUrl` | 输入框 UI 已有，下载/进度/错误未实现 |
-| Open With 应用列表/启动 | `openwith.cpp`、`populateOpenWithMenu` | 目前是写死的假列表（Preview/Photos/...），不会真正枚举/启动 |
-| 更新检查 | `updatechecker.cpp`、About/Welcome | Welcome 的开关只保存值，About 的更新状态是静态 |
-| i18n / 语言切换 | `settingsmanager.cpp::loadTranslation`、`i18n/` | 语言设置只提示重启，界面仍英文 |
 | 隐藏标题栏 | `mainwindow.cpp::settingsUpdated` + Cocoa vibrancy | `hidetitlebar` 只保存，不生效 |
 | Ctrl/⌘ 拖拽移动窗口 | `qvgraphicsview.cpp::mousePressEvent` + `ctrldragwindow` | 未实现 |
 | 窗口几何持久化 | `mainwindow.cpp` 的 `restoreGeometry` / `saveGeometry` | 重启后窗口位置/大小不恢复 |
 | 从 Finder 打开文件 | `qvapplication.cpp::QFileOpenEvent` | 没有系统文件打开事件；也没有 `.app` 文件关联 |
 | Dock 菜单 / Dock 最近文件 | `qvapplication.cpp` dockMenu、`QVCocoaFunctions::setDockRecents` | 未实现 |
-| 多文件打开 / 最近活动窗口复用 | `qvapplication.cpp::pickFile/getMainWindow` | 多选文件会开多个窗口；目前只取第一个命令行参数 |
+| 多文件打开 / 最近活动窗口复用 | `qvapplication.cpp::pickFile/getMainWindow` | Open 多选和 CLI 多文件都会开多个窗口；active-window 路由已实现 |
 | CLI `--help` / `--version` | `main.cpp` | 目前只有 `--settings`/`--welcome`/`--about` 开发开关 |
-| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | 我们仍是 GPUI 自绘菜单（视觉接近，但无系统菜单树） |
+| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 自绘菜单（视觉接近，但无系统菜单树）；菜单项已 i18n |
 | Window 菜单窗口列表 | `QVCocoaFunctions::setWindowMenu` | 目前是静态 Minimize/Zoom/Bring All |
 | 窗口标题的文件路径/proxy icon | `mainwindow.cpp::updateWindowFilePath` | 只设置了标题文本 |
 | .app 打包/图标/文件关联/签名 | 构建配置 | 未做 |
 
 #### 本轮已对齐（2026-10-18）
 
+- 原生 Open 多选、拖拽打开、复制/粘贴（路径 + 位图 + URL）、旋转/镜像/翻转、
+  动画暂停/逐帧/调速、幻灯片、Save Frame As、Open URL 下载、Open With 应用枚举/启动。
+- 菜单/右键菜单接入 qView `.ts` 翻译表；更新检查支持 `PICVIEWER_UPDATE_URL` JSON feed。
+- 多窗口 active-window 路由：`AppState.active_main` + `main_windows`，菜单/删除/重命名/设置按活动窗口。
 - 新增 `src/platform/`：`Platform` trait 统一 Trash/恢复/文件管理器/隐藏文件/本地化排序；
   UI 代码不再直接写 macOS 文件系统调用；Windows/Linux 已有接口与部分实现。
 - 删除/撤销完整接通：Move to Trash、永久删除、Restore from Trash、
@@ -582,16 +567,19 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 
 ### 9.2 P1 及以后（按优先级）
 
-1. 拖拽文件打开 + 复制/粘贴；
-2. 旋转/镜像/翻转（作用于 `RenderImage` 或视口变换）+ Save Frame As；
-3. 幻灯片与 GIF/WebP 动画控制（暂停/逐帧/速度）；
-4. 其余文件操作（copy/paste、拖拽打开；Open/trash/delete/undo/rename 已完成）；
-5. Open URL 下载、Open With 启动、更新检查；
-6. HEIC/HEIF、JP2、JXL、ICC/Display P3；
-7. i18n、隐藏标题栏、Dock 最近文件、窗口几何持久化；
-8. 打包/签名（如果需要 .app）。
+已完成：
+- 1. 拖拽文件打开、复制/粘贴；
+- 2. 旋转/镜像/翻转 + Save Frame As；
+- 3. 幻灯片与 GIF/WebP 动画控制；
+- 4. Open URL、Open With、可配置更新检查、菜单 i18n；
+- 5. 多窗口 active-window 路由。
 
-实现 P1 时替换桩，但保持菜单/快捷键/对话框接口不变；为纯逻辑补单元测试。
+下一批：
+1. 隐藏标题栏、Dock 最近文件、窗口几何持久化；
+2. i18n 覆盖 Settings/About/Welcome/对话框；
+3. HEIC/HEIF、JP2、JXL、ICC/Display P3；
+4. Windows Recycle Bin、三平台 CI；
+5. 打包/签名/文件关联。
 
 ## 10. 给下一个 AI 会话的启动提示（可直接复制）
 
@@ -607,16 +595,16 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 本地上游参考源码：/Users/hui/code/qView（qView 7.0，Qt/C++，只读）。
 遇到行为/文案/设置语义不确定时，先查它，不要凭记忆猜；不要修改该仓库。
 
-当前状态：界面 shell 与查看器核心 P0 已实现（真实解码/EXIF/SVG/动画、缩放平移、
-文件夹排序与前后导航、后台解码与相邻预加载缓存）。P1 功能仍是桩。
+当前状态：界面 shell、查看器核心、文件操作、变换/动画/幻灯片、Open URL/With、
+菜单 i18n、多窗口 active-window 路由已实现；剩余项见 §7.2。
 
 请遵守：
 - 先真机复核 P0（HANDOFF §9.1），修 UI/交互问题；
-- 不要顺手实现 §7.2 的 P1 桩，除非我明确指定；
+- 新功能先对照 §7.2 / §12，避免重复实现；
 - 平台相关能力必须走 src/platform 的 Platform trait，不要散落 cfg(target_os)；
 - 关闭窗口必须走 src/ui/window.rs 的隐藏逻辑，不能销毁 NSWindow；
 - 应用名固定为 picViewerApp，lib crate 为 picviewer，不要再改名；
-- 除产品名外，UI 文案保持 qView 英文原文；
+- 英文源字符串 + `crate::i18n::t`；未覆盖窗口保持英文；
 - 新增解码格式/依赖前先说明。
 
 先运行基线：
@@ -629,6 +617,14 @@ cargo run --offline --example snapshot --features snapshot
 ```
 ## 11. 交接变更记录
 
+- **2026-10-18（本会话）**
+  - 多窗口 active-window 路由：`AppState.active_main` / `main_windows`；
+  - 拖拽打开、复制/粘贴（ExternalPaths + Image + 文本 URL）；
+  - 旋转/镜像/翻转、动画暂停/逐帧/调速、幻灯片、Save Frame As；
+  - Open URL 下载（GPUI http client）、Open With 应用枚举/Other…/启动；
+  - `Check for Updates…`（`PICVIEWER_UPDATE_URL` JSON feed）；
+  - 菜单/右键菜单 i18n：从 qView `.ts` 生成 `assets/i18n/*.json`；
+  - 测试 38 passed + 1 ignored。
 - **2026-10-18（当前会话）**
   - 实现 P0-1 图像加载核心：`image` 解码、EXIF 方向、SVG（usvg + GPUI SvgRenderer）、
     GIF/动态 WebP 帧、错误视图、后台解码、相邻预加载 LRU 缓存、大图保护；
@@ -670,15 +666,15 @@ cargo run --offline --example snapshot --features snapshot
 
 ### 12.1 仍缺的功能（按迁移优先级）
 
-完整清单见 §7.2 / §7.3，按用户能感知的顺序：
+已完成的 1–4 项：拖拽/剪贴板、变换/动画/幻灯片、Open URL/Open With/更新/i18n、多窗口路由。
+剩余：
 
-1. **拖拽打开 + 复制/粘贴**：Open 对话框/多选已完成，拖拽与剪贴板仍缺。
-2. **旋转/镜像/翻转、动画暂停/逐帧/速度、Save Frame As、幻灯片**。
-3. **Open URL 下载、Open With 真实应用列表、更新检查、i18n**。
-4. **系统集成**：隐藏标题栏、窗口几何、Finder 文件打开事件、Dock 菜单/最近文件、
-   多文件/最近活动窗口路由、CLI `--help/--version`。
-5. **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC/Display P3。
-6. **打包/分发**：`.app`、图标、Info.plist、文件类型关联、签名/公证；Windows/Linux 包。
+1. **系统集成**：隐藏标题栏、窗口几何、Finder 文件打开事件、Dock 菜单/最近文件、
+   CLI `--help/--version`。
+2. **i18n 全覆盖**：Settings/About/Welcome/各对话框仍为英文。
+3. **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC/Display P3。
+4. **打包/分发**：`.app`、图标、Info.plist、文件类型关联、签名/公证；Windows/Linux 包。
+5. **Windows Recycle Bin + 三平台 CI**。
 
 ### 12.2 迁移特有的差异（不只是功能缺失）
 
@@ -688,10 +684,8 @@ cargo run --offline --example snapshot --features snapshot
   键名已经基本对齐，但没有导入器；`config_version` 目前只写不读。
 - **应用身份变了**：包名/二进制/配置目录从 qView 改为 picViewerApp；
   macOS 文件关联、Finder 打开事件、Dock 身份都还没接。
-- **多窗口路由是全局单例**：`AppState.main_view` 只保存最后一个主窗口，
-  `has_image` / `has_folder` / `has_animation` / `has_undo` 也是全局。
-  多窗口时 Settings Apply、删除确认、重命名可能作用到错误的窗口；
-  qView 使用 active/last-active window 路由。这是迁移中最值得优先修的架构点。
+- **多窗口路由已改为 active-window**：`AppState.active_main` + `main_windows`；
+  仍需注意窗口注册表不做关闭清理、`any_slideshow` 仍是应用级标志。
 - **快捷键只做了 cmd→ctrl 的基础转换**：Windows/Linux 的 qView 默认键位、
   平台修饰键显示、Delete/F11 等差异仍未逐项对照。
 - **窗口生命周期/菜单仍是 macOS 优先**：`ui/window.rs` 的 mac 隐藏策略、
@@ -704,15 +698,15 @@ cargo run --offline --example snapshot --features snapshot
 
 ### 12.3 架构建议
 
-- **把“当前窗口”变成显式上下文**：菜单/Action/对话框回调传递或解析 active window，
-  不再依赖 `AppState.main_view`；每个窗口维护自己的 undo stack 和 menu state。
+- **保持 active-window 上下文**：菜单/Action/对话框回调统一通过 `active_main_view`；
+  每个窗口有自己的 undo stack，新增全局状态时先判断是否应属于窗口。
 - **拆分 `Platform` 职责**：现在一个 trait 同时管 Trash、排序、配置、快捷键文案；
   继续扩展前建议拆成 `FileManager`、`DesktopIntegration`、`Locale`、`Paths`
   等小 trait，便于平台实现和测试。
 - **配置迁移器**：读取 qView QSettings，映射 options/shortcuts/recents；
   按 `config_version` 做一次性迁移，失败时保留原配置并提示。
-- **文件对话框与剪贴板优先用 GPUI 能力**：`prompt_for_paths` 可跨平台；
-  剪贴板/拖拽先做接口，平台差异留到 `platform`。
+- **文件对话框/剪贴板/拖拽已用 GPUI 能力**：`prompt_for_paths`、`ClipboardItem`、`ExternalPaths`；
+  平台差异继续留在 `platform`。
 - **输入/渲染分离**：旋转可先作用于 `RenderImage`，但 filtering/scaling/ICC
   最终需要自定义 GPUI 图片管线或平台色彩转换；不要继续在 UI 事件里堆逻辑。
 - **性能**：recents 写入做 500ms debounce；预加载去重并支持取消；启动大图可先显示
@@ -724,12 +718,10 @@ cargo run --offline --example snapshot --features snapshot
 
 ### 12.4 推荐顺序
 
-1. 拖拽打开 + 复制/粘贴；
-2. 多窗口 active-window 重构（避免后续功能继续依赖全局 main_view）；
-3. 旋转/镜像 + 动画控制 + 幻灯片；
-4. Open URL / Open With / 更新检查 / i18n；
-5. 隐藏标题栏、窗口几何、Finder/Dock 集成、打包；
-6. Windows Recycle Bin + 三平台 CI。
+1. 隐藏标题栏、窗口几何、Finder/Dock 集成、打包；
+2. i18n 覆盖剩余窗口；
+3. HEIC/JP2/JXL/ICC 色彩管理；
+4. Windows Recycle Bin + 三平台 CI。
 
 ## 13. 文档索引
 

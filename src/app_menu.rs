@@ -1,12 +1,21 @@
 //! Native application menu, mirroring qView's ActionManager menu bar.
 
-use gpui_kit::{App, Menu, MenuItem};
+use gpui_kit::{Action, App, Menu, MenuItem, SharedString};
 
 use crate::{
     actions::*,
     app_state::{self, AppState},
     platform,
 };
+
+fn menu(name: &str) -> Menu {
+    Menu::new(crate::i18n::t(name))
+}
+
+fn menu_action(label: impl Into<SharedString>, item_action: impl Action) -> MenuItem {
+    let label: SharedString = label.into();
+    MenuItem::action(crate::i18n::t(&label), item_action)
+}
 
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
@@ -18,64 +27,64 @@ pub fn build(cx: &App) -> Vec<Menu> {
 
     let recents = recents_menu(state);
 
-    let open_with = Menu::new("Open With")
-        .items([MenuItem::action("Other...", OpenWithOther).disabled(!has_image)]);
+    let open_with =
+        menu("Open With").items([menu_action("Other...", OpenWithOther).disabled(!has_image)]);
 
     let mut file_items = Vec::new();
     if macos {
-        file_items.push(MenuItem::action("New Window", NewWindow));
+        file_items.push(menu_action("New Window", NewWindow));
     }
     file_items.extend([
-        MenuItem::action("Open...", Open),
-        MenuItem::action("Open URL...", OpenUrl),
+        menu_action("Open...", Open),
+        menu_action("Open URL...", OpenUrl),
     ]);
     if state.prefs.options.save_recents {
         file_items.push(MenuItem::submenu(recents));
     }
     file_items.extend([
-        MenuItem::action("Reload File", ReloadFile).disabled(!has_image),
+        menu_action("Reload File", ReloadFile).disabled(!has_image),
         MenuItem::separator(),
     ]);
     if macos {
-        file_items.push(MenuItem::action("Close Window", CloseWindow));
-        file_items.push(MenuItem::action("Close All", CloseAll));
+        file_items.push(menu_action("Close Window", CloseWindow));
+        file_items.push(menu_action("Close All", CloseAll));
         file_items.push(MenuItem::separator());
     }
     file_items.extend([
         MenuItem::submenu(open_with),
-        MenuItem::action(platform.show_in_file_manager_label(), OpenContainingFolder)
+        menu_action(platform.show_in_file_manager_label(), OpenContainingFolder)
             .disabled(!has_image),
-        MenuItem::action("Show File Info", ShowFileInfo).disabled(!has_image),
+        menu_action("Show File Info", ShowFileInfo).disabled(!has_image),
     ]);
     if !macos {
         file_items.push(MenuItem::separator());
-        file_items.push(MenuItem::action("Quit", Quit));
+        file_items.push(menu_action("Quit", Quit));
     }
 
-    let file_menu = Menu::new("File").items(file_items);
+    let file_menu = menu("File").items(file_items);
 
-    let edit_menu = Menu::new("Edit").items([
-        MenuItem::action(platform.restore_label(), RestoreFromTrash).disabled(!state.has_undo),
+    let edit_menu = menu("Edit").items([
+        menu_action(platform.restore_label(), RestoreFromTrash).disabled(!state.has_undo),
         MenuItem::separator(),
-        MenuItem::action("Copy", Copy).disabled(!has_image),
-        MenuItem::action("Paste", Paste),
-        MenuItem::action("Rename...", Rename).disabled(!has_image),
+        menu_action("Copy", Copy).disabled(!has_image),
+        menu_action("Paste", Paste),
+        menu_action("Rename...", Rename).disabled(!has_image),
         MenuItem::separator(),
-        MenuItem::action(platform.move_to_trash_label(), MoveToTrash).disabled(!has_image),
-        MenuItem::action("Delete Permanently", DeletePermanently).disabled(!has_image),
+        menu_action(platform.move_to_trash_label(), MoveToTrash).disabled(!has_image),
+        menu_action("Delete Permanently", DeletePermanently).disabled(!has_image),
     ]);
 
     let mut view_items = vec![
-        MenuItem::action("Zoom In", ZoomIn).disabled(!has_image),
-        MenuItem::action("Zoom Out", ZoomOut).disabled(!has_image),
-        MenuItem::action("Reset Zoom", ResetZoom).disabled(!has_image),
-        MenuItem::action("Original Size", OriginalSize).disabled(!has_image),
+        menu_action("Zoom In", ZoomIn).disabled(!has_image),
+        menu_action("Zoom Out", ZoomOut).disabled(!has_image),
+        menu_action("Reset Zoom", ResetZoom).disabled(!has_image),
+        menu_action("Original Size", OriginalSize).disabled(!has_image),
         MenuItem::separator(),
-        MenuItem::action("Rotate Right", RotateRight).disabled(!has_image),
-        MenuItem::action("Rotate Left", RotateLeft).disabled(!has_image),
+        menu_action("Rotate Right", RotateRight).disabled(!has_image),
+        menu_action("Rotate Left", RotateLeft).disabled(!has_image),
         MenuItem::separator(),
-        MenuItem::action("Mirror", Mirror).disabled(!has_image),
-        MenuItem::action("Flip", Flip).disabled(!has_image),
+        menu_action("Mirror", Mirror).disabled(!has_image),
+        menu_action("Flip", Flip).disabled(!has_image),
     ];
     if macos {
         // AppKit appends the standard Enter/Exit Full Screen item to the View
@@ -83,7 +92,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         view_items.push(MenuItem::separator());
     } else {
         view_items.push(MenuItem::separator());
-        view_items.push(MenuItem::action(
+        view_items.push(menu_action(
             if state.fullscreen {
                 "Exit Full Screen"
             } else {
@@ -92,62 +101,80 @@ pub fn build(cx: &App) -> Vec<Menu> {
             ToggleFullScreen,
         ));
     }
-    let view_menu = Menu::new("View").items(view_items);
+    let view_menu = menu("View").items(view_items);
 
-    let go_menu = Menu::new("Go").items([
-        MenuItem::action("First File", FirstFile).disabled(!has_folder),
-        MenuItem::action("Previous File", PreviousFile).disabled(!has_folder),
-        MenuItem::action("Next File", NextFile).disabled(!has_folder),
-        MenuItem::action("Last File", LastFile).disabled(!has_folder),
-        MenuItem::action("Random File", RandomFile).disabled(!has_folder),
+    let go_menu = menu("Go").items([
+        menu_action("First File", FirstFile).disabled(!has_folder),
+        menu_action("Previous File", PreviousFile).disabled(!has_folder),
+        menu_action("Next File", NextFile).disabled(!has_folder),
+        menu_action("Last File", LastFile).disabled(!has_folder),
+        menu_action("Random File", RandomFile).disabled(!has_folder),
     ]);
 
     let mut tools_items = vec![
-        MenuItem::action("Save Frame As...", SaveFrameAs).disabled(!has_animation),
-        MenuItem::action("Pause", Pause).disabled(!has_animation),
-        MenuItem::action("Next Frame", NextFrame).disabled(!has_animation),
+        menu_action("Save Frame As...", SaveFrameAs).disabled(!has_animation),
+        menu_action(
+            if state.animation_paused {
+                "Resume"
+            } else {
+                "Pause"
+            },
+            Pause,
+        )
+        .disabled(!has_animation),
+        menu_action("Next Frame", NextFrame).disabled(!has_animation),
         MenuItem::separator(),
-        MenuItem::action("Decrease Speed", DecreaseSpeed).disabled(!has_animation),
-        MenuItem::action("Reset Speed", ResetSpeed).disabled(!has_animation),
-        MenuItem::action("Increase Speed", IncreaseSpeed).disabled(!has_animation),
+        menu_action("Decrease Speed", DecreaseSpeed).disabled(!has_animation),
+        menu_action("Reset Speed", ResetSpeed).disabled(!has_animation),
+        menu_action("Increase Speed", IncreaseSpeed).disabled(!has_animation),
         MenuItem::separator(),
-        MenuItem::action("Start Slideshow", ToggleSlideshow).disabled(!has_image),
+        menu_action(
+            if state.any_slideshow {
+                "Stop Slideshow"
+            } else {
+                "Start Slideshow"
+            },
+            ToggleSlideshow,
+        )
+        .disabled(!has_image),
     ];
     if !macos {
-        tools_items.push(MenuItem::action("Settings...", Settings));
+        tools_items.push(menu_action("Settings...", Settings));
     }
-    let tools_menu = Menu::new("Tools").items(tools_items);
+    let tools_menu = menu("Tools").items(tools_items);
 
     let help_menu = if macos {
-        Menu::new("Help").items([MenuItem::action("Welcome", Welcome)])
+        menu("Help").items([menu_action("Welcome", Welcome)])
     } else {
-        Menu::new("Help").items([
-            MenuItem::action("About picViewerApp", About),
-            MenuItem::action("Welcome", Welcome),
+        menu("Help").items([
+            menu_action("About picViewerApp", About),
+            menu_action("Check for Updates…", CheckForUpdates),
+            menu_action("Welcome", Welcome),
         ])
     };
 
-    let window_menu = Menu::new("Window").items([
-        MenuItem::action("Minimize", MinimizeWindow),
-        MenuItem::action("Zoom", ZoomWindow),
+    let window_menu = menu("Window").items([
+        menu_action("Minimize", MinimizeWindow),
+        menu_action("Zoom", ZoomWindow),
         MenuItem::separator(),
-        MenuItem::action("Bring All to Front", BringAllToFront),
+        menu_action("Bring All to Front", BringAllToFront),
     ]);
 
     let mut menus = Vec::new();
     if macos {
-        let app_menu = Menu::new(crate::theme::APP_NAME).items([
-            MenuItem::action("About picViewerApp", About),
+        let app_menu = menu(crate::theme::APP_NAME).items([
+            menu_action("About picViewerApp", About),
+            menu_action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
-            MenuItem::action("Settings...", Settings),
+            menu_action("Settings...", Settings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", gpui_kit::SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Hide picViewerApp", HideApp),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
+            menu_action("Hide picViewerApp", HideApp),
+            menu_action("Hide Others", HideOthers),
+            menu_action("Show All", ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Quit picViewerApp", Quit),
+            menu_action("Quit picViewerApp", Quit),
         ]);
         menus.push(app_menu);
     }
@@ -181,9 +208,9 @@ fn recents_menu(state: &AppState) -> Menu {
             items.push(item);
         }
     } else {
-        items.push(MenuItem::action("Empty", Noop).disabled(true));
+        items.push(menu_action("Empty", Noop).disabled(true));
     }
     items.push(MenuItem::separator());
-    items.push(MenuItem::action("Clear Menu", ClearRecents));
-    Menu::new("Open Recent").items(items)
+    items.push(menu_action("Clear Menu", ClearRecents));
+    menu("Open Recent").items(items)
 }

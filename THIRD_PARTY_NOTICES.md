@@ -32,8 +32,18 @@ Used for the settings category icons and the custom context-menu icons.
 ## Rust crates
 
 The application depends on `gpui-kit` (which brings in GPUI/GPUI Base), `serde`,
-`serde_json`, `image`, `chrono`, `mime_guess`, `raw-window-handle`, and on macOS `objc2`.
+`serde_json`, `image`, `chrono`, `mime_guess`, `raw-window-handle`, `smallvec`, `futures`, `usvg`, and on macOS `objc2`.
 Their licenses are listed in their respective crates and in `Cargo.lock`.
+
+## qView translation catalogs
+
+- Files: `assets/i18n/*.json`
+- Source: https://github.com/jurplel/qView (`i18n/qview_*.ts`, qView 7.0)
+- License: GPL-3.0-or-later, same as this project
+
+The JSON maps are generated from the upstream `.ts` catalogs; menu mnemonics and
+empty/unfinished translations are stripped. They are used for menu/context-menu
+localization.
 
 ## Demo image
 

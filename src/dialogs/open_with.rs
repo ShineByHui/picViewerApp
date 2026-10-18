@@ -1,20 +1,18 @@
-//! A lightweight stand-in for qView's "Open With" application picker.
+//! qView's "Open With" application picker.
+
+use std::path::PathBuf;
 
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 use crate::{
+    platform::OpenWithApp,
     theme::{MATERIAL_ICONS, Palette},
     ui::widgets,
 };
 
-const APPS: &[(&str, &str, &str)] = &[
-    ("Preview", "\u{e8b6}", "System"),
-    ("Photos", "\u{e3f4}", "System"),
-    ("Quick Look", "\u{e8b6}", "System"),
-    ("Safari", "\u{e8b6}", "System"),
-];
-
 pub struct OpenWithDialog {
+    apps: Vec<OpenWithApp>,
+    target: Option<PathBuf>,
     selected: usize,
     focus_handle: FocusHandle,
     first_frame: bool,
@@ -22,19 +20,45 @@ pub struct OpenWithDialog {
 }
 
 impl OpenWithDialog {
-    pub fn reset(&mut self, cx: &mut Context<Self>) {
+    pub fn reset(&mut self, apps: Vec<OpenWithApp>, target: PathBuf, cx: &mut Context<Self>) {
+        self.apps = apps;
+        self.target = Some(target);
         self.selected = 0;
         self.focus_requested = true;
         cx.notify();
     }
 
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(apps: Vec<OpenWithApp>, target: PathBuf, cx: &mut Context<Self>) -> Self {
         Self {
+            apps,
+            target: Some(target),
             selected: 0,
             focus_handle: cx.focus_handle(),
             first_frame: true,
             focus_requested: true,
         }
+    }
+
+    fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(app) = self.apps.get(self.selected) else {
+            return;
+        };
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        if let Err(error) = crate::platform::current().open_with(&target, &app.path) {
+            crate::windows::open_alert(cx, error);
+        } else {
+            crate::ui::window::hide_window(window);
+        }
+    }
+
+    fn choose_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        crate::windows::choose_open_with_app(cx, target);
+        crate::ui::window::hide_window(window);
     }
 }
 
@@ -62,7 +86,17 @@ impl gpui_kit::Render for OpenWithDialog {
             .bg(rgb(palette.control_bg))
             .overflow_y_scroll();
 
-        for (index, (name, glyph, subtitle)) in APPS.iter().enumerate() {
+        if self.apps.is_empty() {
+            list = list.child(
+                div()
+                    .p(px(12.))
+                    .text_size(px(12.))
+                    .text_color(rgb(palette.secondary_text))
+                    .child("No applications were found. Use Other… to pick one."),
+            );
+        }
+
+        for (index, app) in self.apps.iter().enumerate() {
             let selected = index == self.selected;
             list = list.child(
                 div()
@@ -93,14 +127,19 @@ impl gpui_kit::Render for OpenWithDialog {
                         div()
                             .font_family(MATERIAL_ICONS)
                             .text_size(px(20.))
-                            .child(*glyph),
+                            .child("\u{e8b6}"),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(13.)).child(*name))
-                            .child(div().text_size(px(11.)).opacity(0.7).child(*subtitle)),
+                            .child(div().text_size(px(13.)).child(app.name.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .opacity(0.7)
+                                    .child(app.subtitle.clone()),
+                            ),
                     ),
             );
         }
@@ -113,9 +152,11 @@ impl gpui_kit::Render for OpenWithDialog {
             .bg(rgb(palette.window_bg))
             .text_color(rgb(palette.text))
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     crate::ui::window::hide_window(window);
+                } else if event.keystroke.key == "enter" {
+                    this.open_selected(window, cx);
                 }
             }))
             .p(px(16.))
@@ -134,27 +175,30 @@ impl gpui_kit::Render for OpenWithDialog {
                     .gap(px(8.))
                     .child(widgets::button(
                         cx,
+                        "open-with-other",
+                        "Other…",
+                        false,
+                        true,
+                        palette,
+                        |this, window, cx| this.choose_other(window, cx),
+                    ))
+                    .child(widgets::button(
+                        cx,
                         "open-with-cancel",
                         "Cancel",
                         false,
                         true,
                         palette,
-                        |_this, window, _cx| window.remove_window(),
+                        |_this, window, _cx| crate::ui::window::hide_window(window),
                     ))
                     .child(widgets::button(
                         cx,
                         "open-with-open",
                         "Open",
                         true,
-                        true,
+                        !self.apps.is_empty(),
                         palette,
-                        |this, window, _cx| {
-                            eprintln!(
-                                "picViewerApp: launching {} is part of the file-operations stage.",
-                                APPS[this.selected].0
-                            );
-                            crate::ui::window::hide_window(window);
-                        },
+                        |this, window, cx| this.open_selected(window, cx),
                     )),
             )
     }

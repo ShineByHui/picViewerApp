@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    App, AppContext, Bounds, PathPromptOptions, TitlebarOptions, WindowBounds, WindowKind,
-    WindowOptions, px, size,
+    App, AppContext, Bounds, Entity, PathPromptOptions, TitlebarOptions, WindowBounds, WindowKind,
+    WindowOptions, http_client::AsyncBody, px, size,
 };
 
 use crate::{
@@ -31,16 +31,23 @@ pub fn run() {
         gpui_kit::init(cx);
         crate::load_fonts(cx);
         app_state::init(cx);
+        crate::i18n::init(&app_state::state(cx).prefs.options.language);
 
         register_global_actions(cx);
         rebind_keys(cx);
         cx.set_menus(app_menu::build(cx));
 
-        let initial_file = std::env::args()
+        let initial_files: Vec<PathBuf> = std::env::args()
             .skip(1)
-            .find(|arg| !arg.starts_with('-'))
-            .map(PathBuf::from);
-        open_main_window(cx, initial_file);
+            .filter(|arg| !arg.starts_with('-'))
+            .map(PathBuf::from)
+            .collect();
+        let mut files = initial_files.into_iter();
+        let first = files.next();
+        open_main_window(cx, first);
+        for path in files {
+            open_main_window(cx, Some(path));
+        }
 
         if !app_state::state(cx).prefs.first_launch {
             {
@@ -70,6 +77,27 @@ pub fn rebind_keys(cx: &mut App) {
     let shortcut_map = app_state::state(cx).prefs.shortcuts.clone();
     cx.clear_key_bindings();
     cx.bind_keys(actions::build_key_bindings(&shortcut_map));
+}
+
+/// The window currently showing `path`, if any. This keeps dialogs and
+/// background operations attached to the window that opened them even when
+/// another main window becomes active.
+pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<MainWindow>> {
+    cx.global::<AppState>()
+        .main_windows
+        .clone()
+        .into_iter()
+        .find(|view| view.read(cx).image_path_ref() == Some(path))
+}
+
+/// The main window that actions should target. Prefer the window that most
+/// recently rendered while active, then the most recently opened one.
+pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
+    let state = cx.global::<AppState>();
+    state
+        .active_main
+        .clone()
+        .or_else(|| state.main_windows.last().cloned())
 }
 
 pub fn refresh_menus(cx: &mut App) {
@@ -105,7 +133,14 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
 
     {
         let state = cx.global_mut::<AppState>();
-        state.main_view = Some(view.clone());
+        state.active_main = Some(view.clone());
+        if !state
+            .main_windows
+            .iter()
+            .any(|existing| existing.entity_id() == view.entity_id())
+        {
+            state.main_windows.push(view.clone());
+        }
         if has_file {
             state.has_image = true;
         }
@@ -296,31 +331,67 @@ pub fn open_open_url_window(cx: &mut App) {
     }
 }
 
-pub fn open_open_with_window(cx: &mut App) {
+pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
     let (window, view) = {
         let state = cx.global::<AppState>();
         (state.open_with_window, state.open_with_view.clone())
     };
+    let apps = crate::platform::current().list_open_with_apps(&path);
     if let (Some(window), Some(view)) = (window, view) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
             .unwrap_or(false);
+        let apps = apps.clone();
+        let path = path.clone();
+        view.update(cx, |this, cx| this.reset(apps, path, cx));
         if visible {
             defer_show(window, cx);
             return;
         }
-        view.update(cx, |this, cx| this.reset(cx));
         defer_show(window, cx);
         return;
     }
-    let options = dialog_options("Open With", 460., 330., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(OpenWithDialog::new));
+    let options = dialog_options("Open With", 460., 380., cx);
+    let apps_for_new = apps.clone();
+    let path_for_new = path.clone();
+    let opened = gpui_kit::open_window(options, cx, move |_, cx| {
+        cx.new(move |cx| OpenWithDialog::new(apps_for_new.clone(), path_for_new.clone(), cx))
+    });
     if let Ok((handle, view)) = opened {
         let state = cx.global_mut::<AppState>();
         state.open_with_window = Some(handle);
         state.open_with_view = Some(view);
         defer_show(handle, cx);
     }
+}
+
+/// Pick an arbitrary application bundle for "Other…".
+pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: true,
+        multiple: false,
+        prompt: Some("Choose an application".into()),
+    });
+    cx.spawn(async move |cx| match receiver.await {
+        Ok(Ok(Some(paths))) => {
+            let Some(app) = paths.first() else {
+                return;
+            };
+            let app = app.clone();
+            let target = target.clone();
+            cx.update(move |cx| {
+                if let Err(error) = crate::platform::current().open_with(&target, &app) {
+                    open_alert(cx, error);
+                }
+            });
+        }
+        Ok(Err(error)) => {
+            cx.update(|cx| open_alert(cx, format!("Could not open app picker: {error}")));
+        }
+        _ => {}
+    })
+    .detach();
 }
 
 pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, permanent: bool) {
@@ -388,7 +459,7 @@ pub fn perform_delete(cx: &mut App, path: PathBuf, permanent: bool, remember: bo
         state.prefs.options.ask_delete = false;
         state.save();
     }
-    if let Some(view) = cx.global::<AppState>().main_view.clone() {
+    if let Some(view) = view_for_image_path(cx, &path).or_else(|| active_main_view(cx)) {
         view.update(cx, |main, cx| main.perform_delete(path, permanent, cx));
     }
 }
@@ -421,7 +492,7 @@ pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
         open_alert(cx, error);
         return;
     }
-    if let Some(view) = cx.global::<AppState>().main_view.clone() {
+    if let Some(view) = view_for_image_path(cx, &path).or_else(|| active_main_view(cx)) {
         view.update(cx, |main, cx| main.perform_rename(path, target, cx));
     }
 }
@@ -434,6 +505,205 @@ fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
         (Some(left), Some(right)) => left == right,
         _ => false,
     }
+}
+
+/// Download an image URL to a temporary file and open it.
+pub fn open_url(cx: &mut App, url: String) {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        open_alert(
+            cx,
+            "Only http:// and https:// URLs are supported.".to_string(),
+        );
+        return;
+    }
+    let request = cx.http_client().get(&url, AsyncBody::empty(), true);
+    cx.spawn(async move |cx| {
+        use futures::AsyncReadExt;
+
+        const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
+        let response = match request.await {
+            Ok(response) => response,
+            Err(error) => {
+                cx.update(|cx| open_alert(cx, format!("Could not download image: {error}")));
+                return;
+            }
+        };
+        if !response.status().is_success() {
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    format!("Download failed with HTTP {}.", response.status()),
+                )
+            });
+            return;
+        }
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let mut response = response;
+        let mut bytes = Vec::new();
+        let mut body = response.body_mut().take(MAX_DOWNLOAD + 1);
+        if let Err(error) = body.read_to_end(&mut bytes).await {
+            cx.update(|cx| open_alert(cx, format!("Could not read image: {error}")));
+            return;
+        }
+        if bytes.len() as u64 > MAX_DOWNLOAD {
+            cx.update(|cx| open_alert(cx, "Image download exceeded 64 MB.".to_string()));
+            return;
+        }
+
+        let extension = image_extension_from(&content_type, &url);
+        let path = std::env::temp_dir().join(format!(
+            "picviewer-url-{}.{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0),
+            extension
+        ));
+        if let Err(error) = std::fs::write(&path, bytes) {
+            cx.update(|cx| open_alert(cx, format!("Could not save downloaded image: {error}")));
+            return;
+        }
+        let path_for_open = path.clone();
+        cx.update(move |cx| {
+            if let Some(view) = active_main_view(cx) {
+                let path = path_for_open.clone();
+                view.update(cx, |main, cx| main.open_path_from_dialog(path, cx));
+            } else {
+                open_main_window(cx, Some(path_for_open));
+            }
+        });
+    })
+    .detach();
+}
+
+fn image_extension_from(content_type: &str, url: &str) -> String {
+    let content_type = content_type.split(';').next().unwrap_or("").trim();
+    match content_type {
+        "image/jpeg" => "jpg".into(),
+        "image/png" => "png".into(),
+        "image/gif" => "gif".into(),
+        "image/webp" => "webp".into(),
+        "image/bmp" => "bmp".into(),
+        "image/tiff" => "tiff".into(),
+        "image/svg+xml" => "svg".into(),
+        "image/avif" => "avif".into(),
+        _ => {
+            let without_query = url.split(['?', '#']).next().unwrap_or(url);
+            std::path::Path::new(without_query)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.to_ascii_lowercase())
+                .unwrap_or_else(|| "img".to_string())
+        }
+    }
+}
+
+/// Query a small JSON update feed. The feed URL is supplied at runtime so the
+/// app stays independent of a particular hosting provider.
+pub fn check_for_updates(cx: &mut App) {
+    let Ok(feed) = std::env::var("PICVIEWER_UPDATE_URL") else {
+        open_alert(
+            cx,
+            "No update feed is configured. Set PICVIEWER_UPDATE_URL to a JSON feed with version and url fields."
+                .to_string(),
+        );
+        return;
+    };
+    let request = cx.http_client().get(&feed, AsyncBody::empty(), true);
+    cx.spawn(async move |cx| {
+        use futures::AsyncReadExt;
+
+        let response = match request.await {
+            Ok(response) => response,
+            Err(error) => {
+                cx.update(|cx| open_alert(cx, format!("Could not check for updates: {error}")));
+                return;
+            }
+        };
+        if !response.status().is_success() {
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    format!("Update feed returned HTTP {}.", response.status()),
+                )
+            });
+            return;
+        }
+        let mut response = response;
+        let mut body = Vec::new();
+        if let Err(error) = response
+            .body_mut()
+            .take(1024 * 1024)
+            .read_to_end(&mut body)
+            .await
+        {
+            cx.update(|cx| open_alert(cx, format!("Could not read update feed: {error}")));
+            return;
+        }
+        let parsed: serde_json::Value = match serde_json::from_slice(&body) {
+            Ok(value) => value,
+            Err(error) => {
+                cx.update(|cx| open_alert(cx, format!("Invalid update feed: {error}")));
+                return;
+            }
+        };
+        let latest = parsed
+            .get("version")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let download = parsed
+            .get("url")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        cx.update(move |cx| {
+            if latest.is_empty() {
+                open_alert(cx, "Update feed did not contain a version.".to_string());
+            } else if version_is_newer(&latest, crate::theme::APP_VERSION) {
+                open_alert(
+                    cx,
+                    format!(
+                        "picViewerApp {latest} is available (current {}).\n{download}",
+                        crate::theme::APP_VERSION
+                    ),
+                );
+            } else {
+                open_alert(
+                    cx,
+                    format!("picViewerApp {} is up to date.", crate::theme::APP_VERSION),
+                );
+            }
+        });
+    })
+    .detach();
+}
+
+fn version_is_newer(candidate: &str, current: &str) -> bool {
+    fn parse(value: &str) -> Vec<u64> {
+        value
+            .trim_start_matches(['v', 'V'])
+            .split('.')
+            .map(|part| {
+                part.chars()
+                    .take_while(|ch| ch.is_ascii_digit())
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(0)
+            })
+            .collect()
+    }
+    let mut candidate = parse(candidate);
+    let mut current = parse(current);
+    let length = candidate.len().max(current.len());
+    candidate.resize(length, 0);
+    current.resize(length, 0);
+    candidate > current
 }
 
 /// Show a simple OK-only error dialog, reusing the message window slot.
@@ -477,9 +747,9 @@ pub fn open_file_dialog(cx: &mut App) {
                 return;
             }
             let first = paths.remove(0);
-            let main_view = cx.update(|cx| cx.global::<AppState>().main_view.clone());
+            let main_view = cx.update(|cx| crate::windows::active_main_view(cx));
             if let Some(view) = main_view {
-                let _ = view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
+                view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
             } else {
                 cx.update(|cx| {
                     open_main_window(cx, Some(first));
@@ -556,6 +826,9 @@ pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::Open, cx| {
         open_file_dialog(cx);
     });
+    cx.on_action(|_: &actions::CheckForUpdates, cx| {
+        check_for_updates(cx);
+    });
     cx.on_action(|_: &actions::Settings, cx| {
         open_options_window(cx);
     });
@@ -575,4 +848,30 @@ pub fn register_global_actions(cx: &mut App) {
         cx.unhide_other_apps();
     });
     cx.on_action(|_: &actions::Noop, _cx| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_versions_compare_numerically() {
+        assert!(version_is_newer("0.2.0", "0.1.0"));
+        assert!(version_is_newer("v0.1.10", "0.1.9"));
+        assert!(!version_is_newer("0.1.0", "0.1.0"));
+        assert!(!version_is_newer("0.0.9", "0.1.0"));
+    }
+
+    #[test]
+    fn image_extensions_follow_content_type_then_url() {
+        assert_eq!(
+            image_extension_from("image/jpeg; charset=binary", ""),
+            "jpg"
+        );
+        assert_eq!(
+            image_extension_from("", "https://example.com/a.PNG?x=1"),
+            "png"
+        );
+        assert_eq!(image_extension_from("", "https://example.com/image"), "img");
+    }
 }

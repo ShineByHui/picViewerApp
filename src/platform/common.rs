@@ -51,6 +51,15 @@ pub fn delete_permanently(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|error| format!("could not delete file: {error}"))
 }
 
+/// Shared fallback for launching an application with a file argument.
+pub fn open_with(path: &Path, app: &Path) -> Result<(), String> {
+    std::process::Command::new(app)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("could not launch {}: {error}", app.display()))
+}
+
 /// Shared file-name validation: no separators, no `.`/`..`, no NUL.
 pub fn is_valid_file_name(name: &str) -> bool {
     !name.is_empty()

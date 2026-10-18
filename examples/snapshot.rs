@@ -20,6 +20,7 @@ use picviewer::{
         welcome::WelcomeDialog,
     },
     main_window::MainWindow,
+    platform::OpenWithApp,
     snapshot,
 };
 
@@ -162,7 +163,20 @@ fn main() {
     });
     save(&mut cx, delete_handle, "delete.png");
 
-    let (open_with_handle, _) =
-        snapshot::open(&mut cx, 460., 330., |_, cx| cx.new(OpenWithDialog::new));
+    let apps = vec![
+        OpenWithApp {
+            name: "Preview".into(),
+            path: PathBuf::from("/System/Applications/Preview.app"),
+            subtitle: "/System/Applications".into(),
+        },
+        OpenWithApp {
+            name: "Photos".into(),
+            path: PathBuf::from("/System/Applications/Photos.app"),
+            subtitle: "/System/Applications".into(),
+        },
+    ];
+    let (open_with_handle, _) = snapshot::open(&mut cx, 460., 380., |_, cx| {
+        cx.new(|cx| OpenWithDialog::new(apps.clone(), PathBuf::from("/tmp/sunset.jpg"), cx))
+    });
     save(&mut cx, open_with_handle, "open-with.png");
 }

@@ -8,12 +8,15 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
+    time::Duration,
 };
 
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PinchEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, SharedString, Size, Task,
-    Window, div, img, prelude::*, px, rgb, size,
+    AnyElement, ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths,
+    FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
+    Pixels, Point, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, Size, Task, Window,
+    div, img, prelude::*, px, rgb, size,
 };
 
 use crate::{
@@ -21,7 +24,7 @@ use crate::{
     app_state::{self, AppState},
     dialogs::info::FileInfo,
     folder::Folder,
-    image_document::ImageDocument,
+    image_document::{ImageDocument, ImageTransform},
     settings::Settings,
     shortcuts,
     theme::{Palette, icons},
@@ -82,6 +85,13 @@ pub struct MainWindow {
     cache_budget: u64,
     record_recents: bool,
     deleted_files: Vec<DeletedFile>,
+    animation_frame: usize,
+    animation_paused: bool,
+    animation_speed: i32,
+    animation_render: Option<(usize, Arc<RenderImage>)>,
+    animation_task: Option<Task<()>>,
+    slideshow_active: bool,
+    slideshow_task: Option<Task<()>>,
     preload_inflight: HashSet<PathBuf>,
     preload_mode: i32,
     pending_window_resize: bool,
@@ -117,6 +127,13 @@ impl MainWindow {
             cache_budget: 0,
             record_recents: true,
             deleted_files: Vec::new(),
+            animation_frame: 0,
+            animation_paused: false,
+            animation_speed: 100,
+            animation_render: None,
+            animation_task: None,
+            slideshow_active: false,
+            slideshow_task: None,
             preload_inflight: HashSet::new(),
             preload_mode: 0,
             pending_window_resize: false,
@@ -165,6 +182,7 @@ impl MainWindow {
         self.image_size_bytes = 0;
         self.image_error = None;
         self.document = None;
+        self.stop_animation();
         self.loading = true;
         self.drag = None;
         self.view = ViewState::default();
@@ -195,17 +213,7 @@ impl MainWindow {
             self.trim_cache();
         }
 
-        {
-            let state = cx.global_mut::<AppState>();
-            state.has_image = true;
-            state.has_folder = self
-                .folder
-                .as_ref()
-                .map(|folder| !folder.is_empty())
-                .unwrap_or(false);
-            state.has_animation = false;
-        }
-        cx.set_menus(crate::app_menu::build(cx));
+        self.publish_menu_state(cx);
         cx.notify();
         path
     }
@@ -264,6 +272,7 @@ impl MainWindow {
         self.image_size_bytes = document.meta.file_size;
         self.image_error = None;
         self.document = Some(document.clone());
+        self.reset_animation(cx);
         self.view = ViewState::default();
         self.pending_window_resize = self.should_resize_window(cx);
         self.first_image_loaded = true;
@@ -276,18 +285,7 @@ impl MainWindow {
             state.save();
         }
 
-        {
-            let state = cx.global_mut::<AppState>();
-            state.has_image = true;
-            state.has_folder = self
-                .folder
-                .as_ref()
-                .map(|folder| !folder.is_empty())
-                .unwrap_or(false);
-            state.has_animation = document.is_animated();
-            state.has_undo = !self.deleted_files.is_empty();
-        }
-        cx.set_menus(crate::app_menu::build(cx));
+        self.publish_menu_state(cx);
         self.schedule_preload(cx);
         self.refresh_file_info(cx);
         cx.notify();
@@ -296,6 +294,7 @@ impl MainWindow {
     fn install_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.loading = false;
         self.document = None;
+        self.stop_animation();
         self.image_error = Some(error);
         self.image_width = 0;
         self.image_height = 0;
@@ -303,17 +302,7 @@ impl MainWindow {
         self.drag = None;
         self.pending_window_resize = false;
         self.first_image_loaded = true;
-        {
-            let state = cx.global_mut::<AppState>();
-            state.has_image = true;
-            state.has_folder = self
-                .folder
-                .as_ref()
-                .map(|folder| !folder.is_empty())
-                .unwrap_or(false);
-            state.has_animation = false;
-            state.has_undo = !self.deleted_files.is_empty();
-        }
+        self.publish_menu_state(cx);
         self.refresh_file_info(cx);
         cx.notify();
     }
@@ -741,7 +730,10 @@ impl MainWindow {
     }
 
     fn open_with(&mut self, cx: &mut Context<Self>) {
-        crate::windows::open_open_with_window(cx);
+        let Some(path) = self.image_path.clone() else {
+            return;
+        };
+        crate::windows::open_open_with_window(cx, path);
     }
 
     fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
@@ -831,6 +823,10 @@ impl MainWindow {
     fn clear_current_image(&mut self, cx: &mut Context<Self>) {
         self.image_path = None;
         self.document = None;
+        self.stop_animation();
+        if self.slideshow_active {
+            self.stop_slideshow(cx);
+        }
         self.image_error = None;
         self.title_text = crate::theme::APP_NAME.into();
         self.image_width = 0;
@@ -840,26 +836,71 @@ impl MainWindow {
         self.drag = None;
         self.loading = false;
         self.pending_window_resize = false;
-        {
-            let state = cx.global_mut::<AppState>();
-            state.has_image = false;
-            state.has_animation = false;
-            state.has_folder = self
-                .folder
-                .as_ref()
-                .map(|folder| !folder.is_empty())
-                .unwrap_or(false);
-            state.has_undo = !self.deleted_files.is_empty();
-        }
-        cx.set_menus(crate::app_menu::build(cx));
+        self.publish_menu_state(cx);
         self.refresh_file_info(cx);
         cx.notify();
     }
 
     fn refresh_undo_state(&self, cx: &mut Context<Self>) {
-        cx.global_mut::<AppState>().has_undo = !self.deleted_files.is_empty();
-        cx.set_menus(crate::app_menu::build(cx));
+        self.publish_menu_state(cx);
         cx.notify();
+    }
+
+    /// Keep the global (active-window) menu state in sync with this window.
+    fn publish_menu_state(&self, cx: &mut Context<Self>) {
+        let entity = cx.entity();
+        let entity_id = entity.entity_id();
+        let (active, active_id) = {
+            let state = cx.global::<AppState>();
+            (
+                state.active_main.is_none()
+                    || state
+                        .active_main
+                        .as_ref()
+                        .map(|view| view.entity_id() == entity_id)
+                        .unwrap_or(false),
+                state.active_main.as_ref().map(|view| view.entity_id()),
+            )
+        };
+        if !active {
+            return;
+        }
+        let desired = (
+            self.image_path.is_some(),
+            self.folder
+                .as_ref()
+                .map(|folder| !folder.is_empty())
+                .unwrap_or(false),
+            self.document
+                .as_ref()
+                .map(|document| document.is_animated())
+                .unwrap_or(false),
+            self.animation_paused,
+            self.slideshow_active,
+            !self.deleted_files.is_empty(),
+        );
+        let current = {
+            let state = cx.global::<AppState>();
+            (
+                state.has_image,
+                state.has_folder,
+                state.has_animation,
+                state.animation_paused,
+                state.any_slideshow,
+                state.has_undo,
+            )
+        };
+        if active_id != Some(entity_id) || current != desired {
+            let state = cx.global_mut::<AppState>();
+            state.active_main = Some(entity);
+            state.has_image = desired.0;
+            state.has_folder = desired.1;
+            state.has_animation = desired.2;
+            state.animation_paused = desired.3;
+            state.any_slideshow = desired.4;
+            state.has_undo = desired.5;
+            cx.set_menus(crate::app_menu::build(cx));
+        }
     }
 
     fn refresh_file_info(&self, cx: &mut Context<Self>) {
@@ -889,8 +930,347 @@ impl MainWindow {
         view.update(cx, |this, cx| this.set_info(info, cx));
     }
 
+    fn apply_transform(&mut self, transform: ImageTransform, cx: &mut Context<Self>) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        match document.transformed(transform) {
+            Ok(transformed) => {
+                self.document = Some(transformed.clone());
+                self.image_width = transformed.meta.width;
+                self.image_height = transformed.meta.height;
+                self.reset_animation(cx);
+                self.view = ViewState::default();
+                self.publish_menu_state(cx);
+                self.refresh_file_info(cx);
+                cx.notify();
+            }
+            Err(error) => crate::windows::open_alert(cx, error),
+        }
+    }
+
+    fn stop_animation(&mut self) {
+        self.animation_task = None;
+        self.animation_render = None;
+        self.animation_frame = 0;
+        self.animation_paused = false;
+        self.animation_speed = 100;
+    }
+
+    fn reset_animation(&mut self, cx: &mut Context<Self>) {
+        self.stop_animation();
+        if self
+            .document
+            .as_ref()
+            .map(|document| document.is_animated())
+            .unwrap_or(false)
+        {
+            self.start_animation_task(cx);
+        }
+    }
+
+    fn start_animation_task(&mut self, cx: &mut Context<Self>) {
+        self.animation_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let delay = this
+                    .update(cx, |this, _cx| {
+                        let document = this.document.as_ref()?;
+                        if !document.is_animated() {
+                            return None;
+                        }
+                        if this.animation_paused {
+                            return Some(Duration::from_millis(50));
+                        }
+                        let base = document
+                            .delays
+                            .get(this.animation_frame)
+                            .copied()
+                            .unwrap_or(100) as f64;
+                        Some(Duration::from_millis(
+                            ((base * 100.0 / this.animation_speed.max(1) as f64) as u64).max(10),
+                        ))
+                    })
+                    .ok()
+                    .flatten();
+                let Some(delay) = delay else {
+                    break;
+                };
+                cx.background_executor().timer(delay).await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let Some(document) = &this.document else {
+                            return false;
+                        };
+                        if !document.is_animated() {
+                            return false;
+                        }
+                        if !this.animation_paused {
+                            let count = document.meta.frames.max(1) as usize;
+                            this.animation_frame = (this.animation_frame + 1) % count;
+                            this.animation_render = None;
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn toggle_animation_pause(&mut self, cx: &mut Context<Self>) {
+        if self
+            .document
+            .as_ref()
+            .map(|document| document.is_animated())
+            .unwrap_or(false)
+        {
+            self.animation_paused = !self.animation_paused;
+            self.publish_menu_state(cx);
+            cx.notify();
+        }
+    }
+
+    fn next_animation_frame(&mut self, cx: &mut Context<Self>) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        if !document.is_animated() {
+            return;
+        }
+        let count = document.meta.frames.max(1) as usize;
+        self.animation_paused = true;
+        self.animation_frame = (self.animation_frame + 1) % count;
+        self.animation_render = None;
+        self.publish_menu_state(cx);
+        cx.notify();
+    }
+
+    fn set_animation_speed(&mut self, speed: i32, cx: &mut Context<Self>) {
+        if self
+            .document
+            .as_ref()
+            .map(|document| document.is_animated())
+            .unwrap_or(false)
+        {
+            self.animation_speed = speed.clamp(25, 1000);
+            cx.notify();
+        }
+    }
+
+    fn save_frame_as(&mut self, cx: &mut Context<Self>) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        if !document.is_animated() {
+            return;
+        }
+        let frame = self.animation_frame % document.meta.frames.max(1) as usize;
+        let Some(png) = document.frame_png_bytes(frame) else {
+            crate::windows::open_alert(cx, "Could not encode the current frame.".to_string());
+            return;
+        };
+        let directory = self
+            .image_path
+            .as_ref()
+            .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let stem = self
+            .image_path
+            .as_ref()
+            .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
+            .unwrap_or("frame");
+        let suggested = format!("{stem}-{frame}.png");
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |_this, cx| match receiver.await {
+            Ok(Ok(Some(path))) => {
+                if let Err(error) = std::fs::write(&path, png) {
+                    cx.update(|cx| {
+                        crate::windows::open_alert(cx, format!("Could not save frame: {error}"));
+                    });
+                }
+            }
+            Ok(Err(error)) => {
+                cx.update(|cx| {
+                    crate::windows::open_alert(cx, format!("Could not open save dialog: {error}"));
+                });
+            }
+            _ => {}
+        })
+        .detach();
+    }
+
+    fn toggle_slideshow(&mut self, cx: &mut Context<Self>) {
+        if self.slideshow_active {
+            self.stop_slideshow(cx);
+            return;
+        }
+        if self.image_path.is_none() {
+            return;
+        }
+        self.slideshow_active = true;
+        self.publish_menu_state(cx);
+        self.slideshow_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let delay = this
+                    .update(cx, |_this, cx| {
+                        let seconds = app_state::state(cx).settings().slideshow_timer.max(0.1);
+                        Some(Duration::from_secs_f64(seconds))
+                    })
+                    .ok()
+                    .flatten();
+                let Some(delay) = delay else {
+                    break;
+                };
+                cx.background_executor().timer(delay).await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if !this.slideshow_active {
+                            return false;
+                        }
+                        let reversed = app_state::state(cx).settings().slideshow_reversed;
+                        this.step_file(if reversed { -1 } else { 1 }, cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
+        self.slideshow_active = false;
+        self.slideshow_task = None;
+        self.publish_menu_state(cx);
+        cx.notify();
+    }
+
+    fn current_render(&mut self) -> Option<Arc<RenderImage>> {
+        let document = self.document.as_ref()?;
+        if !document.is_animated() {
+            return Some(document.render.clone());
+        }
+        let count = document.meta.frames.max(1) as usize;
+        let index = self.animation_frame % count;
+        if self
+            .animation_render
+            .as_ref()
+            .map(|(cached_index, _)| *cached_index)
+            != Some(index)
+            && let Some(image) = document.frame_image(index)
+        {
+            self.animation_render = Some((index, image));
+        }
+        self.animation_render
+            .as_ref()
+            .map(|(_, image)| image.clone())
+            .or_else(|| Some(document.render.clone()))
+    }
+
+    fn copy_current(&self, cx: &mut Context<Self>) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let Some(path) = self.image_path.as_ref() else {
+            return;
+        };
+        let mut entries = vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+            smallvec::smallvec![path.clone()],
+        ))];
+        if let Some(png) = document.png_bytes() {
+            entries.push(ClipboardEntry::Image(gpui_kit::Image::from_bytes(
+                gpui_kit::ImageFormat::Png,
+                png,
+            )));
+        }
+        entries.push(ClipboardEntry::String(ClipboardString::new(
+            path.display().to_string(),
+        )));
+        cx.write_to_clipboard(ClipboardItem { entries });
+    }
+
+    fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        let mut external_paths = Vec::new();
+        let mut image_paths = Vec::new();
+        let mut text_paths = Vec::new();
+        let mut urls = Vec::new();
+
+        for entry in item.entries {
+            match entry {
+                ClipboardEntry::ExternalPaths(external) => {
+                    external_paths.extend(external.paths().iter().cloned());
+                }
+                ClipboardEntry::Image(image) => {
+                    let extension = image.format.extension();
+                    let path = std::env::temp_dir().join(format!(
+                        "picviewer-clipboard-{}.{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|duration| duration.as_nanos())
+                            .unwrap_or(0),
+                        extension
+                    ));
+                    if std::fs::write(&path, &image.bytes).is_ok() {
+                        image_paths.push(path);
+                    }
+                }
+                ClipboardEntry::String(text) => {
+                    let text = text.text.trim().to_string();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if text.starts_with("http://") || text.starts_with("https://") {
+                        urls.push(text);
+                    } else {
+                        let candidate = PathBuf::from(&text);
+                        if candidate.is_file() {
+                            text_paths.push(candidate);
+                        }
+                    }
+                }
+            }
+        }
+
+        // A copied image normally carries both the original path and pixels.
+        // Prefer the path so we do not open the same image twice.
+        let paths = if !external_paths.is_empty() {
+            external_paths
+        } else if !image_paths.is_empty() {
+            image_paths
+        } else {
+            text_paths
+        };
+        if !paths.is_empty() {
+            self.open_dropped_files(paths, cx);
+        }
+        for url in urls {
+            crate::windows::open_url(cx, url);
+        }
+    }
+
+    pub fn open_dropped_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut paths = paths.into_iter();
+        if let Some(first) = paths.next() {
+            self.open_path(first, true, cx);
+        }
+        for path in paths {
+            crate::windows::open_main_window(cx, Some(path));
+        }
+    }
+
     fn open_url_dialog(&mut self, cx: &mut Context<Self>) {
         crate::windows::open_open_url_window(cx);
+    }
+
+    pub fn image_path_ref(&self) -> Option<&std::path::Path> {
+        self.image_path.as_deref()
     }
 
     pub fn has_image(&self) -> bool {
@@ -916,12 +1296,6 @@ impl MainWindow {
     fn close_context_menu(&mut self, cx: &mut Context<Self>) {
         self.context_menu = None;
         cx.notify();
-    }
-
-    fn todo(&self, what: &'static str) {
-        eprintln!(
-            "picViewerApp: `{what}` is part of the viewer core and will be implemented next."
-        );
     }
 
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1061,10 +1435,17 @@ impl MainWindow {
                 .icon(icons::SAVE)
                 .shortcut(sc("saveframeas").unwrap_or_default())
                 .enabled(has_animation),
-            MenuEntry::action("Pause", Pause)
-                .icon(icons::PAUSE)
-                .shortcut(sc("pause").unwrap_or_default())
-                .enabled(has_animation),
+            MenuEntry::action(
+                if self.animation_paused {
+                    "Resume"
+                } else {
+                    "Pause"
+                },
+                Pause,
+            )
+            .icon(icons::PAUSE)
+            .shortcut(sc("pause").unwrap_or_default())
+            .enabled(has_animation),
             MenuEntry::action("Next Frame", NextFrame)
                 .shortcut(sc("nextframe").unwrap_or_default())
                 .enabled(has_animation),
@@ -1079,9 +1460,16 @@ impl MainWindow {
                 .shortcut(sc("increasespeed").unwrap_or_default())
                 .enabled(has_animation),
             MenuEntry::separator(),
-            MenuEntry::action("Start Slideshow", ToggleSlideshow)
-                .icon(icons::PLAY)
-                .enabled(has_image),
+            MenuEntry::action(
+                if self.slideshow_active {
+                    "Stop Slideshow"
+                } else {
+                    "Start Slideshow"
+                },
+                ToggleSlideshow,
+            )
+            .icon(icons::PLAY)
+            .enabled(has_image),
             MenuEntry::action("Settings...", Settings)
                 .icon(icons::SETTINGS)
                 .shortcut(sc("options").unwrap_or_default()),
@@ -1174,27 +1562,6 @@ impl MainWindow {
         mut root: gpui_kit::Stateful<gpui_kit::Div>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        macro_rules! stub {
-            ($action:ty, $name:literal) => {
-                root = root.on_action(cx.listener(|this, _: &$action, _window, _cx| {
-                    this.todo($name);
-                }));
-            };
-        }
-        stub!(Copy, "copy");
-        stub!(Paste, "paste");
-        stub!(RotateRight, "rotate right");
-        stub!(RotateLeft, "rotate left");
-        stub!(Mirror, "mirror");
-        stub!(Flip, "flip");
-        stub!(SaveFrameAs, "save frame as");
-        stub!(Pause, "pause");
-        stub!(NextFrame, "next frame");
-        stub!(DecreaseSpeed, "decrease speed");
-        stub!(ResetSpeed, "reset speed");
-        stub!(IncreaseSpeed, "increase speed");
-        stub!(ToggleSlideshow, "toggle slideshow");
-
         macro_rules! recent {
             ($action:ty, $index:literal) => {
                 root = root.on_action(cx.listener(|this, _: &$action, _window, cx| {
@@ -1219,6 +1586,45 @@ impl MainWindow {
             }))
             .on_action(cx.listener(|this, _: &RestoreFromTrash, _window, cx| {
                 this.undo_delete(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Copy, _window, cx| {
+                this.copy_current(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RotateRight, _window, cx| {
+                this.apply_transform(ImageTransform::Rotate90, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RotateLeft, _window, cx| {
+                this.apply_transform(ImageTransform::Rotate270, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Mirror, _window, cx| {
+                this.apply_transform(ImageTransform::Mirror, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Flip, _window, cx| {
+                this.apply_transform(ImageTransform::Flip, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Pause, _window, cx| {
+                this.toggle_animation_pause(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextFrame, _window, cx| {
+                this.next_animation_frame(cx);
+            }))
+            .on_action(cx.listener(|this, _: &DecreaseSpeed, _window, cx| {
+                this.set_animation_speed(this.animation_speed - 25, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetSpeed, _window, cx| {
+                this.set_animation_speed(100, cx);
+            }))
+            .on_action(cx.listener(|this, _: &IncreaseSpeed, _window, cx| {
+                this.set_animation_speed(this.animation_speed + 25, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSlideshow, _window, cx| {
+                this.toggle_slideshow(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveFrameAs, _window, cx| {
+                this.save_frame_as(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, _window, cx| {
+                this.paste_from_clipboard(cx);
             }))
             .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, _cx| {
                 this.reveal_in_finder();
@@ -1278,6 +1684,9 @@ impl gpui_kit::Render for MainWindow {
             self.first_frame = false;
             crate::ui::window::install_main_window_close(window, cx);
             window.focus(&self.focus_handle, cx);
+        }
+        if window.is_window_active() {
+            self.publish_menu_state(cx);
         }
 
         let settings = app_state::state(cx).settings().clone();
@@ -1475,6 +1884,9 @@ impl gpui_kit::Render for MainWindow {
                 this.zoom_to_scale(target, anchor, window, cx);
                 cx.stop_propagation();
             }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                this.open_dropped_files(paths.paths().to_vec(), cx);
+            }))
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if event.keystroke.key != "escape" {
@@ -1501,7 +1913,8 @@ impl gpui_kit::Render for MainWindow {
             .size_full()
             .overflow_hidden();
 
-        if let Some(document) = &self.document {
+        let render = self.current_render();
+        if let (Some(document), Some(render)) = (&self.document, render) {
             let image_width = document.meta.width as f32;
             let image_height = document.meta.height as f32;
             let (display_width, display_height) = self.view.display_size(image_width, image_height);
@@ -1519,7 +1932,7 @@ impl gpui_kit::Render for MainWindow {
                     .w(px(display_width.max(1.0)))
                     .h(px(display_height.max(1.0)))
                     .child(
-                        img(document.render.clone())
+                        img(render)
                             .id("viewer-image")
                             .size_full()
                             .object_fit(ObjectFit::Fill),
@@ -1589,7 +2002,8 @@ impl gpui_kit::Render for MainWindow {
 
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(menu_state) = self.context_menu {
-            let entries = self.context_menu_entries(cx);
+            let mut entries = self.context_menu_entries(cx);
+            crate::i18n::translate_entries(&mut entries);
 
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| {
                 this.close_context_menu(cx);

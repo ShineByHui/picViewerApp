@@ -4068,6 +4068,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "core-foundation-sys",
+ "futures",
  "gpui-kit",
  "gpui-pre-platform",
  "image",
@@ -4077,6 +4078,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "smallvec",
  "usvg",
 ]
 

@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-use super::Platform;
+use super::{OpenWithApp, Platform};
 
 pub(crate) static PLATFORM: MacPlatform = MacPlatform;
 
@@ -83,6 +83,33 @@ impl Platform for MacPlatform {
         value.to_string()
     }
 
+    fn list_open_with_apps(&self, _path: &Path) -> Vec<OpenWithApp> {
+        let mut apps = Vec::new();
+        let mut roots = vec![
+            PathBuf::from("/Applications"),
+            PathBuf::from("/System/Applications"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            roots.push(PathBuf::from(home).join("Applications"));
+        }
+        for root in roots {
+            collect_apps(&root, 0, &mut apps);
+        }
+        apps.sort_by_key(|app| app.name.to_lowercase());
+        apps.dedup_by(|left, right| left.path == right.path);
+        apps
+    }
+
+    fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
+        std::process::Command::new("open")
+            .arg("-a")
+            .arg(app)
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("could not open {}: {error}", app.display()))
+    }
+
     fn config_dir(&self) -> Option<PathBuf> {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
     }
@@ -145,6 +172,34 @@ impl Platform for MacPlatform {
             CFRelease(left_string as _);
             CFRelease(right_string as _);
             result.into()
+        }
+    }
+}
+
+fn collect_apps(directory: &Path, depth: usize, apps: &mut Vec<OpenWithApp>) {
+    if depth > 2 || apps.len() > 200 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|extension| extension.to_str()) == Some("app") {
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("Application")
+                .to_string();
+            if name != crate::theme::APP_NAME {
+                apps.push(OpenWithApp {
+                    name,
+                    subtitle: directory.display().to_string(),
+                    path,
+                });
+            }
+        } else if path.is_dir() {
+            collect_apps(&path, depth + 1, apps);
         }
     }
 }

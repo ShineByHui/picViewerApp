@@ -97,6 +97,17 @@ pub struct ImageDocument {
     pub name: String,
     pub meta: ImageMeta,
     pub render: Arc<RenderImage>,
+    /// Frame delays in milliseconds, used by the viewer's animation controls.
+    pub delays: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageTransform {
+    Rotate90,
+    Rotate180,
+    Rotate270,
+    Mirror,
+    Flip,
 }
 
 impl ImageDocument {
@@ -126,6 +137,7 @@ impl ImageDocument {
                 name,
                 meta,
                 render,
+                delays: vec![0],
             });
         }
 
@@ -149,6 +161,18 @@ impl ImageDocument {
             ));
         }
 
+        let delays = frames
+            .iter()
+            .map(|frame| {
+                let (numerator, denominator) = frame.delay().numer_denom_ms();
+                if numerator == 0 || denominator == 0 {
+                    100
+                } else {
+                    (numerator.saturating_mul(1000) / denominator).max(10)
+                }
+            })
+            .collect();
+
         meta.format = format;
         meta.width = width;
         meta.height = height;
@@ -159,6 +183,7 @@ impl ImageDocument {
             name,
             meta,
             render: Arc::new(RenderImage::new(frames)),
+            delays,
         })
     }
 
@@ -171,6 +196,89 @@ impl ImageDocument {
         pixels
             .saturating_mul(4)
             .saturating_mul(self.meta.frames.max(1) as u64)
+    }
+
+    /// Return a transformed copy (rotation/mirror/flip). Animated frame delays
+    /// are preserved.
+    pub fn transformed(&self, transform: ImageTransform) -> Result<Self, String> {
+        use image::{Delay, Frame};
+
+        let mut frames = Vec::with_capacity(self.meta.frames as usize);
+        for index in 0..self.meta.frames as usize {
+            let mut rgba = self
+                .frame_rgba(index)
+                .ok_or_else(|| format!("could not read frame {index} for transformation"))?;
+            rgba = match transform {
+                ImageTransform::Rotate90 => image::imageops::rotate90(&rgba),
+                ImageTransform::Rotate180 => image::imageops::rotate180(&rgba),
+                ImageTransform::Rotate270 => image::imageops::rotate270(&rgba),
+                ImageTransform::Mirror => image::imageops::flip_horizontal(&rgba),
+                ImageTransform::Flip => image::imageops::flip_vertical(&rgba),
+            };
+            for pixel in rgba.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            let delay_ms = self.delays.get(index).copied().unwrap_or(100);
+            frames.push(Frame::from_parts(
+                rgba,
+                0,
+                0,
+                Delay::from_numer_denom_ms(delay_ms.max(10), 1000),
+            ));
+        }
+
+        let mut meta = self.meta.clone();
+        if matches!(
+            transform,
+            ImageTransform::Rotate90 | ImageTransform::Rotate270
+        ) {
+            std::mem::swap(&mut meta.width, &mut meta.height);
+        }
+        meta.is_svg = false;
+        let render = Arc::new(RenderImage::new(frames));
+        Ok(Self {
+            path: self.path.clone(),
+            name: self.name.clone(),
+            meta,
+            render,
+            delays: self.delays.clone(),
+        })
+    }
+
+    /// Render a single frame for the viewer's animation controls.
+    pub fn frame_image(&self, index: usize) -> Option<Arc<RenderImage>> {
+        let rgba = self.frame_rgba(index)?;
+        let mut frame = image::Frame::new(rgba);
+        for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        Some(Arc::new(RenderImage::new(vec![frame])))
+    }
+
+    /// Encode one frame as PNG.
+    pub fn frame_png_bytes(&self, index: usize) -> Option<Vec<u8>> {
+        let rgba = self.frame_rgba(index)?;
+        let mut output = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut output, ImageFormat::Png)
+            .ok()?;
+        Some(output.into_inner())
+    }
+
+    fn frame_rgba(&self, index: usize) -> Option<image::RgbaImage> {
+        let size = self.render.size(index);
+        let width = u32::try_from(size.width.0).ok()?;
+        let height = u32::try_from(size.height.0).ok()?;
+        let mut rgba = self.render.as_bytes(index)?.to_vec();
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        image::RgbaImage::from_raw(width, height, rgba)
+    }
+
+    /// Encode the first frame as PNG for the clipboard.
+    pub fn png_bytes(&self) -> Option<Vec<u8>> {
+        self.frame_png_bytes(0)
     }
 
     pub fn is_animated(&self) -> bool {
@@ -376,6 +484,53 @@ mod tests {
         assert_eq!(document.render.size(0).width.0, 7);
         assert_eq!(document.render.size(0).height.0, 3);
 
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn transforms_swap_dimensions_for_quarter_turns() {
+        let path = temp_path("png");
+        let image = ImageBuffer::from_pixel(7, 3, Rgba([10u8, 20, 30, 255]));
+        image.save(&path).unwrap();
+        let document = ImageDocument::load(&path).unwrap();
+
+        let rotated = document.transformed(ImageTransform::Rotate90).unwrap();
+        assert_eq!((rotated.meta.width, rotated.meta.height), (3, 7));
+        let mirrored = document.transformed(ImageTransform::Mirror).unwrap();
+        assert_eq!((mirrored.meta.width, mirrored.meta.height), (7, 3));
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn decodes_animated_gif_and_frame_images() {
+        use image::{Delay, Frame, ImageBuffer, Rgba};
+
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);
+            let make = |color| {
+                Frame::from_parts(
+                    ImageBuffer::from_pixel(4, 3, Rgba(color)),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(100, 1000),
+                )
+            };
+            encoder
+                .encode_frames(vec![make([255, 0, 0, 255]), make([0, 0, 255, 255])])
+                .unwrap();
+        }
+        let path = temp_path("gif");
+        fs::write(&path, &bytes).unwrap();
+        let document = ImageDocument::load(&path).unwrap();
+        assert!(document.is_animated());
+        assert_eq!(document.meta.frames, 2);
+        assert_eq!(document.delays.len(), 2);
+        let frame = document.frame_image(1).unwrap();
+        assert_eq!(frame.size(0).width.0, 4);
+        assert_eq!(frame.size(0).height.0, 3);
+        assert!(document.frame_png_bytes(1).is_some());
         let _ = fs::remove_file(path);
     }
 

@@ -21,6 +21,13 @@ use std::{
 
 pub use common::{fallback_natural_cmp, is_valid_file_name as common_is_valid_file_name};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenWithApp {
+    pub name: String,
+    pub path: PathBuf,
+    pub subtitle: String,
+}
+
 /// Operating-system services that differ between desktop platforms.
 pub trait Platform: Send + Sync {
     /// Move a file to the system trash and return its resulting path, which is
@@ -35,6 +42,16 @@ pub trait Platform: Send + Sync {
     /// Rename/move a file within the same filesystem.
     fn rename(&self, from: &Path, to: &Path) -> Result<(), String> {
         common::rename(from, to)
+    }
+
+    /// Applications that can open `path`, for the Open With picker.
+    fn list_open_with_apps(&self, _path: &Path) -> Vec<OpenWithApp> {
+        Vec::new()
+    }
+
+    /// Open `path` with a specific application.
+    fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
+        common::open_with(path, app)
     }
 
     /// Restore a previously trashed file.

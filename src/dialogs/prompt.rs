@@ -111,10 +111,15 @@ impl PromptDialog {
                 crate::windows::perform_rename(cx, path.clone(), new_name);
             }
             PromptKind::OpenUrl => {
-                eprintln!(
-                    "picViewerApp: downloading `{}` is part of the network stage.",
-                    self.value
-                );
+                let url = self.value.trim().to_string();
+                if !url.starts_with("http://") && !url.starts_with("https://") {
+                    crate::windows::open_alert(
+                        cx,
+                        "Only http:// and https:// URLs are supported.".to_string(),
+                    );
+                    return;
+                }
+                crate::windows::open_url(cx, url);
             }
         }
         crate::ui::window::hide_window(window);

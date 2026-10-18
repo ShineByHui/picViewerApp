@@ -1,12 +1,12 @@
 # picViewerApp / qView UI 复刻（Rust + GPUI）
 
 这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（版本 7.0）界面与交互结构的项目。
-当前阶段已完成界面复刻和查看器核心 P0（真实解码、缩放/平移、文件夹导航、预加载缓存）；
-旋转、幻灯片、其余文件操作、联网等仍保留对应的方法/动作块，后续逐步补齐。
+当前已完成界面复刻、查看器核心、打开/拖拽/剪贴板、删除/撤销/重命名、旋转/镜像/翻转、
+动画控制/幻灯片、Open URL/Open With、更新检查入口和多语言菜单。
 
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）
-- UI 文案保持 qView 的英文原文，以便逐项对照
+- UI 文案以英文为源字符串；菜单/右键菜单已接入 qView 翻译表，其余窗口仍在逐步覆盖
 - 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
 - 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 已有接口
 
@@ -59,13 +59,13 @@
 - **Shortcuts**：36 条动作快捷键列表、双击编辑、键位捕获、冲突校验、恢复默认、
   持久化并即时重新注册全局键位。
 - **颜色选择**：macOS 风格调色板弹层。
-- **语言选择**：完整语言列表与 “Restart Required” 提示。
+- **语言选择**：完整语言列表与 “Restart Required” 提示；菜单/右键菜单按所选语言显示。
 - **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
   Open URL…、删除确认、Open With。
-- **行为**：原生 Open 对话框（多选，GPUI `prompt_for_paths`）、双击切换全屏、
-  ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
-  设置实时应用到主窗口（背景色、标题栏文本、强制深色标题栏）、首次启动欢迎窗口、
-  通过命令行参数 / Open Recent 打开的图片会写入 Open Recent、`Quit on last window closed` 生效。
+- **行为**：原生 Open 对话框（多选）、拖拽文件打开、复制/粘贴（图片、文件路径、URL）、
+  双击切换全屏、ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
+  设置实时应用到所有主窗口、首次启动欢迎窗口、通过命令行参数 / Open Recent 打开的图片会写入 Open Recent、
+  `Quit on last window closed` 生效；多窗口使用 active-window 路由。
 
 ## 查看器核心（P0，已实现）
 
@@ -73,7 +73,8 @@
   用 `usvg` + GPUI `SvgRenderer` 支持 SVG（按 4096 px 最长边栅格化）；
   读取 EXIF 方向并自动校正宽高；超过 8GiB 的图像拒绝解码。
 - **错误状态**：解码失败时在画布中显示文件名和具体错误，不会静默空白。
-- **动画**：GIF / 动态 WebP 的多帧与帧延迟直接交给 GPUI `img()` 播放。
+- **动画**：GIF / 动态 WebP 逐帧控制；Pause/Resume、Next Frame、速度 ±25%、Reset Speed，
+  自定义帧循环保留各帧延迟，幻灯片支持正/反向与 Settings 中的 timer。
 - **预加载 / 缓存**：后台线程解码；Adjacent 预加载 ±1、Extended ±4，
   按解码内存限制缓存（256MB / 2GB），文件大小变化时丢弃旧缓存。
 - **视口**：Zoom In/Out、Reset Zoom（适应窗口）、Original Size（100% 物理像素）、
@@ -91,30 +92,29 @@
 ## 文件操作（打开 / 删除 / 撤销 / 重命名）
 
 - Open 对话框（多选，GPUI 跨平台路径选择器）
+- 拖拽文件打开、复制/粘贴（路径 + 位图）
 - Move to Trash（macOS `NSFileManager`，Linux freedesktop Trash）与永久删除
 - `Restore from Trash` 撤销栈、`askdelete`（含 Do not ask again）、`afterdelete`
   （Move Back / Do Nothing / Move Forward）已生效
 - 删除/撤销后自动刷新文件夹、菜单 enablement、撤销栈和当前图像
 - Rename… 已接通：校验同名/非法文件名/目标已存在，重命名后重新加载并刷新文件夹
-- Open With、Open URL、复制/粘贴等仍未实现；Windows Recycle Bin 后端尚未接入
+- Open URL：后台下载（64MB 上限）到临时文件后打开
+- Open With：扫描 macOS 应用、可用 Other… 选择任意应用启动
+- Windows Recycle Bin 后端尚未接入
 
-## 功能桩（后续实现）
-
-这些动作目前**只保留方法块和日志**，界面已接好，等后续功能阶段实现：
+## 仍待实现
 
 | 区域 | 当前状态 | 位置 |
 | --- | --- | --- |
-| 拖拽文件打开 | 未实现 | `MainWindow` / 窗口事件 |
-| 旋转、镜像、翻转 | 日志桩 | `MainWindow::attach_actions` |
-| 幻灯片 / GIF 暂停、逐帧、速度 | 日志桩 | 同上 |
-| 复制 / 粘贴 | 日志桩 | 同上 |
-| Open URL 下载 | 输入框已就绪，下载待实现 | `src/dialogs/prompt.rs` |
-| Open With 启动应用 | 选择窗口已就绪，启动待实现 | `src/dialogs/open_with.rs` |
-| 更新检查 / 站点链接 | 日志桩 | `src/dialogs/about.rs` |
 | 隐藏标题栏、Dock 最近文件、窗口几何持久化 | 设置项已存在，系统集成待实现 | — |
+| 更新检查 | 已有 `Check for Updates…`；需通过 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
+| i18n 全覆盖 | 菜单/右键菜单已翻译；Settings/About/Welcome/对话框仍为英文 | `src/i18n.rs` |
+| HEIC/JP2/JXL/AVIF、ICC/Display P3 | 未实现 | `src/image_document.rs` |
+| Windows Recycle Bin | 接口已就绪，后端未实现 | `src/platform/windows.rs` |
+| 打包/文件关联/签名 | 未实现 | — |
 
 图像解码使用 `image` crate（静态图）与 GPUI `SvgRenderer`（SVG），
-GIF/WebP 动画由 GPUI `img()` 播放。EXIF 方向、透明通道、预加载与相邻文件缓存已实现。
+GIF/WebP 动画由查看器自己的帧循环播放，以便暂停/逐帧/调速。EXIF 方向、透明通道、预加载与相邻文件缓存已实现。
 尚未支持：HEIC/HEIF、JPEG 2000、JXL、AVIF、ICC 色彩管理/Display P3 转换；
 超大图像会在后台解码但不会自动降采样。
 
@@ -124,8 +124,9 @@ GIF/WebP 动画由 GPUI `img()` 播放。EXIF 方向、透明通道、预加载�
 # 直接运行（空查看器）
 cargo run --offline
 
-# 启动时显示一张图片
+# 启动时显示一张或多张图片
 cargo run --offline -- docs/demo.jpg
+cargo run --offline -- docs/demo.jpg /path/to/other.png
 
 # 发布构建
 cargo build --release --offline
@@ -223,10 +224,10 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 
 ## 已知差异 / 后续
 
-- 未实现 i18n（界面保持英文原文）；语言设置只会提示重启。
+- i18n 目前覆盖菜单和右键菜单；Settings/About/Welcome/对话框仍为英文，语言切换需重启。
 - 未实现 HEIC/HEIF、JPEG 2000、JXL、AVIF 解码；未做 ICC 色彩管理与 Display P3 转换。
 - SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
-- 未实现拖拽打开、旋转/镜像/翻转、幻灯片、复制/粘贴、Open URL、Open With、更新检查。
+- 更新检查需要配置 `PICVIEWER_UPDATE_URL`；未内置发布 feed。
 - 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
 - 与上游 qView 源码的完整差距表（已对齐 / 仍未对齐）见 [HANDOFF.md](HANDOFF.md) §7.3；
   迁移差异与架构建议见 §12。
@@ -235,7 +236,7 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
   （`setExcludedFromWindowsMenu` 未能完全阻止）；不影响主界面和其他菜单项。
 - `Hide titlebar`、Dock 最近文件、窗口几何记忆等少数设置目前只保存状态，未系统级生效。
-- 多窗口时菜单的“是否有图片”状态是全局的；单窗口使用与 qView 的默认场景一致。
+- 多窗口已改为 active-window 菜单/操作路由；窗口注册表不做关闭清理（窗口通常只隐藏）。
 - `--settings` / `--welcome` / `--about` 是开发用启动开关，不属于最终产品界面。
 
 ## 致谢与许可
