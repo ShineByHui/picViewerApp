@@ -28,6 +28,8 @@ pub struct AppState {
     pub latest_update_version: Option<String>,
     pub active_main: Option<Entity<MainWindow>>,
     pub main_windows: Vec<Entity<MainWindow>>,
+    /// Window titles for the Window menu, keyed by entity id.
+    pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
     pub options_window: Option<AnyWindowHandle>,
     pub options_view: Option<Entity<OptionsDialog>>,
     pub about_window: Option<AnyWindowHandle>,
@@ -66,6 +68,7 @@ impl AppState {
             latest_update_version: None,
             active_main: None,
             main_windows: Vec::new(),
+            window_titles: std::collections::HashMap::new(),
             options_window: None,
             options_view: None,
             about_window: None,

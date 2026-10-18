@@ -285,7 +285,9 @@ pub fn prune_main_windows(cx: &mut App) {
         .into_iter()
         .filter(|view| view.downgrade().read_with(cx, |_, _| ()).is_ok())
         .collect();
+    let alive_ids: Vec<_> = alive.iter().map(|view| view.entity_id()).collect();
     let state = cx.global_mut::<AppState>();
+    state.window_titles.retain(|id, _| alive_ids.contains(id));
     state.main_windows = alive.clone();
     let active_alive = state
         .active_main
@@ -299,6 +301,24 @@ pub fn prune_main_windows(cx: &mut App) {
     if !active_alive {
         state.active_main = alive.last().cloned();
     }
+}
+
+/// Raise the Nth main window, mirroring AppKit's Window menu entries.
+pub fn focus_main_window(cx: &mut App, index: usize) {
+    let target = cx
+        .global::<AppState>()
+        .main_windows
+        .get(index)
+        .cloned()
+        .filter(|view| entity_is_alive(view, cx));
+    let Some(target) = target else {
+        return;
+    };
+    cx.global_mut::<AppState>().active_main = Some(target.clone());
+    // No `Window` handle is available from an app-level action, so fall back to
+    // the App-level update that only re-renders; AppKit already knows the window
+    // from the menu item's target.
+    target.update(cx, |_, cx| cx.notify());
 }
 
 /// Persist the active main window's frame. Used by Cmd+Q/AppleScript quit,
@@ -1193,6 +1213,30 @@ pub fn register_global_actions(cx: &mut App) {
         if let Some(handle) = cx.active_window() {
             let _ = handle.update(cx, |_, window, _| window.zoom_window());
         }
+    });
+    cx.on_action(move |_: &actions::FocusWindow0, cx| {
+        focus_main_window(cx, 0);
+    });
+    cx.on_action(move |_: &actions::FocusWindow1, cx| {
+        focus_main_window(cx, 1);
+    });
+    cx.on_action(move |_: &actions::FocusWindow2, cx| {
+        focus_main_window(cx, 2);
+    });
+    cx.on_action(move |_: &actions::FocusWindow3, cx| {
+        focus_main_window(cx, 3);
+    });
+    cx.on_action(move |_: &actions::FocusWindow4, cx| {
+        focus_main_window(cx, 4);
+    });
+    cx.on_action(move |_: &actions::FocusWindow5, cx| {
+        focus_main_window(cx, 5);
+    });
+    cx.on_action(move |_: &actions::FocusWindow6, cx| {
+        focus_main_window(cx, 6);
+    });
+    cx.on_action(move |_: &actions::FocusWindow7, cx| {
+        focus_main_window(cx, 7);
     });
     cx.on_action(|_: &actions::BringAllToFront, cx| {
         cx.activate(true);

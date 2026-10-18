@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a minimal, unsigned (ad-hoc signed when available) macOS app bundle.
+# Build a macOS .app bundle.
+#
 # Usage:
-#   ./scripts/bundle-macos.sh              # release build
-#   PROFILE=debug ./scripts/bundle-macos.sh
+#   ./scripts/bundle-macos.sh                 # release, ad-hoc signed
+#   PROFILE=debug ./scripts/bundle-macos.sh   # debug build
+#   CODESIGN_IDENTITY="Developer ID Application: ..." ./scripts/bundle-macos.sh
+#   NOTARIZE=1 CODESIGN_IDENTITY=... ./scripts/bundle-macos.sh
+#
+# Signing/notarizing needs a Developer ID certificate in the login keychain and,
+# for notarization, `xcrun notarytool` credentials stored as a keychain profile
+# (see NOTARY_PROFILE below).
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 PROFILE="${PROFILE:-release}"
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-picviewer-notary}"
+ENTITLEMENTS="$ROOT/scripts/entitlements.plist"
+
 if [[ "$PROFILE" == "release" ]]; then
   cargo build --release --offline
 else
@@ -20,12 +31,16 @@ APP="$ROOT/dist/picViewerApp.app"
 BIN="$ROOT/target/$PROFILE/picViewerApp"
 VERSION="$(sed -n 's/pub const APP_VERSION: &str = "\(.*\)";/\1/p' src/theme.rs | head -1)"
 BUNDLE_ID="com.picviewerapp.PicViewerApp"
+MIN_MACOS="13.0"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/picViewerApp"
 cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/MacOS/picViewerApp"
+
+# A PkgInfo file is still expected by some Launch Services paths.
+printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -43,7 +58,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -60,6 +75,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
         <string>public.svg-image</string>
         <string>com.compuserve.gif</string>
         <string>org.webmproject.webp</string>
+        <string>public.heic</string>
+        <string>public.avif</string>
+        <string>public.jpeg-2000</string>
+        <string>public.jpeg-xl</string>
       </array>
     </dict>
   </array>
@@ -67,8 +86,31 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
+  echo "Signing ad-hoc (set CODESIGN_IDENTITY to sign for distribution)"
+  codesign --force --options runtime --timestamp=none \
+    --entitlements "$ENTITLEMENTS" --sign - "$APP" >/dev/null
+else
+  echo "Signing with: $CODESIGN_IDENTITY"
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ENTITLEMENTS" --sign "$CODESIGN_IDENTITY" "$APP"
+  codesign --verify --deep --strict --verbose=2 "$APP"
+  spctl --assess --type execute --verbose=2 "$APP" || \
+    echo "spctl rejected the app (expected until it is notarized)"
+fi
+
+if [[ "${NOTARIZE:-0}" == "1" ]]; then
+  if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
+    echo "NOTARIZE=1 requires a real CODESIGN_IDENTITY" >&2
+    exit 1
+  fi
+  ZIP="$ROOT/dist/picViewerApp-$VERSION.zip"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$APP"
+  rm -f "$ZIP"
+  echo "Notarized and stapled $APP"
 fi
 
 echo "Bundled $APP"

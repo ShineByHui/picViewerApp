@@ -409,8 +409,7 @@ src/main.rs
 | --- | --- | --- |
 | i18n 细节 | 主要界面已中文化；MIME、日期、技术错误等仍可能英文 | `src/i18n.rs` + 各 UI 文件 |
 | 更新 feed | `Check for Updates…` 已实现，需 `PICVIEWER_UPDATE_URL` | `src/windows.rs` |
-| 正式打包/签名/公证 | `scripts/bundle-macos.sh` 生成 `.app` + 文件关联；仅 ad-hoc 签名 | `scripts/` |
-| Linux/Windows 安装包 | 未做 | — |
+| 系统级安装器（deb/rpm/msi） | 未做，只有 tar.gz / zip | `scripts/` |
 | 原生 Cocoa 右键菜单 / Window 菜单动态列表 | 自绘菜单 / 静态 Window 菜单 | 平台集成层 |
 
 补充：
@@ -424,6 +423,13 @@ src/main.rs
   撤销通过 `trash::os_limited::list` 找到原路径后 `restore_all`。
 - Dock 菜单（New Window / Open）、标题栏 proxy icon（`setRepresentedURL`）已接入。
 - 文件对话框没有原生类型过滤，选择后由 `filter_selected_images` 过滤并提示跳过数量。
+- 动画帧也会重采样（`ANIMATION_RESAMPLE_BUDGET` 限制 4MP，超出回退 GPU 采样）。
+- Window 菜单加了动态窗口列表：GPUI 只在菜单名正好是 `Window` 时才接
+  `setWindowsMenu:`，翻译后会失效，所以自己按 `main_windows` 生成
+  `FocusWindow0..7` 条目。
+- 打包：`bundle-macos.sh`（hardened runtime + entitlements + 可选公证）、
+  `bundle-linux.sh`（tar.gz + desktop entry + hicolor 图标）、
+  `bundle-windows.ps1`（zip）。
 - 缩放画质已接入：`src/resample.rs` 按 `filteringenabled` / `scalingenabled` 选择
   Lanczos3 或 Nearest，默认走 `fast_image_resize`（SIMD），关闭 feature 时回退
   `image::imageops::resize`；50ms debounce、3× 上限、接近原尺寸时跳过，对齐 qView。
@@ -444,7 +450,6 @@ src/main.rs
 | 多文件打开 / 最近活动窗口复用 | `qvapplication.cpp::pickFile/getMainWindow` | Open 多选和 CLI 多文件都会开多个窗口；active-window 路由已实现 |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 自绘菜单（视觉接近，但无系统菜单树）；菜单项已 i18n |
 | Window 菜单窗口列表 | `QVCocoaFunctions::setWindowMenu` | 目前是静态 Minimize/Zoom/Bring All |
-| .app 正式签名/公证 | 构建配置 | `scripts/bundle-macos.sh` 已做 `.app`/图标/文件关联/ad-hoc 签名 |
 
 #### 本轮已对齐（2026-10-18）
 

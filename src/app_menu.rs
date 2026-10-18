@@ -153,12 +153,20 @@ pub fn build(cx: &App) -> Vec<Menu> {
         ])
     };
 
-    let window_menu = menu("Window").items([
+    let mut window_items = vec![
         menu_action("Minimize", MinimizeWindow),
         menu_action("Zoom", ZoomWindow),
         MenuItem::separator(),
         menu_action("Bring All to Front", BringAllToFront),
-    ]);
+    ];
+    // GPUI only feeds AppKit's `setWindowsMenu:` when the menu is literally
+    // named "Window", so translated menus never get the automatic window list.
+    // Build it ourselves from the open main windows.
+    if let Some(entries) = window_list_menu(state) {
+        window_items.push(MenuItem::separator());
+        window_items.extend(entries);
+    }
+    let window_menu = menu("Window").items(window_items);
 
     let mut menus = Vec::new();
     if macos {
@@ -187,6 +195,34 @@ pub fn build(cx: &App) -> Vec<Menu> {
     menus.push(help_menu);
 
     menus
+}
+
+/// One entry per open main window, so the Window menu mirrors AppKit's list.
+fn window_list_menu(state: &AppState) -> Option<Vec<MenuItem>> {
+    if state.main_windows.is_empty() {
+        return None;
+    }
+    let mut items = Vec::new();
+    for (index, window) in state.main_windows.iter().take(8).enumerate() {
+        let title = state
+            .window_titles
+            .get(&window.entity_id())
+            .cloned()
+            .unwrap_or_else(|| crate::theme::APP_NAME.to_string());
+        let label = format!("{}  {}", index + 1, title);
+        let item = match index {
+            0 => MenuItem::action(label, FocusWindow0),
+            1 => MenuItem::action(label, FocusWindow1),
+            2 => MenuItem::action(label, FocusWindow2),
+            3 => MenuItem::action(label, FocusWindow3),
+            4 => MenuItem::action(label, FocusWindow4),
+            5 => MenuItem::action(label, FocusWindow5),
+            6 => MenuItem::action(label, FocusWindow6),
+            _ => MenuItem::action(label, FocusWindow7),
+        };
+        items.push(item);
+    }
+    Some(items)
 }
 
 fn recents_menu(state: &AppState) -> Menu {

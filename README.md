@@ -65,7 +65,7 @@
 - **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
   Open URL…、删除确认、Open With。
 - **系统集成**：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 最近文件、CLI `--help/--version`；
-  提供 `scripts/bundle-macos.sh` 生成 `.app` 和图片文件关联。
+  提供 `scripts/bundle-macos.sh` / `bundle-linux.sh` / `bundle-windows.ps1` 生成三平台产物。
 - **行为**：原生 Open 对话框（多选）、拖拽文件打开、复制/粘贴（图片、文件路径、URL）、
   双击切换全屏、ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
   设置实时应用到所有主窗口、首次启动欢迎窗口、通过命令行参数 / Open Recent 打开的图片会写入 Open Recent、
@@ -114,7 +114,6 @@
 | --- | --- | --- |
 | 更新检查 | 已有 `Check for Updates…`；需通过 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
 | i18n 细节 | 主要界面已中文化；技术错误、MIME、日期格式等仍可能英文 | `src/i18n.rs` |
-| 正式签名/公证 | 仅有 ad-hoc 签名脚本 | `scripts/bundle-macos.sh` |
 
 缩放质量由 `src/resample.rs` 在 CPU 侧实现：`filteringenabled` 选择 Lanczos3 / Nearest，
 默认启用 `fast-resize` feature 走 `fast_image_resize` 的 SIMD 路径，关闭后回退到
@@ -228,15 +227,41 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/Window/Help 都是系统菜单；
 快捷键等价物由 GPUI 的 keymap 自动显示。右键菜单没有原生 API，由 GPUI 自绘，视觉上模仿 macOS 菜单。
 
-## macOS 打包
+## 打包
+
+### macOS
 
 ```bash
-PROFILE=debug ./scripts/bundle-macos.sh   # 或 PROFILE=release
+PROFILE=release ./scripts/bundle-macos.sh
 open dist/picViewerApp.app
+
+# 正式签名 + 公证（需要开发者证书和 notarytool 凭据）
+CODESIGN_IDENTITY="Developer ID Application: ..." \
+NOTARIZE=1 ./scripts/bundle-macos.sh
 ```
 
-脚本生成 `dist/picViewerApp.app`、`Info.plist`（图片文件关联/单实例）和图标，
-并在可用时做 ad-hoc codesign。正式分发仍需 Developer ID 签名与公证。
+脚本生成 `dist/picViewerApp.app`、`Info.plist`（图标、单实例、图片 UTI 关联）、
+`PkgInfo`，并启用 hardened runtime 签名。默认是 ad-hoc 签名，可直接本机运行；
+设置 `CODESIGN_IDENTITY` 后用真实证书签名并 `spctl` 校验，`NOTARIZE=1` 会调用
+`notarytool` 提交并 staple。公证凭据用
+`xcrun notarytool store-credentials picviewer-notary` 预先保存。
+
+### Linux
+
+```bash
+./scripts/bundle-linux.sh
+# 生成 dist/picViewerApp-<版本>-linux-<arch>/ 和 .tar.gz
+```
+
+产物包含 `bin/picViewerApp` 和 `share/applications`、`share/icons/hicolor`，
+`MimeType` 覆盖 JPEG/PNG/GIF/WebP/SVG/BMP/TIFF/HEIC/AVIF/JP2。
+
+### Windows
+
+```powershell
+./scripts/bundle-windows.ps1
+# 生成 dist\picViewerApp-<版本>-windows-<arch>\ 和 .zip
+```
 
 ## 跨平台 CI
 
@@ -252,14 +277,14 @@ Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
 - ICC 色彩管理和缩放重采样已接入；动画帧仍交给 GPU 线性采样。
 - SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
 - 更新检查需要配置 `PICVIEWER_UPDATE_URL`；未内置发布 feed。
-- 隐藏标题栏、Dock 最近文件、窗口几何已接入；`.app` 打包脚本已完成，签名/公证仍待做。
+- 隐藏标题栏、Dock 最近文件、窗口几何、标题栏 proxy icon 已接入；三平台打包脚本已完成。
 - 与上游 qView 源码的完整差距表（已对齐 / 仍未对齐）见 [HANDOFF.md](HANDOFF.md) §7.3；
   迁移差异与架构建议见 §12。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
   （`setExcludedFromWindowsMenu` 未能完全阻止）；不影响主界面和其他菜单项。
-- `.app` 打包脚本只做 ad-hoc 签名；正式签名/公证和 Linux/Windows 安装包仍待补。
+- 打包脚本已提供三平台产物；正式分发仍需开发者证书签名/公证（Linux/Windows 安装包未做系统级安装器）。
 - GPUI 的 `prompt_for_paths` 没有文件类型过滤，选择后由应用侧过滤并提示跳过数量。
 - 多窗口已改为 active-window 菜单/操作路由；窗口注册表不做关闭清理（窗口通常只隐藏）。
 - `--settings` / `--welcome` / `--about` 是开发用启动开关，不属于最终产品界面。

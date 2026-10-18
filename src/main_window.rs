@@ -32,6 +32,10 @@ use crate::{
     viewport::{self, ViewState},
 };
 
+/// Animations resample per frame on the render thread; keep that under a
+/// budget so playback stays smooth.
+const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
+
 /// Cache key for the display-sized texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ResampleKey {
@@ -100,6 +104,10 @@ pub struct MainWindow {
     animation_render: Option<(usize, Arc<RenderImage>)>,
     /// Texture resampled to the current display size (qView's `scaleExpensively`).
     resampled: Option<(ResampleKey, Arc<RenderImage>)>,
+    /// Target size requested for the current zoom, shared by stills and frames.
+    resample_target: Option<(u32, u32, bool)>,
+    /// Resampled frame for animations, which are produced on demand per tick.
+    animation_resampled: Option<(ResampleKey, Arc<RenderImage>)>,
     resample_task: Option<Task<()>>,
     resample_debounce: Option<Task<()>>,
     resample_generation: u64,
@@ -156,6 +164,8 @@ impl MainWindow {
             animation_speed: 100,
             animation_render: None,
             resampled: None,
+            resample_target: None,
+            animation_resampled: None,
             resample_task: None,
             resample_debounce: None,
             resample_generation: 0,
@@ -937,6 +947,14 @@ impl MainWindow {
                 state.active_main.as_ref().map(|view| view.entity_id()),
             )
         };
+        // Keep the Window menu list in sync even for background windows.
+        {
+            let title = self.title_text.to_string();
+            let state = cx.global_mut::<AppState>();
+            if state.window_titles.get(&entity_id) != Some(&title) {
+                state.window_titles.insert(entity_id, title);
+            }
+        }
         if !active {
             return;
         }
@@ -1064,6 +1082,7 @@ impl MainWindow {
     fn stop_animation(&mut self) {
         self.animation_task = None;
         self.animation_render = None;
+        self.animation_resampled = None;
         self.animation_frame = 0;
         self.animation_paused = false;
         self.animation_speed = 100;
@@ -1122,6 +1141,7 @@ impl MainWindow {
                             let count = document.meta.frames.max(1) as usize;
                             this.animation_frame = (this.animation_frame + 1) % count;
                             this.animation_render = None;
+                            this.animation_resampled = None;
                             cx.notify();
                         }
                         true
@@ -1344,9 +1364,43 @@ impl MainWindow {
         } else {
             document.render.clone()
         };
-        // A display-sized texture wins for stills; animations would need one
-        // resample per frame, which is not worth the CPU cost.
         if document.is_animated() {
+            // Animated frames are resampled one at a time, synchronously, at the
+            // size the current zoom asks for. Frames are small enough that this
+            // stays under a frame budget, and it keeps `filteringenabled`
+            // consistent between stills and animations.
+            let Some((width, height, smooth)) = self.resample_target else {
+                return Some(frame);
+            };
+            let index = self.animation_frame % document.meta.frames.max(1) as usize;
+            let key = ResampleKey {
+                frame: index,
+                width,
+                height,
+                smooth,
+            };
+            if self.animation_resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
+                return self
+                    .animation_resampled
+                    .as_ref()
+                    .map(|(_, image)| image.clone());
+            }
+            let resample = if smooth {
+                crate::resample::Resample::Smooth
+            } else {
+                crate::resample::Resample::Nearest
+            };
+            // Resampling every tick is only worth it while shrinking; past a
+            // pixel budget it would stutter the animation loop.
+            let pixels = (width as u64).saturating_mul(height as u64);
+            if pixels > ANIMATION_RESAMPLE_BUDGET {
+                return Some(frame);
+            }
+            let resized = crate::resample::resize_render_image(&frame, width, height, resample, 1);
+            if let Some(resized) = resized {
+                self.animation_resampled = Some((key, resized.clone()));
+                return Some(resized);
+            }
             return Some(frame);
         }
         if let Some((_, image)) = self.resampled.clone() {
@@ -1387,10 +1441,6 @@ impl MainWindow {
         else {
             return;
         };
-        if frame_count > 1 {
-            self.resampled = None;
-            return;
-        }
         let settings = app_state::state(cx).settings().clone();
         let zoom = self.view.scale;
         let display = (
@@ -1406,28 +1456,34 @@ impl MainWindow {
             zoom,
         ) else {
             self.resampled = None;
+            self.animation_resampled = None;
+            self.resample_target = None;
             return;
-        };
-        let frame = if frame_count > 1 {
-            self.animation_frame % frame_count as usize
-        } else {
-            0
         };
         let smooth = crate::resample::Resample::from_filtering_enabled(settings.filtering_enabled)
             == crate::resample::Resample::Smooth;
-        let key = ResampleKey {
-            frame,
-            width,
-            height,
-            smooth,
-        };
         // Magnifying with the smooth kernel would only double-blur what the GPU
         // already interpolates, so leave those to the GPU. Nearest resampling is
         // still worth it: it is what makes pixel art crisp past 100%.
         if width > image_width && height > image_height && smooth {
             self.resampled = None;
+            self.animation_resampled = None;
+            self.resample_target = None;
             return;
         }
+        self.resample_target = Some((width, height, smooth));
+        self.animation_resampled = None;
+        if frame_count > 1 {
+            // Animations resample per frame inside `current_render`.
+            self.resampled = None;
+            return;
+        }
+        let key = ResampleKey {
+            frame: 0,
+            width,
+            height,
+            smooth,
+        };
         if self.resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
             return;
         }
