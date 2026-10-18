@@ -1181,7 +1181,12 @@ impl MainWindow {
         let mut entries = vec![ClipboardEntry::ExternalPaths(ExternalPaths(
             smallvec::smallvec![path.clone()],
         ))];
-        if let Some(png) = document.png_bytes() {
+        let frame = if document.is_animated() {
+            self.animation_frame % document.meta.frames.max(1) as usize
+        } else {
+            0
+        };
+        if let Some(png) = document.frame_png_bytes(frame) {
             entries.push(ClipboardEntry::Image(gpui_kit::Image::from_bytes(
                 gpui_kit::ImageFormat::Png,
                 png,
