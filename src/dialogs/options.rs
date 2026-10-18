@@ -9,6 +9,7 @@ use gpui_kit::{
 
 use crate::{
     app_state::{self, AppState},
+    i18n,
     settings::{
         self, AFTER_DELETE_MODES, COLOR_SPACE_MODES, CROP_MODES, LANGUAGES, PRELOADING_MODES,
         SCROLL_ZOOM_MODES, SLIDESHOW_DIRECTIONS, SORT_MODES, Settings, TITLEBAR_MODES,
@@ -118,7 +119,7 @@ impl OptionsDialog {
         self.bindings_suspended = false;
         let windows = cx.global::<AppState>().main_windows.clone();
         for view in windows {
-            let _ = view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |_, cx| cx.notify());
         }
         self.open_select = None;
         cx.notify();
@@ -181,6 +182,7 @@ impl OptionsDialog {
         Arc::from(LANGUAGES.iter().map(|(_, name)| *name).collect::<Vec<_>>())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn combo(
         &mut self,
         cx: &mut Context<Self>,
@@ -267,13 +269,10 @@ impl OptionsDialog {
             };
             for value in values {
                 if !value.is_empty() && other.contains(value) {
+                    let shortcut = shortcuts::readable_shortcut(value);
+                    let action = shortcuts::readable_name(def.key);
                     return Some(
-                        format!(
-                            "\"{}\" is already bound to \"{}\"",
-                            shortcuts::readable_shortcut(value),
-                            shortcuts::readable_name(def.key)
-                        )
-                        .into(),
+                        i18n::tf("\"{}\" is already bound to \"{}\"", &[&shortcut, &action]).into(),
                     );
                 }
             }
@@ -351,7 +350,7 @@ impl OptionsDialog {
                         .text_size(px(18.))
                         .child(*glyph),
                 )
-                .child(*label);
+                .child(i18n::t(label));
             list = list.child(row);
         }
         div()
@@ -600,7 +599,10 @@ impl OptionsDialog {
         page = page.child(widgets::form_row_control(widgets::checkbox(
             cx,
             "options-ctrl-drag",
-            format!("{} + drag to move window", self.draft.ctrl_drag_key_name()),
+            i18n::tf(
+                "{} + drag to move window",
+                &[&self.draft.ctrl_drag_key_name()],
+            ),
             self.draft.ctrl_drag_window,
             true,
             palette,
@@ -986,7 +988,7 @@ impl OptionsDialog {
                     .px(px(6.))
                     .flex()
                     .items_center()
-                    .child("Name"),
+                    .child(i18n::t("Name")),
             )
             .child(
                 div()
@@ -996,7 +998,7 @@ impl OptionsDialog {
                     .items_center()
                     .border_l_1()
                     .border_color(rgb(palette.table_border))
-                    .child("Shortcut"),
+                    .child(i18n::t("Shortcut")),
             );
 
         let mut rows = div().flex().flex_col().w_full();
@@ -1209,15 +1211,15 @@ impl OptionsDialog {
                             .text_size(px(13.))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text))
-                            .child("Modify Shortcuts"),
+                            .child(i18n::t("Modify Shortcuts")),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(palette.secondary_text))
-                            .child(format!(
+                            .child(i18n::tf(
                                 "{} — press a new key combination",
-                                shortcuts::display_name(&def)
+                                &[&shortcuts::display_name(&def)],
                             )),
                     )
                     .child(key_field);
@@ -1315,7 +1317,7 @@ impl OptionsDialog {
                             .text_size(px(13.))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text))
-                            .child("Select Color"),
+                            .child(i18n::t("Select Color")),
                     )
                     .child(grid)
                     .child(
@@ -1380,7 +1382,7 @@ impl OptionsDialog {
                             .text_size(px(13.))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text))
-                            .child("Restart Required"),
+                            .child(i18n::t("Restart Required")),
                     )
                     .child(
                         div()
@@ -1434,6 +1436,7 @@ impl OptionsDialog {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ui_widgets_select(
     cx: &mut Context<OptionsDialog>,
     id: &'static str,
@@ -1445,7 +1448,7 @@ fn ui_widgets_select(
     select_id: SelectId,
 ) -> AnyElement {
     let value = labels.get(current).copied().unwrap_or("").to_string();
-    let select = widgets::select_box(
+    widgets::select_box(
         cx,
         format!("options-select-{id}"),
         value.into(),
@@ -1456,8 +1459,7 @@ fn ui_widgets_select(
             this.open_select = if is_open { None } else { Some(select_id) };
             cx.notify();
         },
-    );
-    select
+    )
 }
 
 fn is_double_click(event: &ClickEvent) -> bool {

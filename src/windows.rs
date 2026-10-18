@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     App, AppContext, Bounds, Entity, PathPromptOptions, TitlebarOptions, WindowBounds, WindowKind,
-    WindowOptions, http_client::AsyncBody, px, size,
+    WindowOptions, http_client::AsyncBody, point, px, size,
 };
 
 use crate::{
@@ -24,17 +24,45 @@ use crate::{
 
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!(
+            "picViewerApp {}\n\nUsage: picViewerApp [options] [file ...]\n\nOptions:\n  -h, --help       Show this help\n  -V, --version    Show the version\n      --settings   Open Settings on launch\n      --welcome    Open Welcome on launch\n      --about      Open About on launch",
+            crate::theme::APP_VERSION
+        );
+        return;
+    }
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("picViewerApp {}", crate::theme::APP_VERSION);
+        return;
+    }
     let open_settings = args.iter().any(|arg| arg == "--settings");
     let open_welcome = args.iter().any(|arg| arg == "--welcome");
     let open_about = args.iter().any(|arg| arg == "--about");
-    gpui_kit::application().run(move |cx: &mut App| {
+    let (open_tx, mut open_rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
+    let application = gpui_kit::application();
+    application.on_open_urls(move |urls| {
+        let _ = open_tx.unbounded_send(urls);
+    });
+    application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         crate::load_fonts(cx);
         app_state::init(cx);
         crate::i18n::init(&app_state::state(cx).prefs.options.language);
 
         register_global_actions(cx);
+        let quit_subscription = cx.on_app_quit(|cx| {
+            save_active_window_geometry(cx);
+            async {}
+        });
+        cx.global_mut::<AppState>().quit_subscription = Some(quit_subscription);
         rebind_keys(cx);
+        cx.spawn(async move |cx| {
+            use futures::StreamExt as _;
+            while let Some(urls) = open_rx.next().await {
+                cx.update(move |cx| handle_open_urls(cx, urls));
+            }
+        })
+        .detach();
         cx.set_menus(app_menu::build(cx));
 
         let initial_files: Vec<PathBuf> = std::env::args()
@@ -71,6 +99,32 @@ pub fn run() {
 
         cx.activate(true);
     });
+}
+
+fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
+    let mut paths = Vec::new();
+    for url in urls {
+        if url.starts_with("file://") {
+            if let Ok(parsed) = url::Url::parse(&url)
+                && let Ok(path) = parsed.to_file_path()
+            {
+                paths.push(path);
+            }
+        } else if url.starts_with("http://") || url.starts_with("https://") {
+            open_url(cx, url);
+        }
+    }
+    let mut paths = paths.into_iter();
+    if let Some(first) = paths.next() {
+        if let Some(view) = active_main_view(cx) {
+            view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
+        } else {
+            open_main_window(cx, Some(first));
+        }
+    }
+    for path in paths {
+        open_main_window(cx, Some(path));
+    }
 }
 
 pub fn rebind_keys(cx: &mut App) {
@@ -138,6 +192,34 @@ pub fn prune_main_windows(cx: &mut App) {
     }
 }
 
+/// Persist the active main window's frame. Used by Cmd+Q/AppleScript quit,
+/// where no window-close callback runs.
+pub fn save_active_window_geometry(cx: &mut App) {
+    let handles = cx.windows();
+    let handle = cx
+        .active_window()
+        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        .or_else(|| {
+            handles
+                .into_iter()
+                .find(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        });
+    let Some(handle) = handle else {
+        return;
+    };
+    let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
+        return;
+    };
+    let state = cx.global_mut::<AppState>();
+    state.prefs.window_geometry = Some(crate::settings::WindowGeometry {
+        x: bounds.origin.x.as_f32(),
+        y: bounds.origin.y.as_f32(),
+        width: bounds.size.width.as_f32(),
+        height: bounds.size.height.as_f32(),
+    });
+    state.save();
+}
+
 pub fn refresh_menus(cx: &mut App) {
     prune_main_windows(cx);
     cx.global_mut::<AppState>().prefs.audit_recents();
@@ -146,7 +228,22 @@ pub fn refresh_menus(cx: &mut App) {
 
 pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity<MainWindow> {
     prune_main_windows(cx);
-    let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(640.), px(480.)), cx));
+    let geometry = cx
+        .global::<AppState>()
+        .prefs
+        .window_geometry
+        .clone()
+        .filter(|geometry| geometry.width >= 160. && geometry.height >= 120.);
+    let bounds = geometry
+        .map(|geometry| {
+            WindowBounds::Windowed(Bounds::new(
+                point(px(geometry.x), px(geometry.y)),
+                size(px(geometry.width), px(geometry.height)),
+            ))
+        })
+        .unwrap_or_else(|| {
+            WindowBounds::Windowed(Bounds::centered(None, size(px(640.), px(480.)), cx))
+        });
     let has_file = file.is_some();
     let recent_path = file.as_ref().map(|path| path.display().to_string());
     let (_handle, view) = gpui_kit::open_window(
@@ -231,7 +328,7 @@ fn dialog_options(title: &'static str, width: f32, height: f32, cx: &mut App) ->
     WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
+            title: Some(crate::i18n::t(title).into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),
@@ -411,7 +508,7 @@ pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
         files: true,
         directories: true,
         multiple: false,
-        prompt: Some("Choose an application".into()),
+        prompt: Some(crate::i18n::t("Choose an application").into()),
     });
     cx.spawn(async move |cx| match receiver.await {
         Ok(Ok(Some(paths))) => {
@@ -427,7 +524,12 @@ pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
             });
         }
         Ok(Err(error)) => {
-            cx.update(|cx| open_alert(cx, format!("Could not open app picker: {error}")));
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    crate::i18n::tf("Could not open app picker: {}", &[&error.to_string()]),
+                )
+            });
         }
         _ => {}
     })
@@ -438,11 +540,14 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
     let platform = crate::platform::current();
     let show_checkbox = !permanent && app_state::state(cx).settings().ask_delete;
     let message = if permanent {
-        format!("Are you sure you want to delete {file_name} permanently? This can't be undone.")
+        crate::i18n::tf(
+            "Are you sure you want to delete {} permanently? This can't be undone.",
+            &[&file_name],
+        )
     } else {
-        format!(
-            "Are you sure you want to move {file_name} to the {}?",
-            platform.trash_name()
+        crate::i18n::tf(
+            "Are you sure you want to move {} to the {}?",
+            &[&file_name, &crate::i18n::t(platform.trash_name())],
         )
     };
     let checkbox = show_checkbox.then(|| "Do not ask again".to_string());
@@ -467,7 +572,9 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         let message = message.clone();
         let checkbox = checkbox.clone();
         let path = path.clone();
-        let _ = window.update(cx, |_, window, _| window.set_window_title("Delete"));
+        let _ = window.update(cx, |_, window, _| {
+            window.set_window_title(&crate::i18n::t("Delete"))
+        });
         view.update(cx, |this, cx| {
             this.reset(message, checkbox, confirm, cx);
             this.set_delete_action(path, permanent);
@@ -524,7 +631,10 @@ pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
     if target.exists() && !same_file(&path, &target) {
         open_alert(
             cx,
-            format!("A file named {} already exists.", target.display()),
+            crate::i18n::tf(
+                "A file named {} already exists.",
+                &[&target.display().to_string()],
+            ),
         );
         return;
     }
@@ -564,7 +674,12 @@ pub fn open_url(cx: &mut App, url: String) {
         let response = match request.await {
             Ok(response) => response,
             Err(error) => {
-                cx.update(|cx| open_alert(cx, format!("Could not download image: {error}")));
+                cx.update(|cx| {
+                    open_alert(
+                        cx,
+                        crate::i18n::tf("Could not download image: {}", &[&error.to_string()]),
+                    )
+                });
                 return;
             }
         };
@@ -572,7 +687,10 @@ pub fn open_url(cx: &mut App, url: String) {
             cx.update(|cx| {
                 open_alert(
                     cx,
-                    format!("Download failed with HTTP {}.", response.status()),
+                    crate::i18n::tf(
+                        "Download failed with HTTP {}.",
+                        &[&response.status().to_string()],
+                    ),
                 )
             });
             return;
@@ -587,7 +705,12 @@ pub fn open_url(cx: &mut App, url: String) {
         let mut bytes = Vec::new();
         let mut body = response.body_mut().take(MAX_DOWNLOAD + 1);
         if let Err(error) = body.read_to_end(&mut bytes).await {
-            cx.update(|cx| open_alert(cx, format!("Could not read image: {error}")));
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    crate::i18n::tf("Could not read image: {}", &[&error.to_string()]),
+                )
+            });
             return;
         }
         if bytes.len() as u64 > MAX_DOWNLOAD {
@@ -605,7 +728,12 @@ pub fn open_url(cx: &mut App, url: String) {
             extension
         ));
         if let Err(error) = std::fs::write(&path, bytes) {
-            cx.update(|cx| open_alert(cx, format!("Could not save downloaded image: {error}")));
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    crate::i18n::tf("Could not save downloaded image: {}", &[&error.to_string()]),
+                )
+            });
             return;
         }
         let path_for_open = path.clone();
@@ -661,7 +789,12 @@ pub fn check_for_updates(cx: &mut App) {
         let response = match request.await {
             Ok(response) => response,
             Err(error) => {
-                cx.update(|cx| open_alert(cx, format!("Could not check for updates: {error}")));
+                cx.update(|cx| {
+                    open_alert(
+                        cx,
+                        crate::i18n::tf("Could not check for updates: {}", &[&error.to_string()]),
+                    )
+                });
                 return;
             }
         };
@@ -669,7 +802,10 @@ pub fn check_for_updates(cx: &mut App) {
             cx.update(|cx| {
                 open_alert(
                     cx,
-                    format!("Update feed returned HTTP {}.", response.status()),
+                    crate::i18n::tf(
+                        "Update feed returned HTTP {}.",
+                        &[&response.status().to_string()],
+                    ),
                 )
             });
             return;
@@ -682,13 +818,23 @@ pub fn check_for_updates(cx: &mut App) {
             .read_to_end(&mut body)
             .await
         {
-            cx.update(|cx| open_alert(cx, format!("Could not read update feed: {error}")));
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    crate::i18n::tf("Could not read update feed: {}", &[&error.to_string()]),
+                )
+            });
             return;
         }
         let parsed: serde_json::Value = match serde_json::from_slice(&body) {
             Ok(value) => value,
             Err(error) => {
-                cx.update(|cx| open_alert(cx, format!("Invalid update feed: {error}")));
+                cx.update(|cx| {
+                    open_alert(
+                        cx,
+                        crate::i18n::tf("Invalid update feed: {}", &[&error.to_string()]),
+                    )
+                });
                 return;
             }
         };
@@ -708,15 +854,18 @@ pub fn check_for_updates(cx: &mut App) {
             } else if version_is_newer(&latest, crate::theme::APP_VERSION) {
                 open_alert(
                     cx,
-                    format!(
-                        "picViewerApp {latest} is available (current {}).\n{download}",
-                        crate::theme::APP_VERSION
+                    crate::i18n::tf(
+                        "picViewerApp {} is available (current {}).\n{}",
+                        &[&latest, crate::theme::APP_VERSION, &download],
                     ),
                 );
             } else {
                 open_alert(
                     cx,
-                    format!("picViewerApp {} is up to date.", crate::theme::APP_VERSION),
+                    crate::i18n::tf(
+                        "picViewerApp {} is up to date.",
+                        &[crate::theme::APP_VERSION],
+                    ),
                 );
             }
         });
@@ -753,7 +902,9 @@ pub fn open_alert(cx: &mut App, message: String) {
         (state.message_window, state.message_view.clone())
     };
     if let (Some(window), Some(view)) = (window, view) {
-        let _ = window.update(cx, |_, window, _| window.set_window_title("Error"));
+        let _ = window.update(cx, |_, window, _| {
+            window.set_window_title(&crate::i18n::t("Error"))
+        });
         view.update(cx, |this, cx| this.reset_alert(message, cx));
         defer_show(window, cx);
         return;
@@ -777,7 +928,7 @@ pub fn open_file_dialog(cx: &mut App) {
         files: true,
         directories: false,
         multiple: true,
-        prompt: Some("Open Images".into()),
+        prompt: Some(crate::i18n::t("Open Images").into()),
     });
 
     cx.spawn(async move |cx| match receiver.await {
@@ -803,7 +954,12 @@ pub fn open_file_dialog(cx: &mut App) {
         }
         Ok(Ok(None)) => {}
         Ok(Err(error)) => {
-            cx.update(|cx| open_alert(cx, format!("Could not open file dialog: {error}")));
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    crate::i18n::tf("Could not open file dialog: {}", &[&error.to_string()]),
+                )
+            });
         }
         Err(_) => {}
     })
@@ -836,6 +992,7 @@ fn clear_recents(cx: &mut App) {
 
 pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::Quit, cx| {
+        save_active_window_geometry(cx);
         cx.global_mut::<AppState>().save();
         cx.quit();
     });

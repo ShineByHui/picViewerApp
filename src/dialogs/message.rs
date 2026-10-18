@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
-use crate::theme::Palette;
+use crate::{i18n, theme::Palette};
 
 pub struct MessageDialog {
     message: String,
@@ -26,7 +26,7 @@ impl MessageDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            message,
+            message: i18n::t(&message),
             checkbox_label,
             checked: false,
             confirm_label,
@@ -51,7 +51,7 @@ impl MessageDialog {
         confirm_label: &'static str,
         cx: &mut Context<Self>,
     ) {
-        self.message = message;
+        self.message = i18n::t(&message);
         self.checkbox_label = checkbox_label;
         self.checked = false;
         self.confirm_label = confirm_label;
@@ -62,7 +62,7 @@ impl MessageDialog {
     }
 
     pub fn reset_alert(&mut self, message: String, cx: &mut Context<Self>) {
-        self.message = message;
+        self.message = i18n::t(&message);
         self.checkbox_label = None;
         self.checked = false;
         self.confirm_label = "OK";

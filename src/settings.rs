@@ -125,7 +125,7 @@ impl Default for Settings {
             past_actual_size_enabled: true,
             color_space_conversion: 1,
 
-            language: "system".to_string(),
+            language: "zh_Hans".to_string(),
             sort_mode: 0,
             sort_descending: false,
             preloading_mode: 1,
@@ -200,6 +200,14 @@ impl RecentFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub options: Settings,
@@ -207,6 +215,7 @@ pub struct Preferences {
     pub recents: Vec<RecentFile>,
     pub first_launch: bool,
     pub config_version: String,
+    pub window_geometry: Option<WindowGeometry>,
 }
 
 impl Default for Preferences {
@@ -217,6 +226,7 @@ impl Default for Preferences {
             recents: Vec::new(),
             first_launch: false,
             config_version: crate::theme::APP_VERSION.to_string(),
+            window_geometry: None,
         }
     }
 }
@@ -377,6 +387,11 @@ pub const AFTER_DELETE_MODES: &[&str] = &["Move Back", "Do Nothing", "Move Forwa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_to_simplified_chinese() {
+        assert_eq!(Settings::default().language, "zh_Hans");
+    }
 
     #[test]
     fn recents_audit_drops_missing_files_and_duplicates() {

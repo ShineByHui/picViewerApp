@@ -227,12 +227,13 @@ pub fn defaults_for(key: &str) -> Vec<String> {
 
 pub fn display_name(def: &ShortcutDef) -> String {
     let platform = platform::current();
-    match def.key {
+    let source = match def.key {
         "opencontainingfolder" => platform.show_in_file_manager_label(),
         "undo" => platform.restore_label().to_string(),
         "delete" => platform.move_to_trash_label().to_string(),
         _ => def.readable.to_string(),
-    }
+    };
+    crate::i18n::t(&source)
 }
 
 pub fn readable_name(key: &str) -> String {

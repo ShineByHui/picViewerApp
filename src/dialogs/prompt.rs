@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
-use crate::theme::Palette;
+use crate::{i18n, theme::Palette};
 
 #[derive(Clone, Debug)]
 pub enum PromptKind {
@@ -185,7 +185,7 @@ impl gpui_kit::Render for PromptDialog {
             self.focus_requested = false;
             window.focus(&self.focus_handle, cx);
         }
-        window.set_window_title(self.title());
+        window.set_window_title(&i18n::t(self.title()));
         let palette = Palette::for_window(window);
         let focused = self.focus_handle.is_focused(window);
 
@@ -202,7 +202,7 @@ impl gpui_kit::Render for PromptDialog {
                 div()
                     .text_size(px(13.))
                     .text_color(rgb(palette.text))
-                    .child(self.label),
+                    .child(i18n::t(self.label)),
             )
             .child(crate::ui::widgets::text_field(
                 cx,

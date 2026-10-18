@@ -84,6 +84,15 @@ pub fn t(source: &str) -> String {
     source.to_string()
 }
 
+/// Translate a template and replace `{}` placeholders in order.
+pub fn tf(source: &str, args: &[&str]) -> String {
+    let mut output = t(source);
+    for arg in args {
+        output = output.replacen("{}", arg, 1);
+    }
+    output
+}
+
 /// Translate a context menu tree in place.
 pub fn translate_entries(entries: &mut [crate::ui::menu::MenuEntry]) {
     for entry in entries {

@@ -121,6 +121,7 @@ pub fn backdrop<T: 'static>(
     .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn context_menu<T: 'static>(
     cx: &mut Context<T>,
     entries: Vec<MenuEntry>,
@@ -348,49 +349,48 @@ fn menu_panel<T: 'static>(
 
     let panel_element = panel.into_any_element();
 
-    if let Some(index) = open_submenu {
-        if let Some(submenu) = submenus.get_mut(index).and_then(|submenu| submenu.take()) {
-            if !submenu.is_empty() {
-                // Native menus open a submenu to the right, and flip it to the
-                // left of the parent when the window is too narrow.
-                let fits_right = origin.x + px(MENU_WIDTH * 2.) <= viewport_width;
-                let submenu_x = if fits_right {
-                    origin.x + px(MENU_WIDTH - 2.)
-                } else {
-                    origin.x - px(MENU_WIDTH - 2.)
-                };
-                let submenu_position = point(
-                    submenu_x,
-                    origin.y + px(row_tops.get(index).copied().unwrap_or(0.)),
-                );
-                let submenu_element = menu_panel(
-                    cx,
-                    submenu,
-                    None,
-                    submenu_position,
-                    viewport_width,
-                    level + 1,
-                    palette,
-                    on_hover,
-                    on_select,
-                    on_close,
-                );
-                let submenu_layer = deferred(
-                    anchored()
-                        .position(submenu_position)
-                        .anchor(Anchor::TopLeft)
-                        .snap_to_window_with_margin(px(6.))
-                        .child(submenu_element),
-                )
-                .priority(110 + level as usize)
-                .into_any_element();
-                return div()
-                    .flex()
-                    .flex_col()
-                    .children([panel_element, submenu_layer])
-                    .into_any_element();
-            }
-        }
+    if let Some(index) = open_submenu
+        && let Some(submenu) = submenus.get_mut(index).and_then(|submenu| submenu.take())
+        && !submenu.is_empty()
+    {
+        // Native menus open a submenu to the right, and flip it to the
+        // left of the parent when the window is too narrow.
+        let fits_right = origin.x + px(MENU_WIDTH * 2.) <= viewport_width;
+        let submenu_x = if fits_right {
+            origin.x + px(MENU_WIDTH - 2.)
+        } else {
+            origin.x - px(MENU_WIDTH - 2.)
+        };
+        let submenu_position = point(
+            submenu_x,
+            origin.y + px(row_tops.get(index).copied().unwrap_or(0.)),
+        );
+        let submenu_element = menu_panel(
+            cx,
+            submenu,
+            None,
+            submenu_position,
+            viewport_width,
+            level + 1,
+            palette,
+            on_hover,
+            on_select,
+            on_close,
+        );
+        let submenu_layer = deferred(
+            anchored()
+                .position(submenu_position)
+                .anchor(Anchor::TopLeft)
+                .snap_to_window_with_margin(px(6.))
+                .child(submenu_element),
+        )
+        .priority(110 + level)
+        .into_any_element();
+        return div()
+            .flex()
+            .flex_col()
+            .children([panel_element, submenu_layer])
+            .into_any_element();
     }
 
     panel_element
@@ -401,6 +401,7 @@ pub type DropdownClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 
 /// A combo-box popup anchored below its closed control. Use inside a
 /// `relative()` wrapper together with the control.
+#[allow(clippy::too_many_arguments)]
 pub fn dropdown<T: 'static>(
     cx: &mut Context<T>,
     id: impl Into<ElementId>,
@@ -449,7 +450,7 @@ pub fn dropdown<T: 'static>(
                         close(this, window, cx);
                     }),
                 )
-                .child(*label)
+                .child(crate::i18n::t(label))
                 .into_any_element(),
         );
     }

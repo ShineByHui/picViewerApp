@@ -121,6 +121,46 @@ impl Platform for MacPlatform {
             .map_err(|error| format!("could not open {}: {error}", app.display()))
     }
 
+    fn note_recent_document(&self, path: &Path) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSDocumentController;
+        use objc2_foundation::{NSString, NSURL};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let controller = NSDocumentController::sharedDocumentController(mtm);
+        let ns_path = NSString::from_str(&path.to_string_lossy());
+        let url = NSURL::fileURLWithPath(&ns_path);
+        controller.noteNewRecentDocumentURL(&url);
+    }
+
+    fn set_titlebar_hidden(&self, hidden: bool) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSWindowStyleMask, NSWindowTitleVisibility};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        let Some(window) = app.mainWindow().or_else(|| app.keyWindow()) else {
+            return;
+        };
+        let mut mask = window.styleMask();
+        if hidden {
+            mask |= NSWindowStyleMask::FullSizeContentView;
+        } else {
+            mask &= !NSWindowStyleMask::FullSizeContentView;
+        }
+        window.setStyleMask(mask);
+        window.setTitlebarAppearsTransparent(hidden);
+        window.setTitleVisibility(if hidden {
+            NSWindowTitleVisibility::Hidden
+        } else {
+            NSWindowTitleVisibility::Visible
+        });
+    }
+
     fn config_dir(&self) -> Option<PathBuf> {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
     }

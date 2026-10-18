@@ -137,6 +137,12 @@ pub trait Platform: Send + Sync {
     fn show_quit_on_last_window_setting(&self) -> bool {
         false
     }
+
+    /// Apply the "hide titlebar" setting to the active native window.
+    fn set_titlebar_hidden(&self, _hidden: bool) {}
+
+    /// Add a file to the platform's recent-documents list (Dock menu, etc.).
+    fn note_recent_document(&self, _path: &Path) {}
 }
 
 /// The implementation for the current target.

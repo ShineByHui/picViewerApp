@@ -45,6 +45,21 @@ The JSON maps are generated from the upstream `.ts` catalogs; menu mnemonics and
 empty/unfinished translations are stripped. They are used for menu/context-menu
 localization.
 
+## Image decoders
+
+- `jxl-oxide` (MIT/Apache-2.0): JPEG XL decoding
+- `heic-decoder` (MIT/Apache-2.0): HEIC/HEIF decoding
+- `hayro-jpeg2000` (MIT/Apache-2.0): JPEG 2000 decoding
+- `avif-rust` (MIT): AVIF decoding
+
+The crates are used as dependencies and retain their own copyright notices.
+
+## App icon
+
+- File: `assets/AppIcon.icns`
+- Source: qView `dist/mac/qView.icns` (GPL-3.0-or-later)
+- Used by `scripts/bundle-macos.sh` for the generated `.app`.
+
 ## Demo image
 
 `docs/demo.jpg` was generated for this repository with a small Pillow script

@@ -25,6 +25,7 @@ use picviewer::{
 };
 
 fn main() {
+    picviewer::i18n::init("zh_Hans");
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let shots = manifest.join("docs/screenshots");
     std::fs::create_dir_all(&shots).expect("create screenshots directory");
@@ -154,7 +155,13 @@ fn main() {
     let (delete_handle, _) = snapshot::open(&mut cx, 430., 162., |_, cx| {
         cx.new(|cx| {
             MessageDialog::new(
-                "Are you sure you want to move sunset.jpg to the Trash?".to_string(),
+                picviewer::i18n::tf(
+                    "Are you sure you want to move {} to the {}?",
+                    &[
+                        "sunset.jpg",
+                        &picviewer::i18n::t(picviewer::platform::current().trash_name()),
+                    ],
+                ),
                 Some("Do not ask again".to_string()),
                 "Move to Trash",
                 cx,

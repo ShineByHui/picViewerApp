@@ -4,6 +4,7 @@ use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, 
 
 use crate::{
     app_state::{self, AppState},
+    i18n,
     theme::{LATO, Palette},
     ui::widgets,
 };
@@ -51,7 +52,7 @@ impl gpui_kit::Render for WelcomeDialog {
                     .text_size(px(14.))
                     .text_color(rgb(0xFFFFFF))
                     .child("•")
-                    .child(bullet),
+                    .child(i18n::t(bullet)),
             );
         }
 
@@ -95,7 +96,7 @@ impl gpui_kit::Render for WelcomeDialog {
                     .font_weight(gpui_kit::FontWeight::LIGHT)
                     .text_size(px(70.))
                     .text_color(rgb(0xFFFFFF))
-                    .child("Welcome"),
+                    .child(i18n::t("Welcome")),
             )
             .child(div().h(px(10.)))
             .child(
@@ -104,8 +105,8 @@ impl gpui_kit::Render for WelcomeDialog {
                     .text_size(px(17.))
                     .line_height(px(23.))
                     .text_color(rgb(0xFFFFFF))
-                    .child("Thank you for downloading picViewerApp.")
-                    .child(div().child("Here's a few tips to get you started:")),
+                    .child(i18n::t("Thank you for downloading picViewerApp."))
+                    .child(div().child(i18n::t("Here's a few tips to get you started:"))),
             )
             .child(div().h(px(18.)))
             .child(list)

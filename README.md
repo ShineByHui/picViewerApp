@@ -2,11 +2,11 @@
 
 这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（版本 7.0）界面与交互结构的项目。
 当前已完成界面复刻、查看器核心、打开/拖拽/剪贴板、删除/撤销/重命名、旋转/镜像/翻转、
-动画控制/幻灯片、Open URL/Open With、更新检查入口和多语言菜单。
+动画控制/幻灯片、Open URL/Open With、更新检查入口、系统集成和简体中文界面。
 
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
-- 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）
-- UI 文案以英文为源字符串；菜单/右键菜单已接入 qView 翻译表，其余窗口仍在逐步覆盖
+- 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；默认界面语言为简体中文
+- UI 文案以英文为源字符串；默认简体中文，菜单/设置/欢迎/关于/信息/对话框均已接入 qView 翻译表
 - 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
 - 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 已有接口
 
@@ -59,9 +59,11 @@
 - **Shortcuts**：36 条动作快捷键列表、双击编辑、键位捕获、冲突校验、恢复默认、
   持久化并即时重新注册全局键位。
 - **颜色选择**：macOS 风格调色板弹层。
-- **语言选择**：完整语言列表与 “Restart Required” 提示；菜单/右键菜单按所选语言显示。
+- **语言选择**：完整语言列表与 “Restart Required” 提示；默认简体中文，菜单、设置、对话框均已接入翻译。
 - **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
   Open URL…、删除确认、Open With。
+- **系统集成**：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 最近文件、CLI `--help/--version`；
+  提供 `scripts/bundle-macos.sh` 生成 `.app` 和图片文件关联。
 - **行为**：原生 Open 对话框（多选）、拖拽文件打开、复制/粘贴（图片、文件路径、URL）、
   双击切换全屏、ESC 退出全屏/关闭右键菜单、⌘W 关闭窗口（隐藏）、⌘Q 退出、
   设置实时应用到所有主窗口、首次启动欢迎窗口、通过命令行参数 / Open Recent 打开的图片会写入 Open Recent、
@@ -70,6 +72,7 @@
 ## 查看器核心（P0，已实现）
 
 - **真实解码**：使用 `image` crate 解码 JPEG/PNG/GIF/WebP/TIFF/BMP/ICO 等格式，
+  纯 Rust 解码 HEIC/HEIF、JPEG 2000、JPEG XL、AVIF，
   用 `usvg` + GPUI `SvgRenderer` 支持 SVG（按 4096 px 最长边栅格化）；
   读取 EXIF 方向并自动校正宽高；超过 8GiB 的图像拒绝解码。
 - **错误状态**：解码失败时在画布中显示文件名和具体错误，不会静默空白。
@@ -106,17 +109,15 @@
 
 | 区域 | 当前状态 | 位置 |
 | --- | --- | --- |
-| 隐藏标题栏、Dock 最近文件、窗口几何持久化 | 设置项已存在，系统集成待实现 | — |
 | 更新检查 | 已有 `Check for Updates…`；需通过 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
-| i18n 全覆盖 | 菜单/右键菜单已翻译；Settings/About/Welcome/对话框仍为英文 | `src/i18n.rs` |
-| HEIC/JP2/JXL/AVIF、ICC/Display P3 | 未实现 | `src/image_document.rs` |
+| i18n 细节 | 主要界面已中文化；技术错误、MIME、日期格式等仍可能英文 | `src/i18n.rs` |
+| ICC / Display P3 色彩管理 | 未实现 | `src/image_document.rs` |
 | Windows Recycle Bin | 接口已就绪，后端未实现 | `src/platform/windows.rs` |
-| 打包/文件关联/签名 | 未实现 | — |
+| 正式签名/公证 | 仅有 ad-hoc 签名脚本 | `scripts/bundle-macos.sh` |
 
 图像解码使用 `image` crate（静态图）与 GPUI `SvgRenderer`（SVG），
 GIF/WebP 动画由查看器自己的帧循环播放，以便暂停/逐帧/调速。EXIF 方向、透明通道、预加载与相邻文件缓存已实现。
-尚未支持：HEIC/HEIF、JPEG 2000、JXL、AVIF、ICC 色彩管理/Display P3 转换；
-超大图像会在后台解码但不会自动降采样。
+尚未支持：ICC 色彩管理 / Display P3 转换；超大图像会在后台解码但不会自动降采样。
 
 ## 运行
 
@@ -222,20 +223,30 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/Window/Help 都是系统菜单；
 快捷键等价物由 GPUI 的 keymap 自动显示。右键菜单没有原生 API，由 GPUI 自绘，视觉上模仿 macOS 菜单。
 
+## macOS 打包
+
+```bash
+PROFILE=debug ./scripts/bundle-macos.sh   # 或 PROFILE=release
+open dist/picViewerApp.app
+```
+
+脚本生成 `dist/picViewerApp.app`、`Info.plist`（图片文件关联/单实例）和图标，
+并在可用时做 ad-hoc codesign。正式分发仍需 Developer ID 签名与公证。
+
 ## 已知差异 / 后续
 
-- i18n 目前覆盖菜单和右键菜单；Settings/About/Welcome/对话框仍为英文，语言切换需重启。
-- 未实现 HEIC/HEIF、JPEG 2000、JXL、AVIF 解码；未做 ICC 色彩管理与 Display P3 转换。
+- 简体中文已覆盖菜单、设置、欢迎/关于/信息/对话框；技术错误细节、MIME、应用名等仍可能保留英文。
+- 未做 ICC 色彩管理与 Display P3 转换；HEIC/JP2/JXL/AVIF 已接入纯 Rust 解码。
 - SVG 按最长边 4096px 栅格化，极限放大仍可能变模糊。
 - 更新检查需要配置 `PICVIEWER_UPDATE_URL`；未内置发布 feed。
-- 未实现隐藏标题栏、Dock 最近文件、窗口几何记忆。
+- 隐藏标题栏、Dock 最近文件、窗口几何已接入；`.app` 打包脚本已完成，签名/公证仍待做。
 - 与上游 qView 源码的完整差距表（已对齐 / 仍未对齐）见 [HANDOFF.md](HANDOFF.md) §7.3；
   迁移差异与架构建议见 §12。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单是自绘的，不参与系统辅助功能菜单树；原生菜单栏可正常用键盘/辅助功能访问。
 - AppKit 的 Window 菜单自动窗口列表在当前 macOS 上仍可能列出被隐藏的对话框
   （`setExcludedFromWindowsMenu` 未能完全阻止）；不影响主界面和其他菜单项。
-- `Hide titlebar`、Dock 最近文件、窗口几何记忆等少数设置目前只保存状态，未系统级生效。
+- `.app` 打包脚本只做 ad-hoc 签名；正式签名/公证和 Linux/Windows 安装包仍待补。
 - 多窗口已改为 active-window 菜单/操作路由；窗口注册表不做关闭清理（窗口通常只隐藏）。
 - `--settings` / `--welcome` / `--about` 是开发用启动开关，不属于最终产品界面。
 

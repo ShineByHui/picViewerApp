@@ -95,6 +95,10 @@ pub struct MainWindow {
     temporary_files: HashSet<PathBuf>,
     recents_dirty: bool,
     recents_save_task: Option<Task<()>>,
+    applied_hide_titlebar: Option<bool>,
+    pending_geometry: Option<crate::settings::WindowGeometry>,
+    geometry_save_task: Option<Task<()>>,
+    last_window_bounds: Option<(f32, f32, f32, f32)>,
     preload_inflight: HashSet<PathBuf>,
     preload_mode: i32,
     pending_window_resize: bool,
@@ -140,6 +144,10 @@ impl MainWindow {
             temporary_files: HashSet::new(),
             recents_dirty: false,
             recents_save_task: None,
+            applied_hide_titlebar: None,
+            pending_geometry: None,
+            geometry_save_task: None,
+            last_window_bounds: None,
             preload_inflight: HashSet::new(),
             preload_mode: 0,
             pending_window_resize: false,
@@ -293,6 +301,7 @@ impl MainWindow {
             cx.global_mut::<AppState>()
                 .prefs
                 .add_recent(&path.display().to_string());
+            crate::platform::current().note_recent_document(&path);
             self.schedule_recents_save(cx);
         }
 
@@ -1139,13 +1148,19 @@ impl MainWindow {
             Ok(Ok(Some(path))) => {
                 if let Err(error) = std::fs::write(&path, png) {
                     cx.update(|cx| {
-                        crate::windows::open_alert(cx, format!("Could not save frame: {error}"));
+                        crate::windows::open_alert(
+                            cx,
+                            crate::i18n::tf("Could not save frame: {}", &[&error.to_string()]),
+                        );
                     });
                 }
             }
             Ok(Err(error)) => {
                 cx.update(|cx| {
-                    crate::windows::open_alert(cx, format!("Could not open save dialog: {error}"));
+                    crate::windows::open_alert(
+                        cx,
+                        crate::i18n::tf("Could not open save dialog: {}", &[&error.to_string()]),
+                    );
                 });
             }
             _ => {}
@@ -1191,6 +1206,57 @@ impl MainWindow {
                 }
             }
         }));
+    }
+
+    fn schedule_geometry_save(
+        &mut self,
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let geometry = crate::settings::WindowGeometry {
+            x: bounds.origin.x.as_f32(),
+            y: bounds.origin.y.as_f32(),
+            width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
+        };
+        self.pending_geometry = Some(geometry);
+        if self.geometry_save_task.is_some() {
+            return;
+        }
+        self.geometry_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.geometry_save_task = None;
+                let Some(geometry) = this.pending_geometry.take() else {
+                    return;
+                };
+                let state = cx.global_mut::<AppState>();
+                if state.prefs.window_geometry.as_ref() != Some(&geometry) {
+                    state.prefs.window_geometry = Some(geometry);
+                    state.save();
+                }
+            });
+        }));
+    }
+
+    pub fn save_window_geometry(
+        &mut self,
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let geometry = crate::settings::WindowGeometry {
+            x: bounds.origin.x.as_f32(),
+            y: bounds.origin.y.as_f32(),
+            width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
+        };
+        let state = cx.global_mut::<AppState>();
+        if state.prefs.window_geometry.as_ref() != Some(&geometry) {
+            state.prefs.window_geometry = Some(geometry);
+            state.save();
+        }
     }
 
     pub fn stop_slideshow_on_close(&mut self, cx: &mut Context<Self>) {
@@ -1771,6 +1837,21 @@ impl gpui_kit::Render for MainWindow {
         }
 
         let settings = app_state::state(cx).settings().clone();
+        if window.is_window_active() && self.applied_hide_titlebar != Some(settings.hide_titlebar) {
+            crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
+            self.applied_hide_titlebar = Some(settings.hide_titlebar);
+        }
+        let bounds = window.bounds();
+        let key = (
+            bounds.origin.x.as_f32(),
+            bounds.origin.y.as_f32(),
+            bounds.size.width.as_f32(),
+            bounds.size.height.as_f32(),
+        );
+        if self.last_window_bounds != Some(key) {
+            self.last_window_bounds = Some(key);
+            self.schedule_geometry_save(bounds, cx);
+        }
 
         let folder_sort_key = (
             settings.sort_mode,
@@ -2032,7 +2113,7 @@ impl gpui_kit::Render for MainWindow {
                         div()
                             .text_size(px(15.))
                             .text_color(rgb(foreground))
-                            .child("Unable to open image"),
+                            .child(crate::i18n::t("Unable to open image")),
                     )
                     .child(
                         div()

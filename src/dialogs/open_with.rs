@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 use crate::{
+    i18n,
     platform::OpenWithApp,
     theme::{MATERIAL_ICONS, Palette},
     ui::widgets,
@@ -92,7 +93,9 @@ impl gpui_kit::Render for OpenWithDialog {
                     .p(px(12.))
                     .text_size(px(12.))
                     .text_color(rgb(palette.secondary_text))
-                    .child("No applications were found. Use Other… to pick one."),
+                    .child(i18n::t(
+                        "No applications were found. Use Other… to pick one.",
+                    )),
             );
         }
 
@@ -165,7 +168,7 @@ impl gpui_kit::Render for OpenWithDialog {
                 div()
                     .text_size(px(13.))
                     .text_color(rgb(palette.text))
-                    .child("Choose an application to open the image with:"),
+                    .child(i18n::t("Choose an application to open the image with:")),
             )
             .child(list)
             .child(

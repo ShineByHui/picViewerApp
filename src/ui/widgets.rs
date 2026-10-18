@@ -10,7 +10,10 @@ use gpui_kit::{
     Window, div, prelude::*, px, rgb,
 };
 
-use crate::theme::{MATERIAL_ICONS, Palette, icons};
+use crate::{
+    i18n,
+    theme::{MATERIAL_ICONS, Palette, icons},
+};
 
 pub const FORM_LABEL_WIDTH: f32 = 168.;
 pub const ROW_HEIGHT: f32 = 22.;
@@ -45,6 +48,7 @@ pub fn button<T: 'static>(
     palette: Palette,
     on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
+    let label: SharedString = label.into();
     let text_color = if !enabled {
         palette.disabled_text
     } else if primary {
@@ -80,7 +84,7 @@ pub fn button<T: 'static>(
         .bg(rgb(background))
         .text_size(px(13.))
         .text_color(rgb(text_color))
-        .child(label.into());
+        .child(i18n::t(&label));
 
     if enabled {
         element = element
@@ -104,7 +108,7 @@ pub fn checkbox<T: 'static>(
     palette: Palette,
     on_toggle: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
-    let label = label.into();
+    let label: SharedString = label.into();
     let mark = div()
         .flex()
         .items_center()
@@ -145,7 +149,7 @@ pub fn checkbox<T: 'static>(
             palette.disabled_text
         }))
         .child(mark)
-        .child(label);
+        .child(i18n::t(&label));
 
     if enabled {
         element = element.cursor_pointer().on_click(cx.listener(
@@ -196,7 +200,7 @@ pub fn radio<T: 'static>(
             palette.disabled_text
         }))
         .child(dot)
-        .child(label.into());
+        .child(i18n::t(&label.into()));
 
     if enabled {
         element = element.cursor_pointer().on_click(cx.listener(
@@ -209,17 +213,19 @@ pub fn radio<T: 'static>(
 }
 
 /// A macOS-style numeric field with tiny stepper arrows.
+#[allow(clippy::too_many_arguments)]
 pub fn spin_box<T: 'static>(
     cx: &mut Context<T>,
     id: impl Into<ElementId>,
     value: SharedString,
-    suffix: &'static str,
+    suffix: impl Into<SharedString>,
     width: f32,
     enabled: bool,
     palette: Palette,
     on_decrement: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
     on_increment: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
+    let suffix: SharedString = suffix.into();
     let text_color = if enabled {
         palette.text
     } else {
@@ -282,7 +288,7 @@ pub fn spin_box<T: 'static>(
                     .pr(px(2.))
                     .text_size(px(11.))
                     .text_color(rgb(palette.secondary_text))
-                    .child(suffix),
+                    .child(i18n::t(&suffix)),
             )
         })
         .child(
@@ -327,7 +333,7 @@ pub fn select_box<T: 'static>(
         .text_size(px(13.))
         .text_color(rgb(text_color))
         .opacity(if enabled { 1.0 } else { 0.6 })
-        .child(div().flex_1().child(value))
+        .child(div().flex_1().child(i18n::t(&value)))
         .child(icon(icons::ARROW_DROP_DOWN, 12., palette.secondary_text));
 
     if enabled {
@@ -341,6 +347,7 @@ pub fn select_box<T: 'static>(
 }
 
 /// A plain text field whose editing state lives in the owning dialog.
+#[allow(clippy::too_many_arguments)]
 pub fn text_field<T: 'static>(
     cx: &mut Context<T>,
     id: impl Into<ElementId>,
@@ -387,7 +394,7 @@ pub fn text_field<T: 'static>(
         field = field.child(
             div()
                 .text_color(rgb(palette.disabled_text))
-                .child(placeholder.to_string()),
+                .child(i18n::t(placeholder)),
         );
         if focused {
             field = field.child(div().w(px(1.5)).h(px(15.)).bg(rgb(palette.caret)));
@@ -401,6 +408,7 @@ pub fn text_field<T: 'static>(
     field.into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn key_capture_field<T: 'static>(
     cx: &mut Context<T>,
     id: impl Into<ElementId>,
@@ -465,7 +473,7 @@ pub fn form_label(label: impl Into<SharedString>, palette: Palette, enabled: boo
         } else {
             palette.disabled_text
         }))
-        .child(label.into())
+        .child(i18n::t(&label.into()))
         .into_any_element()
 }
 
@@ -533,7 +541,7 @@ pub fn page_title(text: impl Into<SharedString>, palette: Palette) -> AnyElement
         .text_size(px(13.))
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.text))
-        .child(text.into())
+        .child(i18n::t(&text.into()))
         .into_any_element()
 }
 

@@ -2,7 +2,7 @@
 
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
-use crate::theme::LATO;
+use crate::{i18n, theme::LATO};
 
 const LINK: u32 = 0x03A9F4;
 
@@ -68,12 +68,11 @@ impl gpui_kit::Render for AboutDialog {
                     .text_size(px(48.))
                     .child(crate::theme::APP_NAME),
             )
-            .child(
-                div()
-                    .font_family(LATO)
-                    .text_size(px(21.))
-                    .child(format!("version {}", crate::theme::APP_VERSION)),
-            )
+            .child(div().font_family(LATO).text_size(px(21.)).child(format!(
+                "{} {}",
+                i18n::t("version"),
+                crate::theme::APP_VERSION
+            )))
             .child(div().h(px(8.)))
             .child(link("interversehq.com/qview", |_, _| {
                 eprintln!("picViewerApp: opening the qView website is a viewer-core TODO.");
@@ -85,10 +84,14 @@ impl gpui_kit::Render for AboutDialog {
                     .text_size(px(11.5))
                     .line_height(px(17.))
                     .text_color(rgb(0xE8E8E8))
-                    .child("Built with Rust + GPUI")
-                    .child(div().child("UI modelled on qView, source under GPLv3"))
-                    .child(div().child("Icon glyph created by Guilhem from the Noun Project"))
-                    .child(div().child("Copyright © 2018-2025 jurplel and qView contributors")),
+                    .child(i18n::t("Built with Rust + GPUI"))
+                    .child(div().child(i18n::t("UI modelled on qView, source under GPLv3")))
+                    .child(div().child(i18n::t(
+                        "Icon glyph created by Guilhem from the Noun Project",
+                    )))
+                    .child(div().child(i18n::t(
+                        "Copyright © 2018-2025 jurplel and qView contributors",
+                    ))),
             )
             .child(div().flex_1())
             .child(
@@ -96,7 +99,7 @@ impl gpui_kit::Render for AboutDialog {
                     .font_family(LATO)
                     .text_size(px(11.5))
                     .text_color(rgb(0x8A8A8F))
-                    .child("This build is a UI-focused Rust port."),
+                    .child(i18n::t("This build is a UI-focused Rust port.")),
             )
     }
 }

@@ -40,15 +40,74 @@ pub struct ImageMeta {
     pub file_size: u64,
     pub modified: Option<SystemTime>,
     pub is_svg: bool,
+    pub mime_override: Option<&'static str>,
 }
 
 impl ImageMeta {
     /// Read image dimensions without decoding all pixels.
     pub fn read(path: &Path) -> Result<Self, String> {
+        register_decoder_hooks();
         let metadata =
             fs::metadata(path).map_err(|err| format!("could not read metadata: {err}"))?;
         let file_size = metadata.len();
         let modified = metadata.modified().ok();
+
+        if is_avif(path) {
+            let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+            let decoded = avif_rust::image_from_bytes(&bytes)
+                .map_err(|error| format!("AVIF decode failed: {error}"))?;
+            return Ok(Self {
+                format: ImageFormat::Png,
+                width: u32::try_from(decoded.width).unwrap_or(0),
+                height: u32::try_from(decoded.height).unwrap_or(0),
+                frames: 1,
+                file_size,
+                modified,
+                is_svg: false,
+                mime_override: Some("image/avif"),
+            });
+        }
+
+        if is_jxl(path) || is_jp2(path) {
+            let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+            let (width, height) = if is_jxl(path) {
+                let image = jxl_oxide::JxlImage::builder()
+                    .read(std::io::Cursor::new(&bytes))
+                    .map_err(|error| format!("JXL header error: {error}"))?;
+                (image.width(), image.height())
+            } else {
+                let image =
+                    hayro_jpeg2000::Image::new(&bytes, &hayro_jpeg2000::DecodeSettings::default())
+                        .map_err(|error| format!("JP2 header error: {error}"))?;
+                (image.width(), image.height())
+            };
+            return Ok(Self {
+                format: ImageFormat::Png,
+                width,
+                height,
+                frames: 1,
+                file_size,
+                modified,
+                is_svg: false,
+                mime_override: special_mime(path),
+            });
+        }
+
+        if is_heic(path) {
+            let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+            let info = heic_decoder::probe(&bytes)
+                .map_err(|error| format!("HEIC probe failed: {error}"))?;
+            return Ok(Self {
+                format: ImageFormat::Png,
+                width: u32::try_from(info.width).unwrap_or(0),
+                height: u32::try_from(info.height).unwrap_or(0),
+                frames: 1,
+                file_size,
+                modified,
+                is_svg: false,
+                mime_override: Some("image/heic"),
+            });
+        }
 
         if is_svg(path) {
             let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
@@ -61,6 +120,7 @@ impl ImageMeta {
                 file_size,
                 modified,
                 is_svg: true,
+                mime_override: None,
             });
         }
 
@@ -86,6 +146,7 @@ impl ImageMeta {
             file_size,
             modified,
             is_svg: false,
+            mime_override: special_mime(path),
         })
     }
 }
@@ -129,6 +190,19 @@ impl ImageDocument {
             .unwrap_or_default()
             .to_string();
 
+        register_decoder_hooks();
+        if is_heic(path) {
+            let frames = decode_heic(&bytes)?;
+            return finish_single_frame(path, name, meta, frames);
+        }
+        if is_avif(path) {
+            let frames = decode_avif(&bytes)?;
+            return finish_single_frame(path, name, meta, frames);
+        }
+        if is_jxl(path) || is_jp2(path) {
+            let frames = decode_hooked(&bytes)?;
+            return finish_single_frame(path, name, meta, frames);
+        }
         if meta.is_svg {
             let render = decode_svg(&bytes)?;
             meta.frames = 1;
@@ -177,6 +251,7 @@ impl ImageDocument {
         meta.width = width;
         meta.height = height;
         meta.frames = frames.len() as u32;
+        meta.mime_override = special_mime(path);
 
         Ok(Self {
             path: path.to_path_buf(),
@@ -313,9 +388,132 @@ pub fn format_mime(format: ImageFormat) -> Option<&'static str> {
     }
 }
 
-/// Recognized image extensions. Keep this aligned with the codecs supported by
-/// the `image` crate plus SVG. HEIC/JP2/JXL are not decoded yet.
+const JXL_EXTENSIONS: &[&str] = &["jxl"];
+const JP2_EXTENSIONS: &[&str] = &["jp2", "j2k", "j2c", "jpf", "jpx"];
+const HEIC_EXTENSIONS: &[&str] = &["heic", "heif"];
+const AVIF_EXTENSIONS: &[&str] = &["avif"];
+
+fn extension_matches(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| {
+            extensions
+                .iter()
+                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+        })
+        .unwrap_or(false)
+}
+
+fn is_jxl(path: &Path) -> bool {
+    extension_matches(path, JXL_EXTENSIONS)
+}
+
+fn is_jp2(path: &Path) -> bool {
+    extension_matches(path, JP2_EXTENSIONS)
+}
+
+fn is_heic(path: &Path) -> bool {
+    extension_matches(path, HEIC_EXTENSIONS)
+}
+
+fn is_avif(path: &Path) -> bool {
+    extension_matches(path, AVIF_EXTENSIONS)
+}
+
+fn special_mime(path: &Path) -> Option<&'static str> {
+    if is_jxl(path) {
+        Some("image/jxl")
+    } else if is_jp2(path) {
+        Some("image/jp2")
+    } else if is_heic(path) {
+        Some("image/heic")
+    } else if is_avif(path) {
+        Some("image/avif")
+    } else {
+        None
+    }
+}
+
+fn register_decoder_hooks() {
+    use std::sync::OnceLock;
+    static HOOKS: OnceLock<()> = OnceLock::new();
+    HOOKS.get_or_init(|| {
+        jxl_oxide::integration::register_image_decoding_hook();
+        hayro_jpeg2000::integration::register_decoding_hook();
+    });
+}
+
+fn decode_heic(bytes: &[u8]) -> Result<Vec<image::Frame>, String> {
+    let decoded =
+        heic_decoder::decode(bytes).map_err(|error| format!("HEIC decode failed: {error}"))?;
+    let rgba = decoded
+        .to_rgba8()
+        .map_err(|error| format!("HEIC color conversion failed: {error}"))?;
+    let width = u32::try_from(rgba.width).map_err(|_| "HEIC width overflow".to_string())?;
+    let height = u32::try_from(rgba.height).map_err(|_| "HEIC height overflow".to_string())?;
+    let image = image::RgbaImage::from_raw(width, height, rgba.data)
+        .ok_or_else(|| "HEIC produced an invalid RGBA buffer".to_string())?;
+    Ok(vec![image::Frame::new(image)])
+}
+
+fn decode_avif(bytes: &[u8]) -> Result<Vec<image::Frame>, String> {
+    let decoded = avif_rust::image_from_bytes(bytes)
+        .map_err(|error| format!("AVIF decode failed: {error}"))?;
+    let width = u32::try_from(decoded.width).map_err(|_| "AVIF width overflow".to_string())?;
+    let height = u32::try_from(decoded.height).map_err(|_| "AVIF height overflow".to_string())?;
+    let image = image::RgbaImage::from_raw(width, height, decoded.rgba)
+        .ok_or_else(|| "AVIF produced an invalid RGBA buffer".to_string())?;
+    Ok(vec![image::Frame::new(image)])
+}
+
+fn decode_hooked(bytes: &[u8]) -> Result<Vec<image::Frame>, String> {
+    let reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| format!("could not detect image format: {error}"))?;
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|error| format!("could not create decoder: {error}"))?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(decoder)
+        .map_err(|error| format!("image decode failed: {error}"))?;
+    image.apply_orientation(orientation);
+    Ok(vec![image::Frame::new(image.into_rgba8())])
+}
+
+fn finish_single_frame(
+    path: &Path,
+    name: String,
+    mut meta: ImageMeta,
+    frames: Vec<image::Frame>,
+) -> Result<ImageDocument, String> {
+    let (width, height) = first_frame_dimensions(&frames)?;
+    let decoded_bytes = (width as u64)
+        .saturating_mul(height as u64)
+        .saturating_mul(4)
+        .saturating_mul(frames.len() as u64);
+    if decoded_bytes > MAX_DECODED_BYTES {
+        return Err("image is too large to decode safely".to_string());
+    }
+    let frame_count = frames.len();
+    meta.width = width;
+    meta.height = height;
+    meta.frames = frame_count as u32;
+    meta.mime_override = special_mime(path);
+    Ok(ImageDocument {
+        path: path.to_path_buf(),
+        name,
+        meta,
+        render: Arc::new(RenderImage::new(frames)),
+        delays: vec![0; frame_count],
+    })
+}
+
+/// Recognized image extensions: `image` codecs, SVG, and the pure-Rust
+/// HEIC/JP2/JXL/AVIF decoders.
 pub fn is_image_path(path: &Path) -> bool {
+    if is_jxl(path) || is_jp2(path) || is_heic(path) || is_avif(path) {
+        return true;
+    }
     let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
         return false;
     };
@@ -587,7 +785,9 @@ mod tests {
         assert!(is_image_path(Path::new("animation.webp")));
         assert!(is_image_path(Path::new("vector.svg")));
         assert!(!is_image_path(Path::new("notes.txt")));
-        assert!(!is_image_path(Path::new("photo.heic")));
-        assert!(!is_image_path(Path::new("photo.avif")));
+        assert!(is_image_path(Path::new("photo.heic")));
+        assert!(is_image_path(Path::new("photo.avif")));
+        assert!(is_image_path(Path::new("photo.jxl")));
+        assert!(is_image_path(Path::new("photo.jp2")));
     }
 }

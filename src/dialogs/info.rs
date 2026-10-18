@@ -21,20 +21,22 @@ pub struct FileInfo {
 
 impl FileInfo {
     pub fn from_path(path: &Path) -> Self {
-        let mut info = Self::default();
-        info.name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("")
-            .to_string();
-        info.location = path
-            .parent()
-            .map(|parent| parent.display().to_string())
-            .unwrap_or_default();
-        info.mime = mime_guess::from_path(path)
-            .first_or_octet_stream()
-            .essence_str()
-            .to_string();
+        let mut info = Self {
+            name: path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("")
+                .to_string(),
+            location: path
+                .parent()
+                .map(|parent| parent.display().to_string())
+                .unwrap_or_default(),
+            mime: mime_guess::from_path(path)
+                .first_or_octet_stream()
+                .essence_str()
+                .to_string(),
+            ..Default::default()
+        };
         if let Ok(metadata) = std::fs::metadata(path) {
             info.size_bytes = metadata.len();
             info.modified = metadata.modified().ok();
@@ -42,10 +44,11 @@ impl FileInfo {
         if let Ok(meta) = crate::image_document::ImageMeta::read(path) {
             info.width = meta.width;
             info.height = meta.height;
-            if !meta.is_svg {
-                if let Some(mime) = crate::image_document::format_mime(meta.format) {
-                    info.mime = mime.to_string();
-                }
+            if let Some(mime) = meta
+                .mime_override
+                .or_else(|| crate::image_document::format_mime(meta.format))
+            {
+                info.mime = mime.to_string();
             }
         }
         info
@@ -74,9 +77,10 @@ impl FileInfo {
             return "—".to_string();
         }
         format!(
-            "{} ({} bytes)",
+            "{} ({} {})",
             format_bytes(self.size_bytes),
-            format_with_commas(self.size_bytes)
+            format_with_commas(self.size_bytes),
+            crate::i18n::t("bytes")
         )
     }
 
@@ -85,7 +89,11 @@ impl FileInfo {
             return "—".to_string();
         };
         let datetime: DateTime<Local> = modified.into();
-        datetime.format("%Y-%m-%d %H:%M:%S").to_string()
+        if crate::i18n::language().starts_with("zh") {
+            datetime.format("%Y年%m月%d日 %H:%M:%S").to_string()
+        } else {
+            datetime.format("%Y-%m-%d %H:%M:%S").to_string()
+        }
     }
 }
 
@@ -102,7 +110,7 @@ fn format_with_commas(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();
     for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -207,7 +215,7 @@ fn info_row(label: &'static str, value: String, palette: Palette) -> impl IntoEl
                 .pr(px(7.))
                 .text_size(px(13.))
                 .text_color(rgb(palette.text))
-                .child(label),
+                .child(crate::i18n::t(label)),
         )
         .child(
             div()
