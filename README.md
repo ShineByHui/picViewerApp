@@ -58,7 +58,7 @@ Open URL 下载进度（可取消，关闭窗口等同取消）：
   （Basic / Minimal / Practical / Verbose）、全屏详情栏、图片按窗口等比显示。
 - **原生 macOS 菜单栏**：picViewerApp / File / Edit / View / Go / Tools / Window / Help，
   菜单项、分隔线、禁用状态与快捷键等价物与 ActionManager 对齐。
-- **右键上下文菜单**：Open / Open URL / Open Recent / Open With / Show in Finder /
+- **右键上下文菜单**：Open / Open URL / Open Recent（带文件图标）/ Open With / Show in Finder /
   Show File Info / Rename / Move to Trash / Next / Previous / View / Tools / Help，
   带 Material 图标、快捷键提示、悬停高亮、子菜单、窗口边缘自动翻转，ESC / 点击外部关闭。
 - **Settings 窗口**：左侧四个分类（Window / Image / Miscellaneous / Shortcuts），
@@ -68,8 +68,10 @@ Open URL 下载进度（可取消，关闭窗口等同取消）：
   持久化并即时重新注册全局键位。
 - **颜色选择**：macOS 风格调色板弹层。
 - **语言选择**：完整语言列表与 “Restart Required” 提示；默认简体中文，菜单、设置、对话框均已接入翻译。
-- **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info、Rename…、
-  Open URL…、删除确认、Open With。
+- **其他窗口**：Welcome（首次启动自动弹出）、About picViewerApp、File Info（日期按系统 locale）、
+  Rename…、Open URL…、删除确认、Open With。
+- **首次启动迁移**：如果检测到 qView 的 macOS 偏好设置，会自动导入选项与最近文件
+  （快捷键不导入，默认键位本就与 qView 一致）。
 - **启动**：带图启动时窗口先出现、图片在后台解码（显示 Loading…），不再阻塞首帧。
 - **系统集成**：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 最近文件、CLI `--help/--version`；
   提供 `scripts/bundle.sh` 统一入口生成三平台产物。
@@ -87,7 +89,8 @@ Open URL 下载进度（可取消，关闭窗口等同取消）：
   用 `usvg` + GPUI `SvgRenderer` 支持 SVG（按 4096 px 最长边栅格化）；
   读取 EXIF 方向并自动校正宽高；超过 8GiB 的图像拒绝解码。
 - **错误状态**：解码失败时在画布中显示文件名和具体错误，不会静默空白。
-- **动画**：GIF / 动态 WebP / APNG 逐帧控制；Pause/Resume、Next Frame、速度 ±25%、Reset Speed，
+- **动画**：GIF / 动态 WebP / APNG 逐帧控制；幻灯片运行时右下角有状态角标；
+  Pause/Resume、Next Frame、速度 ±25%、Reset Speed，
   自定义帧循环保留各帧延迟，速度跨图保留，幻灯片支持正/反向与 Settings 中的 timer。
   APNG 按 `fcTL` 逐帧解码并执行 `dispose_op` / `blend_op` 合成（子矩形帧、alpha 叠加均支持）。
   解码时按 2 GiB / 10000 帧上限边解边校验，暂停会直接停掉帧定时器（不再轮询）；

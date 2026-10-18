@@ -63,6 +63,17 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// 32px RGBA icon for any file, used by the recent files menu.
+    fn file_icon_rgba(&self, _path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+
+    /// Format a modification time using the system locale (qView uses
+    /// QLocale's date-time format).
+    fn format_datetime(&self, _time: std::time::SystemTime) -> Option<String> {
+        None
+    }
+
     /// Open `path` with a specific application.
     fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
         common::open_with(path, app)

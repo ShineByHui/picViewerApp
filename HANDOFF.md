@@ -674,7 +674,24 @@ cargo run --offline --example snapshot --features snapshot
 ```
 ## 11. 交接变更记录
 
-- **2026-10-18（符号链接 / 预加载 / 线程健康 / 缓冲提示）** — 最新
+- **2026-10-18（工程债 / 迁移 / mmap / 体验）** — 最新
+  - **mmap 解码**：`load_with` 用 `memmap2` 映射文件，静态图不再把整个文件读进堆；
+    lazy 动画仍会复制一份压缩字节给工作线程。
+  - **解码线程空闲退出**：worker 30s 无请求自动退出（`alive` 置 false），
+    下次请求再重启，避免长期占用线程。
+  - **qView 迁移**：首次启动（无配置文件）通过 NSUserDefaults 读取 `com.qview.qView`
+    的 `options.*` 与 `recents.recentFiles`，导入设置与最近文件；快捷键不迁移。
+    映射函数有单测，另有 `#[ignore]` 实机验证。
+  - **APNG 负向测试**：越界帧、截断文件、无像素数据、过短 fdAT、IDAT 分片。
+  - **集成测试**：新增 `tests/viewer_flow.rs`（目录扫描/排序导航/旋转/动画/签名嗅探）。
+  - **最近文件图标**：右键菜单的 Recent 子菜单显示真实文件图标（32px，带缓存）。
+  - **File Info 日期**：改用 `NSDateFormatter` 按系统 locale 格式化。
+  - **幻灯片状态角标**：运行中右下角显示「幻灯片播放中」。
+  - **i18n**：补齐新错误与状态文案的中文翻译。
+  - **CI**：新增 `cargo clippy --no-default-features -D warnings` 步骤。
+  - 测试 65 → 72 passed（lib）+ 2 集成测试，4 个 `#[ignore]` 实机手测。
+
+- **2026-10-18（符号链接 / 预加载 / 线程健康 / 缓冲提示）**
   - **符号链接语义**：`prepare_open` 与 `Folder::scan` 从 `canonicalize` 改为 `std::path::absolute`，
     不再解析链接。删除/重命名作用于链接本身（此前会误操作真实文件），
     文件夹导航停留在链接所在目录，标题栏显示链接名。新增 `#[cfg(unix)]` 单测。

@@ -7,6 +7,7 @@ pub mod folder;
 pub mod i18n;
 pub mod image_document;
 pub mod main_window;
+mod migration;
 pub mod platform;
 pub mod resample;
 pub mod settings;

@@ -255,7 +255,18 @@ impl Preferences {
                     Self::default()
                 }
             },
-            Err(_) => Self::default(),
+            Err(error) => {
+                let mut prefs = Self::default();
+                // First launch without a config: import qView's settings and
+                // recents once, so switching viewers keeps the user's setup.
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && crate::migration::import_into(&mut prefs)
+                {
+                    prefs.audit_recents();
+                    prefs.save();
+                }
+                prefs
+            }
         }
     }
 

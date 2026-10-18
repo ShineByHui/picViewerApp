@@ -122,17 +122,30 @@ impl Platform for MacPlatform {
     }
 
     fn app_icon_rgba(&self, app: &Path) -> Option<AppIcon> {
-        let cache = APP_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        if let Ok(cache) = cache.lock()
-            && let Some(icon) = cache.get(app)
-        {
-            return icon.clone();
-        }
-        let icon = load_app_icon(app);
-        if let Ok(mut cache) = cache.lock() {
-            cache.insert(app.to_path_buf(), icon.clone());
-        }
-        icon
+        cached_file_icon(app)
+    }
+
+    fn file_icon_rgba(&self, path: &Path) -> Option<AppIcon> {
+        cached_file_icon(path)
+    }
+
+    fn format_datetime(&self, time: std::time::SystemTime) -> Option<String> {
+        use objc2::rc::autoreleasepool;
+        use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
+
+        let seconds = time
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs_f64();
+        autoreleasepool(|_pool| {
+            let date = NSDate::dateWithTimeIntervalSince1970(seconds);
+            let text = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
+                &date,
+                NSDateFormatterStyle::MediumStyle,
+                NSDateFormatterStyle::MediumStyle,
+            );
+            Some(text.to_string())
+        })
     }
 
     fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
@@ -358,11 +371,25 @@ fn scan_app_folders() -> Vec<OpenWithApp> {
     apps
 }
 
-/// Render an application bundle icon into 32x32 RGBA.
+fn cached_file_icon(path: &Path) -> Option<AppIcon> {
+    let cache = APP_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock()
+        && let Some(icon) = cache.get(path)
+    {
+        return icon.clone();
+    }
+    let icon = load_file_icon(path);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(path.to_path_buf(), icon.clone());
+    }
+    icon
+}
+
+/// Render a file/bundle icon into 32x32 RGBA.
 ///
 /// NSImage's TIFF preview can use 16-bit float samples that the `image` TIFF
 /// decoder rejects, so AppKit re-encodes it as PNG first.
-fn load_app_icon(app: &Path) -> Option<AppIcon> {
+fn load_file_icon(app: &Path) -> Option<AppIcon> {
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
     use objc2_foundation::{NSDictionary, NSString};

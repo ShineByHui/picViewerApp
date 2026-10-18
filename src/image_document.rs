@@ -307,10 +307,21 @@ impl ImageDocument {
         lazy_threshold: u64,
         known_meta: Option<ImageMeta>,
     ) -> Result<Self, String> {
-        let bytes = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+        // Map the file instead of reading a second copy into the heap; lazy
+        // animations copy the bytes into their worker only when needed.
+        let file = fs::File::open(path).map_err(|err| format!("could not read file: {err}"))?;
+        let mapping = unsafe { memmap2::Mmap::map(&file).ok() };
+        let fallback;
+        let bytes: &[u8] = match &mapping {
+            Some(mapping) => mapping,
+            None => {
+                fallback = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+                &fallback
+            }
+        };
         let mut meta = match known_meta {
             Some(meta) => meta,
-            None => ImageMeta::read_with_bytes(path, &bytes)?,
+            None => ImageMeta::read_with_bytes(path, bytes)?,
         };
         if meta.width as u64 * meta.height as u64 * 4 > MAX_DECODED_BYTES {
             return Err(format!(
@@ -328,25 +339,25 @@ impl ImageDocument {
 
         register_decoder_hooks();
         if is_heic(path) {
-            let (mut frames, icc) = decode_heic(&bytes)?;
+            let (mut frames, icc) = decode_heic(bytes)?;
             if let Some(target) = target_profile(mode) {
                 apply_color_conversion(&mut frames, icc.as_deref(), &target)?;
             }
             return finish_single_frame(path, name, meta, frames, mode);
         }
         if is_avif(path) {
-            let mut frames = decode_avif(&bytes)?;
+            let mut frames = decode_avif(bytes)?;
             if let Some(target) = target_profile(mode) {
                 apply_color_conversion(&mut frames, None, &target)?;
             }
             return finish_single_frame(path, name, meta, frames, mode);
         }
         if is_jxl(path) || is_jp2(path) {
-            let frames = decode_hooked(&bytes)?;
+            let frames = decode_hooked(bytes)?;
             return finish_single_frame(path, name, meta, frames, mode);
         }
         if meta.is_svg {
-            let render = decode_svg(&bytes)?;
+            let render = decode_svg(bytes)?;
             meta.frames = 1;
             return Ok(Self {
                 path: path.to_path_buf(),
@@ -359,8 +370,8 @@ impl ImageDocument {
         }
 
         let format =
-            image::guess_format(&bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
-        let icc = embedded_icc(&bytes, format);
+            image::guess_format(bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
+        let icc = embedded_icc(bytes, format);
         let target = target_profile(mode);
         let icc_pair = target
             .as_ref()
@@ -370,9 +381,9 @@ impl ImageDocument {
         // on demand. APNG stays on the eager path for now (its frames are
         // assembled by `decode_apng` and capped by the animation budget).
         let streamed_animation = matches!(format, ImageFormat::Gif)
-            || (format == ImageFormat::WebP && webp_is_animated(&bytes));
+            || (format == ImageFormat::WebP && webp_is_animated(bytes));
         if streamed_animation {
-            let scan = scan_image_animation(&bytes, format, lazy_threshold, icc_pair.as_ref())?;
+            let scan = scan_image_animation(bytes, format, lazy_threshold, icc_pair.as_ref())?;
             let (width, height) = (scan.width, scan.height);
             let frame_count = scan.frame_count;
             let decoded_bytes = (width as u64)
@@ -427,8 +438,8 @@ impl ImageDocument {
         // APNG: frame controls are parsed up front (delays/frame count need no
         // pixels); oversized animations decode only the first window and let
         // the worker produce the rest.
-        if format == ImageFormat::Png && is_apng(&bytes) {
-            let source = parse_apng(&bytes)?;
+        if format == ImageFormat::Png && is_apng(bytes) {
+            let source = parse_apng(bytes)?;
             let frame_count = source.frames.len();
             let (width, height) = (source.header.width, source.header.height);
             let canvas_bytes = (width as u64)
@@ -449,7 +460,7 @@ impl ImageDocument {
             let mut frames = Vec::with_capacity(decode_count);
             for index in 0..decode_count {
                 let control = source.frames[index].clone();
-                let mut frame = compose_apng_frame(&bytes, &source, &control, &mut canvas)?;
+                let mut frame = compose_apng_frame(bytes, &source, &control, &mut canvas)?;
                 // Composed frames are RGBA; qcms expects BGRA.
                 swap_rgba_to_bgra(frame.buffer_mut());
                 if let Some(transform) = &transform {
@@ -491,7 +502,7 @@ impl ImageDocument {
             });
         }
 
-        let mut frames = decode_static(&bytes, format)?;
+        let mut frames = decode_static(bytes, format)?;
         if let Some(target) = target {
             apply_color_conversion(&mut frames, icc.as_deref(), &target)?;
         }
@@ -2185,6 +2196,175 @@ mod tests {
         let rotated_seventh = rotated.frame_rgba(7).unwrap();
         assert_eq!(rotated_seventh.dimensions(), (3, 4));
 
+        let _ = fs::remove_file(path);
+    }
+
+    /// Encode a solid RGBA PNG and return just its IDAT payload.
+    fn png_idat(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+        let buffer = image::ImageBuffer::from_pixel(width, height, image::Rgba(color));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(buffer)
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+        let mut idat = Vec::new();
+        for chunk in png_chunks(&png).unwrap() {
+            if &chunk.kind == b"IDAT" {
+                idat.extend_from_slice(chunk.data);
+            }
+        }
+        idat
+    }
+
+    fn apng_header(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&PNG_SIGNATURE);
+        let mut ihdr = [0u8; 13];
+        ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+        ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+        ihdr[8] = 8;
+        ihdr[9] = 6;
+        push_png_chunk(&mut out, b"IHDR", &ihdr);
+        out
+    }
+
+    fn apng_control(index: u32, width: u32, height: u32, x: u32, y: u32) -> Vec<u8> {
+        let mut control = Vec::new();
+        control.extend_from_slice(&index.to_be_bytes());
+        control.extend_from_slice(&width.to_be_bytes());
+        control.extend_from_slice(&height.to_be_bytes());
+        control.extend_from_slice(&x.to_be_bytes());
+        control.extend_from_slice(&y.to_be_bytes());
+        control.extend_from_slice(&100u16.to_be_bytes());
+        control.extend_from_slice(&1000u16.to_be_bytes());
+        control.push(0);
+        control.push(0);
+        control
+    }
+
+    #[test]
+    fn rejects_apng_frame_outside_the_canvas() {
+        let apng = apng_bytes(
+            (4, 3),
+            &[ApngTestFrame {
+                pixels: solid_rgba(4, 3, [1, 2, 3, 255]),
+                width: 4,
+                height: 3,
+                x: 2,
+                y: 0,
+                delay_ms: 100,
+                dispose: 0,
+                blend: 0,
+            }],
+        );
+        let path = temp_path("png");
+        fs::write(&path, &apng).unwrap();
+        let error = match ImageDocument::load(&path) {
+            Ok(_) => panic!("out-of-canvas frame must be rejected"),
+            Err(error) => error,
+        };
+        // The `png` crate rejects out-of-bounds APNG subframes before our own
+        // validation runs; either message is an acceptable rejection.
+        assert!(
+            error.contains("outside the canvas") || error.contains("out-of-bounds"),
+            "{error}"
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_truncated_apng() {
+        let mut apng = apng_bytes(
+            (4, 3),
+            &[
+                ApngTestFrame {
+                    pixels: solid_rgba(4, 3, [255, 0, 0, 255]),
+                    width: 4,
+                    height: 3,
+                    x: 0,
+                    y: 0,
+                    delay_ms: 100,
+                    dispose: 0,
+                    blend: 0,
+                },
+                ApngTestFrame {
+                    pixels: solid_rgba(4, 3, [0, 0, 255, 255]),
+                    width: 4,
+                    height: 3,
+                    x: 0,
+                    y: 0,
+                    delay_ms: 100,
+                    dispose: 0,
+                    blend: 0,
+                },
+            ],
+        );
+        // Cut into the second frame's compressed data, not just the IEND tail.
+        apng.truncate(apng.len() / 2);
+        let path = temp_path("png");
+        fs::write(&path, &apng).unwrap();
+        assert!(ImageDocument::load(&path).is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_apng_without_pixel_data() {
+        let mut apng = apng_header(4, 3);
+        let mut actl = [0u8; 8];
+        actl[0..4].copy_from_slice(&1u32.to_be_bytes());
+        push_png_chunk(&mut apng, b"acTL", &actl);
+        push_png_chunk(&mut apng, b"fcTL", &apng_control(0, 4, 3, 0, 0));
+        push_png_chunk(&mut apng, b"IEND", &[]);
+        let path = temp_path("png");
+        fs::write(&path, &apng).unwrap();
+        let error = match ImageDocument::load(&path) {
+            Ok(_) => panic!("APNG without pixel data must be rejected"),
+            Err(error) => error,
+        };
+        assert!(!error.is_empty());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_short_fdat_payload() {
+        let mut apng = apng_header(4, 3);
+        let mut actl = [0u8; 8];
+        actl[0..4].copy_from_slice(&2u32.to_be_bytes());
+        push_png_chunk(&mut apng, b"acTL", &actl);
+        push_png_chunk(&mut apng, b"fcTL", &apng_control(0, 4, 3, 0, 0));
+        push_png_chunk(&mut apng, b"IDAT", &png_idat(4, 3, [255, 0, 0, 255]));
+        push_png_chunk(&mut apng, b"fcTL", &apng_control(1, 4, 3, 0, 0));
+        // fdAT must carry a 4-byte sequence number before its payload.
+        push_png_chunk(&mut apng, b"fdAT", &[0, 0]);
+        push_png_chunk(&mut apng, b"IEND", &[]);
+        let path = temp_path("png");
+        fs::write(&path, &apng).unwrap();
+        let error = match ImageDocument::load(&path) {
+            Ok(_) => panic!("short fdAT must be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("truncated fdAT"), "{error}");
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn accepts_idat_split_into_multiple_chunks() {
+        let idat = png_idat(4, 3, [10, 20, 30, 255]);
+        let (first, second) = idat.split_at(idat.len() / 2);
+        let mut apng = apng_header(4, 3);
+        let mut actl = [0u8; 8];
+        actl[0..4].copy_from_slice(&1u32.to_be_bytes());
+        push_png_chunk(&mut apng, b"acTL", &actl);
+        push_png_chunk(&mut apng, b"fcTL", &apng_control(0, 4, 3, 0, 0));
+        push_png_chunk(&mut apng, b"IDAT", first);
+        push_png_chunk(&mut apng, b"IDAT", second);
+        push_png_chunk(&mut apng, b"IEND", &[]);
+
+        let path = temp_path("png");
+        fs::write(&path, &apng).unwrap();
+        let document = ImageDocument::load(&path).unwrap();
+        assert_eq!(document.meta.frames, 1);
+        let frame = document.frame_image(0).unwrap();
+        assert_eq!(&frame.as_bytes(0).unwrap()[0..4], &[30, 20, 10, 255]);
         let _ = fs::remove_file(path);
     }
 

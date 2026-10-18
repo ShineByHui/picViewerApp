@@ -1,0 +1,387 @@
+//! One-shot import of qView's macOS preferences.
+//!
+//! Only runs when this app has no config file yet. Settings and recents are
+//! imported; shortcut overrides are not (qView's Qt key sequence syntax would
+//! need a full translator, and our defaults already mirror qView).
+
+use std::collections::HashMap;
+
+use crate::settings::{Preferences, RecentFile};
+
+const QVIEW_SUITE: &str = "com.qview.qView";
+
+/// Every `options.*` key we know how to import.
+const OPTION_KEYS: &[&str] = &[
+    "bgcolorenabled",
+    "bgcolor",
+    "titlebarmode",
+    "windowresizemode",
+    "minwindowresizedpercentage",
+    "maxwindowresizedpercentage",
+    "hidetitlebar",
+    "forcedarkmode",
+    "quitonlastwindow",
+    "menubarenabled",
+    "fullscreendetails",
+    "ctrldragwindow",
+    "filteringenabled",
+    "scalingenabled",
+    "scalingtwoenabled",
+    "scalefactor",
+    "scrollzoom",
+    "fractionalzoom",
+    "cursorzoom",
+    "cropmode",
+    "pastactualsizeenabled",
+    "colorspaceconversion",
+    "language",
+    "sortmode",
+    "sortdescending",
+    "preloadingmode",
+    "loopfoldersenabled",
+    "slideshowreversed",
+    "slideshowtimer",
+    "afterdelete",
+    "askdelete",
+    "allowmimecontentdetection",
+    "saverecents",
+    "updatenotifications",
+    "skiphidden",
+];
+
+#[derive(Debug, Clone)]
+enum Value {
+    Number {
+        boolean: bool,
+        integer: i64,
+        real: f64,
+    },
+    Text(String),
+    List(Vec<Value>),
+}
+
+impl Value {
+    fn number(boolean: bool, integer: i64, real: f64) -> Self {
+        Self::Number {
+            boolean,
+            integer,
+            real,
+        }
+    }
+
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Number { boolean, .. } => Some(*boolean),
+            _ => None,
+        }
+    }
+
+    fn as_int(&self) -> Option<i32> {
+        match self {
+            Self::Number { integer, .. } => i32::try_from(*integer).ok(),
+            _ => None,
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Number { real, .. } => Some(*real),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+/// Import `qView`'s settings/recents into `prefs`. Returns true when anything
+/// was applied.
+pub fn import_into(prefs: &mut Preferences) -> bool {
+    let Some(values) = read_qview_defaults() else {
+        return false;
+    };
+    apply_values(prefs, &values)
+}
+
+fn apply_values(prefs: &mut Preferences, values: &HashMap<String, Value>) -> bool {
+    let mut changed = false;
+    // A migrated user has used qView before: don't show the welcome dialog.
+    if !values.is_empty() {
+        prefs.first_launch = true;
+    }
+
+    macro_rules! set_bool {
+        ($key:literal, $field:ident) => {
+            if let Some(value) = values
+                .get(concat!("options.", $key))
+                .and_then(Value::as_bool)
+            {
+                prefs.options.$field = value;
+                changed = true;
+            }
+        };
+    }
+    macro_rules! set_int {
+        ($key:literal, $field:ident) => {
+            if let Some(value) = values
+                .get(concat!("options.", $key))
+                .and_then(Value::as_int)
+            {
+                prefs.options.$field = value;
+                changed = true;
+            }
+        };
+    }
+    macro_rules! set_real {
+        ($key:literal, $field:ident) => {
+            if let Some(value) = values
+                .get(concat!("options.", $key))
+                .and_then(Value::as_f64)
+            {
+                prefs.options.$field = value;
+                changed = true;
+            }
+        };
+    }
+    macro_rules! set_text {
+        ($key:literal, $field:ident) => {
+            if let Some(value) = values
+                .get(concat!("options.", $key))
+                .and_then(Value::as_str)
+            {
+                prefs.options.$field = value.to_string();
+                changed = true;
+            }
+        };
+    }
+
+    set_bool!("bgcolorenabled", bg_color_enabled);
+    set_text!("bgcolor", bg_color);
+    set_int!("titlebarmode", titlebar_mode);
+    set_int!("windowresizemode", window_resize_mode);
+    set_int!("minwindowresizedpercentage", min_window_resized_percentage);
+    set_int!("maxwindowresizedpercentage", max_window_resized_percentage);
+    set_bool!("hidetitlebar", hide_titlebar);
+    // qView 6.x called this `titlebaralwaysdark`.
+    if let Some(value) = values
+        .get("options.forcedarkmode")
+        .or_else(|| values.get("options.titlebaralwaysdark"))
+        .and_then(Value::as_bool)
+    {
+        prefs.options.force_dark_mode = value;
+        changed = true;
+    }
+    set_bool!("quitonlastwindow", quit_on_last_window);
+    set_bool!("menubarenabled", menu_bar_enabled);
+    set_bool!("fullscreendetails", fullscreen_details);
+    set_bool!("ctrldragwindow", ctrl_drag_window);
+
+    set_bool!("filteringenabled", filtering_enabled);
+    set_bool!("scalingenabled", scaling_enabled);
+    set_bool!("scalingtwoenabled", scaling_two_enabled);
+    set_int!("scalefactor", scale_factor);
+    set_int!("scrollzoom", scroll_zoom);
+    set_bool!("fractionalzoom", fractional_zoom);
+    set_bool!("cursorzoom", cursor_zoom);
+    set_int!("cropmode", crop_mode);
+    set_bool!("pastactualsizeenabled", past_actual_size_enabled);
+    set_int!("colorspaceconversion", color_space_conversion);
+
+    set_text!("language", language);
+    set_int!("sortmode", sort_mode);
+    set_bool!("sortdescending", sort_descending);
+    set_int!("preloadingmode", preloading_mode);
+    set_bool!("loopfoldersenabled", loop_folders_enabled);
+    set_bool!("slideshowreversed", slideshow_reversed);
+    set_real!("slideshowtimer", slideshow_timer);
+    set_int!("afterdelete", after_delete);
+    set_bool!("askdelete", ask_delete);
+    set_bool!("allowmimecontentdetection", allow_mime_content_detection);
+    set_bool!("saverecents", save_recents);
+    set_bool!("updatenotifications", update_notifications);
+    set_bool!("skiphidden", skip_hidden);
+
+    if let Some(Value::List(items)) = values.get("recents.recentFiles") {
+        let mut recents = Vec::new();
+        for item in items {
+            if let Value::List(parts) = item
+                && parts.len() >= 2
+                && let (Some(name), Some(path)) = (parts[0].as_str(), parts[1].as_str())
+                && !path.is_empty()
+            {
+                recents.push(RecentFile {
+                    name: name.to_string(),
+                    path: path.to_string(),
+                });
+            }
+        }
+        if !recents.is_empty() {
+            prefs.recents = recents;
+            changed = true;
+        }
+    }
+    if let Some(dir) = values
+        .get("recents.lastFileDialogDir")
+        .and_then(Value::as_str)
+    {
+        prefs.last_file_dialog_dir = Some(dir.to_string());
+        changed = true;
+    }
+    changed
+}
+
+#[cfg(target_os = "macos")]
+fn read_qview_defaults() -> Option<HashMap<String, Value>> {
+    use objc2::{AnyThread, rc::autoreleasepool, runtime::AnyObject};
+    use objc2_foundation::{NSArray, NSNumber, NSString, NSUserDefaults};
+
+    let suite = NSString::from_str(QVIEW_SUITE);
+    autoreleasepool(|_pool| {
+        let defaults = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&suite))?;
+        let mut values = HashMap::new();
+
+        for key in OPTION_KEYS {
+            let full = format!("options.{key}");
+            let Some(object) = defaults.objectForKey(&NSString::from_str(&full)) else {
+                continue;
+            };
+            if let Some(number) = object.downcast_ref::<NSNumber>() {
+                values.insert(
+                    full,
+                    Value::number(
+                        number.boolValue(),
+                        number.integerValue() as i64,
+                        number.doubleValue(),
+                    ),
+                );
+            } else if let Some(text) = object.downcast_ref::<NSString>() {
+                values.insert(full, Value::Text(text.to_string()));
+            }
+        }
+
+        if let Some(number) = defaults
+            .objectForKey(&NSString::from_str("firstlaunch"))
+            .and_then(|object| {
+                object
+                    .downcast_ref::<NSNumber>()
+                    .map(|number| number.boolValue())
+            })
+        {
+            values.insert("firstlaunch".to_string(), Value::number(number, 0, 0.0));
+        }
+
+        if let Some(directory) =
+            defaults.stringForKey(&NSString::from_str("recents.lastFileDialogDir"))
+        {
+            values.insert(
+                "recents.lastFileDialogDir".to_string(),
+                Value::Text(directory.to_string()),
+            );
+        }
+
+        if let Some(array) = defaults.arrayForKey(&NSString::from_str("recents.recentFiles")) {
+            let mut items = Vec::new();
+            for item in array.iter() {
+                let Some(pair) = item.downcast_ref::<NSArray<AnyObject>>() else {
+                    continue;
+                };
+                let mut parts = Vec::new();
+                for part in pair.iter() {
+                    if let Some(text) = part.downcast_ref::<NSString>() {
+                        parts.push(Value::Text(text.to_string()));
+                    }
+                }
+                items.push(Value::List(parts));
+            }
+            values.insert("recents.recentFiles".to_string(), Value::List(items));
+        }
+
+        (!values.is_empty()).then_some(values)
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_qview_defaults() -> Option<HashMap<String, Value>> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_options_and_recents() {
+        let mut prefs = Preferences::default();
+        let mut values = HashMap::new();
+        values.insert(
+            "options.bgcolorenabled".to_string(),
+            Value::number(false, 0, 0.0),
+        );
+        values.insert(
+            "options.bgcolor".to_string(),
+            Value::Text("#101010".to_string()),
+        );
+        values.insert(
+            "options.scalefactor".to_string(),
+            Value::number(false, 40, 40.0),
+        );
+        values.insert(
+            "options.language".to_string(),
+            Value::Text("de".to_string()),
+        );
+        values.insert(
+            "options.titlebaralwaysdark".to_string(),
+            Value::number(false, 0, 0.0),
+        );
+        values.insert(
+            "recents.recentFiles".to_string(),
+            Value::List(vec![Value::List(vec![
+                Value::Text("a.png".to_string()),
+                Value::Text("/tmp/a.png".to_string()),
+            ])]),
+        );
+        values.insert(
+            "recents.lastFileDialogDir".to_string(),
+            Value::Text("/tmp".to_string()),
+        );
+
+        assert!(apply_values(&mut prefs, &values));
+        assert!(!prefs.options.bg_color_enabled);
+        assert_eq!(prefs.options.bg_color, "#101010");
+        assert_eq!(prefs.options.scale_factor, 40);
+        assert_eq!(prefs.options.language, "de");
+        assert!(!prefs.options.force_dark_mode, "legacy key is a fallback");
+        assert_eq!(prefs.recents.len(), 1);
+        assert_eq!(prefs.recents[0].path, "/tmp/a.png");
+        assert_eq!(prefs.last_file_dialog_dir.as_deref(), Some("/tmp"));
+        assert!(prefs.first_launch, "migrated users skip the welcome dialog");
+    }
+
+    #[test]
+    #[ignore = "reads the real qView defaults from this Mac"]
+    fn reads_qview_defaults_from_nsuserdefaults() {
+        let values = read_qview_defaults().expect("qView defaults should be readable");
+        assert!(values.contains_key("options.bgcolor"));
+        let mut prefs = Preferences::default();
+        assert!(apply_values(&mut prefs, &values));
+        assert!(prefs.options.bg_color.starts_with('#'));
+        println!(
+            "imported language={} sort={} recents={}",
+            prefs.options.language,
+            prefs.options.sort_mode,
+            prefs.recents.len()
+        );
+    }
+
+    #[test]
+    fn empty_values_change_nothing() {
+        let mut prefs = Preferences::default();
+        let before = prefs.options.clone();
+        assert!(!apply_values(&mut prefs, &HashMap::new()));
+        assert_eq!(prefs.options, before);
+    }
+}

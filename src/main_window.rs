@@ -1942,10 +1942,15 @@ impl MainWindow {
                     8 => Box::new(Recent9),
                     _ => Box::new(Recent10),
                 };
+                let icon = platform
+                    .file_icon_rgba(std::path::Path::new(&recent.path))
+                    .and_then(|(width, height, rgba)| {
+                        crate::image_document::render_image_from_rgba(width, height, rgba)
+                    });
                 entries.push(MenuEntry {
                     label: recent.name.clone().into(),
-                    icon: Some(icons::IMAGE),
-                    icon_image: None,
+                    icon: icon.is_none().then_some(icons::IMAGE),
+                    icon_image: icon,
                     shortcut: None,
                     enabled: true,
                     separator: false,
@@ -2670,6 +2675,22 @@ impl gpui_kit::Render for MainWindow {
                     .text_size(px(11.))
                     .text_color(rgb(0xFFFFFF))
                     .child(crate::i18n::t("Buffering…")),
+            );
+        }
+
+        if self.slideshow_active {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom(px(10.))
+                    .right(px(10.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .bg(gpui_kit::rgba(0x000000AA))
+                    .text_size(px(11.))
+                    .text_color(rgb(0xFFFFFF))
+                    .child(crate::i18n::t("Slideshow running")),
             );
         }
 

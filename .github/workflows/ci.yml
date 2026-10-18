@@ -48,6 +48,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      - name: Clippy without SIMD resampling
+        run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+
       - name: Format
         if: runner.os != 'Windows'
         run: cargo fmt --check

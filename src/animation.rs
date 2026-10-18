@@ -30,6 +30,9 @@ use crate::image_document::{ApngFrames, ImageTransform};
 pub const WINDOW: usize = 6;
 /// How far ahead of the playhead to decode.
 pub const LOOKAHEAD: usize = 3;
+/// Decode threads exit after this long without requests; the next request
+/// starts a fresh one. Keeps idle documents from parking threads forever.
+const WORKER_IDLE: Duration = Duration::from_secs(30);
 /// Animations whose decoded frames fit under this stay fully decoded (the fast
 /// path); larger ones are decoded on demand.
 pub const DEFAULT_LAZY_THRESHOLD: u64 = 128 * 1024 * 1024;
@@ -444,7 +447,11 @@ impl Worker {
         let mut enumerator: Option<FrameEnumerator> = None;
         let mut next = 0usize;
 
-        while let Ok(request) = rx.recv() {
+        loop {
+            let request = match rx.recv_timeout(WORKER_IDLE) {
+                Ok(request) => request,
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+            };
             // Seeking backwards (loop wrap, manual step) needs a fresh decoder
             // because GIF/WebP state is built sequentially from frame 0.
             if request.target < next {

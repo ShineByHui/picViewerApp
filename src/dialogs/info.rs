@@ -104,6 +104,10 @@ impl FileInfo {
         let Some(modified) = self.modified else {
             return "—".to_string();
         };
+        // qView formats with QLocale; ask the platform for that when possible.
+        if let Some(text) = crate::platform::current().format_datetime(modified) {
+            return text;
+        }
         let datetime: DateTime<Local> = modified.into();
         if crate::i18n::language().starts_with("zh") {
             datetime.format("%Y年%m月%d日 %H:%M:%S").to_string()
