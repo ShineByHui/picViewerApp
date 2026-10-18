@@ -723,7 +723,52 @@ cargo run --offline --example snapshot --features snapshot
 3. HEIC/JP2/JXL/ICC 色彩管理；
 4. Windows Recycle Bin + 三平台 CI。
 
-## 13. 文档索引
+## 13. 剩余对齐审计（2026-10-18 复审）
+
+### 13.1 用户可见差异
+
+- **Open With 右键菜单**：目前只有 `Other…`；qView 会在子菜单里直接列出关联应用。
+  Open With 对话框则列出所有 `.app`，不是按文件类型筛选的 LaunchServices 关联应用。
+- **拖拽文件夹**：拖单个文件夹会走 `open_path` 并显示错误；qView 会打开文件夹里的第一张图。
+- **Open URL**：没有 qView 的下载进度/取消窗口；临时文件不自动清理；内容类型只做扩展名推断。
+- **幻灯片**：手动翻页不会取消；窗口隐藏后 timer 仍会继续。
+- **更新检查**：只有手动 `Check for Updates…`；`updatenotifications` 设置尚未触发自动检查；
+  About/Welcome 的更新状态仍是静态的；必须配置 `PICVIEWER_UPDATE_URL`。
+- **i18n**：只覆盖原生菜单和右键菜单；Settings/About/Welcome/Info/提示框仍为英文；
+  语言切换需要重启。
+- **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF 未解码；ICC/Display P3 未处理；
+  `filteringenabled` / `scalingenabled` 仍受 GPUI 限制。
+- **文件对话框**：GPUI `prompt_for_paths` 没有图片类型过滤器，用户可选任意文件。
+- **系统集成**：隐藏标题栏、Ctrl/⌘ 拖拽移窗、窗口几何、Finder 打开事件、Dock 菜单/最近文件、
+  单实例、CLI `--help/--version`、Window 菜单动态窗口列表、标题栏 proxy icon 均未接。
+- **File Info / 最近文件**：日期仍未按 locale 格式化；最近文件图标与 qView 不同。
+- **Windows Recycle Bin**：接口已就绪，Windows 后端仍返回未实现错误。
+
+### 13.2 工程 / 性能债
+
+- **recents 写入**：每次成功打开图片都同步 `state.save()`；qView 是 500ms debounce。
+- **启动解码**：`with_image` 仍在主线程同步解码，大图会阻塞首帧。
+- **预加载重复**：目标文件正在解码时没有 in-flight 去重。
+- **动画**：每帧 `frame_image` 都会分配整帧 RGBA；暂停时用 50ms 轮询任务。
+- **Open With**：每次打开都扫描 `/Applications` 等目录，未缓存。
+- **临时文件**：Open URL / 剪贴板位图写入 temp dir 后不清理。
+- **窗口注册表**：`main_windows` 不做关闭清理；`active_main` 可能指向已关闭 entity；
+  `any_slideshow` 仍是应用级标志。
+- **配置迁移**：qView QSettings/最近文件仍无导入器；`config_version` 只写不读。
+- **平台抽象**：`Platform` 已同时承担文件、配置、文案、快捷键、Open With，建议拆分。
+- **CI/测试**：只有 macOS 本机测试；Linux/Windows 未编译验证；无 GPUI UI 自动化。
+- **安全**：URL 下载只限 64MB，未校验真实图片类型；临时文件权限/清理需处理。
+
+### 13.3 建议顺序
+
+1. **快修**：拖文件夹、取消幻灯片、打开 URL/剪贴板临时文件清理、recents debounce、
+   Open With 列表缓存。
+2. **系统集成 + 打包**：隐藏标题栏、窗口几何、Finder/Dock、文件关联、`.app`/签名。
+3. **i18n 全覆盖**（或明确只支持英文菜单）。
+4. **格式/色彩**：HEIC/JP2/JXL/AVIF、ICC/Display P3、filtering/scaling。
+5. **跨平台**：Windows Recycle Bin、三平台 CI、Linux 实机验证。
+
+## 14. 文档索引
 
 - [README.md](README.md)：项目说明、截图、运行方式、工程结构、设计说明。
 - [HANDOFF.md](HANDOFF.md)：本文件，跨会话交接。
