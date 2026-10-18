@@ -666,7 +666,72 @@ cargo run --offline --example snapshot --features snapshot
 
 ---
 
-## 12. 文档索引
+## 12. 迁移差异与建议（2026-10-18）
+
+### 12.1 仍缺的功能（按迁移优先级）
+
+完整清单见 §7.2 / §7.3，按用户能感知的顺序：
+
+1. **Open 文件对话框 + 多选打开 + 拖拽打开 + 复制/粘贴**：没有这些，文件工作流仍不完整。
+2. **旋转/镜像/翻转、动画暂停/逐帧/速度、Save Frame As、幻灯片**。
+3. **Open URL 下载、Open With 真实应用列表、更新检查、i18n**。
+4. **系统集成**：隐藏标题栏、窗口几何、Finder 文件打开事件、Dock 菜单/最近文件、
+   多文件/最近活动窗口路由、CLI `--help/--version`。
+5. **格式/色彩**：HEIC/HEIF、JP2、JXL、AVIF、ICC/Display P3。
+6. **打包/分发**：`.app`、图标、Info.plist、文件类型关联、签名/公证；Windows/Linux 包。
+
+### 12.2 迁移特有的差异（不只是功能缺失）
+
+- **qView 用户配置/最近文件不会自动迁移**：qView 使用 QSettings
+  （macOS plist、Linux `qView.conf`、Windows 注册表），本项目使用
+  `~/Library/Application Support/picViewerApp/settings.json` 等 JSON。
+  键名已经基本对齐，但没有导入器；`config_version` 目前只写不读。
+- **应用身份变了**：包名/二进制/配置目录从 qView 改为 picViewerApp；
+  macOS 文件关联、Finder 打开事件、Dock 身份都还没接。
+- **多窗口路由是全局单例**：`AppState.main_view` 只保存最后一个主窗口，
+  `has_image` / `has_folder` / `has_animation` / `has_undo` 也是全局。
+  多窗口时 Settings Apply、删除确认、重命名可能作用到错误的窗口；
+  qView 使用 active/last-active window 路由。这是迁移中最值得优先修的架构点。
+- **快捷键只做了 cmd→ctrl 的基础转换**：Windows/Linux 的 qView 默认键位、
+  平台修饰键显示、Delete/F11 等差异仍未逐项对照。
+- **窗口生命周期/菜单仍是 macOS 优先**：`ui/window.rs` 的 mac 隐藏策略、
+  原生菜单结构和 Settings 可见项在 Windows/Linux 还没有实机验证。
+- **Windows Recycle Bin 尚未实现**；Linux Trash 未在 Linux 实机/CI 验证。
+- **性能迁移细节**：每次切图都会同步写 recents JSON（qView 延迟 500ms 批量保存）；
+  启动图片是同步解码；预加载目标正在解码时可能重复解码。
+- **大图/动画内存**：当前整图 RGBA，动画为全部帧；Qt 版有 8GiB 限制和 QCache
+  内存预算，我们已有预算但缺少降采样/分段加载。
+
+### 12.3 架构建议
+
+- **把“当前窗口”变成显式上下文**：菜单/Action/对话框回调传递或解析 active window，
+  不再依赖 `AppState.main_view`；每个窗口维护自己的 undo stack 和 menu state。
+- **拆分 `Platform` 职责**：现在一个 trait 同时管 Trash、排序、配置、快捷键文案；
+  继续扩展前建议拆成 `FileManager`、`DesktopIntegration`、`Locale`、`Paths`
+  等小 trait，便于平台实现和测试。
+- **配置迁移器**：读取 qView QSettings，映射 options/shortcuts/recents；
+  按 `config_version` 做一次性迁移，失败时保留原配置并提示。
+- **文件对话框与剪贴板优先用 GPUI 能力**：`prompt_for_paths` 可跨平台；
+  剪贴板/拖拽先做接口，平台差异留到 `platform`。
+- **输入/渲染分离**：旋转可先作用于 `RenderImage`，但 filtering/scaling/ICC
+  最终需要自定义 GPUI 图片管线或平台色彩转换；不要继续在 UI 事件里堆逻辑。
+- **性能**：recents 写入做 500ms debounce；预加载去重并支持取消；启动大图可先显示
+  低分辨率占位，再后台换原图。
+- **CI/打包**：加入 macOS/Linux/Windows 交叉编译矩阵；Linux/Windows 至少 `cargo check`；
+  视觉回归继续用 snapshot，补 GPUI 交互测试。
+- **安全**：Open URL 下载要限制大小/类型并校验；文件操作注意符号链接、只读文件、
+  目标覆盖和 Trash 失败后的回滚。
+
+### 12.4 推荐顺序
+
+1. Open 对话框 + 拖拽 + 复制/粘贴；
+2. 多窗口 active-window 重构（避免后续功能继续依赖全局 main_view）；
+3. 旋转/镜像 + 动画控制 + 幻灯片；
+4. Open URL / Open With / 更新检查 / i18n；
+5. 隐藏标题栏、窗口几何、Finder/Dock 集成、打包；
+6. Windows Recycle Bin + 三平台 CI。
+
+## 13. 文档索引
 
 - [README.md](README.md)：项目说明、截图、运行方式、工程结构、设计说明。
 - [HANDOFF.md](HANDOFF.md)：本文件，跨会话交接。
