@@ -58,9 +58,17 @@ fast-resize = ["dep:fast_image_resize"]
 
 [profile.dev]
 opt-level = 1
+# Line tables only: enough for backtraces with file/line, without paying for
+# full variable-level DWARF on every dev build (the crate is a monolith full of
+# GPUI generic instantiations, so codegen was the slow part).
+debug = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+# Dependencies are never stepped through, but their debug info dominated the
+# 35 MB exe, the PDB and the MSVC link step. Dropping it makes `cargo run`
+# noticeably faster and keeps target/ from growing past 11 GB.
+debug = false
 
 [profile.release]
 lto = "thin"
