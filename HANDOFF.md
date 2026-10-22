@@ -22,10 +22,11 @@
   2. **Windows/Linux 回收站**（`trash` crate）+ 三平台 CI；
   3. **三平台打包脚本**，`scripts/bundle.sh` 一条命令出产物，**不需要证书**。
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
-- 本机有上游 **qView 7.0 源码**：`/Users/hui/code/qView`（只读参考，见 §1.1）。
+- 本机有上游 **qView 7.0 源码**：`D:\data\open-source\qView`（只读参考，见 §1.1）。
+- **当前开发机是 Windows**（工作区 `D:\data\code\picViewerApp`）：`cargo build` / `cargo test` 可用；`--features snapshot` 的无头截图在 Windows 不可用（`gpui-pre-platform` 只给 macOS/Linux 提供 headless renderer），需要截图时改用 macOS/Linux。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（49 passed，1 ignored）、无头截图 ✅、打包 ✅。
-- Git：远端 `origin` = Gitee（`https://gitee.com/1099764422/picViewerApp.git`），`main` 已同步到 `94aeac9`。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ✅（79 lib + 集成/UI 测试）、无头截图 ✅（仅 macOS/Linux）、打包 ✅。
+- Git：远端 `origin` = Gitee（`https://gitee.com/1099764422/picViewerApp.git`），`main` 已同步到 `f47b6b5`。
 
 ---
 
@@ -49,14 +50,14 @@
 
 ---
 
-## 1.1 本地参考项目：`/Users/hui/code/qView`（必读）
+## 1.1 本地参考项目：`D:\data\open-source\qView`（必读）
 
 本机已经有一份上游 **qView 7.0 的 Qt/C++ 源码**，这是核对界面/行为的第一手资料，
 **优先于凭记忆、在线搜索或猜测**。
 
-- 路径：`/Users/hui/code/qView`
+- 路径：`D:\data\open-source\qView`（Windows 本机；早期 macOS 会话参考的是同一仓库的 macOS 副本，路径已迁移到此处）
 - 版本：qView 7.0（`CMakeLists.txt` → `project(qView VERSION 7.0)`）
-- Git：branch `main`，HEAD `464506e`（2026-10-11，merge PR #861），工作区干净
+- Git：branch `main`，HEAD `c5eca1c`（2026-04-04，「Fix build」），remote `https://github.com/jurplel/qView.git`；工作区有本地构建改动（`CMakeLists.txt` 被修改、`.idea/` 未跟踪），**不要提交进上游**
 - 用途：对照 UI 文案、菜单结构、快捷键、Settings 默认值与 JSON key、缩放/平移/滚动/裁剪、
   文件夹扫描与排序、窗口尺寸/全屏行为，以及各对话框的布局。
 - **只读参考**：不要修改这份仓库，也不要把 picViewerApp 的改动写进去；它有自己的 `.git`。
@@ -82,17 +83,17 @@
 
 使用建议：
 
-```bash
-# 查某个行为/设置项
-grep -n "ScalingTwoEnabled\|PastActualSizeEnabled\|ScrollZoom" /Users/hui/code/qView/src/*.cpp
-grep -n "TODO\|zoom\|fitInView" /Users/hui/code/qView/src/qvgraphicsview.cpp
+```powershell
+# 查某个行为/设置项（Windows / PowerShell）
+Select-String -Path D:\data\open-source\qView\src\*.cpp -Pattern "ScalingTwoEnabled|PastActualSizeEnabled|ScrollZoom"
+Select-String -Path D:\data\open-source\qView\src\qvgraphicsview.cpp -Pattern "TODO|zoom|fitInView"
 
 # 确认本地参考版本
-git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
+git -C D:\data\open-source\qView show -s --format="%h %ad %s" --date=short HEAD
 ```
 
 上游构建需要 Qt；**不需要**为了对照去构建它，读源码 + 看 UI 文件通常就够了。
-如果确实要跑 qView 对照手感，再按 `/Users/hui/code/qView/README` 或 `build.sh` 安装 Qt6 后构建。
+如果确实要跑 qView 对照手感，再按 `D:\data\open-source\qView\README.md` 或 `build.sh` 安装 Qt6 后构建。
 
 ## 1.2 跨平台状态（2026-10-18 审计）
 
@@ -157,7 +158,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 
 8. **不确定的行为先查本地 qView 源码（§1.1），不要凭记忆猜。**
    - 尤其是设置默认值、排序规则、缩放/滚动/裁剪语义、菜单文案。
-   - 不要修改或提交 `/Users/hui/code/qView`。
+   - 不要修改或提交 `D:\data\open-source\qView`。
 
 9. **平台相关代码必须走 `src/platform/`。**
    - 不要在 UI/viewer 代码里散落 `cfg(target_os)` 的 Trash/恢复/文件管理器/隐藏文件/排序逻辑。
@@ -206,7 +207,7 @@ git -C /Users/hui/code/qView show -s --format='%h %ad %s' --date=short HEAD
 ### 运行
 
 ```bash
-cd /Users/hui/code/picViewerApp
+cd D:\data\code\picViewerApp
 
 # 空查看器
 cargo run --offline
@@ -338,7 +339,7 @@ src/main.rs
 字体资源：`assets/fonts/`（Lato Regular/Light、Material Icons Outlined），来自 qView 资源，
 许可见 `THIRD_PARTY_NOTICES.md`。
 
-本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，只读；见 §1.1）。
+本地上游参考源码：`D:\data\open-source\qView`（qView 7.0，只读；见 §1.1）。
 
 ---
 
@@ -500,7 +501,7 @@ src/main.rs
 
 ### 7.3 与上游 qView 源码的功能差距（2026-10-18 对照）
 
-对照对象：`/Users/hui/code/qView`（qView 7.0，`main@464506e`）。下面只列**仍未实现**或**行为不完全一致**的部分。
+对照对象：`D:\data\open-source\qView`（qView 7.0，`main@c5eca1c`）。这份 Windows 克隆可能落后于上游，需要新行为时先 `git -C D:\data\open-source\qView fetch` 再对照。下面只列**仍未实现**或**行为不完全一致**的部分。
 
 #### 仍未实现
 
@@ -640,7 +641,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 ## 10. 给下一个 AI 会话的启动提示（可直接复制）
 
 ```text
-项目：/Users/hui/code/picViewerApp
+项目：D:\data\code\picViewerApp
 技术栈：Rust 2024 + GPUI（gpui-kit 0.7.3），macOS。
 
 请先完整阅读：
@@ -648,7 +649,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 2) README.md
 3) src/main_window.rs、src/image_document.rs、src/viewport.rs、src/folder.rs
 
-本地上游参考源码：/Users/hui/code/qView（qView 7.0，Qt/C++，只读）。
+本地上游参考源码：D:\data\open-source\qView（qView 7.0，Qt/C++，只读）。
 遇到行为/文案/设置语义不确定时，先查它，不要凭记忆猜；不要修改该仓库。
 
 当前状态：界面 shell、查看器核心、文件操作、变换/动画/幻灯片、Open URL/With、
@@ -675,7 +676,26 @@ cargo run --offline --example snapshot --features snapshot
 ```
 ## 11. 交接变更记录
 
-- **2026-10-18（UI 测试 / 动画元数据 / 日志 / fuzz / 快捷键迁移）** — 最新
+- **2026-10-22（幻灯片等待加载 / 重采样颜色修复 / 语言下拉滚动 / 参考源码路径）** — 最新
+  - **重采样红蓝互换（人脸变色）**：`resample::resize_render_image` 对已经是 BGRA 的数据又
+    做了一次 swap，重采样纹理替换全分辨率帧后整图红蓝对调，肤色发青。删掉多余 swap，
+    补回归测试 `resampling_a_render_image_keeps_bgra_order`。
+  - **幻灯片不再「没加载完就下一张」**：每个 interval 先等当前图 `loading == false`
+    （上限 20s、25ms 轮询）再开始计时；文件夹末尾且未开启循环时按 qView 的
+    `cancelSlideshow()` 停止而不是空转。`step_file` 改为返回「是否真的前进了」。
+  - **加载期间保留上一张画面**：`prepare_open` 不再清空 `document` / 标题 / 视图，
+    新增 `pending_path` 记录正在解码的文件，解码完成才替换（对齐 qView 的
+    `waitingOnLoad`）；加载失败时 `adopt_pending_path()` 把标题指到失败的文件，
+    `install_document` 还会重置重采样目标。
+  - **Settings 语言下拉可滚动**：`ui::menu::dropdown` 支持 `max_height` +
+    `overflow_y_scroll`（按窗口高度 `clamp(160, 420)`），长列表打开时自动滚到当前项。
+  - **Windows 编译零警告**：qView 迁移用的 `QVIEW_SUITE` / `OPTION_KEYS` 加
+    `#[cfg(target_os = "macos")]`，`Value` 与 `number()` 用 `cfg_attr` 关掉非 macOS 的
+    `dead_code`；macOS 上仍保留完整检查。
+  - **本地上游参考源码路径**：从 macOS 的 `/Users/hui/code/qView` 迁移到 Windows
+    `D:\data\open-source\qView`（`main@c5eca1c`，可能落后上游，必要时先 `git fetch`）。
+
+- **2026-10-18（UI 测试 / 动画元数据 / 日志 / fuzz / 快捷键迁移）**
   - **UI 交互测试**：`tests/ui.rs` 用 GPUI test harness 打开真实 `MainWindow`，
     验证异步加载与 `right` 键切换文件的完整链路（dev-dep 启用 `gpui-pre/test-support`）。
   - **大动画快速打开**：新增 GIF 块解析与 WebP `VP8X`/`ANMF` 解析，

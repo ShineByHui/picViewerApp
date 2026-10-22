@@ -39,6 +39,13 @@ use crate::{
 /// budget so playback stays smooth.
 const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
 
+/// A slideshow interval only starts once the current image is on screen, so a
+/// slow decode never advances the folder twice. This caps the wait so one
+/// unreadable file cannot park the slideshow forever.
+const SLIDESHOW_LOAD_WAIT_MS: u32 = 20_000;
+/// How often the slideshow re-checks whether the image finished loading.
+const SLIDESHOW_LOAD_POLL_MS: u32 = 25;
+
 /// Cache key for the display-sized texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ResampleKey {
@@ -90,6 +97,9 @@ pub struct MainWindow {
     focus_handle: FocusHandle,
     context_menu: Option<ContextMenuState>,
     image_path: Option<PathBuf>,
+    /// File currently being decoded. The viewer keeps drawing the previous
+    /// document until this one is ready, like qView's `waitingOnLoad`.
+    pending_path: Option<PathBuf>,
     title_text: SharedString,
     image_width: u32,
     image_height: u32,
@@ -158,6 +168,7 @@ impl MainWindow {
             focus_handle: cx.focus_handle(),
             context_menu: None,
             image_path: None,
+            pending_path: None,
             title_text: crate::theme::APP_NAME.into(),
             image_width: 0,
             image_height: 0,
@@ -246,22 +257,28 @@ impl MainWindow {
         let path = std::path::absolute(&path).unwrap_or(path);
         let settings = app_state::state(cx).settings().clone();
         cx.global_mut::<AppState>().prefs.audit_recents();
-        self.image_path = Some(path.clone());
-        self.title_text = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(crate::theme::APP_NAME)
-            .to_string()
-            .into();
-        self.image_width = 0;
-        self.image_height = 0;
-        self.image_size_bytes = 0;
+        // qView keeps the loaded pixmap on screen while the next file decodes
+        // (`waitingOnLoad`); the title, dimensions and view state only change
+        // once the new document is installed. Do the same here: only clear the
+        // viewer when it has nothing to show in the first place.
+        self.pending_path = Some(path.clone());
+        if self.document.is_none() {
+            self.image_path = Some(path.clone());
+            self.title_text = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(crate::theme::APP_NAME)
+                .to_string()
+                .into();
+            self.image_width = 0;
+            self.image_height = 0;
+            self.image_size_bytes = 0;
+            self.view = ViewState::default();
+        }
         self.image_error = None;
-        self.document = None;
         self.stop_animation();
         self.loading = true;
         self.drag = None;
-        self.view = ViewState::default();
         self.pending_window_resize = false;
         self.load_task = None;
         self.load_token = self.load_token.wrapping_add(1);
@@ -331,7 +348,7 @@ impl MainWindow {
         result: Result<ImageDocument, String>,
         cx: &mut Context<Self>,
     ) {
-        if token != self.load_token || self.image_path.as_ref() != Some(&path) {
+        if token != self.load_token || self.pending_path.as_deref() != Some(path.as_path()) {
             return;
         }
         self.loading = false;
@@ -359,6 +376,7 @@ impl MainWindow {
         // (see `open_path` / `set_image`), so no pixel work happens here.
         let settings = app_state::state(cx).settings().clone();
         let path = document.path.clone();
+        self.pending_path = None;
         self.cache_budget = preload_budget(settings.preloading_mode);
         self.preload_mode = settings.preloading_mode;
         self.remove_cached(&path);
@@ -373,6 +391,10 @@ impl MainWindow {
         self.image_size_bytes = document.meta.file_size;
         self.image_error = None;
         self.document = Some(document.clone());
+        // The display-sized texture and its target belonged to the previous
+        // document, so rebuild them for this image on the next frame.
+        self.resample_target = None;
+        self.last_resample_zoom = None;
         self.reset_animation(cx);
         self.view = ViewState::default();
         self.pending_window_resize = self.should_resize_window(cx);
@@ -394,7 +416,23 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Point the window at the file that just failed to load, so the error
+    /// screen and the menus refer to it instead of the previous image.
+    fn adopt_pending_path(&mut self) {
+        let Some(path) = self.pending_path.take() else {
+            return;
+        };
+        self.title_text = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(crate::theme::APP_NAME)
+            .to_string()
+            .into();
+        self.image_path = Some(path);
+    }
+
     fn install_error(&mut self, error: String, cx: &mut Context<Self>) {
+        self.adopt_pending_path();
         self.loading = false;
         self.document = None;
         self.stop_animation();
@@ -651,14 +689,21 @@ impl MainWindow {
         .detach();
     }
 
-    fn step_file(&mut self, delta: isize, cx: &mut Context<Self>) {
+    /// Move the folder cursor and open the neighbouring file. Returns false when
+    /// there is nowhere to go (end of the folder without looping), which is how
+    /// the slideshow knows to stop.
+    fn step_file(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
         let loop_enabled = app_state::state(cx).settings().loop_folders_enabled;
         let path = self
             .folder
             .as_mut()
             .and_then(|folder| folder.step(delta, loop_enabled));
-        if let Some(path) = path {
-            self.open_path(path, false, cx);
+        match path {
+            Some(path) => {
+                self.open_path(path, false, cx);
+                true
+            }
+            None => false,
         }
     }
 
@@ -1004,6 +1049,7 @@ impl MainWindow {
     fn clear_current_image(&mut self, cx: &mut Context<Self>) {
         self.resampled = None;
         self.resample_generation = self.resample_generation.wrapping_add(1);
+        self.pending_path = None;
         self.image_path = None;
         self.document = None;
         self.stop_animation();
@@ -1258,6 +1304,33 @@ impl MainWindow {
         self.publish_menu_state(cx);
         self.slideshow_task = Some(cx.spawn(async move |this, cx| {
             loop {
+                // qView drops a slideshow tick while a load is in flight, so the
+                // interval starts only after the image on screen is ready. Here
+                // the folder cursor advances on every step, so ticking during a
+                // decode would skip the file that is still loading entirely.
+                let mut waited_ms = 0u32;
+                loop {
+                    let Some((active, loading)) = this
+                        .update(cx, |this, _cx| (this.slideshow_active, this.loading))
+                        .ok()
+                    else {
+                        return;
+                    };
+                    if !active || !loading || waited_ms >= SLIDESHOW_LOAD_WAIT_MS {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(SLIDESHOW_LOAD_POLL_MS as u64))
+                        .await;
+                    waited_ms += SLIDESHOW_LOAD_POLL_MS;
+                }
+                let still_active = this
+                    .update(cx, |this, _cx| this.slideshow_active)
+                    .unwrap_or(false);
+                if !still_active {
+                    return;
+                }
+
                 let delay = this
                     .update(cx, |_this, cx| {
                         let seconds = app_state::state(cx).settings().slideshow_timer.max(0.1);
@@ -1304,8 +1377,14 @@ impl MainWindow {
                             return false;
                         }
                         let reversed = app_state::state(cx).settings().slideshow_reversed;
-                        this.step_file(if reversed { -1 } else { 1 }, cx);
-                        true
+                        let advanced = this.step_file(if reversed { -1 } else { 1 }, cx);
+                        if !advanced {
+                            // End of the folder without looping: stop instead of
+                            // idling, like qView's cancelSlideshow().
+                            this.slideshow_active = false;
+                            this.publish_menu_state(cx);
+                        }
+                        advanced
                     })
                     .unwrap_or(false);
                 if !keep {

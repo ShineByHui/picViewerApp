@@ -101,14 +101,13 @@ pub fn resize_render_image(
             return None;
         }
         let bytes = source.as_bytes(index)?;
-        let mut rgba = Vec::with_capacity(bytes.len());
-        // RenderImage is BGRA; resampling treats the four channels uniformly, so
-        // only convert back to RGBA for the image crate fallback.
-        rgba.extend_from_slice(bytes);
-        let image = RgbaImage::from_raw(source_width, source_height, rgba)?;
-        let resized = resize_rgba(&image, width, height, resample)?;
-        let mut resized = resized;
-        swap_rgba_to_bgra(&mut resized);
+        if bytes.len() != source_width as usize * source_height as usize * 4 {
+            return None;
+        }
+        // `RenderImage` stores BGRA. Resampling treats the four channels
+        // uniformly, so the result is still BGRA and must not be swapped again.
+        let rgba = RgbaImage::from_raw(source_width, source_height, bytes.to_vec())?;
+        let resized = resize_rgba(&rgba, width, height, resample)?;
         frames.push(Frame::new(resized));
     }
     Some(Arc::new(RenderImage::new(frames)))
@@ -160,12 +159,6 @@ fn resize_rgba(
         };
         let resized = image::imageops::resize(source, width, height, filter);
         Some(resized)
-    }
-}
-
-fn swap_rgba_to_bgra(buffer: &mut RgbaImage) {
-    for pixel in buffer.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
     }
 }
 
@@ -233,5 +226,37 @@ mod tests {
         let resized = resize_frame(&frame, 2, 2, Resample::Nearest).unwrap();
         assert_eq!(resized.delay(), frame.delay());
         assert_eq!(resized.buffer().dimensions(), (2, 2));
+    }
+
+    /// The viewer hands `RenderImage` BGRA bytes to `img()`. A resampled frame
+    /// replaces the full-resolution one a moment after it is first drawn, so a
+    /// stray channel swap here shows up as the whole picture changing colour.
+    #[test]
+    fn resampling_a_render_image_keeps_bgra_order() {
+        for resample in [Resample::Nearest, Resample::Smooth] {
+            let source = Arc::new(RenderImage::new(vec![Frame::new(solid(
+                8,
+                8,
+                [10, 20, 30, 255],
+            ))]));
+            let resized = resize_render_image(&source, 4, 4, resample, 1).unwrap();
+            let bytes = resized.as_bytes(0).unwrap();
+            assert_eq!(
+                &bytes[..4],
+                &[10, 20, 30, 255],
+                "resampling must not reorder channels ({resample:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn resampling_rejects_mismatched_frame_data() {
+        let source = Arc::new(RenderImage::new(vec![Frame::new(solid(
+            4,
+            4,
+            [1, 2, 3, 255],
+        ))]));
+        // Asking for a frame that does not exist must not panic.
+        assert!(resize_render_image(&source, 2, 2, Resample::Nearest, 3).is_none());
     }
 }
