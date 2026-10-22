@@ -436,6 +436,14 @@ pub fn open_options_window(cx: &mut App) {
         let state = cx.global::<AppState>();
         (state.options_window, state.options_view.clone())
     };
+    // Dismissed dialogs leave a dead handle behind on Windows/Linux; forget it
+    // so the window is rebuilt below instead of silently failing to show.
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.options_window = None;
+        state.options_view = None;
+    }
     if let (Some(window), Some(view)) = (window, view) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
@@ -550,13 +558,24 @@ fn raise_existing(
     slot: impl Fn(&mut AppState) -> &mut Option<gpui_kit::AnyWindowHandle>,
 ) -> bool {
     if let Some(any) = *slot(cx.global_mut::<AppState>()) {
-        if any.update(cx, |_, _, _| {}).is_ok() {
+        if dialog_window_alive(any, cx) {
             defer_show(any, cx);
             return true;
         }
         *slot(cx.global_mut::<AppState>()) = None;
     }
     false
+}
+
+/// Whether a cached dialog window can still be shown.
+///
+/// macOS hides dialogs with `orderOut:` instead of closing them, so the stored
+/// handle stays valid and can be re-shown. Windows and Linux really destroy the
+/// window when a dialog is dismissed, which leaves the cached handle — and the
+/// view inside it — dangling; those have to be replaced by a fresh window
+/// rather than "shown" again (which used to make the dialog vanish for good).
+fn dialog_window_alive(handle: gpui_kit::AnyWindowHandle, cx: &mut App) -> bool {
+    handle.update(cx, |_, _, _| {}).is_ok()
 }
 
 pub fn open_welcome_window(cx: &mut App) {
@@ -597,6 +616,12 @@ pub fn open_info_window(cx: &mut App, info: FileInfo) {
         let state = cx.global::<AppState>();
         (state.info_window, state.info_view.clone())
     };
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.info_window = None;
+        state.info_view = None;
+    }
     if let (Some(window), Some(view)) = (window, view) {
         let info = info.clone();
         view.update(cx, |this, cx| this.set_info(info, cx));
@@ -618,6 +643,12 @@ pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
         let state = cx.global::<AppState>();
         (state.prompt_window, state.prompt_view.clone())
     };
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.prompt_window = None;
+        state.prompt_view = None;
+    }
     if let (Some(window), Some(view)) = (window, view) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
@@ -649,6 +680,12 @@ pub fn open_open_url_window(cx: &mut App) {
         let state = cx.global::<AppState>();
         (state.prompt_window, state.prompt_view.clone())
     };
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.prompt_window = None;
+        state.prompt_view = None;
+    }
     if let (Some(window), Some(view)) = (window, view) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
@@ -677,6 +714,12 @@ pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
         (state.open_with_window, state.open_with_view.clone())
     };
     let apps = crate::platform::current().list_open_with_apps(&path, None);
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.open_with_window = None;
+        state.open_with_view = None;
+    }
     if let (Some(window), Some(view)) = (window, view) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
@@ -764,6 +807,12 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         let state = cx.global::<AppState>();
         (state.message_window, state.message_view.clone())
     };
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.message_window = None;
+        state.message_view = None;
+    }
     if let (Some(window), Some(view)) = (window, view) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
@@ -1270,6 +1319,12 @@ pub fn open_alert(cx: &mut App, message: String) {
         let state = cx.global::<AppState>();
         (state.message_window, state.message_view.clone())
     };
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.message_window = None;
+        state.message_view = None;
+    }
     if let (Some(window), Some(view)) = (window, view) {
         let _ = window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Error"))
