@@ -102,10 +102,15 @@ pub type MenuClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 pub type MenuHover<T> = Rc<dyn Fn(&mut T, Option<usize>, &mut Window, &mut Context<T>)>;
 pub type MenuSelect<T> = Rc<dyn Fn(&mut T, Box<dyn Action>, &mut Window, &mut Context<T>)>;
 
-/// A full-window click catcher below the menu panel.
+/// A click catcher below the menu panel, covering everything from `top` down.
+///
+/// `top` is the window edge for a right-click menu. A menu opened from the
+/// in-window menu bar passes the bar's height instead, so the bar itself stays
+/// clickable and its items can switch the open menu.
 pub fn backdrop<T: 'static>(
     cx: &mut Context<T>,
     close: MenuClose<T>,
+    top: Pixels,
     priority: usize,
 ) -> AnyElement {
     let close_right = close.clone();
@@ -113,9 +118,10 @@ pub fn backdrop<T: 'static>(
         div()
             .id("context-menu-backdrop")
             .absolute()
-            .top(px(0.))
+            .top(top)
             .left(px(0.))
-            .size_full()
+            .right(px(0.))
+            .bottom(px(0.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {

@@ -1,5 +1,20 @@
 use super::*;
 
+/// Shortcut hint for `key`, spelled the way this platform writes it.
+///
+/// Both the right-click menu and the in-window menu bar show these, so they are
+/// built from one place instead of each inventing its own formatting.
+fn shortcut_hint(cx: &Context<MainWindow>, key: &str) -> Option<SharedString> {
+    app_state::state(cx)
+        .prefs
+        .shortcuts
+        .get(key)
+        .and_then(|values| values.first())
+        .map(|value| shortcuts::readable_shortcut(value))
+        .filter(|value| !value.is_empty())
+        .map(SharedString::from)
+}
+
 impl MainWindow {
     pub fn preview_context_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(menu) = &mut self.context_menu {
@@ -10,6 +25,8 @@ impl MainWindow {
 
     pub fn open_context_menu_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         cx.global_mut::<AppState>().prefs.audit_recents();
+        // A menu bar dropdown and the right-click menu never share the screen.
+        self.menu_bar = None;
         self.context_menu = Some(ContextMenuState {
             position,
             open_submenu: None,
@@ -49,69 +66,13 @@ impl MainWindow {
         }
     }
 
-    pub(super) fn context_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+    /// "Open Recent" contents: the stored list, or a disabled placeholder when
+    /// nothing has been opened yet.
+    pub(super) fn recent_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let state = app_state::state(cx);
-        let shortcuts = &state.prefs.shortcuts;
-        let sc = |key: &str| -> Option<SharedString> {
-            shortcuts
-                .get(key)
-                .and_then(|values| values.first())
-                .map(|value| shortcuts::readable_shortcut(value))
-                .filter(|value| !value.is_empty())
-                .map(SharedString::from)
-        };
-        let has_image = self.has_image();
-        let has_folder = self
-            .folder
-            .as_ref()
-            .map(|folder| !folder.is_empty())
-            .unwrap_or(false);
-        let has_animation = self
-            .document
-            .as_ref()
-            .map(|document| document.is_animated())
-            .unwrap_or(false);
         let platform = crate::platform::current();
-        let fullscreen = cx.global::<AppState>().fullscreen;
-        let mut style_shortcuts = shortcuts.clone();
-
-        let recent_entries = if state.prefs.options.save_recents && !state.prefs.recents.is_empty()
-        {
-            let mut entries = Vec::new();
-            for (index, recent) in state.prefs.recents.iter().take(10).enumerate() {
-                let action: Box<dyn gpui_kit::Action> = match index {
-                    0 => Box::new(Recent1),
-                    1 => Box::new(Recent2),
-                    2 => Box::new(Recent3),
-                    3 => Box::new(Recent4),
-                    4 => Box::new(Recent5),
-                    5 => Box::new(Recent6),
-                    6 => Box::new(Recent7),
-                    7 => Box::new(Recent8),
-                    8 => Box::new(Recent9),
-                    _ => Box::new(Recent10),
-                };
-                let icon = platform
-                    .file_icon_rgba(std::path::Path::new(&recent.path))
-                    .and_then(|(width, height, rgba)| {
-                        crate::image_document::render_image_from_rgba(width, height, rgba)
-                    });
-                entries.push(MenuEntry {
-                    label: recent.name.clone().into(),
-                    icon: icon.is_none().then_some(icons::IMAGE),
-                    icon_image: icon,
-                    shortcut: None,
-                    enabled: true,
-                    separator: false,
-                    submenu: None,
-                    action: Some(action),
-                });
-            }
-            entries.push(MenuEntry::separator());
-            entries.push(MenuEntry::action("Clear Menu", ClearRecents).icon(icons::DELETE));
-            entries
-        } else {
-            vec![
+        if !state.prefs.options.save_recents || state.prefs.recents.is_empty() {
+            return vec![
                 MenuEntry {
                     label: "Empty".into(),
                     icon: None,
@@ -124,10 +85,50 @@ impl MainWindow {
                 },
                 MenuEntry::separator(),
                 MenuEntry::action("Clear Menu", ClearRecents).icon(icons::DELETE),
-            ]
-        };
+            ];
+        }
 
-        let mut open_with = Vec::new();
+        let mut entries = Vec::new();
+        for (index, recent) in state.prefs.recents.iter().take(10).enumerate() {
+            let action: Box<dyn gpui_kit::Action> = match index {
+                0 => Box::new(Recent1),
+                1 => Box::new(Recent2),
+                2 => Box::new(Recent3),
+                3 => Box::new(Recent4),
+                4 => Box::new(Recent5),
+                5 => Box::new(Recent6),
+                6 => Box::new(Recent7),
+                7 => Box::new(Recent8),
+                8 => Box::new(Recent9),
+                _ => Box::new(Recent10),
+            };
+            let icon = platform
+                .file_icon_rgba(std::path::Path::new(&recent.path))
+                .and_then(|(width, height, rgba)| {
+                    crate::image_document::render_image_from_rgba(width, height, rgba)
+                });
+            entries.push(MenuEntry {
+                label: recent.name.clone().into(),
+                icon: icon.is_none().then_some(icons::IMAGE),
+                icon_image: icon,
+                shortcut: None,
+                enabled: true,
+                separator: false,
+                submenu: None,
+                action: Some(action),
+            });
+        }
+        entries.push(MenuEntry::separator());
+        entries.push(MenuEntry::action("Clear Menu", ClearRecents).icon(icons::DELETE));
+        entries
+    }
+
+    /// Applications registered for the current file, like qView's
+    /// `buildOpenWithMenu`.
+    pub(super) fn open_with_menu_entries(&self) -> Vec<MenuEntry> {
+        let platform = crate::platform::current();
+        let has_image = self.has_image();
+        let mut entries = Vec::new();
         if has_image {
             let apps = platform.list_open_with_apps(
                 self.image_path
@@ -141,19 +142,102 @@ impl MainWindow {
                     .and_then(|(width, height, rgba)| {
                         crate::image_document::render_image_from_rgba(width, height, rgba)
                     });
-                open_with.push(Self::open_with_entry(index, &app.name, icon));
+                entries.push(Self::open_with_entry(index, &app.name, icon));
             }
-            if !open_with.is_empty() {
-                open_with.push(MenuEntry::separator());
+            if !entries.is_empty() {
+                entries.push(MenuEntry::separator());
             }
         }
-        open_with.push(
+        entries.push(
             MenuEntry::action("Other...", OpenWithOther)
                 .icon(icons::OPEN_IN_NEW)
                 .enabled(has_image),
         );
+        entries
+    }
 
-        let view_entries = vec![
+    /// qView's File menu.
+    pub(super) fn file_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let state = app_state::state(cx);
+        let has_image = self.has_image();
+        let platform = crate::platform::current();
+        let sc = |key: &str| shortcut_hint(cx, key);
+
+        let mut entries = vec![
+            MenuEntry::action("Open...", Open)
+                .icon(icons::FOLDER_OPEN)
+                .shortcut(sc("open").unwrap_or_default()),
+            MenuEntry::action("Open URL...", OpenUrl)
+                .icon(icons::LINK)
+                .shortcut(sc("openurl").unwrap_or_default()),
+        ];
+        if state.prefs.options.save_recents {
+            entries.push(MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx)).icon(icons::HISTORY));
+        }
+        entries.extend([
+            MenuEntry::action("Reload File", ReloadFile)
+                .shortcut(sc("reloadfile").unwrap_or_default())
+                .enabled(has_image),
+            MenuEntry::separator(),
+            MenuEntry::submenu("Open With", self.open_with_menu_entries())
+                .icon(icons::OPEN_IN_NEW)
+                .enabled(has_image),
+            MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
+                .icon(icons::FOLDER_OPEN)
+                .enabled(has_image),
+            MenuEntry::action("Show File Info", ShowFileInfo)
+                .icon(icons::INFO)
+                .shortcut(sc("showfileinfo").unwrap_or_default())
+                .enabled(has_image),
+            MenuEntry::separator(),
+            MenuEntry::action("Quit", Quit).shortcut(sc("quit").unwrap_or_default()),
+        ]);
+        entries
+    }
+
+    /// qView's Edit menu: undo/redo the last trash operation plus clipboard and
+    /// file mutations.
+    pub(super) fn edit_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let state = app_state::state(cx);
+        let has_image = self.has_image();
+        let platform = crate::platform::current();
+        let sc = |key: &str| shortcut_hint(cx, key);
+
+        vec![
+            MenuEntry::action(platform.restore_label(), RestoreFromTrash)
+                .icon(icons::UNDO)
+                .shortcut(sc("undo").unwrap_or_default())
+                .enabled(state.has_undo),
+            MenuEntry::separator(),
+            MenuEntry::action("Copy", Copy)
+                .icon(icons::CONTENT_COPY)
+                .shortcut(sc("copy").unwrap_or_default())
+                .enabled(has_image),
+            MenuEntry::action("Paste", Paste)
+                .icon(icons::CONTENT_PASTE)
+                .shortcut(sc("paste").unwrap_or_default()),
+            MenuEntry::action("Rename...", Rename)
+                .icon(icons::EDIT)
+                .shortcut(sc("rename").unwrap_or_default())
+                .enabled(has_image),
+            MenuEntry::separator(),
+            MenuEntry::action(platform.move_to_trash_label(), MoveToTrash)
+                .icon(icons::DELETE)
+                .shortcut(sc("delete").unwrap_or_default())
+                .enabled(has_image),
+            MenuEntry::action("Delete Permanently", DeletePermanently)
+                .shortcut(sc("deletepermanent").unwrap_or_default())
+                .enabled(has_image),
+        ]
+    }
+
+    /// qView's View menu.
+    pub(super) fn view_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let has_image = self.has_image();
+        let fullscreen = cx.global::<AppState>().fullscreen;
+        let sc = |key: &str| shortcut_hint(cx, key);
+
+        vec![
             MenuEntry::action("Zoom In", ZoomIn)
                 .icon(icons::ZOOM_IN)
                 .shortcut(sc("zoomin").unwrap_or_default())
@@ -198,9 +282,52 @@ impl MainWindow {
             } else {
                 icons::FULLSCREEN
             }),
-        ];
+        ]
+    }
 
-        let tools_entries = vec![
+    /// qView's Go menu.
+    pub(super) fn go_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let has_folder = self
+            .folder
+            .as_ref()
+            .map(|folder| !folder.is_empty())
+            .unwrap_or(false);
+        let sc = |key: &str| shortcut_hint(cx, key);
+
+        vec![
+            MenuEntry::action("First File", FirstFile)
+                .icon(icons::FIRST)
+                .shortcut(sc("firstfile").unwrap_or_default())
+                .enabled(has_folder),
+            MenuEntry::action("Previous File", PreviousFile)
+                .icon(icons::PREV)
+                .shortcut(sc("previousfile").unwrap_or_default())
+                .enabled(has_folder),
+            MenuEntry::action("Next File", NextFile)
+                .icon(icons::NEXT)
+                .shortcut(sc("nextfile").unwrap_or_default())
+                .enabled(has_folder),
+            MenuEntry::action("Last File", LastFile)
+                .icon(icons::LAST)
+                .shortcut(sc("lastfile").unwrap_or_default())
+                .enabled(has_folder),
+            MenuEntry::action("Random File", RandomFile)
+                .icon(icons::SHUFFLE)
+                .enabled(has_folder),
+        ]
+    }
+
+    /// qView's Tools menu: animation playback, slideshow and Settings.
+    pub(super) fn tools_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let has_image = self.has_image();
+        let has_animation = self
+            .document
+            .as_ref()
+            .map(|document| document.is_animated())
+            .unwrap_or(false);
+        let sc = |key: &str| shortcut_hint(cx, key);
+
+        vec![
             MenuEntry::action("Save Frame As...", SaveFrameAs)
                 .icon(icons::SAVE)
                 .shortcut(sc("saveframeas").unwrap_or_default())
@@ -243,15 +370,26 @@ impl MainWindow {
             MenuEntry::action("Settings...", Settings)
                 .icon(icons::SETTINGS)
                 .shortcut(sc("options").unwrap_or_default()),
-        ];
+        ]
+    }
 
-        let help_entries = vec![
+    /// qView's Help menu.
+    pub(super) fn help_menu_entries(&self) -> Vec<MenuEntry> {
+        let mut entries = vec![
             MenuEntry::action("About picViewerApp", About).icon(icons::INFO),
             MenuEntry::action("Welcome", Welcome).icon(icons::HELP_OUTLINE),
         ];
+        if !cfg!(target_os = "macos") {
+            entries.insert(1, MenuEntry::action("Check for Updates…", CheckForUpdates));
+        }
+        entries
+    }
 
-        // Prevents an unused-assignment warning if the shortcut table changes.
-        let _ = &mut style_shortcuts;
+    pub(super) fn context_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let state = app_state::state(cx);
+        let has_image = self.has_image();
+        let platform = crate::platform::current();
+        let sc = |key: &str| shortcut_hint(cx, key);
 
         let mut entries = vec![
             MenuEntry::action("Open...", Open)
@@ -262,10 +400,12 @@ impl MainWindow {
                 .shortcut(sc("openurl").unwrap_or_default()),
         ];
         if state.prefs.options.save_recents {
-            entries.push(MenuEntry::submenu("Open Recent", recent_entries).icon(icons::HISTORY));
+            entries.push(
+                MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx)).icon(icons::HISTORY),
+            );
         }
         entries.extend([
-            MenuEntry::submenu("Open With", open_with)
+            MenuEntry::submenu("Open With", self.open_with_menu_entries())
                 .icon(icons::OPEN_IN_NEW)
                 .enabled(has_image),
             MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
@@ -288,16 +428,23 @@ impl MainWindow {
             MenuEntry::action("Next File", NextFile)
                 .icon(icons::NEXT)
                 .shortcut(sc("nextfile").unwrap_or_default())
-                .enabled(has_folder),
+                .enabled(self.has_folder()),
             MenuEntry::action("Previous File", PreviousFile)
                 .icon(icons::PREV)
                 .shortcut(sc("previousfile").unwrap_or_default())
-                .enabled(has_folder),
+                .enabled(self.has_folder()),
             MenuEntry::separator(),
-            MenuEntry::submenu("View", view_entries).icon(icons::IMAGE),
-            MenuEntry::submenu("Tools", tools_entries).icon(icons::TUNE),
-            MenuEntry::submenu("Help", help_entries).icon(icons::HELP),
+            MenuEntry::submenu("View", self.view_menu_entries(cx)).icon(icons::IMAGE),
+            MenuEntry::submenu("Tools", self.tools_menu_entries(cx)).icon(icons::TUNE),
+            MenuEntry::submenu("Help", self.help_menu_entries()).icon(icons::HELP),
         ]);
         entries
+    }
+
+    fn has_folder(&self) -> bool {
+        self.folder
+            .as_ref()
+            .map(|folder| !folder.is_empty())
+            .unwrap_or(false)
     }
 }

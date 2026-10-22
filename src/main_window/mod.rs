@@ -5,6 +5,7 @@
 //! viewer features are still intentionally left as action stubs.
 
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     rc::Rc,
@@ -13,7 +14,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths,
+    AnyElement, Bounds, ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths,
     FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
     Pixels, Point, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, Size, Task, Window,
     div, img, prelude::*, px, rgb, size,
@@ -21,6 +22,7 @@ use gpui_kit::{
 
 mod animation;
 mod context_menu;
+mod menu_bar;
 
 use crate::{
     actions::*,
@@ -96,6 +98,11 @@ fn preload_budget(mode: i32) -> u64 {
 pub struct MainWindow {
     focus_handle: FocusHandle,
     context_menu: Option<ContextMenuState>,
+    /// The menu bar dropdown that is open, if any (Windows/Linux only).
+    menu_bar: Option<menu_bar::MenuBarState>,
+    /// Laid-out bounds of the menu bar labels, captured during prepaint so the
+    /// dropdown can be anchored under the label that opened it.
+    menu_bar_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     image_path: Option<PathBuf>,
     /// File currently being decoded. The viewer keeps drawing the previous
     /// document until this one is ready, like qView's `waitingOnLoad`.
@@ -167,6 +174,8 @@ impl MainWindow {
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
+            menu_bar: None,
+            menu_bar_bounds: Rc::new(RefCell::new(Vec::new())),
             image_path: None,
             pending_path: None,
             title_text: crate::theme::APP_NAME.into(),
@@ -465,6 +474,7 @@ impl MainWindow {
     #[cfg(feature = "snapshot")]
     pub fn preview_zoom(&mut self, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.context_menu = None;
+        self.menu_bar = None;
         let Some(document) = &self.document else {
             return;
         };
@@ -474,7 +484,7 @@ impl MainWindow {
         let Some(fit) = self.fit_scale(&settings, window) else {
             return;
         };
-        let viewport = window.viewport_size();
+        let viewport = viewer_size(&settings, window);
         let ratio = window.scale_factor();
         self.view.zoom_to(
             fit * factor,
@@ -537,6 +547,12 @@ impl MainWindow {
 
         width = width.clamp(160.0, display_width);
         height = height.clamp(120.0, display_height);
+        // qView sizes the window as the image plus `extraWidgetsSize`, which
+        // includes the menu bar, so the picture keeps its pixel size.
+        let inset = menu_bar::inset(settings);
+        if inset > 0. {
+            height = (height + inset).min(display_height);
+        }
         Some(size(px(width), px(height)))
     }
 
@@ -747,7 +763,7 @@ impl MainWindow {
 
     fn fit_scale(&self, settings: &Settings, window: &Window) -> Option<f32> {
         let document = self.document.as_ref()?;
-        let viewport = window.viewport_size();
+        let viewport = viewer_size(settings, window);
         Some(viewport::fit_scale(
             viewport.width.as_f32(),
             viewport.height.as_f32(),
@@ -778,7 +794,7 @@ impl MainWindow {
         let Some(fit) = self.fit_scale(&settings, window) else {
             return;
         };
-        let viewport = window.viewport_size();
+        let viewport = viewer_size(&settings, window);
         let ratio = window.scale_factor();
         let min = viewport::min_scale(ratio);
         let max = viewport::max_scale(ratio, fit, settings.scaling_two_enabled);
@@ -852,7 +868,7 @@ impl MainWindow {
             };
             let width = document.meta.width as f32;
             let height = document.meta.height as f32;
-            let viewport = window.viewport_size();
+            let viewport = viewer_size(&settings, window);
             self.view.pan_by(
                 dx,
                 dy,
@@ -2021,7 +2037,7 @@ impl gpui_kit::Render for MainWindow {
             }
         }
 
-        let viewport_size = window.viewport_size();
+        let viewport_size = viewer_size(&settings, window);
         if let Some((image_width, image_height)) = self
             .document
             .as_ref()
@@ -2154,7 +2170,8 @@ impl gpui_kit::Render for MainWindow {
                 else {
                     return;
                 };
-                let viewport = window.viewport_size();
+                let settings = app_state::state(cx).settings().clone();
+                let viewport = viewer_size(&settings, window);
                 this.view.pan_by(
                     dx,
                     dy,
@@ -2201,6 +2218,9 @@ impl gpui_kit::Render for MainWindow {
                     if this.context_menu.is_some() {
                         cx.stop_propagation();
                         this.close_context_menu(cx);
+                    } else if this.menu_bar.is_some() {
+                        cx.stop_propagation();
+                        this.close_menu_bar_menu(cx);
                     } else if window.is_fullscreen() {
                         cx.stop_propagation();
                         this.toggle_full_screen(window, cx);
@@ -2213,10 +2233,22 @@ impl gpui_kit::Render for MainWindow {
 
         root = Self::attach_actions(root, cx);
 
+        // qView shows its menu bar only while `menubarenabled` is set; when the
+        // setting is switched off while a menu is open, drop it too.
+        let menu_bar_visible = menu_bar::visible(&settings);
+        if !menu_bar_visible {
+            self.menu_bar = None;
+            // The prepaint listener only runs while the bar is drawn; drop the
+            // stale label bounds so nobody anchors a dropdown to them.
+            self.menu_bar_bounds.borrow_mut().clear();
+        }
+
         let mut viewport = div()
             .id("viewer-viewport")
             .relative()
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h(px(0.))
             .overflow_hidden();
 
         let render = self.current_render();
@@ -2286,7 +2318,12 @@ impl gpui_kit::Render for MainWindow {
             );
         }
 
-        let mut root = root.child(viewport);
+        let mut content = div().flex().flex_col().size_full();
+        if menu_bar_visible {
+            content = content.child(self.render_menu_bar(cx, palette));
+        }
+        content = content.child(viewport);
+        let mut root = root.child(content);
 
         if self.animation_buffering {
             root = root.child(
@@ -2359,12 +2396,52 @@ impl gpui_kit::Render for MainWindow {
             });
 
             let close_for_backdrop = close.clone();
-            overlays.push(menu::backdrop(cx, close_for_backdrop, 90));
+            overlays.push(menu::backdrop(cx, close_for_backdrop, px(0.), 90));
             overlays.push(menu::context_menu(
                 cx,
                 entries,
                 menu_state.position,
                 menu_state.open_submenu,
+                window.viewport_size().width,
+                palette,
+                hover,
+                select,
+                close,
+            ));
+        }
+
+        // The menu bar dropdown. Its backdrop starts below the bar, so the
+        // other top-level labels stay hoverable and switch the open menu.
+        if let Some(state) = self.menu_bar
+            && let Some((_, mut entries)) = self.menu_bar_menus(cx).into_iter().nth(state.index)
+        {
+            crate::i18n::translate_entries(&mut entries);
+            let position = self.menu_bar_anchor(state.index);
+            let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));
+            let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
+                if let Some(state) = &mut this.menu_bar {
+                    state.open_submenu = index;
+                }
+                cx.notify();
+            });
+            let select: MenuSelect<Self> = Rc::new(|this, action, window, cx| {
+                this.menu_bar = None;
+                window.dispatch_action(action, cx);
+                cx.notify();
+            });
+
+            let close_for_backdrop = close.clone();
+            overlays.push(menu::backdrop(
+                cx,
+                close_for_backdrop,
+                px(menu_bar::MENU_BAR_HEIGHT),
+                90,
+            ));
+            overlays.push(menu::context_menu(
+                cx,
+                entries,
+                position,
+                state.open_submenu,
                 window.viewport_size().width,
                 palette,
                 hover,
@@ -2381,6 +2458,19 @@ fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindo
     if !this.focus_handle.is_focused(window) {
         window.focus(&this.focus_handle, cx);
     }
+}
+
+/// The rectangle the image is laid out in: the window minus the in-window menu
+/// bar. qView's viewer widget sits below its `QMenuBar`, so every fit, pan and
+/// zoom calculation has to use that same area or the image drifts by the bar's
+/// height.
+fn viewer_size(settings: &Settings, window: &Window) -> Size<Pixels> {
+    let viewport = window.viewport_size();
+    let inset = px(menu_bar::inset(settings));
+    if viewport.height.as_f32() <= inset.as_f32() {
+        return viewport;
+    }
+    size(viewport.width, viewport.height - inset)
 }
 
 /// Current color conversion mode from the settings.

@@ -150,11 +150,12 @@ pub trait Platform: Send + Sync {
 
     /// Whether the "Show menu bar" setting should be exposed.
     ///
-    /// GPUI only renders application menus on macOS; on Windows/Linux
-    /// `set_menus` stores the menu tree without drawing it, so the toggle would
-    /// have no effect. Expose it again once an in-window menu bar exists.
+    /// qView hides this checkbox on macOS, where the menu bar belongs to the
+    /// system and is always visible, and shows it everywhere else. This port
+    /// mirrors that: Windows and Linux draw the menu tree in the window
+    /// (`main_window::menu_bar`), so the toggle is meaningful there.
     fn show_menu_bar_setting(&self) -> bool {
-        false
+        true
     }
 
     /// Whether the hidden-titlebar setting is supported by this platform.

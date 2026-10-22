@@ -1,0 +1,177 @@
+//! The in-window menu bar, mirroring qView's `QMenuBar`.
+//!
+//! qView owns a real menu bar inside the window and shows it only when the
+//! `menubarenabled` setting is on — except on macOS, where the menu belongs to
+//! the system bar and is always visible. GPUI only renders application menus
+//! natively on macOS, so the Windows and Linux builds draw the same tree here
+//! and honour the same setting.
+
+use super::*;
+
+/// Height of the menu bar strip, including its bottom border.
+pub const MENU_BAR_HEIGHT: f32 = 26.;
+
+/// Horizontal padding of a top-level label.
+const LABEL_PADDING: f32 = 10.;
+
+/// Which menu the bar currently has open. `open_submenu` is the index of the
+/// nested submenu (Open Recent, Open With, ...) shown inside it.
+#[derive(Clone, Copy)]
+pub(super) struct MenuBarState {
+    pub(super) index: usize,
+    pub(super) open_submenu: Option<usize>,
+}
+
+/// Whether `settings` ask for the in-window menu bar.
+///
+/// macOS always gets the real application menu from AppKit, so the in-window
+/// bar is never drawn there (qView hides the matching checkbox for the same
+/// reason).
+pub(super) fn visible(settings: &Settings) -> bool {
+    !cfg!(target_os = "macos") && settings.menu_bar_enabled
+}
+
+/// Vertical space the menu bar takes away from the image area.
+pub(super) fn inset(settings: &Settings) -> f32 {
+    if visible(settings) {
+        MENU_BAR_HEIGHT
+    } else {
+        0.
+    }
+}
+
+impl MainWindow {
+    /// The menu bar's top-level menus, in qView's order.
+    pub(super) fn menu_bar_menus(&self, cx: &Context<Self>) -> Vec<(&'static str, Vec<MenuEntry>)> {
+        vec![
+            ("File", self.file_menu_entries(cx)),
+            ("Edit", self.edit_menu_entries(cx)),
+            ("View", self.view_menu_entries(cx)),
+            ("Go", self.go_menu_entries(cx)),
+            ("Tools", self.tools_menu_entries(cx)),
+            ("Help", self.help_menu_entries()),
+        ]
+    }
+
+    /// Open the menu at `index`, or close it when it is already open.
+    pub fn toggle_menu_bar_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.menu_bar = match self.menu_bar {
+            Some(state) if state.index == index => None,
+            _ => Some(MenuBarState {
+                index,
+                open_submenu: None,
+            }),
+        };
+        // Only one popup is ever on screen.
+        self.context_menu = None;
+        cx.notify();
+    }
+
+    /// Native bars follow the pointer between top-level menus while one is
+    /// open; hovering a closed bar does nothing.
+    pub(super) fn hover_menu_bar_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.menu_bar else {
+            return;
+        };
+        if state.index == index {
+            return;
+        }
+        state.index = index;
+        state.open_submenu = None;
+        cx.notify();
+    }
+
+    pub(super) fn close_menu_bar_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu_bar.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Where the dropdown for `index` should appear: left edge of its label,
+    /// directly under the bar.
+    pub(super) fn menu_bar_anchor(&self, index: usize) -> Point<Pixels> {
+        let x = self
+            .menu_bar_bounds
+            .borrow()
+            .get(index)
+            .map(|bounds| bounds.origin.x)
+            .unwrap_or(px(0.));
+        gpui_kit::point(x, px(MENU_BAR_HEIGHT))
+    }
+
+    /// Index of the open menu bar menu, for tests and automation.
+    pub fn open_menu_bar_index(&self) -> Option<usize> {
+        self.menu_bar.map(|state| state.index)
+    }
+
+    /// Laid-out bounds of the top-level labels, for tests and automation.
+    pub fn menu_bar_item_bounds(&self) -> Vec<Bounds<Pixels>> {
+        self.menu_bar_bounds.borrow().clone()
+    }
+
+    pub(super) fn render_menu_bar(
+        &self,
+        cx: &mut Context<Self>,
+        palette: Palette,
+    ) -> AnyElement {
+        let menus = self.menu_bar_menus(cx);
+        let open = self.menu_bar.map(|state| state.index);
+        let bounds_sink = self.menu_bar_bounds.clone();
+
+        let mut items: Vec<AnyElement> = Vec::with_capacity(menus.len());
+        for (index, (label, _)) in menus.iter().enumerate() {
+            let is_open = open == Some(index);
+            let mut item = div()
+                .id(("menu-bar-item", index as u64))
+                .flex()
+                .items_center()
+                .h_full()
+                .px(px(LABEL_PADDING))
+                .text_size(px(13.))
+                .text_color(rgb(palette.text))
+                .bg(rgb(palette.menu_bg))
+                .cursor_pointer()
+                .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.on_accent)))
+                .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                    if *hovered {
+                        this.hover_menu_bar_menu(index, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                        // Do not let the click reach the viewer, which would
+                        // start a pan drag or a full-screen toggle.
+                        cx.stop_propagation();
+                        this.toggle_menu_bar_menu(index, cx);
+                    }),
+                )
+                .child(crate::i18n::t(label));
+            if is_open {
+                item = item
+                    .bg(rgb(palette.accent))
+                    .text_color(rgb(palette.on_accent));
+            }
+            items.push(item.into_any_element());
+        }
+
+        div()
+            // The dropdown is anchored to the label that opened it, so keep the
+            // laid-out bounds around for the next frame. This listener lives on
+            // `Div` itself, before `.id()` turns it stateful.
+            .on_children_prepainted(move |children_bounds, _window, _cx| {
+                *bounds_sink.borrow_mut() = children_bounds;
+            })
+            .id("menu-bar")
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(px(MENU_BAR_HEIGHT))
+            .bg(rgb(palette.menu_bg))
+            .border_b(px(1.))
+            .border_color(rgb(palette.menu_separator))
+            .children(items)
+            .into_any_element()
+    }
+}
