@@ -8,9 +8,13 @@ use std::collections::HashMap;
 
 use crate::settings::{Preferences, RecentFile};
 
+/// The user-defaults suite qView stored its settings in. Only the macOS reader
+/// below can open it, so the name is compiled out everywhere else.
+#[cfg(target_os = "macos")]
 const QVIEW_SUITE: &str = "com.qview.qView";
 
 /// Every `options.*` key we know how to import.
+#[cfg(target_os = "macos")]
 const OPTION_KEYS: &[&str] = &[
     "bgcolorenabled",
     "bgcolor",
@@ -49,6 +53,12 @@ const OPTION_KEYS: &[&str] = &[
     "skiphidden",
 ];
 
+/// A qView preference value.
+///
+/// Values are only ever constructed by the macOS reader and the tests; the
+/// mapping in [`apply_values`] reads them on every platform. Without the
+/// attribute the constructors look unused on Windows and Linux.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone)]
 enum Value {
     Number {
@@ -61,6 +71,7 @@ enum Value {
 }
 
 impl Value {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn number(boolean: bool, integer: i64, real: f64) -> Self {
         Self::Number {
             boolean,

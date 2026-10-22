@@ -8,13 +8,16 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     Action, Anchor, AnyElement, Context, ElementId, MouseButton, MouseDownEvent, Pixels, Point,
-    RenderImage, SharedString, Window, anchored, deferred, div, img, point, prelude::*, px, rgb,
+    RenderImage, ScrollHandle, SharedString, Window, anchored, deferred, div, img, point,
+    prelude::*, px, rgb,
 };
 
 use crate::theme::{MATERIAL_ICONS, Palette, icons};
 
 pub const MENU_WIDTH: f32 = 282.;
 pub const MENU_ROW_HEIGHT: f32 = 24.;
+/// Row height of a combo-box popup, also used to size the popup's height cap.
+pub const DROPDOWN_ROW_HEIGHT: f32 = 22.;
 const MENU_PADDING: f32 = 4.;
 const SEPARATOR_HEIGHT: f32 = 9.;
 
@@ -438,6 +441,11 @@ pub type DropdownClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 
 /// A combo-box popup anchored below its closed control. Use inside a
 /// `relative()` wrapper together with the control.
+///
+/// Long lists (the language picker has 31 entries) would otherwise grow past
+/// the window and be clipped, so the panel stops growing at `max_height` and
+/// scrolls instead. Passing a `scroll` handle additionally lets the caller jump
+/// to a row before the popup is shown.
 #[allow(clippy::too_many_arguments)]
 pub fn dropdown<T: 'static>(
     cx: &mut Context<T>,
@@ -446,9 +454,11 @@ pub fn dropdown<T: 'static>(
     selected: usize,
     width: f32,
     offset_y: f32,
+    max_height: f32,
     palette: Palette,
     on_select: DropdownSelect<T>,
     on_close: DropdownClose<T>,
+    scroll: Option<ScrollHandle>,
 ) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::with_capacity(labels.len());
     for (index, label) in labels.iter().enumerate() {
@@ -460,7 +470,8 @@ pub fn dropdown<T: 'static>(
                 .id(("dropdown-row", index as u64))
                 .flex()
                 .items_center()
-                .h(px(22.))
+                .flex_shrink_0()
+                .h(px(DROPDOWN_ROW_HEIGHT))
                 .mx(px(3.))
                 .px(px(7.))
                 .rounded(px(4.))
@@ -493,11 +504,14 @@ pub fn dropdown<T: 'static>(
     }
 
     let close_for_out = on_close.clone();
+    let scroll_handle = scroll.clone();
     let panel = div()
         .id(id)
         .flex()
         .flex_col()
         .w(px(width))
+        .max_h(px(max_height))
+        .overflow_y_scroll()
         .py(px(3.))
         .rounded(px(6.))
         .border_1()
@@ -515,6 +529,7 @@ pub fn dropdown<T: 'static>(
                 },
             ),
         )
+        .when_some(scroll_handle, |this, handle| this.track_scroll(&handle))
         .children(rows);
 
     deferred(

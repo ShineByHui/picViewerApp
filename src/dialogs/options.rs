@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, Window, div, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -59,10 +59,14 @@ pub struct OptionsDialog {
     draft: Settings,
     draft_shortcuts: BTreeMap<String, Vec<String>>,
     open_select: Option<SelectId>,
+    /// Scroll state of the open combo popup, created when it opens so the
+    /// current row can be brought into view for long lists.
+    select_scroll: Option<ScrollHandle>,
     overlay: Option<Overlay>,
     selected_shortcut: Option<usize>,
     language_notice_shown: bool,
     bindings_suspended: bool,
+    viewport_height: f32,
     first_frame: bool,
 }
 
@@ -76,10 +80,12 @@ impl OptionsDialog {
             draft: state.settings().clone(),
             draft_shortcuts: state.prefs.shortcuts.clone(),
             open_select: None,
+            select_scroll: None,
             overlay: None,
             selected_shortcut: None,
             language_notice_shown: false,
             bindings_suspended: false,
+            viewport_height: 530.,
             first_frame: true,
         }
     }
@@ -91,6 +97,7 @@ impl OptionsDialog {
         self.draft = state.settings().clone();
         self.draft_shortcuts = state.prefs.shortcuts.clone();
         self.open_select = None;
+        self.select_scroll = None;
         self.overlay = None;
         self.selected_shortcut = None;
         self.language_notice_shown = false;
@@ -122,6 +129,7 @@ impl OptionsDialog {
             view.update(cx, |_, cx| cx.notify());
         }
         self.open_select = None;
+        self.select_scroll = None;
         cx.notify();
     }
 
@@ -141,6 +149,7 @@ impl OptionsDialog {
         self.draft = Settings::default();
         self.draft_shortcuts = shortcuts::default_map();
         self.open_select = None;
+        self.select_scroll = None;
         cx.notify();
     }
 
@@ -171,6 +180,7 @@ impl OptionsDialog {
             SelectId::AfterDelete => self.draft.after_delete = index as i32,
         }
         self.open_select = None;
+        self.select_scroll = None;
         cx.notify();
     }
 
@@ -204,6 +214,10 @@ impl OptionsDialog {
             is_open,
             select_id,
         );
+        // Keep the popup inside the dialog: the language list alone is taller
+        // than the window, and anything past the window edge is unreachable.
+        let max_height = combo_popup_max_height(self.viewport_height);
+        let scroll = self.select_scroll.clone();
 
         let wrapper = div()
             .relative()
@@ -215,6 +229,7 @@ impl OptionsDialog {
                 });
                 let close_cb: DropdownClose<Self> = Rc::new(move |this, _window, cx| {
                     this.open_select = None;
+                    this.select_scroll = None;
                     cx.notify();
                 });
                 this.child(menu::dropdown(
@@ -224,9 +239,11 @@ impl OptionsDialog {
                     current,
                     width,
                     widgets::ROW_HEIGHT + 3.,
+                    max_height,
                     palette,
                     select_cb,
                     close_cb,
+                    scroll,
                 ))
             });
         wrapper.into_any_element()
@@ -341,6 +358,7 @@ impl OptionsDialog {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.active_tab = index;
                     this.open_select = None;
+                    this.select_scroll = None;
                     this.overlay = None;
                     cx.notify();
                 }))
@@ -1456,7 +1474,17 @@ fn ui_widgets_select(
         true,
         palette,
         move |this, _window, cx| {
-            this.open_select = if is_open { None } else { Some(select_id) };
+            if is_open {
+                this.open_select = None;
+                this.select_scroll = None;
+            } else {
+                this.open_select = Some(select_id);
+                // Long lists open scrolled to the active row, so the current
+                // choice is visible instead of the first entry.
+                let scroll = ScrollHandle::new();
+                scroll.scroll_to_item(current);
+                this.select_scroll = Some(scroll);
+            }
             cx.notify();
         },
     )
@@ -1467,6 +1495,15 @@ fn is_double_click(event: &ClickEvent) -> bool {
         ClickEvent::Mouse(event) => event.down.click_count == 2,
         _ => false,
     }
+}
+
+/// Height cap for an open combo-box popup, in points.
+///
+/// The popup is anchored below its control, so it has to leave room for the
+/// rest of the dialog. Lists taller than the cap scroll instead of growing
+/// past the window edge, where the remaining rows would be unreachable.
+fn combo_popup_max_height(viewport_height: f32) -> f32 {
+    (viewport_height - 150.).clamp(160., 420.)
 }
 
 impl gpui_kit::Render for OptionsDialog {
@@ -1482,6 +1519,7 @@ impl gpui_kit::Render for OptionsDialog {
             });
         }
         let palette = Palette::for_window(window);
+        self.viewport_height = window.viewport_size().height.as_f32();
         let sidebar = self.render_sidebar(cx, palette);
         let content = self.render_content(cx, palette);
         let bottom = self.render_bottom_bar(cx, palette);
@@ -1534,5 +1572,35 @@ impl OptionsDialog {
         self.active_tab = 0;
         self.overlay = Some(Overlay::Color(ColorEditor { selected: 0x212121 }));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::menu::DROPDOWN_ROW_HEIGHT;
+
+    /// The language list is by far the longest combo in the dialog; if the cap
+    /// ever stops short of it, the popup must scroll rather than clip.
+    #[test]
+    fn long_combo_lists_are_taller_than_the_popup_cap() {
+        let language_list = LANGUAGES.len() as f32 * DROPDOWN_ROW_HEIGHT + 6.;
+        // 530 pt is the Settings window height.
+        let cap = combo_popup_max_height(530.);
+        assert!(
+            language_list > cap,
+            "the language list ({language_list}) should scroll inside a {cap} pt popup"
+        );
+        assert!(
+            cap < 530. - 100.,
+            "the popup ({cap}) must leave room for the control above it"
+        );
+    }
+
+    #[test]
+    fn popup_cap_stays_within_sane_bounds() {
+        assert!(combo_popup_max_height(100.) >= 160.);
+        assert!(combo_popup_max_height(5000.) <= 420.);
+        assert!(combo_popup_max_height(530.) > 300.);
     }
 }
