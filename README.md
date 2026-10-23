@@ -8,7 +8,8 @@
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；默认界面语言为简体中文
 - UI 文案以英文为源字符串；默认简体中文，菜单/设置/欢迎/关于/信息/对话框均已接入 qView 翻译表
-- 本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，Qt/C++，只读对照；详见 [HANDOFF.md](HANDOFF.md) §1.1）
+- 本地工作区：macOS `/Users/hui/code/picViewerApp`；Windows `D:\data\code\picViewerApp`
+- 上游参考源码：macOS `/Users/hui/code/qView`；Windows `D:\data\open-source\qView`（qView 7.0，只读对照；缺失时按 [HANDOFF.md](HANDOFF.md) §1.1 克隆并固定到 `464506e`）
 - 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 后端已实现并交叉编译验证
 - 色彩管理：按 `colorspaceconversion` 设置做 ICC 变换（Disabled / Auto-detect / sRGB / Display P3）
 - 缩放画质：按 `filteringenabled` / `scalingenabled` 在 CPU 侧重采样（SIMD 可选，纯 Rust 保底），静态图和动画帧都生效
@@ -25,9 +26,9 @@
 - **右键上下文菜单**：Open / Open URL / Open Recent（带文件图标）/ Open With / Show in Finder /
   Show File Info / Rename / Move to Trash / Next / Previous / View / Tools / Help，
   带 Material 图标、快捷键提示、悬停高亮、子菜单、窗口边缘自动翻转，ESC / 点击外部关闭。
-- **Settings 窗口**：左侧四个分类（Window / Image / Miscellaneous / Shortcuts），
-  全部表单控件（复选框、单选框、下拉框、数字步进器、颜色按钮、表格），
-  Apply / Cancel / Restore Defaults / OK 的状态与行为。
+- **Settings 窗口**：顶部四个标签页（Window / Image / Miscellaneous / Shortcuts），
+  选项、顺序、默认值与控件联动对齐 qView；全部表单控件（复选框、单选框、下拉框、
+  数字步进器、颜色按钮、表格），Apply / Cancel / Restore Defaults / OK 的状态与行为。
 - **Shortcuts**：36 条动作快捷键列表、双击编辑、键位捕获、冲突校验、恢复默认、
   持久化并即时重新注册全局键位。
 - **颜色选择**：macOS 风格调色板弹层。
@@ -101,7 +102,7 @@
 | 区域 | 当前状态 | 位置 |
 | --- | --- | --- |
 | 更新 feed | 手动 `Check for Updates…` + 启动自动检查（4 小时节流，受 `updatenotifications` 控制）；需 `PICVIEWER_UPDATE_URL` 指向 JSON feed | `src/windows.rs` |
-| i18n 细节 | 主要界面已中文化；技术错误、MIME、日期格式等仍可能英文 | `src/i18n.rs` |
+| i18n 细节 | 主要界面已中文化；技术错误、MIME 等仍可能英文 | `src/i18n.rs` |
 | 系统级安装器 | 只有 tar.gz / zip，没有 deb/rpm/msi | `scripts/` |
 | CI 首跑 | `.github/workflows/` 已提交，尚未在真实 runner 上跑过 | `.github/workflows/` |
 
