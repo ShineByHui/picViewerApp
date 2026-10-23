@@ -22,7 +22,7 @@
 
 ![主窗口与右键菜单](docs/screenshots/main-context-submenu.png)
 
-设置窗口（Image 分类）：
+设置窗口（Image 标签页）：
 
 ![设置窗口](docs/screenshots/settings-image.png)
 

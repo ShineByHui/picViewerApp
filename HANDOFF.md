@@ -323,7 +323,7 @@ src/main.rs
 | `src/ui/menu.rs` | 自绘右键菜单/下拉菜单、子菜单、边缘翻转、悬停/选中 | ✅ |
 | `src/ui/widgets.rs` | 复选框、单选框、下拉框、数字框、按钮、文本框等表单控件 | ✅ |
 | `src/platform/` | 跨平台服务：Trash/恢复/重命名/位置显示/隐藏文件/排序/配置目录/文案/标题栏/proxy icon | ✅ 三平台后端 |
-| `src/dialogs/options.rs` | Settings 四分类 + 快捷键表 + 覆盖弹层（最大的界面文件） | ✅ |
+| `src/dialogs/options.rs` | Settings 四标签页（顶部 tab）+ 快捷键表 + 覆盖弹层（最大的界面文件） | ✅ |
 | `src/dialogs/welcome.rs` | Welcome 窗口 | ✅ |
 | `src/dialogs/about.rs` | About 窗口（标题字号已适配长产品名） | ✅ |
 | `src/dialogs/info.rs` | File Info（尺寸/MIME 取自已解码文档，只 stat 文件；方向校正后的尺寸） | ✅ |
@@ -374,15 +374,23 @@ src/main.rs
 - 靠近窗口右侧/底部时自动向左/向上展开；ESC 或点击外部关闭；选中后 dispatch 对应 Action。
 - 位置和子菜单由 `MenuEntry` 数据驱动（`src/main_window.rs::context_menu_entries`）。
 
-### 6.4 Settings（四分类）
+### 6.4 Settings（顶部标签页）
 
+- 顶部横向标签页（Window / Image / Miscellaneous / Shortcuts，带 Material 图标），
+  选中页与下方 pane 连通；各页独立滚动位置。
+- 选项与 qView `qvoptionsdialog.ui` 逐项对齐：顺序、文案、默认值、平台可见性
+  （macOS 隐藏 Show menubar，只显示 Hide titlebar / Force dark mode / Quit on last window）、
+  控件联动（关闭背景色时颜色按钮禁用、Scaling 控制 Scaling above window size、
+  Scrolling behavior = Scroll 时禁用 Fractional zooming、Never 时禁用最小/最大尺寸）。
+- 表单按 QFormLayout 的方式排布：标签列右对齐，`FieldsStayAtSizeHint` + 居中表单块；
+  背景色复选框作为标签列控件，与其它标签右对齐。
 - **Window**：背景色开关/颜色、标题栏模式、窗口缩放模式、最小/最大缩放百分比、
   隐藏标题栏、强制深色、关闭最后窗口退出、菜单栏、全屏详情、Ctrl 拖拽窗口等。
 - **Image**：滤波、缩放、缩放因子、滚轮缩放、分数缩放、光标缩放、裁剪模式、
   超过原始尺寸、色彩空间转换等。
 - **Miscellaneous**：语言、排序、预加载、最近文件、更新通知、删除确认等。
-- **Shortcuts**：36 条动作快捷键表、双击编辑、键位捕获、冲突校验、恢复默认、
-  持久化后即时重新注册全局键位。
+- **Shortcuts**：36 条动作快捷键表（Action / Shortcuts 两列、150pt 首列、隔行底色、
+  无网格线）、双击编辑、键位捕获、冲突校验、恢复默认、持久化后即时重新注册全局键位。
 - 全部表单控件已实现：复选框、单选框、下拉框、数字步进器、颜色按钮、表格、弹层。
 - Apply / Cancel / Restore Defaults / OK 的状态与行为。
 - 颜色选择：macOS 风格调色板弹层。

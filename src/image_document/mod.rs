@@ -1332,13 +1332,19 @@ mod tests {
     use image::{ImageBuffer, Rgba};
 
     fn temp_path(extension: &str) -> PathBuf {
+        // Tests run in parallel; the wall clock alone can hand the same
+        // nanosecond to two threads, which made them overwrite each other's
+        // fixtures (a GIF test occasionally reading a PNG, and vice versa).
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "picviewer-image-test-{}-{}.{}",
+            "picviewer-image-test-{}-{}-{}.{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos(),
+            serial,
             extension
         ))
     }

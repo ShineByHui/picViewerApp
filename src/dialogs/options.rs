@@ -316,77 +316,99 @@ impl OptionsDialog {
         cx.notify();
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
+    /// qView's tabbed Settings layout: a horizontal tab bar on top of a single
+    /// page frame, instead of a vertical category list.
+    fn render_tabs(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let tabs = [
             ("Window", icons::WINDOW),
             ("Image", icons::IMAGE),
             ("Miscellaneous", icons::TUNE),
             ("Shortcuts", icons::KEYBOARD),
         ];
-        let mut list = div()
+        let mut bar = div()
+            .relative()
             .flex()
-            .flex_col()
-            .w(px(158.))
-            .h_full()
-            .p(px(7.))
-            .gap(px(1.));
+            .items_end()
+            .gap(px(1.))
+            .w_full()
+            .h(px(TAB_BAR_HEIGHT))
+            // Painted first so the selected tab can cover the pane's top edge
+            // and connect to the page below it.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .h(px(1.))
+                    .bg(rgb(palette.separator)),
+            );
         for (index, (label, glyph)) in tabs.iter().enumerate() {
             let selected = self.active_tab == index;
-            let row = div()
+            let mut tab = div()
                 .id(("options-tab", index as u64))
                 .flex()
                 .items_center()
-                .gap(px(9.))
-                .h(px(29.))
-                .px(px(8.))
-                .rounded(px(5.))
+                .gap(px(7.))
+                .h(px(if selected {
+                    TAB_BAR_HEIGHT
+                } else {
+                    TAB_BAR_HEIGHT - 3.
+                }))
+                .px(px(12.))
+                .rounded_tl(px(5.))
+                .rounded_tr(px(5.))
                 .text_size(px(13.))
                 .text_color(rgb(if selected {
-                    palette.on_accent
-                } else {
                     palette.text
-                }))
-                .bg(rgb(if selected {
-                    palette.accent
                 } else {
-                    palette.sidebar_bg
+                    palette.secondary_text
                 }))
                 .cursor_pointer()
-                .when(!selected, |this| {
-                    this.hover(move |style| style.bg(rgb(palette.button_hover)))
-                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.active_tab = index;
                     this.open_select = None;
                     this.select_scroll = None;
                     this.overlay = None;
                     cx.notify();
-                }))
-                .child(
+                }));
+            if selected {
+                tab = tab
+                    .bg(rgb(palette.window_bg))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(rgb(palette.separator));
+            } else {
+                tab = tab
+                    .bg(rgb(palette.sidebar_bg))
+                    .hover(move |style| style.bg(rgb(palette.button_hover)));
+            }
+            bar = bar.child(
+                tab.child(
                     div()
                         .font_family(crate::theme::MATERIAL_ICONS)
-                        .text_size(px(18.))
+                        .text_size(px(16.))
+                        .text_color(rgb(if selected {
+                            palette.accent
+                        } else {
+                            palette.secondary_text
+                        }))
                         .child(*glyph),
                 )
-                .child(i18n::t(label));
-            list = list.child(row);
+                .child(i18n::t(label)),
+            );
         }
-        div()
-            .flex()
-            .flex_col()
-            .w(px(158.))
-            .h_full()
-            .bg(rgb(palette.sidebar_bg))
-            .border_r_1()
-            .border_color(rgb(palette.separator))
-            .child(list)
-            .into_any_element()
+        bar.into_any_element()
     }
 
     fn render_window_page(&mut self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let hex = self.draft.bg_color.clone();
         let swatch_color = settings::parse_hex_color(&hex).unwrap_or(crate::theme::VIEWER_BG);
-        let color_button = div()
+        // qView disables the colour button while the checkbox is off, so the
+        // row reads as one control instead of two independent ones.
+        let bg_enabled = self.draft.bg_color_enabled;
+        let mut color_button = div()
             .id("options-bg-color")
             .flex()
             .items_center()
@@ -398,18 +420,12 @@ impl OptionsDialog {
             .border_color(rgb(palette.control_border))
             .bg(rgb(palette.control_bg))
             .text_size(px(12.))
-            .text_color(rgb(if self.draft.bg_color_enabled {
+            .text_color(rgb(if bg_enabled {
                 palette.text
             } else {
                 palette.disabled_text
             }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                let selected = settings::parse_hex_color(&this.draft.bg_color)
-                    .unwrap_or(crate::theme::VIEWER_BG);
-                this.overlay = Some(Overlay::Color(ColorEditor { selected }));
-                cx.notify();
-            }))
+            .opacity(if bg_enabled { 1.0 } else { 0.6 })
             .child(
                 div()
                     .size(px(13.))
@@ -419,8 +435,17 @@ impl OptionsDialog {
                     .bg(rgb(swatch_color)),
             )
             .child(hex);
+        if bg_enabled {
+            color_button = color_button
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    let selected = settings::parse_hex_color(&this.draft.bg_color)
+                        .unwrap_or(crate::theme::VIEWER_BG);
+                    this.overlay = Some(Overlay::Color(ColorEditor { selected }));
+                    cx.notify();
+                }));
+        }
 
-        let bg_enabled = self.draft.bg_color_enabled;
         let bg_checkbox = widgets::checkbox(
             cx,
             "options-bg-enabled",
@@ -438,7 +463,16 @@ impl OptionsDialog {
             .flex()
             .items_center()
             .w_full()
-            .child(div().w(px(widgets::FORM_LABEL_WIDTH)).child(bg_checkbox))
+            // QFormLayout right-aligns the label widget, so the checkbox ends
+            // at the same edge as the other labels in the column.
+            .child(
+                div()
+                    .w(px(widgets::FORM_LABEL_WIDTH))
+                    .pr(px(8.))
+                    .flex()
+                    .justify_end()
+                    .child(bg_checkbox),
+            )
             .child(color_button);
 
         let titlebar_mode = self.draft.titlebar_mode;
@@ -1002,11 +1036,11 @@ impl OptionsDialog {
             .text_color(rgb(palette.secondary_text))
             .child(
                 div()
-                    .w(px(176.))
+                    .w(px(SHORTCUT_NAME_WIDTH))
                     .px(px(6.))
                     .flex()
                     .items_center()
-                    .child(i18n::t("Name")),
+                    .child(i18n::t("Action")),
             )
             .child(
                 div()
@@ -1016,7 +1050,7 @@ impl OptionsDialog {
                     .items_center()
                     .border_l_1()
                     .border_color(rgb(palette.table_border))
-                    .child(i18n::t("Shortcut")),
+                    .child(i18n::t("Shortcuts")),
             );
 
         let mut rows = div().flex().flex_col().w_full();
@@ -1032,8 +1066,6 @@ impl OptionsDialog {
                 .flex()
                 .h(px(22.))
                 .w_full()
-                .border_b_1()
-                .border_color(rgb(palette.table_border))
                 .bg(rgb(if selected {
                     palette.selection
                 } else if index % 2 == 0 {
@@ -1057,7 +1089,7 @@ impl OptionsDialog {
                 }))
                 .child(
                     div()
-                        .w(px(176.))
+                        .w(px(SHORTCUT_NAME_WIDTH))
                         .px(px(6.))
                         .flex()
                         .items_center()
@@ -1080,7 +1112,7 @@ impl OptionsDialog {
             .flex()
             .flex_col()
             .size_full()
-            .p(px(14.))
+            .p(px(10.))
             .child(header)
             .child(
                 div()
@@ -1088,6 +1120,7 @@ impl OptionsDialog {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_h(px(0.))
                     .overflow_y_scroll()
                     .border_l_1()
                     .border_r_1()
@@ -1102,16 +1135,36 @@ impl OptionsDialog {
         match self.active_tab {
             3 => self.render_shortcuts_page(cx, palette),
             tab => {
-                let page = match tab {
-                    0 => self.render_window_page(cx, palette),
-                    1 => self.render_image_page(cx, palette),
-                    _ => self.render_misc_page(cx, palette),
+                // QFormLayout with `FieldsStayAtSizeHint` keeps the label and
+                // field columns at their preferred width and centres the whole
+                // form in the page, so each page gets its own block width.
+                let (page, block_width) = match tab {
+                    0 => (
+                        self.render_window_page(cx, palette),
+                        widgets::FORM_LABEL_WIDTH + 185.,
+                    ),
+                    1 => (
+                        self.render_image_page(cx, palette),
+                        widgets::FORM_LABEL_WIDTH + 200.,
+                    ),
+                    _ => (
+                        self.render_misc_page(cx, palette),
+                        widgets::FORM_LABEL_WIDTH + 262.,
+                    ),
                 };
                 div()
-                    .id("options-page-scroll")
+                    .id(("options-page-scroll", tab as u64))
                     .flex_1()
+                    .min_h(px(0.))
                     .overflow_y_scroll()
-                    .child(div().p(px(16.)).w_full().child(page))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .w_full()
+                            .p(px(14.))
+                            .child(div().w(px(block_width)).child(page)),
+                    )
                     .into_any_element()
             }
         }
@@ -1497,6 +1550,14 @@ fn is_double_click(event: &ClickEvent) -> bool {
     }
 }
 
+/// Height of the Settings tab strip, in points. Selected tabs span the full
+/// height so they merge with the page frame below.
+const TAB_BAR_HEIGHT: f32 = 32.;
+
+/// Width of the "Action" column in the shortcuts table, mirroring qView's
+/// `horizontalHeaderDefaultSectionSize`.
+const SHORTCUT_NAME_WIDTH: f32 = 150.;
+
 /// Height cap for an open combo-box popup, in points.
 ///
 /// The popup is anchored below its control, so it has to leave room for the
@@ -1520,7 +1581,7 @@ impl gpui_kit::Render for OptionsDialog {
         }
         let palette = Palette::for_window(window);
         self.viewport_height = window.viewport_size().height.as_f32();
-        let sidebar = self.render_sidebar(cx, palette);
+        let tabs = self.render_tabs(cx, palette);
         let content = self.render_content(cx, palette);
         let bottom = self.render_bottom_bar(cx, palette);
         let has_overlay = self.overlay.is_some();
@@ -1541,10 +1602,28 @@ impl gpui_kit::Render for OptionsDialog {
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
-                    .overflow_hidden()
-                    .child(sidebar)
-                    .child(content),
+                    .min_h(px(0.))
+                    .mx(px(12.))
+                    .mt(px(10.))
+                    .mb(px(12.))
+                    .child(tabs)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .w_full()
+                            .overflow_hidden()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_b_1()
+                            .border_color(rgb(palette.separator))
+                            .bg(rgb(palette.window_bg))
+                            .child(content),
+                    ),
             )
             .child(bottom)
             .children(overlay)
