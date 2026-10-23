@@ -1,5 +1,5 @@
 //! Renders every picViewerApp screen headlessly and writes PNGs into
-//! `docs/screenshots`. Run with:
+//! `target/screenshots` (gitignored, for local inspection only). Run with:
 //!
 //! ```sh
 //! cargo run --offline --example snapshot --features snapshot
@@ -29,7 +29,9 @@ use picviewer::{
 fn main() {
     picviewer::i18n::init("zh_Hans");
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let shots = manifest.join("docs/screenshots");
+    // Screenshots are throwaway visual checks; keep them inside `target/`
+    // instead of committing binary documentation into the repository.
+    let shots = manifest.join("target/screenshots");
     std::fs::create_dir_all(&shots).expect("create screenshots directory");
     let demo = manifest.join("docs/demo.jpg");
 

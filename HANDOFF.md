@@ -252,7 +252,8 @@ cargo run --offline -- --about
 cargo run --offline --example snapshot --features snapshot
 ```
 
-输出到 `docs/screenshots/`，用于视觉回归；`snapshot` feature 不进入正式二进制。
+输出到 `target/screenshots/`（已 gitignore，仅供本地肉眼检查，不纳入仓库）；
+`snapshot` feature 不进入正式二进制。
 
 ### 打包
 
@@ -332,9 +333,8 @@ src/main.rs
 | `src/dialogs/open_with.rs` | Open With 选择窗口 | ✅ 枚举/Other…/启动应用 |
 | `src/dialogs/progress.rs` | Open URL 下载进度（百分比、取消、关闭即取消） | ✅ |
 | `src/snapshot.rs` | 无头 GPUI 渲染辅助（仅 `snapshot` feature） | ✅ |
-| `examples/snapshot.rs` | 渲染全部界面到 `docs/screenshots/` | ✅ |
+| `examples/snapshot.rs` | 渲染全部界面到 `target/screenshots/`（不提交） | ✅ |
 | `docs/demo.jpg` | 程序生成的示例图片 | ✅ |
-| `docs/screenshots/` | 视觉基准截图（含 200% 缩放视口） | ✅ |
 
 字体资源：`assets/fonts/`（Lato Regular/Light、Material Icons Outlined），来自 qView 资源，
 许可见 `THIRD_PARTY_NOTICES.md`。
@@ -413,9 +413,9 @@ src/main.rs
 
 ### 6.7 无头视觉回归
 
-- `cargo run --offline --example snapshot --features snapshot` 渲染全部窗口到 `docs/screenshots/`。
-- 截图不含原生标题栏；README 中有分组预览。
-- 改名后已重新生成；About/Welcome 等界面显示新名字。修改视觉后必须重跑并肉眼检查。
+- `cargo run --offline --example snapshot --features snapshot` 渲染全部窗口到 `target/screenshots/`。
+- 截图只用于本地检查，已 gitignore，不提交进仓库；README 不再内嵌截图。
+- 截图不含原生标题栏；修改视觉后必须重跑并肉眼检查。
 
 ---
 
@@ -613,7 +613,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 ### 8.5 已知差异 / 风险
 
 1. 基线 commit 已存在；P0 完成后请再提交一次，避免切会话丢改动。
-2. `docs/screenshots/` 已重新生成（含缩放截图）；改 UI 后请重跑并检查。
+2. 截图不再入库：需要时本地跑 `snapshot` 生成到 `target/screenshots/`；改 UI 后请重跑并检查。
 3. 多窗口菜单已按 active-window 同步；`any_slideshow` 仍是应用级标志。
 4. Window 菜单的窗口列表是本项目自己生成的（AppKit 的 `setWindowsMenu:` 在菜单被翻译后不会生效）；
    对话框仍设置了 `setExcludedFromWindowsMenu:` 作为双保险。
@@ -1067,10 +1067,9 @@ UI 只通过 `mpsc` 发请求、通过共享 `FrameWindow` 读帧。
 
 ## 15. 文档索引
 
-- [README.md](README.md)：项目说明、截图、运行方式、工程结构、设计说明。
+- [README.md](README.md)：项目说明、运行方式、工程结构、设计说明。
 - [HANDOFF.md](HANDOFF.md)：本文件，跨会话交接；§14 是动画按需解码的实现说明（APNG 仍是整段解码）。
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：字体、上游 qView 与 Rust 依赖的第三方声明。
 - [LICENSE](LICENSE)：GPL-3.0-or-later。
-- `docs/screenshots/`：当前界面的视觉基准。
 - `scripts/bundle*.sh` / `.ps1`：三平台打包。
 - `.github/workflows/`：三平台 CI 与交叉检查。

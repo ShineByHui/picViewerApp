@@ -16,42 +16,6 @@
 
 > **接手开发或新会话请先读 [HANDOFF.md](HANDOFF.md)**，其中记录了当前阶段目标、已完成界面、功能桩位置和下一步计划。
 
-## 截图
-
-主窗口 + 右键菜单（带 View 子菜单，靠近窗口右侧时自动向左展开）：
-
-![主窗口与右键菜单](docs/screenshots/main-context-submenu.png)
-
-设置窗口（Image 标签页）：
-
-![设置窗口](docs/screenshots/settings-image.png)
-
-| Window | Miscellaneous | Shortcuts |
-| --- | --- | --- |
-| ![Window](docs/screenshots/settings-window.png) | ![Misc](docs/screenshots/settings-misc.png) | ![Shortcuts](docs/screenshots/settings-shortcuts.png) |
-
-放大/平移视口（200%）：
-
-![Zoomed viewer](docs/screenshots/main-zoomed.png)
-
-快捷键编辑与颜色选择：
-
-| Modify Shortcuts | Select Color |
-| --- | --- |
-| ![Shortcut editor](docs/screenshots/settings-shortcut-editor.png) | ![Color picker](docs/screenshots/settings-color.png) |
-
-欢迎 / 关于 / 文件信息：
-
-| Welcome | About | File Info |
-| --- | --- | --- |
-| ![Welcome](docs/screenshots/welcome.png) | ![About](docs/screenshots/about.png) | ![File Info](docs/screenshots/file-info.png) |
-
-Open URL 下载进度（可取消，关闭窗口等同取消）：
-
-![Open URL](docs/screenshots/open-url.png)
-
-> 截图由无头 GPUI 渲染器生成（`cargo run --example snapshot --features snapshot`），因此不含原生标题栏。
-
 ## 当前已复刻的界面
 
 - **主窗口**：qView 的深色画布（默认 `#212121`）、背景色设置、标题栏文本模式
@@ -187,7 +151,8 @@ cargo run --offline -- --about
 cargo run --offline --example snapshot --features snapshot
 ```
 
-会使用 GPUI 的 Metal 无头渲染器把每个界面渲染并输出到 `docs/screenshots/`。
+会使用 GPUI 的 Metal 无头渲染器把每个界面渲染并输出到 `target/screenshots/`
+（已在 `.gitignore` 里忽略，仅供本地肉眼检查，不纳入仓库）。
 `--features snapshot` 只用于本地/CI 视觉校验，不参与正式二进制。
 
 ## 工程结构
@@ -226,7 +191,7 @@ src/
     menu.rs          浮动右键菜单与下拉弹层
     widgets.rs       按钮、复选框、单选框、下拉框、数字框、文本框等
   dialogs/
-    options.rs       Settings 四分类 + 快捷键表 + 覆盖弹层
+    options.rs       Settings 四标签页 + 快捷键表 + 覆盖弹层
     welcome.rs       Welcome
     about.rs         About picViewerApp
     info.rs          File Info
@@ -236,7 +201,6 @@ src/
     open_with.rs     Open With
 assets/fonts/        Lato / Material Icons（来自 qView 资源）
 docs/demo.jpg        截图用示例图片（程序生成）
-docs/screenshots/    无头渲染出的界面截图
 ```
 
 ## 设计与平台说明
