@@ -92,6 +92,12 @@ cargo build --release --offline
 
 ## 7. 提交与协作
 
+- **术语约定**：用户说「提交 git」「提交」时，意思是**提交并推送到远端**（`git commit` + `git push origin main`），
+  不需要再追问是否 push；只有明确说「先别推」时才只做本地提交。
+- **每次提交前先递增版本号**：`Cargo.toml` 的 `[package] version` 末位 +1（`7.0.1` → `7.0.2` …），
+  并把 `Cargo.lock` 里 `name = "picViewerApp"` 那条的 `version` 一起改掉（或跑一次
+  `cargo check --offline` 让 cargo 自己刷新）。minor / major 只在用户明确要求时才跳。
+  一个提交一次递增，多个提交就是多次递增，不要攒在一起改。
 - **commit message 用简体中文**（标题一行、正文列要点），不要用英文标题。
   - Windows/Git Bash 下多行中文提交信息建议：先写到 `.git/COMMIT_MSG_CN.txt`，再 `git commit -F`，
     提交后删除该文件（含反斜杠路径的 heredoc 可能被安全策略拦截）。
