@@ -1,0 +1,135 @@
+# AGENTS.md
+
+面向在本仓库里工作的 AI 编码代理（以及新加入的人）。这里是**操作手册**，不是功能文档：
+功能与差距表在 [README.md](README.md) 和 [HANDOFF.md](HANDOFF.md)。
+
+**开工前按顺序读**：本文件 → `HANDOFF.md` §2（硬约束）→ §3（当前状态）→ `README.md` 的工程结构。
+需要改行为时，先查本地 qView 源码（见下文「对照上游」），不要凭记忆猜。
+
+---
+
+## 1. 项目速览
+
+- **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView) 7.0（Qt 图片查看器）的界面与交互。
+- **技术栈**：Rust 2024、`gpui-kit` 0.8.0（底层 `gpui-pre =0.3.9`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
+- **规模**：`src/` 约 42 个文件；`main_window/mod.rs` 是核心，改它基本等于全 crate 重编。
+- **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
+- **图形/界面语言**：界面源字符串用英文，运行时走 `i18n::t()` 查 qView 翻译表；默认简体中文。
+
+## 2. 常用命令
+
+```bash
+cargo run --offline                          # 空查看器
+cargo run --offline -- docs/demo.jpg         # 带图启动
+cargo run --offline -- --settings            # 开发用：直接开设置窗口（还有 --welcome / --about）
+cargo check --offline                        # 快速验证（3–10 秒），日常首选
+cargo test --offline --lib                   # 单元测试
+cargo test --offline                         # 全部（Windows/Linux 才含 menu_bar；见 §6）
+cargo clippy --offline --all-targets         # 提交前建议跑
+cargo build --release --offline
+./scripts/bundle.sh                          # 三平台打包，不需要证书
+```
+
+- 依赖走本地镜像，**一律带 `--offline`**，否则可能长时间卡在索引更新。
+- 无头截图 `cargo run --offline --example snapshot --features snapshot` **只在 macOS/Linux 可用**；
+  Windows 上 `gpui-pre-platform` 不提供 headless renderer，输出在 `target/screenshots/`（不入库）。
+
+## 3. 代码地图
+
+| 路径 | 职责 |
+| --- | --- |
+| `src/main.rs` → `windows::run()` | 入口：初始化 GPUI、状态、菜单、快捷键，开主窗口 |
+| `src/windows.rs` | 窗口生命周期、全局动作、对话框的打开/复用（**改动请看 §5 的销毁语义**） |
+| `src/app_state.rs` | 全局偏好、最近文件、窗口与视图句柄（`options_window` 等缓存槽） |
+| `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
+| `src/main_window/` | `mod.rs` 状态与交互；`animation.rs` 播放；`context_menu.rs` 右键菜单条目；`menu_bar.rs` 窗口内菜单栏 |
+| `src/image_document/` | 解码、EXIF、SVG、ICC；`apng.rs` 逐帧合成；`color.rs` 色彩管理 |
+| `src/viewport.rs` / `src/folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
+| `src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
+| `src/settings.rs` / `src/shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
+| `src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
+| `src/ui/` | `window.rs` 平台窗口 facade；`menu.rs` 浮动菜单/下拉；`widgets.rs` 表单控件 |
+| `src/dialogs/` | Settings / Welcome / About / File Info / Rename / Open URL / Progress / Message / Open With |
+| `tests/` | `ui.rs`、`viewer_flow.rs`、`menu_bar.rs`、`dialogs.rs`（平台限制见 §6） |
+
+## 4. 硬性约束（违反会破坏兼容性或平台行为）
+
+1. **不重命名 Settings 的 JSON key**：`src/settings.rs` 里的 `#[serde(rename = "...")]` 是 qView 的键名，
+   改名会让用户旧配置失效。
+2. **UI 文案写英文源字符串**，通过 `crate::i18n::t()` 翻译；不要硬编码中文（`assets/i18n/*.json` 里补词条）。
+3. **平台相关逻辑必须走 `src/platform/`**：不要在 UI/查看器代码里散落 `cfg(target_os)` 的
+   Trash/恢复/文件管理器/隐藏文件/排序逻辑；新增系统能力就扩展 `Platform` trait 并补三平台实现。
+4. **macOS 不得销毁 NSWindow**：macOS 27 + AppKit 有 `_NSTouchBarFinderObservation` KVO 崩溃，
+   关闭窗口一律走 `src/ui/window.rs` 的 hide/show（`orderOut:` / `makeKeyAndOrderFront:`），
+   不要改成 `remove_window()` / `drop` / 原生 close。
+5. **依赖版本慎动**：`gpui-pre` 系列是 `=0.3.9` 精确锁定（无头渲染与测试 harness 依赖它）；
+   升级 `gpui-kit` 或新增依赖前先问用户，并跑完整 `cargo check`/`cargo test` 验证。
+6. **保持 GPLv3 与上游致谢**：LICENSE、About、`THIRD_PARTY_NOTICES.md`、README 中的 qView 归属说明不要删。
+7. **不要修改本地 qView 参考仓库**（它有独立的 `.git`），也不要直接把 C++ 代码翻译进来。
+
+## 5. 平台差异里最容易踩的两个坑
+
+1. **对话框"关闭"的语义不同**：macOS 是隐藏（窗口复用）；Windows/Linux 的 `hide_window` 实际执行
+   `window.remove_window()`，窗口被销毁。所以复用缓存句柄前必须用
+   `windows.rs::dialog_window_alive()` 探测，否则会出现「关掉设置后再也打不开」这类静默失败。
+2. **窗口内菜单栏只存在于 Windows/Linux**：`main_window/menu_bar.rs` 由 `menu_bar_enabled`
+   （Settings → Show menubar，默认关）控制；macOS 用系统菜单栏，所以该选项在 macOS 隐藏。
+   新增菜单项时改 `context_menu.rs` 的 `*_menu_entries()`，右键菜单与菜单栏会同时生效。
+
+## 6. 测试与验证
+
+- **日常**：`cargo check --offline`；改到逻辑时补/跑对应模块的单元测试（`viewport`、`folder`、`resample`、
+  `settings`、`image_document` 都有现成测试模式）。
+- **完整测试**：`cargo test --offline`。注意平台差异：
+  - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏，
+    这一例会失败（`HANDOFF.md` §8.5 已记录，尚未加 `cfg` 限制）；
+  - `tests/dialogs.rs` 已用 `#[cfg(not(target_os = "macos"))]` 限定，macOS 上是 0 例；
+  - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，需要先 `init` + `register_global_actions` +
+    `rebind_keys`，并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。
+- **提交前不必每次都跑全套测试**（项目所有者明确要求）——除非用户要求，或改动涉及
+  `viewport`/`folder`/`image_document`/`settings` 这类有回归风险的纯逻辑。
+- **改了界面**：macOS/Linux 上重跑 `--example snapshot` 肉眼比对；Windows 上只能真机手动看。
+
+## 7. 提交与协作
+
+- **commit message 用简体中文**（标题一行、正文列要点），不要用英文标题。
+  - Windows/Git Bash 下多行中文提交信息建议：先写到 `.git/COMMIT_MSG_CN.txt`，再 `git commit -F`，
+    提交后删除该文件（含反斜杠路径的 heredoc 可能被安全策略拦截）。
+- 一个提交只做一件事；涉及行为变更时同步更新 `HANDOFF.md` §11 的变更记录。
+- 远端是 Gitee：`origin` = `https://gitee.com/1099764422/picViewerApp.git`，主分支 `main`。
+- 改了「仍待实现」的东西，顺手更新 README 的对应表格。
+
+## 8. 已知工程坑（Windows 开发机尤其明显）
+
+- **一次 Run 可能要 2–5 分钟**：单体 crate + GPUI 泛型单态化，dev profile 还是 `opt-level = 1`。
+  配置见 `Cargo.toml`：`[profile.dev] debug = 1`、`[profile.dev.package."*"] debug = false`。
+  想更快就先用 `cargo check`，只在看界面时 build。
+- **不要在编译过程中重复触发构建**：会抢 `target\debug\.cargo-build-lock`，后一个直接报「拒绝访问」。
+- **不要中途打断构建**：损坏的增量缓存会让 MSVC 报 `LNK2001 anon.llvm...`；
+  处理办法是删掉 `target/debug/incremental/picviewer-*` 后重编。
+- `cargo test` 会启用 `gpui-pre/test-support`，与 `cargo run` 的产物是两套，来回切换会各自重编。
+- `target/` 可达 10 GB 量级，`cargo clean` 后首次构建很慢，属正常现象。
+
+## 9. 对照上游 qView（行为对齐的第一手资料）
+
+| 环境 | 本地 qView 源码 |
+| --- | --- |
+| Windows | `D:\data\open-source\qView` |
+| macOS | `/Users/hui/code/qView` |
+
+常用对照文件：`src/mainwindow.cpp`（窗口/全屏/尺寸）、`src/qvgraphicsview.cpp`（缩放/平移/裁剪）、
+`src/qvimagecore.cpp`（扫描/排序/预加载）、`src/settingsmanager.cpp`（默认值与 JSON key）、
+`src/actionmanager.cpp`（菜单与 enablement）、`src/qvoptionsdialog.ui`（设置布局与文案）。
+
+搜索示例（Windows/PowerShell）：
+
+```powershell
+Select-String -Path D:\data\open-source\qView\src\*.cpp -Pattern "ScalingTwoEnabled|ScrollZoom"
+```
+
+需要新行为时先 `git -C <qView 路径> fetch` 再对照；本仓库固定的参考提交见 `HANDOFF.md` §1.1。
+
+---
+
+**维护约定**：本文件只写"怎么在这里干活"。功能清单、差距表、变更历史放 README / HANDOFF，
+避免三份文档互相抄。结构或硬约束变化时才改这里。
