@@ -22,10 +22,10 @@
 cargo run --offline                          # 空查看器
 cargo run --offline -- docs/demo.jpg         # 带图启动
 cargo run --offline -- --settings            # 开发用：直接开设置窗口（还有 --welcome / --about）
-cargo check --offline                        # 快速验证（3–10 秒），日常首选
-cargo test --offline --lib                   # 单元测试
+cargo check --offline                        # 需要验证时的快速检查（3–10 秒）；不要主动跑，见 §6
+cargo test --offline --lib                   # 单元测试（同上，按需运行）
 cargo test --offline                         # 全部（Windows/Linux 才含 menu_bar；见 §6）
-cargo clippy --offline --all-targets         # 提交前建议跑
+cargo clippy --offline --all-targets         # 用户要求时再跑
 cargo build --release --offline
 ./scripts/bundle.sh                          # 三平台打包，不需要证书
 ```
@@ -78,25 +78,29 @@ cargo build --release --offline
 
 ## 6. 测试与验证
 
-- **日常**：`cargo check --offline`；改到逻辑时补/跑对应模块的单元测试（`viewport`、`folder`、`resample`、
-  `settings`、`image_document` 都有现成测试模式）。
-- **完整测试**：`cargo test --offline`。注意平台差异：
+- **默认不主动编译、不主动跑测试**：项目所有者明确要求——改完代码不需要顺手 `cargo build` /
+  `cargo check` / `cargo test`，也不要为了“验证一下”而触发构建（本项目单次构建 2–5 分钟，
+  且会和用户 IDE 的构建抢锁）。需要验证时由用户明确要求，或确有必要的场景（见下一条）。
+- **该写的测试代码仍要写**：新增/修改纯逻辑时，按现有模式补测试（`viewport`、`folder`、`resample`、
+  `settings`、`image_document` 里都有现成写法），只是**不主动执行**。
+- **确有必要才运行**：用户要求、排查已报告的问题、或改动落在高风险纯逻辑
+  （`viewport`/`folder`/`image_document`/`settings`）且没有其他验证手段时，才跑 `cargo test --offline`。
+- **完整测试的平台差异**：
   - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏，
     这一例会失败（`HANDOFF.md` §8.5 已记录，尚未加 `cfg` 限制）；
   - `tests/dialogs.rs` 已用 `#[cfg(not(target_os = "macos"))]` 限定，macOS 上是 0 例；
   - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，需要先 `init` + `register_global_actions` +
     `rebind_keys`，并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。
-- **提交前不必每次都跑全套测试**（项目所有者明确要求）——除非用户要求，或改动涉及
-  `viewport`/`folder`/`image_document`/`settings` 这类有回归风险的纯逻辑。
-- **改了界面**：macOS/Linux 上重跑 `--example snapshot` 肉眼比对；Windows 上只能真机手动看。
+- **界面改动**：不做自动截图比对；需要目视确认时按用户要求跑
+  `--example snapshot`（macOS/Linux），Windows 上由用户真机查看。
 
 ## 7. 提交与协作
 
 - **术语约定**：用户说「提交 git」「提交」时，意思是**提交并推送到远端**（`git commit` + `git push origin main`），
   不需要再追问是否 push；只有明确说「先别推」时才只做本地提交。
 - **每次提交前先递增版本号**：`Cargo.toml` 的 `[package] version` 末位 +1（`7.0.1` → `7.0.2` …），
-  并把 `Cargo.lock` 里 `name = "picViewerApp"` 那条的 `version` 一起改掉（或跑一次
-  `cargo check --offline` 让 cargo 自己刷新）。minor / major 只在用户明确要求时才跳。
+  并手动同步 `Cargo.lock` 里 `name = "picViewerApp"` 那条的 `version`（改这一个字段即可，
+  不必为此跑构建）。minor / major 只在用户明确要求时才跳。
   一个提交一次递增，多个提交就是多次递增，不要攒在一起改。
 - **commit message 用简体中文**（标题一行、正文列要点），不要用英文标题。
   - Windows/Git Bash 下多行中文提交信息建议：先写到 `.git/COMMIT_MSG_CN.txt`，再 `git commit -F`，
