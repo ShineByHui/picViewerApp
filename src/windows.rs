@@ -32,14 +32,14 @@ use crate::{
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!(
+        show_cli_text(&format!(
             "picViewerApp {}\n\nUsage: picViewerApp [options] [file ...]\n\nOptions:\n  -h, --help       Show this help\n  -V, --version    Show the version\n      --settings   Open Settings on launch\n      --welcome    Open Welcome on launch\n      --about      Open About on launch",
             crate::theme::APP_VERSION
-        );
+        ));
         return;
     }
     if args.iter().any(|arg| arg == "--version" || arg == "-V") {
-        println!("picViewerApp {}", crate::theme::APP_VERSION);
+        show_cli_text(&format!("picViewerApp {}", crate::theme::APP_VERSION));
         return;
     }
     crate::log_info!("starting picViewerApp {}", crate::theme::APP_VERSION);
@@ -516,6 +516,17 @@ fn cleanup_stale_temp_files() {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// Where `--help` / `--version` text goes.
+///
+/// Released Windows builds use the GUI subsystem and therefore have no console,
+/// so the text has to come back as a dialog; everywhere else it stays on stdout.
+fn show_cli_text(text: &str) {
+    #[cfg(all(windows, not(debug_assertions)))]
+    crate::platform::message_box("picViewerApp", text);
+    #[cfg(not(all(windows, not(debug_assertions))))]
+    println!("{text}");
 }
 
 fn defer_show(handle: gpui_kit::AnyWindowHandle, cx: &mut App) {

@@ -14,6 +14,9 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
+#[cfg(target_os = "windows")]
+pub(crate) use windows::message_box;
+
 use std::{
     cmp::Ordering,
     path::{Path, PathBuf},

@@ -125,3 +125,41 @@ impl Platform for WindowsPlatform {
                 .unwrap_or(false)
     }
 }
+
+/// Show a native message box.
+///
+/// Released GUI builds run without a console (`windows_subsystem = "windows"`),
+/// so anything the CLI would otherwise print has to go through a dialog.
+pub(crate) fn message_box(title: &str, text: &str) {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            window: *mut core::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
+    }
+
+    const MB_ICONINFORMATION: u32 = 0x40;
+
+    let wide = |value: &str| {
+        std::ffi::OsStr::new(value)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let text = wide(text);
+    let caption = wide(title);
+    // SAFETY: both buffers are NUL-terminated and outlive the call.
+    let _ = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_ICONINFORMATION,
+        )
+    };
+}
