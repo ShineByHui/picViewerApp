@@ -14,7 +14,7 @@
 
 ## 0. 30 秒摘要
 
-- 这是一个用 **Rust + GPUI（gpui-kit 0.7.3）** 在 macOS 上复刻 **qView 7.0** 界面与交互结构的项目。
+- 这是一个用 **Rust + GPUI（gpui-kit 0.8.0）** 在 macOS 上复刻 **qView 7.0** 界面与交互结构的项目。
 - **界面 shell 已完整**；**查看器核心 P0 已实现**：真实解码（含 EXIF 方向/SVG/动画）、缩放/平移/视口、文件夹扫描排序与前后导航、后台解码 + 相邻预加载缓存。
 - 已完成：打开/拖拽/复制粘贴、旋转/镜像/翻转、动画控制、幻灯片、Open URL、Open With、可配置更新检查、简体中文全界面、系统集成。
 - **近期补齐的三块大件**：
@@ -172,7 +172,8 @@ Windows 会话把路径换成本地表里的 `D:\data\open-source\qView`；搜�
    - `src/settings.rs` 里大量 `#[serde(rename = "...")]` 是上游键名，不要重命名，否则旧配置不兼容。
 
 6. **不要随意升级依赖。**
-   - `gpui-kit = "0.7.3"`；截图专用的 `gpui-pre-platform = "=0.3.9"` 是精确锁定的，升级会破坏无头渲染 API。
+   - `gpui-kit = "0.8.0"`（底层 `gpui-pre` 仍是 `=0.3.9`，0.8.0 自身就精确锁定它）；
+     截图专用的 `gpui-pre-platform = "=0.3.9"` 同样是精确锁定，升级会破坏无头渲染 API。
    - 新增依赖前先问用户。
 
 7. **保持 GPLv3 与上游致谢。**
@@ -642,7 +643,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
    对话框仍设置了 `setExcludedFromWindowsMenu:` 作为双保险。
 5. `--settings` / `--welcome` / `--about` 是开发开关，不是产品功能。
 6. 只有在受限沙箱里才会出现 `~/Library` 写入告警；正常 IDE/终端运行不会。
-7. Rust edition 2024；`gpui-kit` 0.7.3；`gpui-pre-platform` 精确 0.3.9，别随意升级。
+7. Rust edition 2024；`gpui-kit` 0.8.0；`gpui-pre-platform` 精确 0.3.9，别随意升级。
 8. UI 自动化只有 `tests/ui.rs`（真实 MainWindow 异步加载/切图）和 `tests/menu_bar.rs`。
    后者在 macOS 上必然失败：macOS 走原生菜单栏，`main_window/menu_bar.rs::visible()` 明确
    不绘制窗口内菜单栏，测试却断言有 6 个标签。修法：给该测试加 `cfg(not(target_os = "macos"))`
@@ -681,7 +682,7 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 项目（看当前机器，两处都可能需要重新拉 qView 源码）：
 - macOS：  /Users/hui/code/picViewerApp
 - Windows：D:\data\code\picViewerApp
-技术栈：Rust 2024 + GPUI（gpui-kit 0.7.3）；主要开发/验证平台 macOS。
+技术栈：Rust 2024 + GPUI（gpui-kit 0.8.0）；主要开发/验证平台 macOS。
 
 请先完整阅读：
 1) HANDOFF.md
