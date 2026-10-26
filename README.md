@@ -231,20 +231,35 @@ GPUI 提供原生菜单栏（`cx.set_menus`），所以 File/Edit/View/Go/Tools/
 
 ## 打包
 
-**不需要任何证书。** 统一入口会按当前系统选择脚本：
+**不需要任何证书**，也不支持交叉打包：三个平台各自在自己的系统上执行对应命令，
+用同一个 commit 构建，产物都落在 `dist/`（已在 `.gitignore` 中）。
 
-```bash
-./scripts/bundle.sh            # release
-PROFILE=debug ./scripts/bundle.sh
+| 平台 | 命令（在仓库根目录执行） | 产物 |
+| --- | --- | --- |
+| macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app`、`dist/picViewerApp-<版本>-macos.zip` |
+| Linux | `./scripts/bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/`、`.tar.gz` |
+| Windows | `.\scripts\bundle-windows.ps1`（PowerShell） | `dist\picViewerApp-<版本>-windows-<arch>\picViewerApp-<版本>.exe`、`.zip` |
+
+直接复制下面整段即可：
+
+```powershell
+# Windows（PowerShell；不要在 Git Bash 里调 bundle.sh，它会提示改用这个脚本）
+cd D:\data\code\picViewerApp
+.\scripts\bundle-windows.ps1
 ```
 
-| 平台 | 脚本 | 产物 |
-| --- | --- | --- |
-| macOS | `bundle-macos.sh` | `dist/picViewerApp.app` + `picViewerApp-<版本>-macos.zip` |
-| Linux | `bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/` + `.tar.gz` |
-| Windows | `bundle-windows.ps1` | `dist\picViewerApp-<版本>-windows-<arch>\` + `.zip` |
+```bash
+# macOS
+cd ~/code/picViewerApp
+./scripts/bundle-macos.sh
 
-三个平台都会同时产出「可直接运行的目录」和「可分发压缩包」。
+# Linux（WSL2 也可，建议 Ubuntu 22.04 基线以免 glibc 过新）
+cd ~/code/picViewerApp
+./scripts/bundle-linux.sh
+```
+
+`./scripts/bundle.sh` 只是按 `uname` 转发到上面两个脚本；在 macOS/Linux 上还可以
+`PROFILE=debug ./scripts/bundle.sh` 打调试包。
 
 ### macOS
 
@@ -275,8 +290,21 @@ SIGN=0 ./scripts/bundle-macos.sh   # 连 ad-hoc 签名都跳过
 ### Windows
 
 ```powershell
-./scripts/bundle-windows.ps1
-# 生成 dist\picViewerApp-<版本>-windows-<arch>\ 和 .zip
+.\scripts\bundle-windows.ps1
+# 生成 dist\picViewerApp-<版本>-windows-<arch>\picViewerApp-<版本>.exe 和同名 .zip
+```
+
+脚本固定走 `cargo build --release`（没有 `PROFILE` 开关）。Cargo 的产物名始终是
+`target\release\picViewerApp.exe`（`[[bin]] name` 是编译期常量），版本号是在打包复制阶段
+加到文件名上的；exe 的「属性 → 详细信息」里暂时没有文件版本，那需要额外的版本资源字段。
+
+图标：`build.rs` 会用 `assets/app.rc` 把 `assets/icon.ico` 编成资源交给链接器，
+所以 exe 在资源管理器/任务栏里显示图标（找不到 `rc.exe` 时只打印告警，不影响构建）。
+图标设计源文件是 `assets/icon.svg`；改完后运行下面命令重新生成多尺寸 `.ico`
+（16/20/24/32/40/48/64/128/256 共 9 个尺寸）：
+
+```powershell
+.\scripts\make-icon.ps1
 ```
 
 ## 跨平台 CI

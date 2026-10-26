@@ -39,7 +39,7 @@ fi
 
 APP="$ROOT/dist/picViewerApp.app"
 BIN="$ROOT/target/$PROFILE/picViewerApp"
-VERSION="$(sed -n 's/pub const APP_VERSION: &str = "\(.*\)";/\1/p' src/theme.rs | head -1)"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 BUNDLE_ID="com.picviewerapp.PicViewerApp"
 MIN_MACOS="13.0"
 

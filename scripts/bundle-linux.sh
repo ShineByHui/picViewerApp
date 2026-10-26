@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 PREFIX="${PREFIX:-/usr}"
-VERSION="$(sed -n 's/pub const APP_VERSION: &str = "\(.*\)";/\1/p' src/theme.rs | head -1)"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 ARCH="$(uname -m)"
 STAGE="$ROOT/dist/picViewerApp-$VERSION-linux-$ARCH"
 DESKTOP_ID="com.picviewerapp.PicViewerApp"
