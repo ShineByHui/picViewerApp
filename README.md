@@ -1,15 +1,17 @@
 # picViewerApp / qView UI 复刻（Rust + GPUI）
 
-这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（版本 7.0）界面与交互结构的项目。
+这是一个用 **Rust + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（对照上游 `main` 分支）
+界面与交互结构的项目。
 当前已完成界面复刻、查看器核心、打开/拖拽/剪贴板、删除/撤销/重命名、旋转/镜像/翻转、
 动画控制/幻灯片、Open URL/Open With、更新检查、系统集成、简体中文界面、ICC 色彩管理、
-缩放画质、跨平台回收站和三平台打包。功能面已基本追平上游 qView 7.0。
+缩放画质、跨平台回收站和三平台打包。功能面已基本追平上游 qView（对照 `main` 分支）。
 
 - 程序显示名：`picViewerApp`（Cargo 包名与二进制名均为 `picViewerApp`）
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；默认界面语言为简体中文
 - UI 文案以英文为源字符串；默认简体中文，菜单/设置/欢迎/关于/信息/对话框均已接入 qView 翻译表
 - 本地工作区：macOS `/Users/hui/code/picViewerApp`；Windows `D:\data\code\picViewerApp`
-- 上游参考源码：macOS `/Users/hui/code/qView`；Windows `D:\data\open-source\qView`（qView 7.0，只读对照；缺失时按 [HANDOFF.md](HANDOFF.md) §1.1 克隆并固定到 `464506e`）
+- 上游参考源码：macOS `/Users/hui/code/qView`；Windows `D:\data\open-source\qView`（只读对照，基线为上游 `main`，当前记录 `c5eca1c`／2026-04-04；缺失时按 [HANDOFF.md](HANDOFF.md) §1.1 克隆）
+- 上游最新发布是 7.1（tag `7.1` @ `0ec246b`），本项目跟的是 `main` 开发分支（比 7.1 领先约 109 个提交）
 - 跨平台：macOS 为参考实现；Trash/恢复/重命名/文件管理器/隐藏文件/排序/配置目录/快捷键命名统一走 `src/platform`，Windows/Linux 后端已实现并交叉编译验证
 - 色彩管理：按 `colorspaceconversion` 设置做 ICC 变换（Disabled / Auto-detect / sRGB / Display P3）
 - 缩放画质：按 `filteringenabled` / `scalingenabled` 在 CPU 侧重采样（SIMD 可选，纯 Rust 保底），静态图和动画帧都生效

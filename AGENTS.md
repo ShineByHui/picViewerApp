@@ -10,7 +10,8 @@
 
 ## 1. 项目速览
 
-- **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView) 7.0（Qt 图片查看器）的界面与交互。
+- **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView)（Qt 图片查看器）的界面与交互；
+  基线是上游 `main` 分支（最新发布 7.1 之后），当前记录 HEAD `c5eca1c`（2026-04-04）。
 - **技术栈**：Rust 2024、`gpui-kit` 0.8.0（底层 `gpui-pre =0.3.9`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
 - **规模**：`src/` 约 42 个文件；`main_window/mod.rs` 是核心，改它基本等于全 crate 重编。
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
@@ -131,13 +132,22 @@ cargo build --release --offline
 `src/qvimagecore.cpp`（扫描/排序/预加载）、`src/settingsmanager.cpp`（默认值与 JSON key）、
 `src/actionmanager.cpp`（菜单与 enablement）、`src/qvoptionsdialog.ui`（设置布局与文案）。
 
+**基线是 `main`，不是某个固定旧版本**：上游最新发布为 7.1（tag `7.1` @ `0ec246b`），
+本项目跟的是 `main`。本地克隆记录 HEAD `c5eca1c`（2026-04-04，`nightly-106`），
+比 7.1 领先约 109 个提交。注意 `CMakeLists.txt` 里的 `project(qView VERSION 7.0)`
+是迁移到 CMake 后没跟着发布更新的历史值，**不能用来判断上游版本**。
+
+更新基线：`git -C <路径> fetch origin && git -C <路径> checkout main`，然后
+`git -C <路径> log -1 --format="%h %ad %s" --date=short` 记录新 HEAD 并同步
+`HANDOFF.md` §1.1、README 与本节（当前机器访问 GitHub 走代理会 502，fetch 暂不可用）。
+
 搜索示例（Windows/PowerShell）：
 
 ```powershell
 Select-String -Path D:\data\open-source\qView\src\*.cpp -Pattern "ScalingTwoEnabled|ScrollZoom"
 ```
 
-需要新行为时先 `git -C <qView 路径> fetch` 再对照；本仓库固定的参考提交见 `HANDOFF.md` §1.1。
+需要新行为时先 `git -C <qView 路径> fetch` 再对照；基线 HEAD 与更新方法见 `HANDOFF.md` §1.1。
 
 ---
 

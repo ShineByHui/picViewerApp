@@ -14,7 +14,8 @@
 
 ## 0. 30 秒摘要
 
-- 这是一个用 **Rust + GPUI（gpui-kit 0.8.0）** 在 macOS 上复刻 **qView 7.0** 界面与交互结构的项目。
+- 这是一个用 **Rust + GPUI（gpui-kit 0.8.0）** 复刻 **qView**（对照上游 `main` 分支，7.1 之后）
+  界面与交互结构的项目。
 - **界面 shell 已完整**；**查看器核心 P0 已实现**：真实解码（含 EXIF 方向/SVG/动画）、缩放/平移/视口、文件夹扫描排序与前后导航、后台解码 + 相邻预加载缓存。
 - 已完成：打开/拖拽/复制粘贴、旋转/镜像/翻转、动画控制、幻灯片、Open URL、Open With、可配置更新检查、简体中文全界面、系统集成。
 - **近期补齐的三块大件**：
@@ -23,19 +24,21 @@
   3. **三平台打包脚本**，`scripts/bundle.sh` 一条命令出产物，**不需要证书**。
 - 程序名、Cargo package、二进制、配置目录都已统一为 **`picViewerApp`**。
 - **两台开发机**（两边都可能需要重新拉源码）：
-  - macOS（当前）：工作区 `/Users/hui/code/picViewerApp`，qView 源码 `/Users/hui/code/qView`
-  - Windows（早期会话）：工作区 `D:\data\code\picViewerApp`，qView 源码 `D:\data\open-source\qView`
+  - Windows（当前）：工作区 `D:\data\code\picViewerApp`，qView 源码 `D:\data\open-source\qView`
+  - macOS：工作区 `/Users/hui/code/picViewerApp`，qView 源码 `/Users/hui/code/qView`
   - 哪台机器上没有 qView 源码，就按 §1.1 的 `git clone` 命令克隆到对应路径。
-- **当前开发机是 macOS**：`cargo build` / `cargo test` / 无头截图均可用。
+- **当前开发机是 Windows**：`cargo build` / `cargo run` / `cargo test` / 三平台打包脚本中的 Windows 分支可用；
+  **无头截图不可用**（`gpui-pre-platform` 不给 Windows 提供 headless renderer），截图与 AppKit 行为需在 macOS 上验证。
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键，打开主窗口。
-- 当前可直接运行：`cargo build` ✅、`cargo test` ⚠️（lib 83 passed + 4 ignored；`tests/menu_bar.rs` 在 macOS 上不适用，见 §8.5）、无头截图 ✅（输出到 `target/screenshots/`，不入库）、打包 ✅。
-- Git：远端 `origin` = Gitee（`https://gitee.com/1099764422/picViewerApp.git`），`main` 与 `origin/main` 同步（2026-10-23）。
+- 当前可直接运行：`cargo build` ✅、`cargo test` ⚠️（数字见 §3，来自 macOS 复核；Windows 上 `tests/menu_bar.rs` 反而通过）、
+  无头截图 ✅ 仅 macOS/Linux（输出到 `target/screenshots/`，不入库）、打包 ✅。
+- Git：远端 `origin` = Gitee（`https://gitee.com/1099764422/picViewerApp.git`），`main` 与 `origin/main` 同步（2026-10-27）。
 
 ---
 
 ## 1. 项目定位与当前阶段目标
 
-复刻对象：[qView](https://github.com/jurplel/qView) 7.0（Qt 图片查看器）的 macOS 界面。
+复刻对象：[qView](https://github.com/jurplel/qView)（Qt 图片查看器，上游 `main` 分支）的界面与交互。
 
 阶段历史与当前目标：
 
@@ -47,7 +50,7 @@
 当前阶段的工作方式：
 
 - P0 代码变更需保持菜单/Action/快捷键/对话框接口不变；
-- 仍要对照 qView 7.0 检查布局、字号、间距、颜色、菜单结构、窗口行为；
+- 仍要对照上游 `main` 检查布局、字号、间距、颜色、菜单结构、窗口行为；
 - 新功能保持菜单/快捷键/对话框接口一致，并补测试；
 - 在 README / 本文件的“仍待实现”表中记录状态。
 
@@ -55,28 +58,40 @@
 
 ## 1.1 本地参考项目：qView 源码（必读）
 
-本机/两台开发机上都可能放着一份上游 **qView 7.0 的 Qt/C++ 源码**（macOS 与 Windows 各一份克隆），
+本机/两台开发机上都可能放着一份上游 **qView 的 Qt/C++ 源码**（macOS 与 Windows 各一份克隆），
 这是核对界面/行为的第一手资料，**优先于凭记忆、在线搜索或猜测**。
 
 | 环境 | 本项目工作区 | qView 参考源码 |
 | --- | --- | --- |
-| macOS（当前） | `/Users/hui/code/picViewerApp` | `/Users/hui/code/qView` |
-| Windows（早期会话） | `D:\data\code\picViewerApp` | `D:\data\open-source\qView` |
+| macOS | `/Users/hui/code/picViewerApp` | `/Users/hui/code/qView` |
+| Windows（当前） | `D:\data\code\picViewerApp` | `D:\data\open-source\qView` |
 
-没有源码时，先克隆到上表对应路径；本项目对照的版本固定为 `464506e`：
+没有源码时，先克隆到上表对应路径；**本项目对照上游 `main` 分支**（不再固定某个旧提交）：
 
 ```bash
 # macOS
 git clone https://github.com/jurplel/qView.git /Users/hui/code/qView
-git -C /Users/hui/code/qView checkout 464506e
+git -C /Users/hui/code/qView checkout main
 
 # Windows（PowerShell）
 git clone https://github.com/jurplel/qView.git D:\data\open-source\qView
-git -C D:\data\open-source\qView checkout 464506e
+git -C D:\data\open-source\qView checkout main
 ```
 
-- 版本：qView 7.0（`CMakeLists.txt` → `project(qView VERSION 7.0)`）
-- Git：branch `main`，HEAD `464506e`（2026-10-11，「Merge pull request #861」），remote `https://github.com/jurplel/qView.git`；工作区干净，**不要提交进上游**
+- 版本：上游最新发布为 **7.1**（tag `7.1` @ `0ec246b`，2025-07-26）；本项目跟的是 `main`，
+  比 7.1 领先约 109 个提交。**不要用 `CMakeLists.txt` 判断版本**——迁移到 CMake 后
+  `project(qView VERSION 7.0)` 一直没跟着发布版本走。
+- Git：branch `main`，本地克隆记录 HEAD `c5eca1c`（2026-04-04，「Fix build」），
+  `git describe` = `nightly-106-gc5eca1c`；remote `https://github.com/jurplel/qView.git`；
+  **不要提交进上游**。
+- 更新基线：联网后 `git -C <路径> fetch origin && git -C <路径> checkout main`，
+  再用 `git -C <路径> log -1 --format="%h %ad %s" --date=short` 记下新 HEAD，
+  同步更新本节、README 的参考源码行和 `AGENTS.md` §9。
+  （当前开发机访问 GitHub 走代理会 502，`git fetch` 暂时不可用，本地克隆停在 2026-04-04。）
+- 规模参考：相对 tag `7.0`，`main` 领先 122 个提交、75 个文件、+6865/−4752；
+  相对 tag `7.1` 为 109 个提交、+6230/−4197。
+- 设置项：`src/settingsmanager.cpp` 的 35 个 JSON key 与本项目 `src/settings.rs` **完全一致**
+  （2026-10-27 核对，无新增、无缺失），差异集中在行为与 UI 细节。
 - 用途：对照 UI 文案、菜单结构、快捷键、Settings 默认值与 JSON key、缩放/平移/滚动/裁剪、
   文件夹扫描与排序、窗口尺寸/全屏行为，以及各对话框的布局。
 - **只读参考**：不要修改这份仓库，也不要把 picViewerApp 的改动写进去；它有自己的 `.git`。
@@ -198,7 +213,10 @@ Windows 会话把路径换成本地表里的 `D:\data\open-source\qView`；搜�
 
 ---
 
-## 3. 当前状态（2026-10-23 已验证）
+## 3. 当前状态（2026-10-23 在 macOS 上验证）
+
+> 下表是 macOS 上的结果。Windows 上的差异：`tests/menu_bar.rs` 通过（本栏菜单栏只在非 macOS 绘制）、
+> `tests/dialogs.rs` 有 1 例、无头截图不可用。
 
 | 项目 | 结果 |
 | --- | --- |
@@ -206,7 +224,7 @@ Windows 会话把路径换成本地表里的 `D:\data\open-source\qView`；搜�
 | `cargo test` | ⚠️ lib 83 passed + 4 ignored；集成测试 `ui` 2、`viewer_flow` 1 通过，`dialogs` 在 macOS 上 0 例；`menu_bar` 1 例失败（macOS 不绘制窗口内菜单栏，见 §8.5） |
 | `cargo test --lib --no-default-features` | ✅ 83 passed + 4 ignored（验证 `image::imageops::resize` 保底后端） |
 | `cargo clippy --all-targets` | ✅ 无代码警告（只有上游 `block` crate 的 future-incompat 提示） |
-| `./scripts/bundle.sh` | ✅ 产出 `.app` + `picViewerApp-7.0-macos.zip`，解压后可正常启动 |
+| `./scripts/bundle.sh` | ✅ 产出 `.app` + `picViewerApp-<版本>-macos.zip`，解压后可正常启动 |
 | `cargo check --example snapshot --features snapshot` | ✅ 通过 |
 | `cargo run --package picViewerApp --bin picViewerApp -- docs/demo.jpg` | ✅ 成功启动，无 panic |
 | 无头截图 | ✅ 16 张输出到 `target/screenshots/`（已 gitignore，不入库） |
@@ -290,9 +308,9 @@ SIGN=0 ./scripts/bundle.sh          # macOS 连 ad-hoc 签名都跳过
 
 | 平台 | 脚本 | 产物 |
 | --- | --- | --- |
-| macOS | `bundle-macos.sh` | `dist/picViewerApp.app` + `picViewerApp-7.0-macos.zip` |
-| Linux | `bundle-linux.sh` | `dist/picViewerApp-7.0-linux-<arch>/` + `.tar.gz` |
-| Windows | `bundle-windows.ps1` | `dist\picViewerApp-7.0-windows-<arch>\` + `.zip` |
+| macOS | `bundle-macos.sh` | `dist/picViewerApp.app` + `picViewerApp-<版本>-macos.zip` |
+| Linux | `bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/` + `.tar.gz` |
+| Windows | `bundle-windows.ps1` | `dist\picViewerApp-<版本>-windows-<arch>\picViewerApp-<版本>.exe` + `.zip` |
 
 **都不需要证书。** `dist/` 已在 `.gitignore` 中。
 `CODESIGN_IDENTITY` / `NOTARIZE=1` 只在将来要公开发布时才需要。
@@ -364,7 +382,7 @@ src/main.rs
 字体资源：`assets/fonts/`（Lato Regular/Light、Material Icons Outlined），来自 qView 资源，
 许可见 `THIRD_PARTY_NOTICES.md`。
 
-本地上游参考源码：`/Users/hui/code/qView`（qView 7.0，只读；见 §1.1）。
+本地上游参考源码：`/Users/hui/code/qView`（qView `main`，只读；见 §1.1）。
 
 ---
 
@@ -532,9 +550,18 @@ src/main.rs
 - 多窗口操作通过 `AppState.active_main` / `main_windows` 路由；窗口关闭会清理失效 entity。
 - Open With 缓存应用列表；拖拽文件夹打开首图；recents 500ms debounce；临时图片自动清理。
 
-### 7.3 与上游 qView 源码的功能差距（2026-10-23 复核）
+### 7.3 与上游 qView 源码的功能差距（2026-10-23 复核；2026-10-27 基线改为 main）
 
-对照对象：`/Users/hui/code/qView`（qView 7.0，`main@464506e`）。这份本地克隆可能落后于上游，需要新行为时先 `git -C /Users/hui/code/qView fetch` 再对照。下面只列**仍未实现**或**行为不完全一致**的部分。
+对照对象：上游 `main`（本地克隆 `D:\data\open-source\qView`，记录 HEAD `c5eca1c`，见 §1.1）。
+基线在 2026-10-27 从 qView 7.0 改为 `main`，下表内容**尚未按 main 重新逐项复核**；
+需要确认某条时先 `git -C <路径> fetch` 更新克隆。下面只列**仍未实现**或**行为不完全一致**的部分。
+
+2026-10-27 的两项机器核对（可作为复核起点）：
+
+- **设置项**：上游 `settingsmanager.cpp` 的 35 个 JSON key 与 `src/settings.rs` 完全一致，无新增、无缺失。
+- **动作/快捷键**：上游 `main` 有 40 个动作，本项目快捷键表 36 条。差 `fullscreen`（我们支持全屏，但未接入
+  可重绑定的快捷键表）与 4 个无默认键的菜单动作（`about` / `welcome` / `clearrecents` / `openwithother`）；
+  我们多一个 `randomfile`（上游 Go 菜单没有随机）。
 
 #### 仍未实现
 
@@ -682,17 +709,18 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 项目（看当前机器，两处都可能需要重新拉 qView 源码）：
 - macOS：  /Users/hui/code/picViewerApp
 - Windows：D:\data\code\picViewerApp
-技术栈：Rust 2024 + GPUI（gpui-kit 0.8.0）；主要开发/验证平台 macOS。
+技术栈：Rust 2024 + GPUI（gpui-kit 0.8.0）；当前开发机 Windows（macOS 为参考平台，截图/AppKit 行为需在 macOS 上验证）
+参考基线：上游 qView main（本地记录 c5eca1c，2026-04-04），最新发布为 7.1。
 
 请先完整阅读：
 1) HANDOFF.md
 2) README.md
 3) src/main_window/mod.rs、src/image_document/mod.rs、src/viewport.rs、src/folder.rs
 
-本地上游参考源码（缺失时按 §1.1 克隆并 checkout 464506e）：
+本地上游参考源码（缺失时按 §1.1 克隆 main）：
 - macOS：  /Users/hui/code/qView
 - Windows：D:\data\open-source\qView
-（qView 7.0，Qt/C++，只读）
+（qView main，Qt/C++，只读）
 遇到行为/文案/设置语义不确定时，先查它，不要凭记忆猜；不要修改该仓库。
 
 当前状态：界面 shell、查看器核心、文件操作、变换/动画/幻灯片、Open URL/With、
@@ -720,7 +748,24 @@ cargo run --offline --example snapshot --features snapshot   # 输出到 target/
 ```
 ## 11. 交接变更记录
 
-- **2026-10-23（Settings 顶部标签页 / 截图不再入库 / 测试稳定性）** — 最新
+- **2026-10-27（对照基线切到 qView `main`；打包链路整理）** — 最新
+  - **参考基线**：从 qView 7.0（`464506e`）改为上游 `main` 分支。本地克隆记录 HEAD
+    `c5eca1c`（2026-04-04，`nightly-106`），比最新发布 7.1（tag `0ec246b`）领先约 109 个提交；
+    相对 tag `7.0` 领先 122 个提交、75 个文件、+6865/−4752。README / AGENTS.md §9 同步。
+  - **设置项核对**：`settingsmanager.cpp` 的 35 个 JSON key 与 `src/settings.rs` 完全一致，
+    无新增、无缺失；7.0→7.1 的实际变化在行为与 UI（fractional zoom 开关、scroll zoom 强制覆盖、
+    触控板手势启发式、native gesture fallback），§7.3 仍需按 `main` 逐项复核。
+  - **版本号单一来源**：`APP_VERSION` 改为 `env!("CARGO_PKG_VERSION")`，`--version` / About /
+    `config_version` / 打包目录名统一跟 `Cargo.toml`；三个打包脚本改为读 `Cargo.toml`。
+  - **Windows 图标与版本文件名**：新增 `assets/icon.svg` + `scripts/make-icon.ps1` 生成 9 尺寸
+    `assets/icon.ico`，`build.rs` 用 `rc.exe` 把 `assets/app.rc` 编进 exe；分发目录里的 exe 带版本号
+    （`picViewerApp-<版本>.exe`）。
+  - **构建提速**：`[profile.dev] debug = 1`、`[profile.dev.package."*"] debug = false`。
+  - **release 无控制台**：`windows_subsystem = "windows"`（仅 release-Windows），`--help`/`--version`
+    在无控制台时改用对话框展示。
+  - **幻灯片节奏**：间隔从上一次切图起算，解码与等待并行，不再每张多等一个解码时间；
+    解码超出间隔时至少展示 250 ms。
+- **2026-10-23（Settings 顶部标签页 / 截图不再入库 / 测试稳定性）**
   - Settings 从左侧竖排分类改为顶部横向标签页（Window / Image / Miscellaneous /
     Shortcuts），选中页与下方 pane 连通，各页独立滚动；表单按 QFormLayout 排布
     （标签列右对齐、字段保持自身宽度、表单块居中）。
