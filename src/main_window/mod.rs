@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
@@ -47,6 +47,9 @@ const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
 const SLIDESHOW_LOAD_WAIT_MS: u32 = 20_000;
 /// How often the slideshow re-checks whether the image finished loading.
 const SLIDESHOW_LOAD_POLL_MS: u32 = 25;
+/// If decoding takes longer than the slideshow interval, the frame still gets
+/// this much screen time before the next step instead of flashing past.
+const MIN_SLIDE_DISPLAY_MS: u64 = 250;
 
 /// Cache key for the display-sized texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1319,11 +1322,15 @@ impl MainWindow {
         self.slideshow_active = true;
         self.publish_menu_state(cx);
         self.slideshow_task = Some(cx.spawn(async move |this, cx| {
+            // The interval is measured from the previous step, not from the end
+            // of the decode: qView's QTimer keeps ticking while the next file
+            // loads, so waiting first and only then sleeping made every slide
+            // cost `interval + decode` instead of `interval`.
+            let mut cycle_start = Instant::now();
             loop {
-                // qView drops a slideshow tick while a load is in flight, so the
-                // interval starts only after the image on screen is ready. Here
-                // the folder cursor advances on every step, so ticking during a
-                // decode would skip the file that is still loading entirely.
+                // Wait for the image to be on screen — this is what stops a slow
+                // decode from being skipped — but the time spent here counts
+                // against the interval below rather than extending it.
                 let mut waited_ms = 0u32;
                 loop {
                     let Some((active, loading)) = this
@@ -1347,44 +1354,37 @@ impl MainWindow {
                     return;
                 }
 
-                let delay = this
+                let interval = this
                     .update(cx, |_this, cx| {
                         let seconds = app_state::state(cx).settings().slideshow_timer.max(0.1);
-                        Some(Duration::from_secs_f64(seconds))
+                        Duration::from_secs_f64(seconds)
                     })
-                    .ok()
-                    .flatten();
-                let Some(delay) = delay else {
+                    .ok();
+                let Some(interval) = interval else {
                     break;
                 };
-                cx.background_executor().timer(delay).await;
 
-                // Lazy animations can decode slower than playback. Wait briefly
-                // for the next frame instead of skipping it outright; give up
-                // after 500 ms so a stuck decoder cannot stall the slideshow.
-                let mut waited_ms = 0u32;
-                loop {
-                    let ready = this
-                        .update(cx, |this, _cx| {
-                            let Some(document) = &this.document else {
-                                return true;
-                            };
-                            if !document.is_animated() || this.animation_paused {
-                                return true;
-                            }
-                            let count = document.meta.frames.max(1) as usize;
-                            let next = (this.animation_frame + 1) % count;
-                            document.prefetch_frame(next);
-                            document.frame_ready(next)
-                        })
-                        .unwrap_or(true);
-                    if ready || waited_ms >= 500 {
-                        break;
+                // Lazy animations decode per frame. Keep the next frame warm,
+                // but never let it push the tick back.
+                let _ = this.update(cx, |this, _cx| {
+                    if let Some(document) = &this.document
+                        && document.is_animated()
+                        && !this.animation_paused
+                    {
+                        let count = document.meta.frames.max(1) as usize;
+                        document.prefetch_frame((this.animation_frame + 1) % count);
                     }
-                    cx.background_executor()
-                        .timer(Duration::from_millis(10))
-                        .await;
-                    waited_ms += 10;
+                });
+
+                match (cycle_start + interval).checked_duration_since(Instant::now()) {
+                    Some(remaining) => cx.background_executor().timer(remaining).await,
+                    // Decoding outlasted the interval: advance now, but give the
+                    // frame a moment on screen instead of flashing past it.
+                    None => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(MIN_SLIDE_DISPLAY_MS))
+                            .await
+                    }
                 }
 
                 let keep = this
@@ -1406,6 +1406,7 @@ impl MainWindow {
                 if !keep {
                     break;
                 }
+                cycle_start = Instant::now();
             }
         }));
     }
