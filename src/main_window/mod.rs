@@ -9,7 +9,10 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -43,6 +46,12 @@ use crate::{
 /// budget so playback stays smooth.
 const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
 
+/// Keep a few resampled frames around (current + lookahead) without pinning
+/// hundreds of megabytes: at the 4MP budget each frame is ~16 MiB.
+const ANIMATION_RESAMPLE_CACHE: usize = 4;
+/// How many frames ahead of the playhead to pre-resample.
+const ANIMATION_RESAMPLE_LOOKAHEAD: usize = 2;
+
 /// A slideshow interval only starts once the current image is on screen, so a
 /// slow decode never advances the folder twice. This caps the wait so one
 /// unreadable file cannot park the slideshow forever.
@@ -54,7 +63,7 @@ const SLIDESHOW_LOAD_POLL_MS: u32 = 25;
 const MIN_SLIDE_DISPLAY_MS: u64 = 250;
 
 /// Cache key for the display-sized texture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct ResampleKey {
     frame: usize,
     width: u32,
@@ -99,6 +108,21 @@ impl FolderScanKey {
     }
 }
 
+/// Inputs that affect the titlebar text. Compared every frame so the window
+/// title (an OS call, plus formatting for the verbose modes) is only rebuilt
+/// when something actually changed.
+#[derive(Clone, PartialEq, Eq)]
+struct WindowTitleKey {
+    has_image: bool,
+    titlebar_mode: i32,
+    name: SharedString,
+    position: usize,
+    count: usize,
+    width: u32,
+    height: u32,
+    size_bytes: u64,
+}
+
 type LoadResult = Result<ImageDocument, String>;
 type LoadKey = (PathBuf, u16, ColorSpaceMode);
 
@@ -135,6 +159,25 @@ struct DragState {
 /// Extended mode. Keep the same decoded-image budget here.
 const PRELOAD_ADJACENT_BUDGET: u64 = 256_000 * 1024;
 const PRELOAD_EXTENDED_BUDGET: u64 = 2_048_000 * 1024;
+
+/// Process-wide cap for decoded-image caches. A single window may use its own
+/// mode budget, but N windows must not multiply that into unbounded memory.
+const GLOBAL_CACHE_BUDGET: u64 = PRELOAD_EXTENDED_BUDGET;
+static GLOBAL_CACHE_BYTES: AtomicU64 = AtomicU64::new(0);
+
+fn global_cache_bytes() -> u64 {
+    GLOBAL_CACHE_BYTES.load(Ordering::Relaxed)
+}
+
+fn subtract_global_cache(bytes: u64) {
+    let _ = GLOBAL_CACHE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        Some(current.saturating_sub(bytes))
+    });
+}
+
+fn cache_over_global_budget() -> bool {
+    global_cache_bytes() > GLOBAL_CACHE_BUDGET
+}
 
 fn preload_budget(mode: i32) -> u64 {
     match mode {
@@ -192,8 +235,14 @@ pub struct MainWindow {
     resampled: Option<(ResampleKey, Arc<RenderImage>)>,
     /// Target size requested for the current zoom, shared by stills and frames.
     resample_target: Option<(u32, u32, bool)>,
-    /// Resampled frame for animations, which are produced on demand per tick.
-    animation_resampled: Option<(ResampleKey, Arc<RenderImage>)>,
+    /// Frames pre-resampled in the background for the current display size.
+    /// Bounded by `ANIMATION_RESAMPLE_CACHE` so playback does not pin memory.
+    animation_resampled: HashMap<ResampleKey, Arc<RenderImage>>,
+    animation_resampled_order: VecDeque<ResampleKey>,
+    animation_resample_pending: HashSet<(ResampleKey, u64)>,
+    /// Invalidates background resample results when the document or target size
+    /// changes.
+    animation_resample_generation: u64,
     resample_task: Option<Task<()>>,
     resample_debounce: Option<Task<()>>,
     resample_generation: u64,
@@ -222,6 +271,7 @@ pub struct MainWindow {
     resize_suppressed: bool,
     first_frame: bool,
     applied_dark_mode: Option<bool>,
+    window_title_key: Option<WindowTitleKey>,
 }
 
 impl MainWindow {
@@ -262,7 +312,10 @@ impl MainWindow {
             animation_buffering: false,
             resampled: None,
             resample_target: None,
-            animation_resampled: None,
+            animation_resampled: HashMap::new(),
+            animation_resampled_order: VecDeque::new(),
+            animation_resample_pending: HashSet::new(),
+            animation_resample_generation: 0,
             resample_task: None,
             resample_debounce: None,
             resample_generation: 0,
@@ -276,7 +329,7 @@ impl MainWindow {
             clipboard_generation: 0,
             applied_hide_titlebar: None,
             applied_represented: None,
-            color_mode: ColorSpaceMode::Disabled,
+            color_mode: color_mode(cx),
             pending_geometry: None,
             geometry_save_task: None,
             last_window_bounds: None,
@@ -288,6 +341,7 @@ impl MainWindow {
             resize_suppressed: false,
             first_frame: true,
             applied_dark_mode: None,
+            window_title_key: None,
         }
     }
 
@@ -362,6 +416,48 @@ impl MainWindow {
         self.publish_menu_state(cx);
         cx.notify();
         path
+    }
+
+    /// React to settings that need an action, not just a repaint.
+    ///
+    /// Called by the Settings dialog after Apply/OK. Rendering only reads
+    /// settings; it must not start rescans or reopen documents.
+    pub(crate) fn apply_settings_changes(&mut self, cx: &mut Context<Self>) {
+        let settings = app_state::state(cx).settings().clone();
+        // Filtering/scaling settings can change the display-sized texture even
+        // if the zoom did not move; let render schedule a fresh resample.
+        self.last_resample_zoom = None;
+
+        if self.color_mode != color_mode(cx) {
+            self.color_mode = color_mode(cx);
+            self.clear_cache();
+            if let Some(path) = self.image_path.clone() {
+                self.open_path(path, false, cx);
+            }
+        }
+
+        if self.preload_mode != settings.preloading_mode {
+            self.preload_mode = settings.preloading_mode;
+            self.cache_budget = preload_budget(settings.preloading_mode);
+            if self.cache_budget == 0 {
+                self.clear_cache();
+            } else {
+                self.trim_cache();
+            }
+            if self.document.is_some() {
+                self.schedule_preload(cx);
+            }
+        }
+
+        let folder_settings_changed = self.folder_scan_key.as_ref().is_none_or(|key| {
+            key.sort_mode != settings.sort_mode
+                || key.sort_descending != settings.sort_descending
+                || key.skip_hidden != settings.skip_hidden
+                || key.mime_detection != settings.allow_mime_content_detection
+        });
+        if folder_settings_changed && let Some(path) = self.image_path.clone() {
+            self.request_folder_scan(&path, true, cx);
+        }
     }
 
     /// Start (or coalesce) a background scan for the folder containing `path`.
@@ -519,7 +615,7 @@ impl MainWindow {
                     && mode == color_mode(cx)
                     && let Ok(document) = &result
                 {
-                    this.insert_cache(document.clone(), rotation);
+                    this.insert_cache(document.clone(), rotation, cx);
                 }
                 for waiter in job.waiters {
                     let _ = waiter.send(result.clone());
@@ -772,20 +868,21 @@ impl MainWindow {
 
     fn remove_cached(&mut self, path: &PathBuf) {
         if let Some(cached) = self.cache.remove(path) {
-            self.cache_bytes = self
-                .cache_bytes
-                .saturating_sub(cached.document.memory_estimate());
+            let bytes = cached.document.memory_estimate();
+            self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
+            subtract_global_cache(bytes);
         }
         self.cache_order.retain(|entry| entry != path);
     }
 
     fn clear_cache(&mut self) {
+        subtract_global_cache(self.cache_bytes);
         self.cache.clear();
         self.cache_order.clear();
         self.cache_bytes = 0;
     }
 
-    fn insert_cache(&mut self, document: ImageDocument, rotation: u16) {
+    fn insert_cache(&mut self, document: ImageDocument, rotation: u16, cx: &mut Context<Self>) {
         if self.cache_budget == 0 || self.image_path.as_ref() == Some(&document.path) {
             return;
         }
@@ -802,21 +899,34 @@ impl MainWindow {
         self.remove_cached(&document.path);
         let path = document.path.clone();
         self.cache_bytes = self.cache_bytes.saturating_add(bytes);
+        GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
         self.cache
             .insert(path.clone(), CachedDocument { rotation, document });
         self.cache_order.push_back(path);
         self.trim_cache();
+
+        // This window may have nothing left to evict while another window
+        // still holds the memory; let the other windows trim too.
+        if cache_over_global_budget() {
+            let entity_id = cx.entity().entity_id();
+            // Defer: we are inside this window's update, so touching other
+            // window entities now would be re-entrant.
+            cx.defer(move |cx| crate::windows::trim_other_window_caches(cx, entity_id));
+        }
     }
 
-    fn trim_cache(&mut self) {
-        while self.cache_bytes > self.cache_budget || self.cache.len() > 32 {
+    pub(crate) fn trim_cache(&mut self) {
+        while self.cache_bytes > self.cache_budget
+            || self.cache.len() > 32
+            || cache_over_global_budget()
+        {
             let Some(oldest) = self.cache_order.pop_front() else {
                 break;
             };
             if let Some(cached) = self.cache.remove(&oldest) {
-                self.cache_bytes = self
-                    .cache_bytes
-                    .saturating_sub(cached.document.memory_estimate());
+                let bytes = cached.document.memory_estimate();
+                self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
+                subtract_global_cache(bytes);
             }
         }
     }
@@ -1672,64 +1782,157 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn current_render(&mut self) -> Option<Arc<RenderImage>> {
-        let document = self.document.as_ref()?;
-        // Frames are stored individually, so picking the current one is an
-        // `Arc` clone with no pixel copy.
-        self.animation_buffering = false;
-        let frame = if document.is_animated() {
+    fn current_render(&mut self, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let (frame, animated, frame_index) = {
+            let document = self.document.as_ref()?;
+            // Frames are stored individually, so picking the current one is an
+            // `Arc` clone with no pixel copy.
+            self.animation_buffering = false;
             let count = document.meta.frames.max(1) as usize;
             let index = self.animation_frame % count;
-            self.animation_buffering = document.is_lazily_decoded() && !document.frame_ready(index);
-            document
-                .frame_image(index)
-                .or_else(|| document.first_render())?
-        } else {
-            document.first_render()?
-        };
-        if document.is_animated() {
-            // Animated frames are resampled one at a time, synchronously, at the
-            // size the current zoom asks for. Frames are small enough that this
-            // stays under a frame budget, and it keeps `filteringenabled`
-            // consistent between stills and animations.
-            let Some((width, height, smooth)) = self.resample_target else {
-                return Some(frame);
-            };
-            let index = self.animation_frame % document.meta.frames.max(1) as usize;
-            let key = ResampleKey {
-                frame: index,
-                width,
-                height,
-                smooth,
-            };
-            if self.animation_resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
-                return self
-                    .animation_resampled
-                    .as_ref()
-                    .map(|(_, image)| image.clone());
-            }
-            let resample = if smooth {
-                crate::resample::Resample::Smooth
+            let frame = if document.is_animated() {
+                self.animation_buffering =
+                    document.is_lazily_decoded() && !document.frame_ready(index);
+                document
+                    .frame_image(index)
+                    .or_else(|| document.first_render())?
             } else {
-                crate::resample::Resample::Nearest
+                document.first_render()?
             };
-            // Resampling every tick is only worth it while shrinking; past a
-            // pixel budget it would stutter the animation loop.
-            let pixels = (width as u64).saturating_mul(height as u64);
-            if pixels > ANIMATION_RESAMPLE_BUDGET {
-                return Some(frame);
-            }
-            let resized = crate::resample::resize_render_image(&frame, width, height, resample, 1);
-            if let Some(resized) = resized {
-                self.animation_resampled = Some((key, resized.clone()));
-                return Some(resized);
+            (frame, document.is_animated(), index)
+        };
+
+        if !animated {
+            if let Some((_, image)) = self.resampled.clone() {
+                return Some(image);
             }
             return Some(frame);
         }
-        if let Some((_, image)) = self.resampled.clone() {
-            return Some(image);
+
+        let Some((width, height, smooth)) = self.resample_target else {
+            return Some(frame);
+        };
+        if !animation_target_within_budget(width, height) {
+            return Some(frame);
         }
-        Some(frame)
+        let key = ResampleKey {
+            frame: frame_index,
+            width,
+            height,
+            smooth,
+        };
+        let cached = self.animation_resampled.get(&key).cloned();
+        // Keep the next frames warm on the background executor; until the
+        // current frame's resample lands, draw the full-resolution texture and
+        // let the GPU scale it.
+        self.prefetch_animation_resamples(cx);
+        cached.or(Some(frame))
+    }
+
+    /// Queue background resampling for the current frame and a short lookahead.
+    fn prefetch_animation_resamples(&mut self, cx: &mut Context<Self>) {
+        let Some((width, height, smooth)) = self.resample_target else {
+            return;
+        };
+        if !animation_target_within_budget(width, height) {
+            return;
+        }
+        let jobs = {
+            let Some(document) = self.document.as_ref() else {
+                return;
+            };
+            if !document.is_animated() {
+                return;
+            }
+            let count = document.meta.frames.max(1) as usize;
+            let current = self.animation_frame % count;
+            let mut jobs = Vec::new();
+            let generation = self.animation_resample_generation;
+            for offset in 0..=ANIMATION_RESAMPLE_LOOKAHEAD {
+                let index = (current + offset) % count;
+                let key = ResampleKey {
+                    frame: index,
+                    width,
+                    height,
+                    smooth,
+                };
+                if self.animation_resampled.contains_key(&key)
+                    || self.animation_resample_pending.contains(&(key, generation))
+                {
+                    continue;
+                }
+                let Some(image) = document.frame_image(index) else {
+                    // Lazy animations decode on demand; try again next frame.
+                    document.prefetch_frame(index);
+                    continue;
+                };
+                jobs.push((key, image));
+            }
+            jobs
+        };
+
+        for (key, image) in jobs {
+            self.spawn_animation_resample(key, image, cx);
+        }
+    }
+
+    fn spawn_animation_resample(
+        &mut self,
+        key: ResampleKey,
+        image: Arc<RenderImage>,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.animation_resample_generation;
+        if !self.animation_resample_pending.insert((key, generation)) {
+            return;
+        }
+        let resample = if key.smooth {
+            crate::resample::Resample::Smooth
+        } else {
+            crate::resample::Resample::Nearest
+        };
+        let task = cx.background_executor().spawn(async move {
+            crate::resample::resize_render_image(&image, key.width, key.height, resample, 1)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.animation_resample_pending.remove(&(key, generation));
+                if this.animation_resample_generation != generation {
+                    return;
+                }
+                if let Some(image) = result {
+                    let current = key.frame == this.animation_frame;
+                    this.insert_animation_resample(key, image);
+                    // Next-frame results are picked up by the next animation
+                    // tick; only a resample of the visible frame needs a redraw.
+                    if current {
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn insert_animation_resample(&mut self, key: ResampleKey, image: Arc<RenderImage>) {
+        if self.animation_resampled.insert(key, image).is_some() {
+            return;
+        }
+        self.animation_resampled_order.push_back(key);
+        while self.animation_resampled_order.len() > ANIMATION_RESAMPLE_CACHE {
+            if let Some(oldest) = self.animation_resampled_order.pop_front() {
+                self.animation_resampled.remove(&oldest);
+            }
+        }
+    }
+
+    /// Drop every cached frame; call when the document or target size changes.
+    fn clear_animation_resamples(&mut self) {
+        self.animation_resampled.clear();
+        self.animation_resampled_order.clear();
+        self.animation_resample_pending.clear();
+        self.animation_resample_generation = self.animation_resample_generation.wrapping_add(1);
     }
 
     /// Debounce resampling by 50ms, like qView's `expensiveScaleTimerNew`.
@@ -1779,7 +1982,7 @@ impl MainWindow {
             zoom,
         ) else {
             self.resampled = None;
-            self.animation_resampled = None;
+            self.clear_animation_resamples();
             self.resample_target = None;
             return;
         };
@@ -1790,15 +1993,16 @@ impl MainWindow {
         // still worth it: it is what makes pixel art crisp past 100%.
         if width > image_width && height > image_height && smooth {
             self.resampled = None;
-            self.animation_resampled = None;
+            self.clear_animation_resamples();
             self.resample_target = None;
             return;
         }
         self.resample_target = Some((width, height, smooth));
-        self.animation_resampled = None;
+        self.clear_animation_resamples();
         if frame_count > 1 {
-            // Animations resample per frame inside `current_render`.
+            // Animations pre-resample current + lookahead in the background.
             self.resampled = None;
+            self.prefetch_animation_resamples(cx);
             return;
         }
         let key = ResampleKey {
@@ -1813,7 +2017,7 @@ impl MainWindow {
         // Drop the stale texture so the viewer keeps drawing the original while
         // the new one is being produced.
         self.resampled = None;
-        let Some(source) = self.current_render() else {
+        let Some(source) = self.current_render(cx) else {
             return;
         };
         let frames = frame_count as usize;
@@ -2183,7 +2387,12 @@ impl gpui_kit::Render for MainWindow {
             crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
             self.applied_hide_titlebar = Some(settings.hide_titlebar);
         }
-        if window.is_window_active() && self.applied_represented != Some(self.image_path.clone()) {
+        let represented_matches = match (&self.applied_represented, self.image_path.as_deref()) {
+            (Some(Some(applied)), Some(current)) => applied.as_path() == current,
+            (Some(None), None) => true,
+            _ => false,
+        };
+        if window.is_window_active() && !represented_matches {
             crate::platform::current().set_represented_file(self.image_path.as_deref());
             self.applied_represented = Some(self.image_path.clone());
         }
@@ -2197,34 +2406,6 @@ impl gpui_kit::Render for MainWindow {
         if self.last_window_bounds != Some(key) {
             self.last_window_bounds = Some(key);
             self.schedule_geometry_save(bounds, cx);
-        }
-
-        if let Some(path) = self.image_path.clone() {
-            let key = FolderScanKey::new(&path, &settings);
-            if self.folder_scan_key.as_ref() != Some(&key) {
-                self.request_folder_scan(&path, true, cx);
-            }
-        }
-
-        if self.color_mode != color_mode(cx) {
-            self.color_mode = color_mode(cx);
-            self.clear_cache();
-            if let Some(path) = self.image_path.clone() {
-                self.open_path(path, false, cx);
-            }
-        }
-
-        if self.preload_mode != settings.preloading_mode {
-            self.preload_mode = settings.preloading_mode;
-            self.cache_budget = preload_budget(settings.preloading_mode);
-            if self.cache_budget == 0 {
-                self.clear_cache();
-            } else {
-                self.trim_cache();
-            }
-            if self.document.is_some() {
-                self.schedule_preload(cx);
-            }
         }
 
         if self.pending_window_resize {
@@ -2286,8 +2467,26 @@ impl gpui_kit::Render for MainWindow {
             self.applied_dark_mode = Some(settings.force_dark_mode);
             crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);
         }
-        let title = self.window_title(&settings);
-        window.set_window_title(&title);
+        let (position, count) = self
+            .folder
+            .as_ref()
+            .map(|folder| (folder.index() + 1, folder.len()))
+            .unwrap_or((1, 1));
+        let title_key = WindowTitleKey {
+            has_image: self.image_path.is_some(),
+            titlebar_mode: settings.titlebar_mode,
+            name: self.title_text.clone(),
+            position,
+            count,
+            width: self.image_width,
+            height: self.image_height,
+            size_bytes: self.image_size_bytes,
+        };
+        if self.window_title_key.as_ref() != Some(&title_key) {
+            let title = self.window_title(&settings);
+            window.set_window_title(&title);
+            self.window_title_key = Some(title_key);
+        }
         let fullscreen = window.is_fullscreen();
         if cx.global::<AppState>().fullscreen != fullscreen {
             cx.global_mut::<AppState>().fullscreen = fullscreen;
@@ -2456,7 +2655,7 @@ impl gpui_kit::Render for MainWindow {
             .min_h(px(0.))
             .overflow_hidden();
 
-        let render = self.current_render();
+        let render = self.current_render(cx);
         if let (Some(document), Some(render)) = (&self.document, render) {
             let image_width = document.meta.width as f32;
             let image_height = document.meta.height as f32;
@@ -2576,7 +2775,7 @@ impl gpui_kit::Render for MainWindow {
                     .bg(gpui_kit::rgba(0x00000099))
                     .text_size(px(13.))
                     .text_color(rgb(0xFFFFFF))
-                    .child(title.clone()),
+                    .child(self.window_title(&settings)),
             );
         }
 
@@ -2692,6 +2891,10 @@ fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
     }
 }
 
+fn animation_target_within_budget(width: u32, height: u32) -> bool {
+    (width as u64).saturating_mul(height as u64) <= ANIMATION_RESAMPLE_BUDGET
+}
+
 fn perceived_brightness(color: u32) -> f32 {
     let r = ((color >> 16) & 0xFF) as f32;
     let g = ((color >> 8) & 0xFF) as f32;
@@ -2701,6 +2904,7 @@ fn perceived_brightness(color: u32) -> f32 {
 
 impl Drop for MainWindow {
     fn drop(&mut self) {
+        subtract_global_cache(self.cache_bytes);
         for path in self.temporary_files.drain() {
             let _ = std::fs::remove_file(path);
         }

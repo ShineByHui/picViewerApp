@@ -120,6 +120,7 @@ pub fn install_main_window_close(window: &mut Window, cx: &App) {
         }
         if crate::app_state::state(cx).settings().quit_on_last_window {
             cx.global_mut::<crate::app_state::AppState>().save();
+            crate::settings::Preferences::flush();
             cx.quit();
         } else {
             cx.global_mut::<crate::app_state::AppState>().save();

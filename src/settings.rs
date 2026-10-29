@@ -11,12 +11,79 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::{OnceLock, mpsc},
 };
 
 use crate::shortcuts;
 
 pub const CONFIG_DIR_NAME: &str = "picViewerApp";
 pub const CONFIG_FILE_NAME: &str = "settings.json";
+
+enum SaveRequest {
+    Write(Box<Preferences>),
+    /// Acknowledge after every preceding write has hit disk.
+    Flush(mpsc::SyncSender<()>),
+}
+
+static SAVE_TX: OnceLock<mpsc::Sender<SaveRequest>> = OnceLock::new();
+
+/// Settings are written by one background thread. Debounced callers can queue
+/// freely; the writer coalesces everything that arrived before it starts the
+/// next disk write.
+fn save_sender() -> &'static mpsc::Sender<SaveRequest> {
+    SAVE_TX.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<SaveRequest>();
+        let _ = std::thread::Builder::new()
+            .name("picviewer-settings".into())
+            .spawn(move || settings_writer(receiver));
+        sender
+    })
+}
+
+fn settings_writer(receiver: mpsc::Receiver<SaveRequest>) {
+    let mut pending: Option<Preferences> = None;
+    loop {
+        match receiver.recv() {
+            Ok(SaveRequest::Write(prefs)) => pending = Some(*prefs),
+            Ok(SaveRequest::Flush(ack)) => {
+                if let Some(prefs) = pending.take() {
+                    prefs.write_to_disk();
+                }
+                let _ = ack.send(());
+                continue;
+            }
+            Err(_) => {
+                if let Some(prefs) = pending.take() {
+                    prefs.write_to_disk();
+                }
+                return;
+            }
+        }
+
+        // Drain anything already queued; only the newest snapshot is written.
+        loop {
+            match receiver.try_recv() {
+                Ok(SaveRequest::Write(prefs)) => pending = Some(*prefs),
+                Ok(SaveRequest::Flush(ack)) => {
+                    if let Some(prefs) = pending.take() {
+                        prefs.write_to_disk();
+                    }
+                    let _ = ack.send(());
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if let Some(prefs) = pending.take() {
+                        prefs.write_to_disk();
+                    }
+                    return;
+                }
+            }
+        }
+        if let Some(prefs) = pending.take() {
+            prefs.write_to_disk();
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -286,7 +353,29 @@ impl Preferences {
         self.shortcuts = effective;
     }
 
+    /// Queue a snapshot for the background writer.
     pub fn save(&self) {
+        if save_sender()
+            .send(SaveRequest::Write(Box::new(self.clone())))
+            .is_err()
+        {
+            // Writer thread is gone; fall back so settings are not lost.
+            self.write_to_disk();
+        }
+    }
+
+    /// Wait until every queued snapshot has been written.
+    ///
+    /// Call this right before quitting: the writer runs on its own thread, so
+    /// a process exit could otherwise drop the last save.
+    pub fn flush() {
+        let (ack_tx, ack_rx) = mpsc::sync_channel(0);
+        if save_sender().send(SaveRequest::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv();
+        }
+    }
+
+    fn write_to_disk(&self) {
         let Some(path) = config_path() else {
             return;
         };
@@ -431,6 +520,38 @@ mod tests {
         assert_eq!(prefs.recents[0].path, path.display().to_string());
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn save_is_flushed_to_disk() {
+        let dir =
+            std::env::temp_dir().join(format!("picviewer-settings-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let previous = std::env::var_os("PICVIEWER_CONFIG_DIR");
+        // SAFETY: no other test in this binary reads the config path.
+        unsafe {
+            std::env::set_var("PICVIEWER_CONFIG_DIR", &dir);
+        }
+
+        let prefs = Preferences {
+            options: Settings {
+                language: "de".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        prefs.save();
+        Preferences::flush();
+
+        let path = config_path().expect("config path");
+        let saved: Preferences = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved.options.language, "de");
+
+        match previous {
+            Some(value) => unsafe { std::env::set_var("PICVIEWER_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("PICVIEWER_CONFIG_DIR") },
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -33,7 +33,8 @@
   目录扫描在后台执行；打开与预加载共享同一个在途解码任务。
 - **缩放画质**：`filteringenabled` 选择 Lanczos3 / Nearest，CPU 侧重采样
   （`fast_image_resize` SIMD，关闭 feature 时 `image::imageops::resize` 保底）；
-  50ms debounce、3× 上限、接近原尺寸时跳过；动画帧也使用同一套重采样（4MP/帧预算）。
+  50ms debounce、3× 上限、接近原尺寸时跳过；动画帧使用同一套重采样，
+  当前帧和下一帧在后台预缩放（4MP/帧预算，4 帧缓存），渲染线程不阻塞。
 
 ### 文件与系统
 
@@ -192,7 +193,7 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
 
 ```bash
 cargo build
-cargo test --lib          # 85 passed + 4 ignored
+cargo test --lib          # 86 passed + 4 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 会失败（见下）
 cargo clippy --all-targets
 ```

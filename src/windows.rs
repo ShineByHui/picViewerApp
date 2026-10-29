@@ -364,6 +364,18 @@ pub fn refresh_menus(cx: &mut App) {
     cx.set_menus(app_menu::build(cx));
 }
 
+/// Let every other main window release cache entries when the process-wide
+/// budget is exceeded. The caller has already trimmed its own cache.
+pub(crate) fn trim_other_window_caches(cx: &mut App, except: gpui_kit::EntityId) {
+    let views = cx.global::<AppState>().main_windows.clone();
+    for view in views {
+        if view.entity_id() == except {
+            continue;
+        }
+        view.update(cx, |window, _| window.trim_cache());
+    }
+}
+
 pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity<MainWindow> {
     prune_main_windows(cx);
     let geometry = cx
@@ -1448,6 +1460,7 @@ pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::Quit, cx| {
         save_active_window_geometry(cx);
         cx.global_mut::<AppState>().save();
+        crate::settings::Preferences::flush();
         cx.quit();
     });
     cx.on_action(|_: &actions::NewWindow, cx| {

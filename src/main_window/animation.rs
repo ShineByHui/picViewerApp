@@ -3,7 +3,7 @@ use super::*;
 impl MainWindow {
     pub(super) fn stop_animation(&mut self) {
         self.animation_task = None;
-        self.animation_resampled = None;
+        self.clear_animation_resamples();
         self.animation_frame = 0;
         self.animation_paused = false;
         self.animation_buffering = false;
@@ -96,18 +96,21 @@ impl MainWindow {
 
                 let keep = this
                     .update(cx, |this, cx| {
-                        let Some(document) = &this.document else {
+                        let Some(count) = this
+                            .document
+                            .as_ref()
+                            .filter(|document| document.is_animated())
+                            .map(|document| document.meta.frames.max(1) as usize)
+                        else {
                             return false;
                         };
-                        if !document.is_animated() {
-                            return false;
-                        }
                         if !this.animation_paused {
-                            let count = document.meta.frames.max(1) as usize;
                             this.animation_frame = (this.animation_frame + 1) % count;
-                            this.animation_resampled = None;
                             // Ask the lazy decoder to run ahead of playback.
-                            document.prefetch_frame(this.animation_frame);
+                            if let Some(document) = this.document.as_ref() {
+                                document.prefetch_frame(this.animation_frame);
+                            }
+                            this.prefetch_animation_resamples(cx);
                             cx.notify();
                         }
                         true
@@ -141,7 +144,7 @@ impl MainWindow {
         };
         self.animation_paused = true;
         self.animation_frame = (self.animation_frame + 1) % count;
-        self.animation_resampled = None;
+        self.prefetch_animation_resamples(cx);
         self.refresh_animation_task(cx);
         self.publish_menu_state(cx);
         cx.notify();

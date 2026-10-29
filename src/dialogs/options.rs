@@ -126,7 +126,10 @@ impl OptionsDialog {
         self.bindings_suspended = false;
         let windows = cx.global::<AppState>().main_windows.clone();
         for view in windows {
-            view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |main, cx| {
+                main.apply_settings_changes(cx);
+                cx.notify();
+            });
         }
         self.open_select = None;
         self.select_scroll = None;

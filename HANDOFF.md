@@ -22,7 +22,7 @@
 | Windows | `D:\data\code\picViewerApp` | `D:\data\open-source\qView` |
 
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键 → 主窗口。
-- 本机（macOS 27）状态：`cargo build` ✅；`cargo test --lib` 85 passed + 4 ignored ✅；
+- 本机（macOS 27）状态：`cargo build` ✅；`cargo test --lib` 86 passed + 4 ignored ✅；
   `tests/menu_bar.rs` 在 macOS 必然失败（§8.5）；无头截图 ✅（macOS/Linux）；
   `./scripts/bundle.sh` ✅。Windows/Linux 尚未实机验证。
 - 版本：以 `Cargo.toml` 为准。Git 远端 Gitee（`https://gitee.com/1099764422/picViewerApp.git`），
@@ -152,8 +152,8 @@ Linux `trash` crate（freedesktop）。撤销通过原路径 restore。
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ |
-| `cargo test --lib` | ✅ 85 passed + 4 ignored |
-| `cargo test --lib --no-default-features` | ✅ 85 passed + 4 ignored（验证 `image::imageops::resize` 保底） |
+| `cargo test --lib` | ✅ 86 passed + 4 ignored |
+| `cargo test --lib --no-default-features` | ✅ 86 passed + 4 ignored（验证 `image::imageops::resize` 保底） |
 | 集成测试 | `ui` 2、`viewer_flow` 1 通过；`dialogs` 在 macOS 上 0 例；`menu_bar` 1 例失败（§8.5） |
 | `cargo clippy --all-targets` | ✅ 无代码警告（上游 `block` crate 有 future-incompat 提示） |
 | `./scripts/bundle.sh` | ✅ 产出 `.app` + zip，可正常启动 |
@@ -332,8 +332,7 @@ src/main.rs
 | 文件对话框类型过滤 | `prompt_for_paths` 无 filter，选完再过滤 |
 | 系统级安装器 | 只有 tar.gz / zip，无 deb/rpm/msi |
 | CI 首跑 | workflow 已提交，未在真实 runner 验证 |
-| 动画性能 | 重采样在 UI 线程逐帧做，单帧 4MP 预算 |
-| 缓存 | 每窗口有预算，没有全局总量上限；超大图不自动降采样 |
+| 缓存 | 有 2 GiB 全局上限与每窗口预算；超大图不自动降采样 |
 | 配置迁移 | `config_version` 只写不读，无增量迁移链 |
 | 平台抽象 | `Platform` trait 职责偏多，可拆分 |
 | 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
@@ -432,6 +431,11 @@ GPUI 无原生 context menu，`src/ui/menu.rs` 自绘；条目是 `MenuEntry` �
   导航到正在预加载的文件不会重复解码。
 - **大图**：静态图用 mmap 解码；超过 8GiB 拒绝。预加载按解码内存计预算
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
+- **动画帧重采样**：当前帧 + 2 帧前瞻在 `background_executor` 预缩放，
+  结果放进 4 帧的缓存；渲染线程只查表，未命中时先画原图由 GPU 缩放。
+- **设置保存**：`Preferences::save()` 只把快照交给后台 writer 线程（合并连续写入），
+  退出前 `Preferences::flush()` 等它落盘；UI 线程不再做 `sync_all()`。
+- **缓存上限**：每窗口有模式预算，另加进程级 2 GiB 上限；超限时各窗口按 LRU 清理。
 - **动画按需解码**：超过 128 MiB 的 GIF/WebP/APNG，打开时只解析容器元数据并解前 6 帧，
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。
   `image::Frames` 不是 `Send`，所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、
@@ -441,7 +445,7 @@ GPUI 无原生 context menu，`src/ui/menu.rs` 自绘；条目是 `MenuEntry` �
   原地转换；目标 profile 用 CoreGraphics 取；源=目标时跳过。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。
-  静态图后台任务 + generation 防竞态；动画在渲染时同步做（4MP/帧预算）；50ms debounce。
+  静态图后台任务 + generation 防竞态；动画帧在后台预缩放（4MP/帧预算、4 帧缓存）；50ms debounce。
 
 ---
 
@@ -452,8 +456,8 @@ GPUI 无原生 context menu，`src/ui/menu.rs` 自绘；条目是 `MenuEntry` �
 1. **CI 首跑**：三平台 workflow 真跑一次，修依赖；顺手给 `menu_bar` 测试加平台 cfg
    （macOS 上它会先失败）。
 2. **跨平台实机**：Windows/Linux 跑一遍回收站、窗口内菜单栏、Settings 平台可见项。
-3. **收尾体验**：最近文件系统图标、预加载等待复用、窗口自动尺寸扣减。
-4. **性能**：动画重采样移出 UI 线程；缓存加全局总量上限。
+3. **收尾体验**：最近文件系统图标、窗口自动尺寸扣减。
+4. **性能**：超大图降采样/分段加载；用 `PICVIEWER_LOG=debug` 测完扫描/解码/重采样热点再优化。
 5. **分发**：deb/rpm/msi；正式签名/公证只在公开发布前做。
 
 > 已完成的旧条目不要再实现：Open With 图标、File Info 日期本地化、qView 配置迁移器
