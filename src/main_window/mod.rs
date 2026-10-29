@@ -108,6 +108,39 @@ impl FolderScanKey {
     }
 }
 
+/// The handful of settings a frame needs, copied by value so rendering does
+/// not clone the whole `Settings` (including its strings) every frame.
+#[derive(Clone, Copy)]
+struct RenderSettings {
+    hide_titlebar: bool,
+    force_dark_mode: bool,
+    fullscreen_details: bool,
+    menu_bar_enabled: bool,
+    titlebar_mode: i32,
+    background: u32,
+    crop_mode: i32,
+    past_actual_size_enabled: bool,
+    min_window_resized_percentage: i32,
+    max_window_resized_percentage: i32,
+}
+
+impl RenderSettings {
+    fn from_settings(settings: &Settings) -> Self {
+        Self {
+            hide_titlebar: settings.hide_titlebar,
+            force_dark_mode: settings.force_dark_mode,
+            fullscreen_details: settings.fullscreen_details,
+            menu_bar_enabled: settings.menu_bar_enabled,
+            titlebar_mode: settings.titlebar_mode,
+            background: settings.background_rgb(),
+            crop_mode: settings.crop_mode,
+            past_actual_size_enabled: settings.past_actual_size_enabled,
+            min_window_resized_percentage: settings.min_window_resized_percentage,
+            max_window_resized_percentage: settings.max_window_resized_percentage,
+        }
+    }
+}
+
 /// Inputs that affect the titlebar text. Compared every frame so the window
 /// title (an OS call, plus formatting for the verbose modes) is only rebuilt
 /// when something actually changed.
@@ -492,9 +525,16 @@ impl MainWindow {
         self.publish_menu_state(cx);
 
         let scan_path = path.to_path_buf();
-        let task = cx
-            .background_executor()
-            .spawn(async move { Folder::scan(&scan_path, &settings) });
+        let task = cx.background_executor().spawn(async move {
+            let started = Instant::now();
+            let scanned = Folder::scan(&scan_path, &settings);
+            crate::log_debug!(
+                "folder scan {} took {:?}",
+                scan_path.display(),
+                started.elapsed()
+            );
+            scanned
+        });
         cx.spawn(async move |this, cx| {
             let scanned = task.await;
             this.update(cx, |this, cx| {
@@ -597,13 +637,30 @@ impl MainWindow {
 
         let background_path = path.clone();
         let task = cx.background_executor().spawn(async move {
+            let started = Instant::now();
             // Rotating on the executor keeps big images and long animations
             // from stalling the UI when the viewer is rotated.
             let loaded = match known_meta {
                 Some(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
                 None => ImageDocument::load_with(&background_path, mode),
             };
-            loaded.and_then(|document| document.rotated(rotation))
+            let result = loaded.and_then(|document| document.rotated(rotation));
+            match &result {
+                Ok(document) => crate::log_debug!(
+                    "decode {} ({}x{}, {} frame(s)) took {:?}",
+                    background_path.display(),
+                    document.meta.width,
+                    document.meta.height,
+                    document.meta.frames.max(1),
+                    started.elapsed()
+                ),
+                Err(error) => crate::log_debug!(
+                    "decode {} failed after {:?}: {error}",
+                    background_path.display(),
+                    started.elapsed()
+                ),
+            }
+            result
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -769,7 +826,7 @@ impl MainWindow {
         let Some(fit) = self.fit_scale(&settings, window) else {
             return;
         };
-        let viewport = viewer_size(&settings, window);
+        let viewport = viewer_size(settings.menu_bar_enabled, window);
         let ratio = window.scale_factor();
         self.view.zoom_to(
             fit * factor,
@@ -799,7 +856,7 @@ impl MainWindow {
 
     fn desired_window_size(
         &self,
-        settings: &Settings,
+        settings: &RenderSettings,
         pixel_ratio: f32,
         display_size: Size<Pixels>,
     ) -> Option<Size<Pixels>> {
@@ -834,7 +891,7 @@ impl MainWindow {
         height = height.clamp(120.0, display_height);
         // qView sizes the window as the image plus `extraWidgetsSize`, which
         // includes the menu bar, so the picture keeps its pixel size.
-        let inset = menu_bar::inset(settings);
+        let inset = menu_bar::inset(settings.menu_bar_enabled);
         if inset > 0. {
             height = (height + inset).min(display_height);
         }
@@ -964,7 +1021,14 @@ impl MainWindow {
             // qView skips files larger than half of the cache budget. Probe the
             // header on the background thread: for HEIC/AVIF/JXL this reads the
             // whole file, which must not happen while the UI is painting.
-            match crate::image_document::ImageMeta::read(&background_path) {
+            let started = Instant::now();
+            let probe = crate::image_document::ImageMeta::read(&background_path);
+            crate::log_debug!(
+                "preload probe {} took {:?}",
+                background_path.display(),
+                started.elapsed()
+            );
+            match probe {
                 Ok(meta) => {
                     if meta.file_size > budget / 2
                         || meta.width as u64 * meta.height as u64 * 4 > budget
@@ -1073,7 +1137,7 @@ impl MainWindow {
 
     fn fit_scale(&self, settings: &Settings, window: &Window) -> Option<f32> {
         let document = self.document.as_ref()?;
-        let viewport = viewer_size(settings, window);
+        let viewport = viewer_size(settings.menu_bar_enabled, window);
         Some(viewport::fit_scale(
             viewport.width.as_f32(),
             viewport.height.as_f32(),
@@ -1104,7 +1168,7 @@ impl MainWindow {
         let Some(fit) = self.fit_scale(&settings, window) else {
             return;
         };
-        let viewport = viewer_size(&settings, window);
+        let viewport = viewer_size(settings.menu_bar_enabled, window);
         let ratio = window.scale_factor();
         let min = viewport::min_scale(ratio);
         let max = viewport::max_scale(ratio, fit, settings.scaling_two_enabled);
@@ -1178,7 +1242,7 @@ impl MainWindow {
             };
             let width = document.meta.width as f32;
             let height = document.meta.height as f32;
-            let viewport = viewer_size(&settings, window);
+            let viewport = viewer_size(settings.menu_bar_enabled, window);
             self.view.pan_by(
                 dx,
                 dy,
@@ -1892,7 +1956,17 @@ impl MainWindow {
             crate::resample::Resample::Nearest
         };
         let task = cx.background_executor().spawn(async move {
-            crate::resample::resize_render_image(&image, key.width, key.height, resample, 1)
+            let started = Instant::now();
+            let result =
+                crate::resample::resize_render_image(&image, key.width, key.height, resample, 1);
+            crate::log_debug!(
+                "resample frame {} to {}x{} took {:?}",
+                key.frame,
+                key.width,
+                key.height,
+                started.elapsed()
+            );
+            result
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -2029,7 +2103,17 @@ impl MainWindow {
         self.resample_generation = self.resample_generation.wrapping_add(1);
         let generation = self.resample_generation;
         let task = cx.background_executor().spawn(async move {
-            crate::resample::resize_render_image(&source, width, height, resample, frames)
+            let started = Instant::now();
+            let result =
+                crate::resample::resize_render_image(&source, width, height, resample, frames);
+            crate::log_debug!(
+                "resample still to {}x{} ({} frame(s)) took {:?}",
+                width,
+                height,
+                frames,
+                started.elapsed()
+            );
+            result
         });
         self.resample_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -2213,7 +2297,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn window_title(&self, settings: &crate::settings::Settings) -> SharedString {
+    fn window_title(&self, settings: &RenderSettings) -> SharedString {
         if self.image_path.is_some() {
             let name = self.title_text.clone();
             let (position, count) = self
@@ -2382,7 +2466,7 @@ impl gpui_kit::Render for MainWindow {
             self.publish_menu_state(cx);
         }
 
-        let settings = app_state::state(cx).settings().clone();
+        let settings = RenderSettings::from_settings(app_state::state(cx).settings());
         if window.is_window_active() && self.applied_hide_titlebar != Some(settings.hide_titlebar) {
             crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
             self.applied_hide_titlebar = Some(settings.hide_titlebar);
@@ -2423,7 +2507,7 @@ impl gpui_kit::Render for MainWindow {
             }
         }
 
-        let viewport_size = viewer_size(&settings, window);
+        let viewport_size = viewer_size(settings.menu_bar_enabled, window);
         if let Some((image_width, image_height)) = self
             .document
             .as_ref()
@@ -2457,7 +2541,7 @@ impl gpui_kit::Render for MainWindow {
         }
 
         let palette = Palette::for_window(window);
-        let background = settings.background_rgb();
+        let background = settings.background;
         let foreground = if perceived_brightness(background) > 0.5 {
             0x000000
         } else {
@@ -2575,7 +2659,7 @@ impl gpui_kit::Render for MainWindow {
                     return;
                 };
                 let settings = app_state::state(cx).settings().clone();
-                let viewport = viewer_size(&settings, window);
+                let viewport = viewer_size(settings.menu_bar_enabled, window);
                 this.view.pan_by(
                     dx,
                     dy,
@@ -2639,7 +2723,7 @@ impl gpui_kit::Render for MainWindow {
 
         // qView shows its menu bar only while `menubarenabled` is set; when the
         // setting is switched off while a menu is open, drop it too.
-        let menu_bar_visible = menu_bar::visible(&settings);
+        let menu_bar_visible = menu_bar::visible(settings.menu_bar_enabled);
         if !menu_bar_visible {
             self.menu_bar = None;
             // The prepaint listener only runs while the bar is drawn; drop the
@@ -2868,9 +2952,9 @@ fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindo
 /// bar. qView's viewer widget sits below its `QMenuBar`, so every fit, pan and
 /// zoom calculation has to use that same area or the image drifts by the bar's
 /// height.
-fn viewer_size(settings: &Settings, window: &Window) -> Size<Pixels> {
+fn viewer_size(menu_bar_enabled: bool, window: &Window) -> Size<Pixels> {
     let viewport = window.viewport_size();
-    let inset = px(menu_bar::inset(settings));
+    let inset = px(menu_bar::inset(menu_bar_enabled));
     if viewport.height.as_f32() <= inset.as_f32() {
         return viewport;
     }

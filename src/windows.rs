@@ -486,7 +486,7 @@ fn dialog_options(title: &'static str, width: f32, height: f32, cx: &mut App) ->
     WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
-            title: Some(crate::i18n::t(title).into()),
+            title: Some(crate::i18n::t(title)),
             appears_transparent: false,
             traffic_light_position: None,
         }),
@@ -777,7 +777,7 @@ pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
         files: true,
         directories: true,
         multiple: false,
-        prompt: Some(crate::i18n::t("Choose an application").into()),
+        prompt: Some(crate::i18n::t("Choose an application")),
     });
     cx.spawn(async move |cx| match receiver.await {
         Ok(Ok(Some(paths))) => {
@@ -1375,7 +1375,7 @@ pub fn open_file_dialog(cx: &mut App) {
         files: true,
         directories: false,
         multiple: true,
-        prompt: Some(crate::i18n::t("Open Images").into()),
+        prompt: Some(crate::i18n::t("Open Images")),
     });
 
     cx.spawn(async move |cx| match receiver.await {

@@ -26,7 +26,7 @@ impl MessageDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            message: i18n::t(&message),
+            message: i18n::t(&message).to_string(),
             checkbox_label,
             checked: false,
             confirm_label,
@@ -51,7 +51,7 @@ impl MessageDialog {
         confirm_label: &'static str,
         cx: &mut Context<Self>,
     ) {
-        self.message = i18n::t(&message);
+        self.message = i18n::t(&message).to_string();
         self.checkbox_label = checkbox_label;
         self.checked = false;
         self.confirm_label = confirm_label;
@@ -62,7 +62,7 @@ impl MessageDialog {
     }
 
     pub fn reset_alert(&mut self, message: String, cx: &mut Context<Self>) {
-        self.message = i18n::t(&message);
+        self.message = i18n::t(&message).to_string();
         self.checkbox_label = None;
         self.checked = false;
         self.confirm_label = "OK";

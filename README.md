@@ -94,6 +94,8 @@ cargo run --offline -- --welcome
 cargo run --offline -- --about
 ```
 
+需要观察性能时设置 `PICVIEWER_LOG=debug`，会打印目录扫描、preload probe、解码和重采样的耗时。
+
 配置：
 
 ```text

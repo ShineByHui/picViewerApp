@@ -22,18 +22,18 @@ pub(super) struct MenuBarState {
     pub(super) open_submenu: Option<usize>,
 }
 
-/// Whether `settings` ask for the in-window menu bar.
+/// Whether `menu_bar_enabled` asks for the in-window menu bar.
 ///
 /// macOS always gets the real application menu from AppKit, so the in-window
 /// bar is never drawn there (qView hides the matching checkbox for the same
 /// reason).
-pub(super) fn visible(settings: &Settings) -> bool {
-    !cfg!(target_os = "macos") && settings.menu_bar_enabled
+pub(super) fn visible(menu_bar_enabled: bool) -> bool {
+    !cfg!(target_os = "macos") && menu_bar_enabled
 }
 
 /// Vertical space the menu bar takes away from the image area.
-pub(super) fn inset(settings: &Settings) -> f32 {
-    if visible(settings) {
+pub(super) fn inset(menu_bar_enabled: bool) -> f32 {
+    if visible(menu_bar_enabled) {
         MENU_BAR_HEIGHT
     } else {
         0.

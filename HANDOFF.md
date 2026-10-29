@@ -431,6 +431,10 @@ GPUI 无原生 context menu，`src/ui/menu.rs` 自绘；条目是 `MenuEntry` �
   导航到正在预加载的文件不会重复解码。
 - **大图**：静态图用 mmap 解码；超过 8GiB 拒绝。预加载按解码内存计预算
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
+- **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不再每帧 clone `Settings`；
+  i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`，常规 lookup 不再分配。
+- **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、
+  静态/动画 resample 的耗时。
 - **动画帧重采样**：当前帧 + 2 帧前瞻在 `background_executor` 预缩放，
   结果放进 4 帧的缓存；渲染线程只查表，未命中时先画原图由 GPU 缩放。
 - **设置保存**：`Preferences::save()` 只把快照交给后台 writer 线程（合并连续写入），
@@ -457,7 +461,8 @@ GPUI 无原生 context menu，`src/ui/menu.rs` 自绘；条目是 `MenuEntry` �
    （macOS 上它会先失败）。
 2. **跨平台实机**：Windows/Linux 跑一遍回收站、窗口内菜单栏、Settings 平台可见项。
 3. **收尾体验**：最近文件系统图标、窗口自动尺寸扣减。
-4. **性能**：超大图降采样/分段加载；用 `PICVIEWER_LOG=debug` 测完扫描/解码/重采样热点再优化。
+4. **性能**：超大图降采样/分段加载；已接 `PICVIEWER_LOG=debug` 耗时日志，
+   按 scan/decode/resample 的实测结果决定下一步。
 5. **分发**：deb/rpm/msi；正式签名/公证只在公开发布前做。
 
 > 已完成的旧条目不要再实现：Open With 图标、File Info 日期本地化、qView 配置迁移器

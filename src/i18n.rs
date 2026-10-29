@@ -8,8 +8,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{OnceLock, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
+
+use gpui_kit::SharedString;
 
 static MAPS: &[(&str, &str)] = &[
     ("bg", include_str!("../assets/i18n/bg.json")),
@@ -43,7 +45,7 @@ static MAPS: &[(&str, &str)] = &[
     ("zh_Hant", include_str!("../assets/i18n/zh_Hant.json")),
 ];
 
-static CURRENT: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+static CURRENT: OnceLock<RwLock<HashMap<String, Arc<str>>>> = OnceLock::new();
 static LANGUAGE: OnceLock<RwLock<String>> = OnceLock::new();
 
 pub fn init(language: &str) {
@@ -56,6 +58,11 @@ pub fn init(language: &str) {
         .iter()
         .find(|(candidate, _)| *candidate == code)
         .and_then(|(_, json)| serde_json::from_str::<HashMap<String, String>>(json).ok())
+        .map(|map| {
+            map.into_iter()
+                .map(|(key, value)| (key, Arc::<str>::from(value)))
+                .collect()
+        })
         .unwrap_or_default();
     *CURRENT
         .get_or_init(|| RwLock::new(HashMap::new()))
@@ -79,19 +86,26 @@ pub fn language() -> String {
 /// Callers that need a context-specific variant (for example the Settings
 /// shortcut table, which uses qView's `ShortcutManager` names rather than the
 /// menu labels) can test for a namespaced key and fall back themselves.
-pub fn try_t(source: &str) -> Option<String> {
-    let normalized = source.replace('&', "");
+pub fn try_t(source: &str) -> Option<SharedString> {
     let map = CURRENT.get()?.read().ok()?;
-    map.get(&normalized).or_else(|| map.get(source)).cloned()
+    // Most sources have no mnemonic marker, so avoid allocating a normalized
+    // key on every lookup (rendering translates labels repeatedly).
+    let translated = if source.contains('&') {
+        let normalized = source.replace('&', "");
+        map.get(&normalized).or_else(|| map.get(source))
+    } else {
+        map.get(source)
+    }?;
+    Some(SharedString::from(translated.clone()))
 }
 
-pub fn t(source: &str) -> String {
-    try_t(source).unwrap_or_else(|| source.to_string())
+pub fn t(source: &str) -> SharedString {
+    try_t(source).unwrap_or_else(|| SharedString::new(source))
 }
 
 /// Translate a template and replace `{}` placeholders in order.
 pub fn tf(source: &str, args: &[&str]) -> String {
-    let mut output = t(source);
+    let mut output = t(source).to_string();
     for arg in args {
         output = output.replacen("{}", arg, 1);
     }
@@ -101,7 +115,7 @@ pub fn tf(source: &str, args: &[&str]) -> String {
 /// Translate a context menu tree in place.
 pub fn translate_entries(entries: &mut [crate::ui::menu::MenuEntry]) {
     for entry in entries {
-        entry.label = t(&entry.label).into();
+        entry.label = t(&entry.label);
         if let Some(submenu) = &mut entry.submenu {
             translate_entries(submenu);
         }

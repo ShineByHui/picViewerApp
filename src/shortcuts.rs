@@ -237,7 +237,9 @@ pub fn display_name(def: &ShortcutDef) -> String {
     // names, which differ from the menu labels for a few actions (for example
     // "First File" is 首张图片 there but 首文件 in the Go menu). Catalogs can
     // provide a `shortcut/` variant; otherwise fall back to the menu string.
-    crate::i18n::try_t(&format!("shortcut/{source}")).unwrap_or_else(|| crate::i18n::t(&source))
+    crate::i18n::try_t(&format!("shortcut/{source}"))
+        .map(|name| name.to_string())
+        .unwrap_or_else(|| crate::i18n::t(&source).to_string())
 }
 
 pub fn readable_name(key: &str) -> String {

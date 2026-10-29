@@ -46,7 +46,7 @@ impl ProgressDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            title: crate::i18n::t(title).into(),
+            title: crate::i18n::t(title),
             detail: SharedString::default(),
             progress: None,
             cancelled,
@@ -62,7 +62,7 @@ impl ProgressDialog {
         self.cancelled = cancelled;
         self.generation = generation;
         self.finished = false;
-        self.title = crate::i18n::t(title).into();
+        self.title = crate::i18n::t(title);
         self.detail = SharedString::default();
         self.progress = None;
     }
