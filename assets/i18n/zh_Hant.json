@@ -229,5 +229,8 @@
 "qView %1 is available to download.": "qView %1 可下載。",
 "Disable Update Checking": "關閉更新檢查",
 "qView Update Checking Disabled": "qView更新檢查已關閉",
-"Update notifications on startup have been disabled.\nYou can reenable them in the options dialog.": "啟動時的更新通知已被停用。\n你可在選項中將其重新啟用。"
+"Update notifications on startup have been disabled.\nYou can reenable them in the options dialog.": "啟動時的更新通知已被停用。\n你可在選項中將其重新啟用。",
+"shortcut/Open Containing Folder": "開啟所在資料夾",
+"shortcut/Show in File Manager": "開啟所在資料夾",
+"shortcut/Show in Explorer": "在檔案總管裡顯示"
 }

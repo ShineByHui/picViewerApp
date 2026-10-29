@@ -74,14 +74,19 @@ pub fn language() -> String {
         .unwrap_or_default()
 }
 
-pub fn t(source: &str) -> String {
+/// Look up a translation without falling back to the source string.
+///
+/// Callers that need a context-specific variant (for example the Settings
+/// shortcut table, which uses qView's `ShortcutManager` names rather than the
+/// menu labels) can test for a namespaced key and fall back themselves.
+pub fn try_t(source: &str) -> Option<String> {
     let normalized = source.replace('&', "");
-    if let Some(map) = CURRENT.get().and_then(|map| map.read().ok())
-        && let Some(translated) = map.get(&normalized).or_else(|| map.get(source))
-    {
-        return translated.clone();
-    }
-    source.to_string()
+    let map = CURRENT.get()?.read().ok()?;
+    map.get(&normalized).or_else(|| map.get(source)).cloned()
+}
+
+pub fn t(source: &str) -> String {
+    try_t(source).unwrap_or_else(|| source.to_string())
 }
 
 /// Translate a template and replace `{}` placeholders in order.
@@ -176,6 +181,9 @@ mod tests {
         init("zh_Hans");
         assert_eq!(t("File"), "文件");
         assert_eq!(t("Open..."), "打开...");
+        assert_eq!(t("Miscellaneous"), "其他");
+        assert_eq!(t("shortcut/First File"), "首张图片");
+        assert_eq!(try_t("a string that has no translation"), None);
         assert_eq!(
             t("a string that has no translation"),
             "a string that has no translation"

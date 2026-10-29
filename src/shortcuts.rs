@@ -233,7 +233,11 @@ pub fn display_name(def: &ShortcutDef) -> String {
         "delete" => platform.move_to_trash_label().to_string(),
         _ => def.readable.to_string(),
     };
-    crate::i18n::t(&source)
+    // qView's Settings → Shortcuts table uses `ShortcutManager`'s readable
+    // names, which differ from the menu labels for a few actions (for example
+    // "First File" is 首张图片 there but 首文件 in the Go menu). Catalogs can
+    // provide a `shortcut/` variant; otherwise fall back to the menu string.
+    crate::i18n::try_t(&format!("shortcut/{source}")).unwrap_or_else(|| crate::i18n::t(&source))
 }
 
 pub fn readable_name(key: &str) -> String {
