@@ -11,7 +11,8 @@
 ## 1. 项目速览
 
 - **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView)（Qt 图片查看器）的界面与交互；
-  基线是上游 `main` 分支（最新发布 7.1 之后），当前记录 HEAD `c5eca1c`（2026-04-04）。
+  基线是上游 `main` 分支（最新发布 7.1 之后）；macOS 克隆当前 HEAD `b436dff`（2026-10-23），
+  Windows 克隆可能更旧，以 `git -C <qView 路径> log -1` 为准。
 - **技术栈**：Rust 2024、`gpui-kit` 0.8.0（底层 `gpui-pre =0.3.9`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
 - **规模**：`src/` 约 42 个文件；`main_window/mod.rs` 是核心，改它基本等于全 crate 重编。
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
@@ -106,7 +107,8 @@ cargo build --release --offline
 - **commit message 用简体中文**（标题一行、正文列要点），不要用英文标题。
   - Windows/Git Bash 下多行中文提交信息建议：先写到 `.git/COMMIT_MSG_CN.txt`，再 `git commit -F`，
     提交后删除该文件（含反斜杠路径的 heredoc 可能被安全策略拦截）。
-- 一个提交只做一件事；涉及行为变更时同步更新 `HANDOFF.md` §11 的变更记录。
+- 一个提交只做一件事；涉及行为变更时同步更新 `HANDOFF.md` 的功能状态/差距表（§7），
+  变更历史由 `git log` 记录，不再单独维护清单。
 - 远端是 Gitee：`origin` = `https://gitee.com/1099764422/picViewerApp.git`，主分支 `main`。
 - 改了「仍待实现」的东西，顺手更新 README 的对应表格。
 
@@ -133,13 +135,14 @@ cargo build --release --offline
 `src/actionmanager.cpp`（菜单与 enablement）、`src/qvoptionsdialog.ui`（设置布局与文案）。
 
 **基线是 `main`，不是某个固定旧版本**：上游最新发布为 7.1（tag `7.1` @ `0ec246b`），
-本项目跟的是 `main`。本地克隆记录 HEAD `c5eca1c`（2026-04-04，`nightly-106`），
-比 7.1 领先约 109 个提交。注意 `CMakeLists.txt` 里的 `project(qView VERSION 7.0)`
-是迁移到 CMake 后没跟着发布更新的历史值，**不能用来判断上游版本**。
+本项目跟的是 `main`。macOS 克隆当前 HEAD `b436dff`（2026-10-23，`nightly-125`），
+它比旧基线 `464506e` 多 4 个提交但 `src/` 零改动；Windows 克隆可能更旧（曾记录 `c5eca1c`）。
+注意 `CMakeLists.txt` 里的 `project(qView VERSION 7.0)` 是迁移到 CMake 后没跟着发布更新的历史值，
+**不能用来判断上游版本**。
 
 更新基线：`git -C <路径> fetch origin && git -C <路径> checkout main`，然后
 `git -C <路径> log -1 --format="%h %ad %s" --date=short` 记录新 HEAD 并同步
-`HANDOFF.md` §1.1、README 与本节（当前机器访问 GitHub 走代理会 502，fetch 暂不可用）。
+`HANDOFF.md` §1.1、README 与本节。
 
 搜索示例（Windows/PowerShell）：
 
@@ -151,5 +154,5 @@ Select-String -Path D:\data\open-source\qView\src\*.cpp -Pattern "ScalingTwoEnab
 
 ---
 
-**维护约定**：本文件只写"怎么在这里干活"。功能清单、差距表、变更历史放 README / HANDOFF，
-避免三份文档互相抄。结构或硬约束变化时才改这里。
+**维护约定**：本文件只写"怎么在这里干活"。功能清单和差距表放 README / HANDOFF，
+变更历史看 `git log`，避免三份文档互相抄。结构或硬约束变化时才改这里。
