@@ -22,10 +22,10 @@
 | Windows | `D:\data\code\picViewerApp` | `D:\data\open-source\qView` |
 
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键 → 主窗口。
-- 本机（macOS 27）状态：`cargo build` ✅；`cargo test --lib` 83 passed + 4 ignored ✅；
+- 本机（macOS 27）状态：`cargo build` ✅；`cargo test --lib` 85 passed + 4 ignored ✅；
   `tests/menu_bar.rs` 在 macOS 必然失败（§8.5）；无头截图 ✅（macOS/Linux）；
   `./scripts/bundle.sh` ✅。Windows/Linux 尚未实机验证。
-- 版本：`Cargo.toml` 7.0.6。Git 远端 Gitee（`https://gitee.com/1099764422/picViewerApp.git`），
+- 版本：以 `Cargo.toml` 为准。Git 远端 Gitee（`https://gitee.com/1099764422/picViewerApp.git`），
   `main` 与 `origin/main` 同步。
 
 ---
@@ -152,8 +152,8 @@ Linux `trash` crate（freedesktop）。撤销通过原路径 restore。
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ |
-| `cargo test --lib` | ✅ 83 passed + 4 ignored |
-| `cargo test --lib --no-default-features` | ✅ 83 passed + 4 ignored（验证 `image::imageops::resize` 保底） |
+| `cargo test --lib` | ✅ 85 passed + 4 ignored |
+| `cargo test --lib --no-default-features` | ✅ 85 passed + 4 ignored（验证 `image::imageops::resize` 保底） |
 | 集成测试 | `ui` 2、`viewer_flow` 1 通过；`dialogs` 在 macOS 上 0 例；`menu_bar` 1 例失败（§8.5） |
 | `cargo clippy --all-targets` | ✅ 无代码警告（上游 `block` crate 有 future-incompat 提示） |
 | `./scripts/bundle.sh` | ✅ 产出 `.app` + zip，可正常启动 |
@@ -369,7 +369,6 @@ src/main.rs
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
 | 窗口自动尺寸 | 屏幕可见区域 + 百分比近似 | 还扣除边框/标题栏/菜单栏 |
 | Open Recent 图标 | 原生菜单无图标（右键菜单有系统图标） | 全部用 `QFileIconProvider` |
-| 预加载复用 | 目标正在预加载时会再解码一次 | 等待已有 preload 结果 |
 
 ---
 
@@ -428,6 +427,9 @@ GPUI 无原生 context menu，`src/ui/menu.rs` 自绘；条目是 `MenuEntry` �
 
 ### 8.6 解码 / 动画 / ICC / 重采样要点
 
+- **扫描与加载**：`Folder::scan` 在后台执行，用 generation 丢弃过期结果；打开与预加载
+  共用同一个 in-flight 解码任务（按 path + rotation + color mode 去重），
+  导航到正在预加载的文件不会重复解码。
 - **大图**：静态图用 mmap 解码；超过 8GiB 拒绝。预加载按解码内存计预算
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
 - **动画按需解码**：超过 128 MiB 的 GIF/WebP/APNG，打开时只解析容器元数据并解前 6 帧，

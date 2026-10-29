@@ -23,16 +23,22 @@ pub struct Folder {
 }
 
 impl Folder {
-    /// Scan the folder containing `current` and place the cursor on it.
-    pub fn scan(current: &Path, settings: &Settings) -> Option<Self> {
+    /// The directory that [`Folder::scan`] would scan for `current`.
+    ///
+    /// Keep symlinked entries as they are; only make paths absolute.
+    pub fn directory_for(current: &Path) -> PathBuf {
         let dir = current.parent().map(Path::to_path_buf).unwrap_or_default();
         let dir = if dir.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
             dir
         };
-        // Keep symlinked entries as they are; only make paths absolute.
-        let dir = std::path::absolute(&dir).unwrap_or(dir);
+        std::path::absolute(&dir).unwrap_or(dir)
+    }
+
+    /// Scan the folder containing `current` and place the cursor on it.
+    pub fn scan(current: &Path, settings: &Settings) -> Option<Self> {
+        let dir = Self::directory_for(current);
         let current = std::path::absolute(current).unwrap_or_else(|_| current.to_path_buf());
 
         let platform = platform::current();
@@ -105,6 +111,24 @@ impl Folder {
 
     pub fn current(&self) -> Option<&PathBuf> {
         self.entries.get(self.index)
+    }
+
+    /// Point the cursor at `path` if it is part of this folder.
+    ///
+    /// Used when a background scan finishes after the user already navigated,
+    /// so the installed folder does not jump back to the file that started the
+    /// scan.
+    pub fn select(&mut self, path: &Path) -> bool {
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|entry| entry.as_path() == path)
+        {
+            self.index = index;
+            true
+        } else {
+            false
+        }
     }
 
     /// Move by `delta` files. Returns the new path when navigation is possible.
@@ -423,6 +447,26 @@ mod tests {
         let folder = Folder::scan(&link, &Settings::default()).unwrap();
         assert_eq!(folder.current().map(PathBuf::as_path), Some(link.as_path()));
         assert!(folder.entries().iter().any(|entry| entry == &link));
+    }
+
+    #[test]
+    fn select_moves_the_cursor_to_an_existing_entry() {
+        let dir = TempDir::new();
+        let a = dir.touch("a.png", b"x");
+        let b = dir.touch("b.png", b"x");
+        let mut folder = Folder::scan(&a, &Settings::default()).unwrap();
+
+        assert!(folder.select(&b));
+        assert_eq!(folder.current(), Some(&b));
+        assert!(!folder.select(Path::new("/definitely-not-in-this-folder.png")));
+        assert_eq!(folder.current(), Some(&b));
+    }
+
+    #[test]
+    fn directory_for_resolves_the_parent_directory() {
+        let dir = TempDir::new();
+        let image = dir.touch("photo.png", b"x");
+        assert_eq!(Folder::directory_for(&image), dir.path());
     }
 
     #[test]

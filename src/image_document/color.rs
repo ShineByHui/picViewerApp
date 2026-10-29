@@ -2,7 +2,7 @@ use super::*;
 
 /// How decoded colors should be interpreted, mirroring qView's
 /// `colorspaceconversion` setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorSpaceMode {
     /// Leave pixels untouched.
     Disabled,

@@ -1,7 +1,7 @@
 # picViewerApp / qView UI 复刻（Rust + GPUI）
 
 用 **Rust 2024 + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（对照上游 `main` 分支）
-的图片查看器。当前版本 **7.0.6**，功能面已基本追平上游 qView。
+的图片查看器。版本号见 `Cargo.toml`，功能面已基本追平上游 qView。
 
 - 程序名 / Cargo 包名 / 二进制：`picViewerApp`；lib crate：`picviewer`
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；默认界面语言简体中文
@@ -30,6 +30,7 @@
 - **窗口尺寸**：`windowresizemode` 为 1/2 时按图像尺寸调整，受最小/最大屏幕百分比限制。
 - **文件夹导航**：Name（自然排序）/ Modified / Created / Size / Type(MIME) / Random，
   升降序、跳过隐藏文件与 `._*`、可选 MIME 内容检测、循环、首/前/后/末/随机。
+  目录扫描在后台执行；打开与预加载共享同一个在途解码任务。
 - **缩放画质**：`filteringenabled` 选择 Lanczos3 / Nearest，CPU 侧重采样
   （`fast_image_resize` SIMD，关闭 feature 时 `image::imageops::resize` 保底）；
   50ms debounce、3× 上限、接近原尺寸时跳过；动画帧也使用同一套重采样（4MP/帧预算）。
@@ -66,8 +67,7 @@
 
 - 未实现：原生 Cocoa 右键菜单、文件对话框类型过滤、系统级安装器（deb/rpm/msi）。
 - 实现差异：缩放/动画帧重采样为 CPU 实现；SVG 固定 4096px 上限；错误提示无 Qt `Error N` 码；
-  滚轮 Auto 靠事件推断设备；窗口自动尺寸为近似值；原生菜单里的 Open Recent 无文件图标；
-  目标正在预加载时会重复解码。
+  滚轮 Auto 靠事件推断设备；窗口自动尺寸为近似值；原生菜单里的 Open Recent 无文件图标。
 - 设置项（35 个 JSON key）与快捷键表（36 条）与上游完全一致；动作库结构对齐。
 - i18n：主要界面已中文化，MIME/技术错误/部分应用名仍可能英文；语言切换需重启。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
@@ -192,7 +192,7 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
 
 ```bash
 cargo build
-cargo test --lib          # 83 passed + 4 ignored
+cargo test --lib          # 85 passed + 4 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 会失败（见下）
 cargo clippy --all-targets
 ```

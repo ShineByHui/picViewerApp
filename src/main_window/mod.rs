@@ -7,11 +7,13 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+use futures::channel::oneshot;
 
 use gpui_kit::{
     AnyElement, Bounds, ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths,
@@ -29,7 +31,7 @@ use crate::{
     app_state::{self, AppState},
     dialogs::info::FileInfo,
     folder::Folder,
-    image_document::{ImageDocument, ImageTransform},
+    image_document::{ColorSpaceMode, ImageDocument, ImageMeta, ImageTransform},
     settings::Settings,
     shortcuts,
     theme::{Palette, icons},
@@ -72,6 +74,50 @@ struct ContextMenuState {
 struct CachedDocument {
     rotation: u16,
     document: ImageDocument,
+}
+
+/// Everything a background folder scan depends on. While this stays equal,
+/// repeats of the same scan are coalesced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FolderScanKey {
+    dir: PathBuf,
+    sort_mode: i32,
+    sort_descending: bool,
+    skip_hidden: bool,
+    mime_detection: bool,
+}
+
+impl FolderScanKey {
+    fn new(path: &Path, settings: &Settings) -> Self {
+        Self {
+            dir: Folder::directory_for(path),
+            sort_mode: settings.sort_mode,
+            sort_descending: settings.sort_descending,
+            skip_hidden: settings.skip_hidden,
+            mime_detection: settings.allow_mime_content_detection,
+        }
+    }
+}
+
+type LoadResult = Result<ImageDocument, String>;
+type LoadKey = (PathBuf, u16, ColorSpaceMode);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadPurpose {
+    Open,
+    Preload,
+}
+
+/// One in-flight decode. Open and preload both join the same job, so a file
+/// that is already being preloaded is not decoded twice.
+struct LoadJob {
+    waiters: Vec<oneshot::Sender<LoadResult>>,
+    cache_result: bool,
+}
+
+enum PreloadProbe {
+    Decode(Option<ImageMeta>),
+    Skip,
 }
 
 #[derive(Clone)]
@@ -120,12 +166,17 @@ pub struct MainWindow {
     /// the orientation carries over while browsing (qView's `currentRotation`).
     rotation: u16,
     folder: Option<Folder>,
-    folder_sort_key: Option<(i32, bool, bool)>,
+    /// Key of the installed folder or the scan currently running.
+    folder_scan_key: Option<FolderScanKey>,
+    folder_scan_generation: u64,
+    folder_scan_inflight: bool,
     view: ViewState,
     drag: Option<DragState>,
     loading: bool,
     load_token: u64,
     load_task: Option<Task<()>>,
+    /// Decodes shared by open and preload, keyed by path + rotation + color mode.
+    load_jobs: HashMap<LoadKey, LoadJob>,
     cache: HashMap<PathBuf, CachedDocument>,
     cache_order: VecDeque<PathBuf>,
     cache_bytes: u64,
@@ -158,10 +209,11 @@ pub struct MainWindow {
     clipboard_generation: u64,
     applied_hide_titlebar: Option<bool>,
     applied_represented: Option<Option<PathBuf>>,
-    color_mode: crate::image_document::ColorSpaceMode,
+    color_mode: ColorSpaceMode,
     pending_geometry: Option<crate::settings::WindowGeometry>,
     geometry_save_task: Option<Task<()>>,
     last_window_bounds: Option<(f32, f32, f32, f32)>,
+    /// Paths currently probing metadata before a preload decode starts.
     preload_inflight: HashSet<PathBuf>,
     preload_mode: i32,
     pending_window_resize: bool,
@@ -189,12 +241,15 @@ impl MainWindow {
             document: None,
             rotation: 0,
             folder: None,
-            folder_sort_key: None,
+            folder_scan_key: None,
+            folder_scan_generation: 0,
+            folder_scan_inflight: false,
             view: ViewState::default(),
             drag: None,
             loading: false,
             load_token: 0,
             load_task: None,
+            load_jobs: HashMap::new(),
             cache: HashMap::new(),
             cache_order: VecDeque::new(),
             cache_bytes: 0,
@@ -221,7 +276,7 @@ impl MainWindow {
             clipboard_generation: 0,
             applied_hide_titlebar: None,
             applied_represented: None,
-            color_mode: crate::image_document::ColorSpaceMode::Disabled,
+            color_mode: ColorSpaceMode::Disabled,
             pending_geometry: None,
             geometry_save_task: None,
             last_window_bounds: None,
@@ -295,21 +350,7 @@ impl MainWindow {
         self.load_task = None;
         self.load_token = self.load_token.wrapping_add(1);
 
-        let needs_scan = rescan_folder
-            || self
-                .folder
-                .as_ref()
-                .and_then(Folder::current)
-                .map(|current| current != &path)
-                .unwrap_or(true);
-        if needs_scan {
-            self.folder = Folder::scan(&path, &settings);
-        }
-        self.folder_sort_key = Some((
-            settings.sort_mode,
-            settings.sort_descending,
-            settings.skip_hidden,
-        ));
+        self.request_folder_scan(&path, rescan_folder, cx);
         self.preload_mode = settings.preloading_mode;
         self.cache_budget = preload_budget(settings.preloading_mode);
         if self.cache_budget == 0 {
@@ -323,6 +364,69 @@ impl MainWindow {
         path
     }
 
+    /// Start (or coalesce) a background scan for the folder containing `path`.
+    ///
+    /// Scanning can touch every entry in a directory and, with MIME detection
+    /// enabled, read file contents — never do that on the UI thread. While a
+    /// scan for a *different* directory is running the old folder is dropped so
+    /// navigation cannot wander through the previous folder; when the scan
+    /// finishes it is re-selected on the image that is on screen now.
+    fn request_folder_scan(&mut self, path: &Path, rescan: bool, cx: &mut Context<Self>) {
+        let settings = app_state::state(cx).settings().clone();
+        let key = FolderScanKey::new(path, &settings);
+        let same_key = self.folder_scan_key.as_ref() == Some(&key);
+
+        if same_key && self.folder_scan_inflight {
+            return;
+        }
+        if same_key && !rescan && self.folder.is_some() {
+            return;
+        }
+
+        // Keep the old folder only while rescanning the same directory; it is
+        // still valid for navigation until the new entries arrive.
+        if self.folder.as_ref().map(|folder| folder.dir.as_path()) != Some(key.dir.as_path()) {
+            self.folder = None;
+        }
+
+        self.folder_scan_key = Some(key);
+        self.folder_scan_inflight = true;
+        self.folder_scan_generation = self.folder_scan_generation.wrapping_add(1);
+        let generation = self.folder_scan_generation;
+        self.publish_menu_state(cx);
+
+        let scan_path = path.to_path_buf();
+        let task = cx
+            .background_executor()
+            .spawn(async move { Folder::scan(&scan_path, &settings) });
+        cx.spawn(async move |this, cx| {
+            let scanned = task.await;
+            this.update(cx, |this, cx| {
+                if this.folder_scan_generation != generation {
+                    return;
+                }
+                this.folder_scan_inflight = false;
+                match scanned {
+                    Some(mut folder) => {
+                        // The user may have navigated while the scan ran.
+                        if let Some(current) =
+                            this.pending_path.as_ref().or(this.image_path.as_ref())
+                        {
+                            folder.select(current);
+                        }
+                        this.folder = Some(folder);
+                    }
+                    None => this.folder = None,
+                }
+                this.publish_menu_state(cx);
+                this.schedule_preload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, rescan_folder, cx);
         let token = self.load_token;
@@ -333,16 +437,16 @@ impl MainWindow {
             return;
         }
 
-        let background_path = path.clone();
         let mode = color_mode(cx);
-        let task = cx.background_executor().spawn(async move {
-            // Rotating on the executor keeps big images and long animations
-            // from stalling the UI when the viewer is rotated.
-            ImageDocument::load_with(&background_path, mode)
-                .and_then(|document| document.rotated(rotation))
-        });
+        let Some(receiver) =
+            self.start_load_job(path.clone(), rotation, mode, None, LoadPurpose::Open, cx)
+        else {
+            return;
+        };
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err("image load was cancelled".to_string()));
             this.update(cx, |this, cx| {
                 if this.load_token == token {
                     this.finish_load(path, token, rotation, result, cx);
@@ -350,6 +454,88 @@ impl MainWindow {
             })
             .ok();
         }));
+    }
+
+    /// Join or start the shared decode for `path`.
+    ///
+    /// Open and preload use the same job so navigating to a file that is
+    /// already being preloaded does not decode it a second time. Preload jobs
+    /// cache their document when they finish; open jobs hand it to the waiting
+    /// window through `oneshot`.
+    fn start_load_job(
+        &mut self,
+        path: PathBuf,
+        rotation: u16,
+        mode: ColorSpaceMode,
+        known_meta: Option<ImageMeta>,
+        purpose: LoadPurpose,
+        cx: &mut Context<Self>,
+    ) -> Option<oneshot::Receiver<LoadResult>> {
+        let key = (path.clone(), rotation, mode);
+
+        if let Some(job) = self.load_jobs.get_mut(&key) {
+            if purpose == LoadPurpose::Preload {
+                job.cache_result = true;
+                return None;
+            }
+            let (sender, receiver) = oneshot::channel();
+            job.waiters.push(sender);
+            return Some(receiver);
+        }
+
+        let mut waiters = Vec::new();
+        let receiver = if purpose == LoadPurpose::Open {
+            let (sender, receiver) = oneshot::channel();
+            waiters.push(sender);
+            Some(receiver)
+        } else {
+            None
+        };
+        self.load_jobs.insert(
+            key.clone(),
+            LoadJob {
+                waiters,
+                cache_result: purpose == LoadPurpose::Preload,
+            },
+        );
+
+        let background_path = path.clone();
+        let task = cx.background_executor().spawn(async move {
+            // Rotating on the executor keeps big images and long animations
+            // from stalling the UI when the viewer is rotated.
+            let loaded = match known_meta {
+                Some(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
+                None => ImageDocument::load_with(&background_path, mode),
+            };
+            loaded.and_then(|document| document.rotated(rotation))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                let Some(job) = this.load_jobs.remove(&key) else {
+                    return;
+                };
+                if job.cache_result
+                    && mode == color_mode(cx)
+                    && let Ok(document) = &result
+                {
+                    this.insert_cache(document.clone(), rotation);
+                }
+                for waiter in job.waiters {
+                    let _ = waiter.send(result.clone());
+                }
+            })
+            .ok();
+        })
+        .detach();
+
+        receiver
+    }
+
+    fn has_load_job(&self, path: &Path) -> bool {
+        self.load_jobs
+            .keys()
+            .any(|(job_path, _, _)| job_path == path)
     }
 
     fn finish_load(
@@ -654,54 +840,65 @@ impl MainWindow {
     }
 
     fn spawn_preload(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.cache.contains_key(&path) || !self.preload_inflight.insert(path.clone()) {
+        if self.cache.contains_key(&path)
+            || self.preload_inflight.contains(&path)
+            || self.has_load_job(&path)
+        {
             return;
         }
+        self.preload_inflight.insert(path.clone());
+
         let background_path = path.clone();
         let budget = self.cache_budget;
-        let rotation = self.rotation;
-        let mode = color_mode(cx);
         let task = cx.background_executor().spawn(async move {
             // qView skips files larger than half of the cache budget. Probe the
             // header on the background thread: for HEIC/AVIF/JXL this reads the
             // whole file, which must not happen while the UI is painting.
-            let probe = crate::image_document::ImageMeta::read(&background_path);
-            if let Ok(meta) = &probe {
-                if meta.file_size > budget / 2
-                    || meta.width as u64 * meta.height as u64 * 4 > budget
-                {
-                    return None;
+            match crate::image_document::ImageMeta::read(&background_path) {
+                Ok(meta) => {
+                    if meta.file_size > budget / 2
+                        || meta.width as u64 * meta.height as u64 * 4 > budget
+                    {
+                        return PreloadProbe::Skip;
+                    }
+                    // Animations have to be scanned end-to-end to learn their
+                    // delays, and big ones are mostly decoded only to be
+                    // rejected by the cache anyway. Leave them to on-demand
+                    // loading.
+                    const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
+                    let extension = background_path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .map(|extension| extension.to_ascii_lowercase());
+                    let animated = matches!(
+                        meta.format,
+                        image::ImageFormat::Gif | image::ImageFormat::WebP
+                    ) || matches!(extension.as_deref(), Some("apng"));
+                    if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
+                        return PreloadProbe::Skip;
+                    }
+                    // Reuse the probe so the header is not parsed twice.
+                    PreloadProbe::Decode(Some(meta))
                 }
-                // Animations have to be scanned end-to-end to learn their
-                // delays, and big ones are mostly decoded only to be rejected
-                // by the cache anyway. Leave them to on-demand loading.
-                const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
-                let extension = background_path
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .map(|extension| extension.to_ascii_lowercase());
-                let animated = matches!(
-                    meta.format,
-                    image::ImageFormat::Gif | image::ImageFormat::WebP
-                ) || matches!(extension.as_deref(), Some("apng"));
-                if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
-                    return None;
-                }
+                Err(_) => PreloadProbe::Decode(None),
             }
-            // Reuse the probe so the header is not parsed twice.
-            let loaded = match probe {
-                Ok(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
-                Err(_) => ImageDocument::load_with(&background_path, mode),
-            };
-            loaded.and_then(|document| document.rotated(rotation)).ok()
         });
+
+        let rotation = self.rotation;
+        let mode = color_mode(cx);
         cx.spawn(async move |this, cx| {
-            let document = task.await;
-            this.update(cx, |this, _cx| {
+            let probe = task.await;
+            this.update(cx, |this, cx| {
                 this.preload_inflight.remove(&path);
-                if let Some(document) = document {
-                    this.insert_cache(document, rotation);
+                let PreloadProbe::Decode(meta) = probe else {
+                    return;
+                };
+                // Preloading may have been disabled while the probe ran.
+                if this.cache_budget == 0 || this.cache.contains_key(&path) {
+                    return;
                 }
+                // Joins an in-flight open job if the user navigated here first.
+                this.start_load_job(path, rotation, mode, meta, LoadPurpose::Preload, cx);
             })
             .ok();
         })
@@ -1754,25 +1951,35 @@ impl MainWindow {
     pub fn open_dropped_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         self.stop_slideshow(cx);
         let settings = app_state::state(cx).settings().clone();
-        let mut resolved = Vec::new();
-        for path in paths {
-            if path.is_dir() {
-                if let Some(first) = Folder::scan_directory(&path, &settings)
-                    .and_then(|folder| folder.entries().first().cloned())
-                {
-                    resolved.push(first);
+        // Dropping a folder means "open its first image"; scanning it on the UI
+        // thread would freeze the window for large/network folders.
+        let task = cx.background_executor().spawn(async move {
+            paths
+                .into_iter()
+                .filter_map(|path| {
+                    if path.is_dir() {
+                        Folder::scan_directory(&path, &settings)
+                            .and_then(|folder| folder.entries().first().cloned())
+                    } else {
+                        Some(path)
+                    }
+                })
+                .collect::<Vec<PathBuf>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let resolved = task.await;
+            this.update(cx, |this, cx| {
+                let mut paths = resolved.into_iter();
+                if let Some(first) = paths.next() {
+                    this.open_path(first, true, cx);
                 }
-            } else {
-                resolved.push(path);
-            }
-        }
-        let mut paths = resolved.into_iter();
-        if let Some(first) = paths.next() {
-            self.open_path(first, true, cx);
-        }
-        for path in paths {
-            crate::windows::open_main_window(cx, Some(path));
-        }
+                for path in paths {
+                    crate::windows::open_main_window(cx, Some(path));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_url_dialog(&mut self, cx: &mut Context<Self>) {
@@ -1785,6 +1992,13 @@ impl MainWindow {
 
     pub fn has_image(&self) -> bool {
         self.image_path.is_some()
+    }
+
+    /// Whether the background folder scan has finished. Used by UI tests that
+    /// depend on folder navigation being available.
+    #[doc(hidden)]
+    pub fn folder_ready(&self) -> bool {
+        !self.folder_scan_inflight && self.folder.is_some()
     }
 
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1985,21 +2199,11 @@ impl gpui_kit::Render for MainWindow {
             self.schedule_geometry_save(bounds, cx);
         }
 
-        let folder_sort_key = (
-            settings.sort_mode,
-            settings.sort_descending,
-            settings.skip_hidden,
-        );
-        if self.folder_sort_key != Some(folder_sort_key) {
-            self.folder_sort_key = Some(folder_sort_key);
-            if let Some(path) = self.image_path.clone() {
-                self.folder = Folder::scan(&path, &settings);
+        if let Some(path) = self.image_path.clone() {
+            let key = FolderScanKey::new(&path, &settings);
+            if self.folder_scan_key.as_ref() != Some(&key) {
+                self.request_folder_scan(&path, true, cx);
             }
-            cx.global_mut::<AppState>().has_folder = self
-                .folder
-                .as_ref()
-                .map(|folder| !folder.is_empty())
-                .unwrap_or(false);
         }
 
         if self.color_mode != color_mode(cx) {

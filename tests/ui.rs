@@ -79,6 +79,7 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     .unwrap();
 
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).has_image()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
     assert_eq!(
         cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from)),
         Some(a.clone()),
