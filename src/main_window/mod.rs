@@ -31,7 +31,7 @@ mod menu_bar;
 
 use crate::{
     actions::*,
-    app_state::{self, AppState},
+    app_state::{self, AppState, CommandState},
     dialogs::info::FileInfo,
     errors::{ImageError, ImageErrorKind},
     folder::Folder,
@@ -306,6 +306,8 @@ pub struct MainWindow {
     first_frame: bool,
     applied_dark_mode: Option<bool>,
     window_title_key: Option<WindowTitleKey>,
+    /// Menu/command enablement snapshot derived from this window.
+    commands: CommandState,
 }
 
 impl MainWindow {
@@ -376,6 +378,7 @@ impl MainWindow {
             first_frame: true,
             applied_dark_mode: None,
             window_title_key: None,
+            commands: CommandState::default(),
         }
     }
 
@@ -1464,15 +1467,38 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn refresh_undo_state(&self, cx: &mut Context<Self>) {
+    fn refresh_undo_state(&mut self, cx: &mut Context<Self>) {
         self.publish_menu_state(cx);
         cx.notify();
     }
 
-    /// Keep the global (active-window) menu state in sync with this window.
-    fn publish_menu_state(&self, cx: &mut Context<Self>) {
+    /// Derive the menu/command snapshot from this window.
+    fn command_state(&self) -> CommandState {
+        CommandState {
+            has_image: self.image_path.is_some(),
+            has_folder: self
+                .folder
+                .as_ref()
+                .map(|folder| !folder.is_empty())
+                .unwrap_or(false),
+            has_animation: self
+                .document
+                .as_ref()
+                .map(|document| document.is_animated())
+                .unwrap_or(false),
+            animation_paused: self.animation_paused,
+            has_undo: !self.deleted_files.is_empty(),
+            fullscreen: self.commands.fullscreen,
+            active_slideshow: self.slideshow_active,
+            active_image_path: self.image_path.clone(),
+        }
+    }
+
+    /// Keep the global (active-window) command snapshot in sync.
+    fn publish_menu_state(&mut self, cx: &mut Context<Self>) {
         let entity = cx.entity();
         let entity_id = entity.entity_id();
+        let desired = self.command_state();
         let (active, active_id) = {
             let state = cx.global::<AppState>();
             (
@@ -1493,48 +1519,15 @@ impl MainWindow {
                 state.window_titles.insert(entity_id, title);
             }
         }
+        self.commands = desired.clone();
         if !active {
             return;
         }
-        let desired_path = self.image_path.clone();
-        let desired = (
-            desired_path.is_some(),
-            self.folder
-                .as_ref()
-                .map(|folder| !folder.is_empty())
-                .unwrap_or(false),
-            self.document
-                .as_ref()
-                .map(|document| document.is_animated())
-                .unwrap_or(false),
-            self.animation_paused,
-            self.slideshow_active,
-            !self.deleted_files.is_empty(),
-        );
-        let (current, current_path) = {
-            let state = cx.global::<AppState>();
-            (
-                (
-                    state.has_image,
-                    state.has_folder,
-                    state.has_animation,
-                    state.animation_paused,
-                    state.active_slideshow,
-                    state.has_undo,
-                ),
-                state.active_image_path.clone(),
-            )
-        };
-        if active_id != Some(entity_id) || current != desired || current_path != desired_path {
+        let current = cx.global::<AppState>().commands.clone();
+        if active_id != Some(entity_id) || current != desired {
             let state = cx.global_mut::<AppState>();
             state.active_main = Some(entity);
-            state.active_image_path = desired_path;
-            state.has_image = desired.0;
-            state.has_folder = desired.1;
-            state.has_animation = desired.2;
-            state.animation_paused = desired.3;
-            state.active_slideshow = desired.4;
-            state.has_undo = desired.5;
+            state.commands = desired;
             cx.set_menus(crate::app_menu::build(cx));
         }
     }
@@ -2296,8 +2289,8 @@ impl MainWindow {
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let fullscreen = !window.is_fullscreen();
         window.toggle_fullscreen();
-        cx.global_mut::<AppState>().fullscreen = fullscreen;
-        cx.set_menus(crate::app_menu::build(cx));
+        self.commands.fullscreen = fullscreen;
+        self.publish_menu_state(cx);
         cx.notify();
     }
 
@@ -2576,9 +2569,7 @@ impl gpui_kit::Render for MainWindow {
             self.window_title_key = Some(title_key);
         }
         let fullscreen = window.is_fullscreen();
-        if cx.global::<AppState>().fullscreen != fullscreen {
-            cx.global_mut::<AppState>().fullscreen = fullscreen;
-        }
+        self.commands.fullscreen = fullscreen;
 
         let mut root = div()
             .id("main-window")

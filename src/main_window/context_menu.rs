@@ -201,7 +201,6 @@ impl MainWindow {
     /// qView's Edit menu: undo/redo the last trash operation plus clipboard and
     /// file mutations.
     pub(super) fn edit_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
-        let state = app_state::state(cx);
         let has_image = self.has_image();
         let platform = crate::platform::current();
         let sc = |key: &str| shortcut_hint(cx, key);
@@ -210,7 +209,7 @@ impl MainWindow {
             MenuEntry::action(platform.restore_label(), RestoreFromTrash)
                 .icon(icons::UNDO)
                 .shortcut(sc("undo").unwrap_or_default())
-                .enabled(state.has_undo),
+                .enabled(self.commands.has_undo),
             MenuEntry::separator(),
             MenuEntry::action("Copy", Copy)
                 .icon(icons::CONTENT_COPY)
@@ -237,7 +236,7 @@ impl MainWindow {
     /// qView's View menu.
     pub(super) fn view_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let has_image = self.has_image();
-        let fullscreen = cx.global::<AppState>().fullscreen;
+        let fullscreen = self.commands.fullscreen;
         let sc = |key: &str| shortcut_hint(cx, key);
 
         vec![

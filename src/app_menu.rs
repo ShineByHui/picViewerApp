@@ -35,9 +35,9 @@ fn open_with_action(index: usize, name: &str) -> MenuItem {
 
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
-    let has_image = state.has_image;
-    let has_folder = state.has_folder;
-    let has_animation = state.has_animation;
+    let has_image = state.commands.has_image;
+    let has_folder = state.commands.has_folder;
+    let has_animation = state.commands.has_animation;
     let platform = platform::current();
     let macos = cfg!(target_os = "macos");
 
@@ -46,7 +46,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     // qView's File menu fills Open With from the applications registered for
     // the current file; mirror that instead of only offering "Other...".
     let mut open_with_items: Vec<MenuItem> = Vec::new();
-    if has_image && let Some(path) = state.active_image_path.as_deref() {
+    if has_image && let Some(path) = state.commands.active_image_path.as_deref() {
         for (index, app) in platform
             .list_open_with_apps(path, Some(8))
             .iter()
@@ -96,7 +96,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let file_menu = menu("File").items(file_items);
 
     let edit_menu = menu("Edit").items([
-        menu_action(platform.restore_label(), RestoreFromTrash).disabled(!state.has_undo),
+        menu_action(platform.restore_label(), RestoreFromTrash).disabled(!state.commands.has_undo),
         MenuItem::separator(),
         menu_action("Copy", Copy).disabled(!has_image),
         menu_action("Paste", Paste),
@@ -125,7 +125,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     } else {
         view_items.push(MenuItem::separator());
         view_items.push(menu_action(
-            if state.fullscreen {
+            if state.commands.fullscreen {
                 "Exit Full Screen"
             } else {
                 "Enter Full Screen"
@@ -146,7 +146,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let mut tools_items = vec![
         menu_action("Save Frame As...", SaveFrameAs).disabled(!has_animation),
         menu_action(
-            if state.animation_paused {
+            if state.commands.animation_paused {
                 "Resume"
             } else {
                 "Pause"
@@ -161,7 +161,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Increase Speed", IncreaseSpeed).disabled(!has_animation),
         MenuItem::separator(),
         menu_action(
-            if state.active_slideshow {
+            if state.commands.active_slideshow {
                 "Stop Slideshow"
             } else {
                 "Start Slideshow"

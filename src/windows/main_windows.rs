@@ -244,9 +244,6 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
         {
             state.main_windows.push(view.clone());
         }
-        if has_file {
-            state.has_image = true;
-        }
     }
     if has_file {
         if let Some(path) = recent_path {
