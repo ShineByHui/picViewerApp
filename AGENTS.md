@@ -1,9 +1,9 @@
 # AGENTS.md
 
 面向在本仓库里工作的 AI 编码代理（以及新加入的人）。这里是**操作手册**，不是功能文档：
-功能与差距表在 [README.md](README.md) 和 [HANDOFF.md](HANDOFF.md)。
+功能清单、差距表与实现要点在 [README.md](README.md)。
 
-**开工前按顺序读**：本文件 → `HANDOFF.md` §2（硬约束）→ §3（当前状态）→ `README.md` 的工程结构。
+**开工前按顺序读**：本文件 → `README.md` 的「功能概览 / 已知差异 / 工程债 / 实现要点」→ 工程结构。
 需要改行为时，先查本地 qView 源码（见下文「对照上游」），不要凭记忆猜。
 
 ---
@@ -90,7 +90,7 @@ cargo build --release --offline
   （`viewport`/`folder`/`image_document`/`settings`）且没有其他验证手段时，才跑 `cargo test --offline`。
 - **完整测试的平台差异**：
   - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏，
-    这一例会失败（`HANDOFF.md` §8.5 已记录，尚未加 `cfg` 限制）；
+    这一例会失败（`menu_bar::visible()` 在 macOS 恒为 false，尚未加 `cfg` 限制）；
   - `tests/dialogs.rs` 已用 `#[cfg(not(target_os = "macos"))]` 限定，macOS 上是 0 例；
   - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，需要先 `init` + `register_global_actions` +
     `rebind_keys`，并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。
@@ -108,7 +108,7 @@ cargo build --release --offline
 - **commit message 用简体中文**（标题一行、正文列要点），不要用英文标题。
   - Windows/Git Bash 下多行中文提交信息建议：先写到 `.git/COMMIT_MSG_CN.txt`，再 `git commit -F`，
     提交后删除该文件（含反斜杠路径的 heredoc 可能被安全策略拦截）。
-- 一个提交只做一件事；涉及行为变更时同步更新 `HANDOFF.md` 的功能状态/差距表（§7），
+- 一个提交只做一件事；涉及行为变更时同步更新 README 的「已知差异 / 工程债」表，
   变更历史由 `git log` 记录，不再单独维护清单。
 - 远端是 Gitee：`origin` = `https://gitee.com/1099764422/picViewerApp.git`，主分支 `main`。
 - 改了「仍待实现」的东西，顺手更新 README 的对应表格。
@@ -142,18 +142,25 @@ cargo build --release --offline
 **不能用来判断上游版本**。
 
 更新基线：`git -C <路径> fetch origin && git -C <路径> checkout main`，然后
-`git -C <路径> log -1 --format="%h %ad %s" --date=short` 记录新 HEAD 并同步
-`HANDOFF.md` §1.1、README 与本节。
+`git -C <路径> log -1 --format="%h %ad %s" --date=short` 记录新 HEAD 并同步 README 与本节。
 
-搜索示例（Windows/PowerShell）：
+搜索示例：
+
+```bash
+# macOS
+rg "ScalingTwoEnabled|ScrollZoom" /Users/hui/code/qView/src -g '*.cpp'
+```
 
 ```powershell
+# Windows/PowerShell
 Select-String -Path D:\data\open-source\qView\src\*.cpp -Pattern "ScalingTwoEnabled|ScrollZoom"
 ```
 
-需要新行为时先 `git -C <qView 路径> fetch` 再对照；基线 HEAD 与更新方法见 `HANDOFF.md` §1.1。
+上游构建需要 Qt；对照时读源码 + `.ui` 通常就够了，不必构建它。
+
+需要新行为时先 `git -C <qView 路径> fetch` 再对照；基线 HEAD 与更新方法见本节。
 
 ---
 
-**维护约定**：本文件只写"怎么在这里干活"。功能清单和差距表放 README / HANDOFF，
-变更历史看 `git log`，避免三份文档互相抄。结构或硬约束变化时才改这里。
+**维护约定**：本文件只写"怎么在这里干活"。功能清单、差距表和实现要点放 README，
+变更历史看 `git log`，避免两份文档互相抄。结构或硬约束变化时才改这里。

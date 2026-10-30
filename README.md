@@ -10,9 +10,9 @@
   统一走 `src/platform`；Windows/Linux 后端已实现并交叉编译验证（未实机运行）
 - 打包：`scripts/bundle.sh` 一条命令出三平台产物，**不需要证书**
 - 上游参考源码：macOS `/Users/hui/code/qView`；Windows `D:\data\open-source\qView`
-  （只读，基线为上游 `main`；本机记录 `b436dff`／2026-10-23，缺失时见 HANDOFF §1.1）
+  （只读，基线为上游 `main`；本机记录 `b436dff`／2026-10-23，更新方法见 [AGENTS.md](AGENTS.md) §9）
 
-> 接手开发请先读 [HANDOFF.md](HANDOFF.md)，其中记录当前状态、硬约束、实现要点和下一步。
+> 接手开发请先读 [AGENTS.md](AGENTS.md)；功能差距、工程债与实现要点见下文。
 
 ## 功能概览
 
@@ -64,15 +64,61 @@
 
 ## 与 qView 的已知差异
 
-完整清单见 [HANDOFF.md](HANDOFF.md) §7.3，要点：
+对照上游 `main@b436dff`（2026-10-29 复核）：
 
-- 未实现：原生 Cocoa 右键菜单、文件对话框类型过滤、系统级安装器（deb/rpm/msi）。
-- 实现差异：缩放/动画帧重采样为 CPU 实现；SVG 固定 4096px 上限；错误提示无 Qt `Error N` 码；
-  滚轮 Auto 靠事件推断设备；窗口自动尺寸为近似值；原生菜单里的 Open Recent 无文件图标。
-- 设置项（35 个 JSON key）与快捷键表（36 条）与上游完全一致；动作库结构对齐。
+- 设置项：上游 `settingsmanager.cpp` 的 35 个 JSON key 与 `src/settings.rs` **完全一致**。
+- 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
+- 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
+  `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
+- `randomfile`（上游 2026-07 加入）已实现，不是差异。
+
+### 仍未实现
+
+| 功能 | 上游位置 | 说明 |
+| --- | --- | --- |
+| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
+| 文件对话框类型过滤 | `QFileDialog::getOpenFileNames` | `prompt_for_paths` 无 filter 参数，选完再过滤 |
+| 系统级安装器 | — | 只有 tar.gz / zip，无 deb/rpm/msi |
+
+### 行为不完全一致
+
+| 项目 | 本项目 | qView |
+| --- | --- | --- |
+| 缩放实现 | CPU 重采样（`fast_image_resize`） | Qt `SmoothTransformation`；多一次内存拷贝 |
+| 动画帧缩放 | 逐帧同步，单帧 4MP 预算，超出回退 GPU | 无预算 |
+| SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
+| 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
+| 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
+| 窗口自动尺寸 | 屏幕可见区域 + 百分比近似 | 还扣除边框/标题栏/菜单栏 |
+| Open Recent 图标 | 原生菜单无图标（右键菜单有系统图标） | 全部用 `QFileIconProvider` |
+
+补充：
+
 - i18n：主要界面已中文化，MIME/技术错误/部分应用名仍可能英文；语言切换需重启。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单不参与系统辅助功能菜单树；原生菜单栏可正常键盘/辅助功能访问。
+
+### 工程债与待办
+
+| 项目 | 状态 |
+| --- | --- |
+| i18n 细节 | MIME、技术错误、部分应用名仍可能英文；语言切换需重启 |
+| 更新 feed | 需 `PICVIEWER_UPDATE_URL` 指向 JSON feed，否则更新检查只显示未配置提示 |
+| 文件对话框类型过滤 | `prompt_for_paths` 无 filter，选完再过滤 |
+| 系统级安装器 | 只有 tar.gz / zip |
+| CI 首跑 | workflow 已提交，未在真实 runner 验证 |
+| 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图不计入，超大图不自动降采样 |
+| 配置迁移 | `config_version` 只写不读，无增量迁移链 |
+| 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
+| 安全 | 临时文件权限可再收紧；新解码格式缺超大图前置限制/模糊测试 |
+
+按性价比排序的下一步：
+
+1. **CI 首跑**：三平台 workflow 真跑一次，修依赖；顺手给 `tests/menu_bar.rs` 加平台 `cfg`。
+2. **跨平台实机**：Windows/Linux 跑一遍回收站、窗口内菜单栏、Settings 平台可见项。
+3. **收尾体验**：最近文件系统图标、窗口自动尺寸扣减。
+4. **性能**：用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample，再决定超大图降采样/分段加载。
+5. **分发**：deb/rpm/msi；正式签名/公证只在公开发布前做。
 
 ## 运行
 
@@ -185,12 +231,61 @@ File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`
 快捷键等价物由 keymap 自动显示。右键菜单没有原生 API，由 `src/ui/menu.rs` 自绘。
 Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列表会失效）。
 
+菜单是状态快照：图片加载、全屏切换、设置变化后要 `refresh_menus(cx)` / `cx.set_menus(...)`。
+新增菜单项时同步更新 Action、快捷键表（需要时）和右键菜单；条目统一改
+`main_window/context_menu.rs` 的 `*_menu_entries()`，右键菜单与窗口内菜单栏会同时生效。
+
 ### 平台层
 
 Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、配置目录、平台文案、快捷键格式
 统一走 `src/platform/Platform`。macOS 用 `NSFileManager`/CoreFoundation；
 Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原路径 restore。
 新增平台能力时扩展 trait，不要在 UI 代码里散落 `cfg(target_os)`。
+
+### 状态与设置
+
+- 全局 `AppState`：`prefs`、`active_main`、`main_windows`、`window_titles`、对话框句柄、
+  `has_image`、`fullscreen`、`any_slideshow`、`latest_update_version`。
+- Settings 持久化为 JSON，修改后调用 `AppState::save()`；保存只把快照交给后台 writer 线程，
+  连续写入会合并，退出前 `Preferences::flush()` 等待落盘。
+- 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；
+  隐藏标题栏、Dock 最近文件、窗口几何已接入。
+- 对话框通过 `raise_existing` / 存储 handle 复用；显示统一走 `defer_show`。
+
+### 解码、动画与缓存
+
+- **扫描与加载**：`Folder::scan` 在后台执行，用 generation 丢弃过期结果；打开与预加载
+  共用同一个 in-flight 解码任务（按 path + rotation + color mode 去重），
+  导航到正在预加载的文件不会重复解码。
+- **大图**：静态图用 mmap 解码；超过 8 GiB 拒绝。预加载按解码内存计预算
+  （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
+- **缓存上限**：每窗口有模式预算，另加进程级 2 GiB 上限；超限时各窗口按 LRU 清理；
+  当前显示的文档不入缓存。
+- **动画按需解码**：超过 128 MiB 的 GIF/WebP/APNG，打开时只解析容器元数据并解前 6 帧，
+  之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
+  所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、共享窗口读帧；
+  `Save Frame As`/Copy 走 `ensure()`。小动画仍整段解码；2 GiB / 10000 帧上限保留。
+- **ICC**：解码时取内嵌 profile，用 `qcms::Transform::new(src, dst, BGRA8, Perceptual)`
+  原地转换；目标 profile 用 CoreGraphics 取；源=目标时跳过。
+- **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
+  `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。静态图后台任务 +
+  generation 防竞态；动画帧在后台预缩放（4MP/帧预算、4 帧缓存）；50ms debounce。
+- **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
+  i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`。
+- **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、
+  静态/动画 resample 的耗时。
+
+### 已知风险与注意
+
+1. 解码在后台线程；切图靠 `load_token` 丢弃旧结果，不要去掉 token 检查。
+2. `RenderImage` 全程 BGRA；重采样直接对 BGRA 做，不要来回转 RGBA。
+3. SVG 固定 4096px/32× 栅格化，极限放大仍会糊。
+4. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须 `suppress_window_resize()`。
+5. `any_slideshow` 仍是应用级标志；窗口注册表已做失效 entity 清理。
+6. Window 菜单窗口列表由本项目生成（AppKit `setWindowsMenu:` 在翻译后失效），
+   对话框另设 `setExcludedFromWindowsMenu:` 双保险，但隐藏对话框仍可能出现在自动列表。
+7. `--settings` / `--welcome` / `--about` 是开发开关。
+8. 受限沙箱才会出现 `~/Library` 写入告警，正常 IDE/终端不会出现。
 
 ## 测试与 CI
 
@@ -203,6 +298,8 @@ cargo clippy --all-targets
 
 - `tests/menu_bar.rs` 断言窗口内菜单栏存在，但 macOS 走原生菜单栏、`visible()` 恒为 false，
   所以在 macOS 必然失败；Windows/Linux 通过。修法：加平台 `cfg` 或按平台断言。
+- 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
+  Windows/Linux 尚未实机运行。
 - 纯逻辑（视口、排序、重采样目标尺寸、ICC 模式映射）有单测；GPUI 交互仍需真机验证。
 - `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
   `check-cross.yml` 额外验证 `src/platform` 的三目标编译。
