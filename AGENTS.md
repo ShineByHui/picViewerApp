@@ -89,8 +89,8 @@ cargo build --release --offline
 - **确有必要才运行**：用户要求、排查已报告的问题、或改动落在高风险纯逻辑
   （`viewport`/`folder`/`image_document`/`settings`）且没有其他验证手段时，才跑 `cargo test --offline`。
 - **完整测试的平台差异**：
-  - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏，
-    这一例会失败（`menu_bar::visible()` 在 macOS 恒为 false，尚未加 `cfg` 限制）；
+  - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏
+    （`menu_bar::visible()` 恒为 false），文件顶部已加 `#![cfg(not(target_os = "macos"))]`，macOS 上 0 例；
   - `tests/dialogs.rs` 已用 `#[cfg(not(target_os = "macos"))]` 限定，macOS 上是 0 例；
   - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，需要先 `init` + `register_global_actions` +
     `rebind_keys`，并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。

@@ -6,6 +6,10 @@
 //! window: the bar must lay out its labels, and clicking a label must open its
 //! dropdown, switch between labels and close again.
 
+// macOS uses the native menu bar and never draws this one, so `visible()` is
+// always false there; the whole file would only produce a guaranteed failure.
+#![cfg(not(target_os = "macos"))]
+
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};

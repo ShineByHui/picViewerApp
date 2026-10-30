@@ -114,7 +114,7 @@
 
 按性价比排序的下一步：
 
-1. **CI 首跑**：三平台 workflow 真跑一次，修依赖；顺手给 `tests/menu_bar.rs` 加平台 `cfg`。
+1. **CI 首跑**：三平台 workflow 真跑一次，修依赖。
 2. **跨平台实机**：Windows/Linux 跑一遍回收站、窗口内菜单栏、Settings 平台可见项。
 3. **收尾体验**：最近文件系统图标、窗口自动尺寸扣减。
 4. **性能**：用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample，再决定超大图降采样/分段加载。
@@ -292,12 +292,12 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
 ```bash
 cargo build
 cargo test --lib          # 97 passed + 4 ignored
-cargo test                # macOS 上 tests/menu_bar.rs 会失败（见下）
+cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```
 
-- `tests/menu_bar.rs` 断言窗口内菜单栏存在，但 macOS 走原生菜单栏、`visible()` 恒为 false，
-  所以在 macOS 必然失败；Windows/Linux 通过。修法：加平台 `cfg` 或按平台断言。
+- `tests/menu_bar.rs` 验证窗口内菜单栏，只在 Windows/Linux 有意义——macOS 走原生菜单栏、
+  `visible()` 恒为 false，所以文件顶部加了 `#![cfg(not(target_os = "macos"))]`，macOS 上是 0 例。
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
   Windows/Linux 尚未实机运行。
 - 纯逻辑（视口、排序、重采样目标尺寸、ICC 模式映射）有单测；GPUI 交互仍需真机验证。
