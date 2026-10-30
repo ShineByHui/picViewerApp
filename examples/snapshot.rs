@@ -12,6 +12,7 @@ use gpui_kit::{AppContext, Context, Window, point, px};
 use picviewer::{
     dialogs::{
         about::AboutDialog,
+        export::ExportDialog,
         info::{FileInfo, InfoDialog},
         message::MessageDialog,
         open_with::OpenWithDialog,
@@ -147,6 +148,21 @@ fn main() {
         },
     );
     save(&mut cx, options_handle, "settings-color.png");
+
+    // Export options dialog.
+    let document = ImageDocument::load(&demo).expect("demo image");
+    let export_source = demo.clone();
+    let (export_handle, export_view) =
+        snapshot::open(&mut cx, 400., 260., |_, cx| cx.new(ExportDialog::new));
+    snapshot::update(
+        &mut cx,
+        export_handle,
+        export_view,
+        move |this: &mut ExportDialog, _window: &mut Window, cx: &mut Context<ExportDialog>| {
+            this.reset(document, Some(export_source.clone()), 0, cx);
+        },
+    );
+    save(&mut cx, export_handle, "export.png");
 
     // Dark welcome/about screens.
     let (welcome_handle, _) =
