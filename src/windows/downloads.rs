@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Download an image URL to a temporary file and open it.
+///
+/// Mirrors qView's Open URL flow: a cancellable progress window, a size cap, and
+/// validation of the downloaded bytes before they reach the viewer.
 pub fn open_url(cx: &mut App, url: String) {
     const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
     const CHUNK: usize = 64 * 1024;
@@ -136,6 +140,7 @@ pub fn open_url(cx: &mut App, url: String) {
     })
     .detach();
 }
+/// Show (or reuse) the download progress window and return its cancel flag.
 fn open_download_progress(
     cx: &mut App,
 ) -> (

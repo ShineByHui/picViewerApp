@@ -107,6 +107,13 @@ fn raise_existing(
     }
     false
 }
+/// Whether a cached dialog window can still be shown.
+///
+/// macOS hides dialogs with `orderOut:` instead of closing them, so the stored
+/// handle stays valid and can be re-shown. Windows and Linux really destroy the
+/// window when a dialog is dismissed, which leaves the cached handle — and the
+/// view inside it — dangling; those have to be replaced by a fresh window
+/// rather than "shown" again (which used to make the dialog vanish for good).
 fn dialog_window_alive(handle: gpui_kit::AnyWindowHandle, cx: &mut App) -> bool {
     handle.update(cx, |_, _, _| {}).is_ok()
 }
@@ -354,6 +361,7 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         defer_show(handle, cx);
     }
 }
+/// Show a simple OK-only error dialog, reusing the message window slot.
 pub fn open_alert(cx: &mut App, message: String) {
     let (window, view) = {
         let state = cx.global::<AppState>();

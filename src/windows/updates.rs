@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// Query a small JSON update feed. The feed URL is supplied at runtime so the
+/// app stays independent of a particular hosting provider.
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -11,6 +13,7 @@ fn unix_now() -> i64 {
 pub fn check_for_updates(cx: &mut App) {
     check_updates(cx, false);
 }
+/// `startup` mirrors qView's 4-hour throttled startup check.
 pub fn check_updates(cx: &mut App, startup: bool) {
     const STARTUP_INTERVAL_SECS: i64 = 4 * 3600;
     if startup {

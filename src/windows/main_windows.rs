@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The window currently showing `path`, if any. This keeps dialogs and
+/// background operations attached to the window that opened them even when
+/// another main window becomes active.
 pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<MainWindow>> {
     cx.global::<AppState>()
         .main_windows
@@ -13,6 +16,8 @@ pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<Ma
                 .unwrap_or(false)
         })
 }
+/// Directory to start file dialogs in: the last used one, else the current
+/// image's folder, else the home directory.
 pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf {
     let state = cx.global::<AppState>();
     if let Some(dir) = state.prefs.last_file_dialog_dir.as_ref()
@@ -29,6 +34,7 @@ pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
+/// Remember the folder a save/open dialog ended in.
 pub fn remember_dialog_directory(cx: &mut App, path: &std::path::Path) {
     let directory = if path.is_dir() {
         path.to_path_buf()
@@ -47,6 +53,8 @@ pub fn remember_dialog_directory(cx: &mut App, path: &std::path::Path) {
         state.save();
     }
 }
+/// The main window that actions should target. Prefer the window that most
+/// recently rendered while active, then the most recently opened one.
 pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     let state = cx.global::<AppState>();
     if let Some(view) = state.active_main.clone()
@@ -61,6 +69,8 @@ pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
         .find(|view| entity_is_alive(view, cx))
         .cloned()
 }
+/// Open a recent file in a window that has no image yet, matching qView's
+/// `getMainWindow(shouldBeEmpty)` behavior.
 pub fn open_recent(cx: &mut App, index: usize) {
     let path = cx
         .global::<AppState>()
@@ -77,6 +87,8 @@ pub fn open_recent(cx: &mut App, index: usize) {
         open_main_window(cx, Some(path));
     }
 }
+/// A main window that is not currently showing an image. qView prefers such a
+/// window for Open URL / Open Recent so an existing image is not replaced.
 pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     cx.global::<AppState>()
         .main_windows
@@ -89,12 +101,14 @@ pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
                 .unwrap_or(false)
         })
 }
+/// Prefer an empty window, then the active one.
 pub fn aim_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     empty_main_view(cx).or_else(|| active_main_view(cx))
 }
 pub fn entity_is_alive(view: &Entity<MainWindow>, cx: &App) -> bool {
     view.downgrade().read_with(cx, |_, _| ()).is_ok()
 }
+/// Drop references to closed main windows and repair `active_main`.
 pub fn prune_main_windows(cx: &mut App) {
     let windows = cx.global::<AppState>().main_windows.clone();
     let alive: Vec<Entity<MainWindow>> = windows
@@ -118,6 +132,7 @@ pub fn prune_main_windows(cx: &mut App) {
         state.active_main = alive.last().cloned();
     }
 }
+/// Raise the Nth main window, mirroring AppKit's Window menu entries.
 pub fn focus_main_window(cx: &mut App, index: usize) {
     let target = cx
         .global::<AppState>()
@@ -134,6 +149,8 @@ pub fn focus_main_window(cx: &mut App, index: usize) {
     // from the menu item's target.
     target.update(cx, |_, cx| cx.notify());
 }
+/// Persist the active main window's frame. Used by Cmd+Q/AppleScript quit,
+/// where no window-close callback runs.
 pub fn save_active_window_geometry(cx: &mut App) {
     let handles = cx.windows();
     let handle = cx
@@ -164,6 +181,8 @@ pub fn refresh_menus(cx: &mut App) {
     cx.global_mut::<AppState>().prefs.audit_recents();
     cx.set_menus(app_menu::build(cx));
 }
+/// Let every other main window release cache entries when the process-wide
+/// budget is exceeded. The caller has already trimmed its own cache.
 pub(crate) fn trim_other_window_caches(cx: &mut App, except: gpui_kit::EntityId) {
     let views = cx.global::<AppState>().main_windows.clone();
     for view in views {

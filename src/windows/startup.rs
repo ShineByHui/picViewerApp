@@ -114,6 +114,7 @@ fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
         open_main_window(cx, Some(path));
     }
 }
+/// Dock menu, mirroring qView's New Window + Open entries.
 fn install_dock_menu(cx: &mut App) {
     use gpui_kit::MenuItem;
 
@@ -122,6 +123,8 @@ fn install_dock_menu(cx: &mut App) {
         MenuItem::action(crate::i18n::t("Open..."), actions::Open),
     ]);
 }
+/// Remove `picviewer-url-*` files left behind by a crash. Only files older than
+/// a day are removed, so a concurrently running instance is not disturbed.
 fn cleanup_stale_temp_files() {
     const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
@@ -151,6 +154,10 @@ fn cleanup_stale_temp_files() {
         }
     }
 }
+/// Where `--help` / `--version` text goes.
+///
+/// Released Windows builds use the GUI subsystem and therefore have no console,
+/// so the text has to come back as a dialog; everywhere else it stays on stdout.
 fn show_cli_text(text: &str) {
     #[cfg(all(windows, not(debug_assertions)))]
     crate::platform::message_box("picViewerApp", text);

@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// Split selected paths into images and everything else (directories included).
 fn filter_selected_images(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut images = Vec::new();
     let mut skipped = Vec::new();
@@ -14,6 +15,7 @@ fn filter_selected_images(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
     (images, skipped)
 }
+/// Pick an arbitrary application bundle for "Other…".
 pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: true,
@@ -46,6 +48,7 @@ pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
     })
     .detach();
 }
+/// Execute a confirmed delete against the current main window.
 pub fn perform_delete(cx: &mut App, path: PathBuf, permanent: bool, remember: bool) {
     if remember && !permanent {
         let state = cx.global_mut::<AppState>();
@@ -56,6 +59,7 @@ pub fn perform_delete(cx: &mut App, path: PathBuf, permanent: bool, remember: bo
         view.update(cx, |main, cx| main.perform_delete(path, permanent, cx));
     }
 }
+/// Rename the current file and update the viewer.
 pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
     let Some(parent) = path.parent() else {
         open_alert(cx, "Could not determine the file's folder.".to_string());
@@ -99,6 +103,7 @@ fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
         _ => false,
     }
 }
+/// Show the native multi-file picker and route the selection into windows.
 pub fn open_file_dialog(cx: &mut App) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: true,
