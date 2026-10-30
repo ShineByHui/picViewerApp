@@ -42,7 +42,7 @@ pub struct ProgressDialogs {
 
 /// Menu/command enablement derived from the active main window. Keeping this
 /// as one snapshot prevents the individual `has_*` flags from drifting apart.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct CommandState {
     pub has_image: bool,
     pub has_folder: bool,
@@ -53,6 +53,47 @@ pub struct CommandState {
     pub active_slideshow: bool,
     pub active_image_path: Option<std::path::PathBuf>,
 }
+
+impl CommandState {
+    /// Fields that decide the menu's labels and enablement, excluding the
+    /// current image. Used to keep slideshow ticks from rebuilding the menu.
+    pub fn stable_menu_eq(&self, other: &Self) -> bool {
+        self.has_image == other.has_image
+            && self.has_folder == other.has_folder
+            && self.has_undo == other.has_undo
+            && self.fullscreen == other.fullscreen
+            && self.active_slideshow == other.active_slideshow
+    }
+
+    /// The Open With submenu is built from the file's extension, so moving
+    /// between files with the same extension does not change the menu.
+    fn same_extension(&self, other: &Self) -> bool {
+        match (
+            self.active_image_path
+                .as_deref()
+                .and_then(|path| path.extension()),
+            other
+                .active_image_path
+                .as_deref()
+                .and_then(|path| path.extension()),
+        ) {
+            (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl PartialEq for CommandState {
+    fn eq(&self, other: &Self) -> bool {
+        self.stable_menu_eq(other)
+            && self.has_animation == other.has_animation
+            && self.animation_paused == other.animation_paused
+            && self.same_extension(other)
+    }
+}
+
+impl Eq for CommandState {}
 
 #[derive(Default)]
 pub struct Dialogs {
@@ -143,6 +184,26 @@ mod tests {
         assert!(!state.fullscreen);
         assert!(!state.active_slideshow);
         assert!(state.active_image_path.is_none());
+    }
+
+    #[test]
+    fn menu_state_ignores_paths_with_the_same_extension() {
+        let first = CommandState {
+            has_image: true,
+            active_image_path: Some(std::path::PathBuf::from("/photos/one.jpg")),
+            ..CommandState::default()
+        };
+        let second = CommandState {
+            active_image_path: Some(std::path::PathBuf::from("/photos/two.JPG")),
+            ..first.clone()
+        };
+        assert_eq!(first, second);
+
+        let different = CommandState {
+            active_image_path: Some(std::path::PathBuf::from("/photos/three.png")),
+            ..first.clone()
+        };
+        assert_ne!(first, different);
     }
 
     #[test]

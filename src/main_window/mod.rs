@@ -972,12 +972,24 @@ impl MainWindow {
             return;
         }
         let current = cx.global::<AppState>().commands.clone();
-        if active_id != Some(entity_id) || current != desired {
+        if active_id == Some(entity_id) && current == desired {
+            return;
+        }
+        {
             let state = cx.global_mut::<AppState>();
             state.active_main = Some(entity);
-            state.commands = desired;
-            cx.set_menus(crate::app_menu::build(cx));
+            state.commands = desired.clone();
         }
+        // A slideshow advances the image every tick. Rebuilding the native menu
+        // closes whatever menu the user has open, so while playback is running
+        // only rebuild when the menu structure (not the image) changes.
+        if active_id == Some(entity_id)
+            && desired.active_slideshow
+            && current.stable_menu_eq(&desired)
+        {
+            return;
+        }
+        cx.set_menus(crate::app_menu::build(cx));
     }
 
     fn refresh_file_info(&self, cx: &mut Context<Self>) {
