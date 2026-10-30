@@ -202,7 +202,7 @@ src/
   viewport.rs        适配/缩放/平移数学
   folder.rs          目录扫描、排序、前后导航
   platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置
-  main_window/       编排与 Render；session/service/viewport/resample/playback/chrome 控制器
+  main_window/       编排与窗口副作用（mod.rs）、元素树（view.rs）；session/service/viewport/resample/playback/chrome 控制器
   dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With …
   ui/                窗口 facade、自绘菜单、表单控件
   snapshot.rs        无头渲染辅助（仅 snapshot feature）

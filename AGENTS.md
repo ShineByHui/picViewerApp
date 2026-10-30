@@ -14,7 +14,7 @@
   基线是上游 `main` 分支（最新发布 7.1 之后）；macOS 克隆当前 HEAD `b436dff`（2026-10-23），
   Windows 克隆可能更旧，以 `git -C <qView 路径> log -1` 为准。
 - **技术栈**：Rust 2024、`gpui-kit` 0.8.0（底层 `gpui-pre =0.3.9`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
-- **规模**：`src/` 约 55 个文件；`main_window/mod.rs` 仍是编排核心，状态与重采样/加载已拆到子模块。
+- **规模**：`src/` 约 55 个文件；`main_window/mod.rs` 仍是编排核心，状态、视图与重采样/加载已拆到子模块。
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
 - **图形/界面语言**：界面源字符串用英文，运行时走 `i18n::t()` 查 qView 翻译表；默认简体中文。
 
@@ -45,7 +45,7 @@ cargo build --release --offline
 | `src/app_state.rs` | 全局偏好、最近文件、`CommandState`、窗口注册表与 `Dialogs` 注册表 |
 | `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
 | `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
-| `src/main_window/` | `mod.rs` 编排与 Render；`session` / `document_service` / `viewport_controller` / `resample_controller` / `playback` / `chrome` 控制器；`animation` / `context_menu` / `menu_bar` |
+| `src/main_window/` | `mod.rs` 编排与 `sync_window_state`；`view.rs` 元素树；`session` / `document_service` / `viewport_controller` / `resample_controller` / `playback` / `chrome` 控制器；`animation` / `context_menu` / `menu_bar` |
 | `src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
 | `src/viewport.rs` / `src/folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
 | `src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |

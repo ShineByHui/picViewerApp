@@ -1,0 +1,399 @@
+//! Element tree for the main window.
+//!
+//! `MainWindow::render` first applies the frame's window-level side effects in
+//! `sync_window_state`, then hands the resulting settings to `render_root`,
+//! which only builds elements. Keeping the two apart makes the view easy to
+//! read and leaves the platform calls in one place.
+
+use super::*;
+
+impl MainWindow {
+    /// Build the viewer, status overlays, context menu and in-window menu bar.
+    ///
+    /// `settings` and `fullscreen` come from [`MainWindow::sync_window_state`],
+    /// which has already applied the window-level side effects for this frame.
+    pub(super) fn render_root(
+        &mut self,
+        settings: RenderSettings,
+        fullscreen: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = Palette::for_window(window);
+        let background = settings.background;
+        let foreground = if perceived_brightness(background) > 0.5 {
+            0x000000
+        } else {
+            0xFFFFFF
+        };
+        let viewport_size = viewer_size(settings.menu_bar_enabled, window);
+        let mut root = div()
+            .id("main-window")
+            .relative()
+            .size_full()
+            .bg(rgb(background))
+            .text_color(rgb(foreground))
+            .track_focus(&self.focus_handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    self_focus(window, this, cx);
+                    if event.click_count == 2 {
+                        this.viewport.drag = None;
+                        this.toggle_full_screen(window, cx);
+                        return;
+                    }
+                    // qView's "Ctrl + drag to move window": the platform
+                    // modifier (⌘ on macOS, Ctrl elsewhere) drags the whole
+                    // window instead of panning the image.
+                    let ctrl_drag = app_state::state(cx).settings().ctrl_drag_window
+                        && (event.modifiers.platform || event.modifiers.control);
+                    if ctrl_drag && !window.is_fullscreen() {
+                        this.viewport.drag = None;
+                        window.start_window_move();
+                        return;
+                    }
+                    if this.session.document.is_some() {
+                        this.viewport.drag = Some(DragState {
+                            last: event.position,
+                        });
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.reset_zoom(window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(gpui_kit::NavigationDirection::Back),
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.step_file(-1, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(gpui_kit::NavigationDirection::Forward),
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.step_file(1, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    self_focus(window, this, cx);
+                    this.viewport.drag = None;
+                    this.open_context_menu_at(event.position, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                let Some(drag) = this.viewport.drag else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.viewport.drag = None;
+                    return;
+                }
+                let dx = event.position.x.as_f32() - drag.last.x.as_f32();
+                let dy = event.position.y.as_f32() - drag.last.y.as_f32();
+                if dx == 0.0 && dy == 0.0 {
+                    return;
+                }
+                this.viewport.drag = Some(DragState {
+                    last: event.position,
+                });
+                let Some((image_width, image_height)) = this
+                    .session
+                    .document
+                    .as_ref()
+                    .map(|document| (document.meta.width as f32, document.meta.height as f32))
+                else {
+                    return;
+                };
+                let settings = app_state::state(cx).settings().clone();
+                let viewport = viewer_size(settings.menu_bar_enabled, window);
+                this.viewport.view.pan_by(
+                    dx,
+                    dy,
+                    viewport.width.as_f32(),
+                    viewport.height.as_f32(),
+                    image_width,
+                    image_height,
+                );
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
+                    this.viewport.drag = None;
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
+                    this.viewport.drag = None;
+                }),
+            )
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+                this.handle_scroll(event, window, cx);
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, window, cx| {
+                let factor = (1.0 + event.delta).max(0.05);
+                let cursor_zoom = app_state::state(cx).settings().cursor_zoom;
+                let anchor =
+                    cursor_zoom.then_some((event.position.x.as_f32(), event.position.y.as_f32()));
+                let target = this.viewport.view.scale * factor;
+                this.zoom_to_scale(target, anchor, window, cx);
+                cx.stop_propagation();
+            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                this.open_dropped_files(paths.paths().to_vec(), cx);
+            }))
+            .on_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if event.keystroke.key != "escape" {
+                        return;
+                    }
+                    if this.context_menu.is_some() {
+                        cx.stop_propagation();
+                        this.close_context_menu(cx);
+                    } else if this.chrome.menu_bar.is_some() {
+                        cx.stop_propagation();
+                        this.close_menu_bar_menu(cx);
+                    } else if window.is_fullscreen() {
+                        cx.stop_propagation();
+                        this.toggle_full_screen(window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ToggleFullScreen, window, cx| {
+                this.toggle_full_screen(window, cx);
+            }));
+
+        root = Self::attach_actions(root, cx);
+
+        // qView shows its menu bar only while `menubarenabled` is set; when the
+        // setting is switched off while a menu is open, drop it too.
+        let menu_bar_visible = menu_bar::visible(settings.menu_bar_enabled);
+        if !menu_bar_visible {
+            self.chrome.menu_bar = None;
+            // The prepaint listener only runs while the bar is drawn; drop the
+            // stale label bounds so nobody anchors a dropdown to them.
+            self.chrome.menu_bar_bounds.borrow_mut().clear();
+        }
+
+        let mut viewport = div()
+            .id("viewer-viewport")
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_hidden();
+
+        let render =
+            self.resample
+                .current_render(self.session.document.as_ref(), &mut self.playback, cx);
+        if let (Some(document), Some(render)) = (&self.session.document, render) {
+            let image_width = document.meta.width as f32;
+            let image_height = document.meta.height as f32;
+            let (display_width, display_height) =
+                self.viewport.view.display_size(image_width, image_height);
+            let (origin_x, origin_y) = self.viewport.view.origin(
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+                display_width,
+                display_height,
+            );
+            viewport = viewport.child(
+                div()
+                    .absolute()
+                    .left(px(origin_x))
+                    .top(px(origin_y))
+                    .w(px(display_width.max(1.0)))
+                    .h(px(display_height.max(1.0)))
+                    .child(
+                        img(render)
+                            .id("viewer-image")
+                            .size_full()
+                            .object_fit(ObjectFit::Fill),
+                    ),
+            );
+        } else if let Some(error) = &self.session.image_error {
+            viewport = viewport.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .text_color(rgb(foreground))
+                            .child(crate::i18n::t("Unable to open image")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(0x9A9A9F))
+                            .child(self.session.title_text.clone()),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(460.))
+                            .text_size(px(11.5))
+                            .text_color(rgb(0x8A8A8F))
+                            .child(error.to_string()),
+                    ),
+            );
+        } else if self.session.loading {
+            viewport = viewport.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .text_color(rgb(0x9A9A9F))
+                    .child(crate::i18n::t("Loading…")),
+            );
+        }
+
+        let mut content = div().flex().flex_col().size_full();
+        if menu_bar_visible {
+            content = content.child(self.render_menu_bar(cx, palette));
+        }
+        content = content.child(viewport);
+        let mut root = root.child(content);
+
+        if self.playback.animation_buffering {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .bg(gpui_kit::rgba(0x000000AA))
+                    .text_size(px(11.))
+                    .text_color(rgb(0xFFFFFF))
+                    .child(crate::i18n::t("Buffering…")),
+            );
+        }
+
+        if self.playback.active {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom(px(10.))
+                    .right(px(10.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .bg(gpui_kit::rgba(0x000000AA))
+                    .text_size(px(11.))
+                    .text_color(rgb(0xFFFFFF))
+                    .child(crate::i18n::t("Slideshow running")),
+            );
+        }
+
+        if fullscreen && settings.fullscreen_details {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .w_full()
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui_kit::rgba(0x00000099))
+                    .text_size(px(13.))
+                    .text_color(rgb(0xFFFFFF))
+                    .child(self.window_title(&settings)),
+            );
+        }
+
+        let mut overlays: Vec<AnyElement> = Vec::new();
+        if let Some(menu_state) = self.context_menu {
+            let mut entries = self.context_menu_entries(cx);
+            crate::i18n::translate_entries(&mut entries);
+
+            let close: MenuClose<Self> = Rc::new(|this, _window, cx| {
+                this.close_context_menu(cx);
+            });
+            let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
+                if let Some(menu) = &mut this.context_menu {
+                    menu.open_submenu = index;
+                }
+                cx.notify();
+            });
+            let select: MenuSelect<Self> = Rc::new(|this, action, window, cx| {
+                this.context_menu = None;
+                window.dispatch_action(action, cx);
+                cx.notify();
+            });
+
+            let close_for_backdrop = close.clone();
+            overlays.push(menu::backdrop(cx, close_for_backdrop, px(0.), 90));
+            overlays.push(menu::context_menu(
+                cx,
+                entries,
+                menu_state.position,
+                menu_state.open_submenu,
+                window.viewport_size().width,
+                palette,
+                hover,
+                select,
+                close,
+            ));
+        }
+
+        // The menu bar dropdown. Its backdrop starts below the bar, so the
+        // other top-level labels stay hoverable and switch the open menu.
+        if let Some(state) = self.chrome.menu_bar
+            && let Some((_, mut entries)) = self.menu_bar_menus(cx).into_iter().nth(state.index)
+        {
+            crate::i18n::translate_entries(&mut entries);
+            let position = self.menu_bar_anchor(state.index);
+            let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));
+            let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
+                if let Some(state) = &mut this.chrome.menu_bar {
+                    state.open_submenu = index;
+                }
+                cx.notify();
+            });
+            let select: MenuSelect<Self> = Rc::new(|this, action, window, cx| {
+                this.chrome.menu_bar = None;
+                window.dispatch_action(action, cx);
+                cx.notify();
+            });
+
+            let close_for_backdrop = close.clone();
+            overlays.push(menu::backdrop(
+                cx,
+                close_for_backdrop,
+                px(menu_bar::MENU_BAR_HEIGHT),
+                90,
+            ));
+            overlays.push(menu::context_menu(
+                cx,
+                entries,
+                position,
+                state.open_submenu,
+                window.viewport_size().width,
+                palette,
+                hover,
+                select,
+                close,
+            ));
+        }
+
+        root.children(overlays)
+        .into_any_element()
+    }
+}
