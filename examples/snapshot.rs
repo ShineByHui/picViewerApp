@@ -37,8 +37,27 @@ fn main() {
 
     let mut cx = snapshot::context();
 
+    // `--check` renders every screen and fails on a blank/missing frame. This is
+    // the mode CI runs; without it the PNGs are written for manual inspection.
+    let check = std::env::args().any(|arg| arg == "--check");
     let save = |cx: &mut snapshot::HeadlessContext, handle, name: &str| {
-        snapshot::capture(cx, handle, &shots.join(name).to_string_lossy());
+        if !check {
+            snapshot::capture(cx, handle, &shots.join(name).to_string_lossy());
+            return;
+        }
+        let image = snapshot::screenshot(cx, handle);
+        let colors = image
+            .pixels()
+            .map(|pixel| pixel.0)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        assert!(image.width() > 0 && image.height() > 0, "{name} is empty");
+        assert!(colors > 8, "{name} rendered blank ({colors} colours)");
+        println!(
+            "ok {name} ({}x{}, {colors} colours)",
+            image.width(),
+            image.height()
+        );
     };
 
     // Main window, context menu and submenu.

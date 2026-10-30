@@ -91,11 +91,13 @@ cargo build --release --offline
 - **完整测试的平台差异**：
   - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏
     （`menu_bar::visible()` 恒为 false），文件顶部已加 `#![cfg(not(target_os = "macos"))]`，macOS 上 0 例；
-  - `tests/dialogs.rs` 已用 `#[cfg(not(target_os = "macos"))]` 限定，macOS 上是 0 例；
+  - `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 走隐藏窗口复用路径，
+    其他平台走销毁后重建路径；
   - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，需要先 `init` + `register_global_actions` +
     `rebind_keys`，并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。
-- **界面改动**：不做自动截图比对；需要目视确认时按用户要求跑
+- **界面改动**：不做像素基线比对；需要目视确认时按用户要求跑
   `--example snapshot`（macOS/Linux），Windows 上由用户真机查看。
+  空窗口冒烟检查用 `--example snapshot --features snapshot -- --check`（CI 的 macOS job 会跑）。
 
 ## 7. 提交与协作
 

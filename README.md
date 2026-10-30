@@ -163,6 +163,9 @@ cargo run --offline --example snapshot --features snapshot
 用 GPUI 的 Metal 无头渲染器把每个界面输出到 `target/screenshots/`（已 gitignore）。
 `snapshot` feature 不进入正式二进制；截图不含原生标题栏，改 UI 后需重跑并肉眼检查。
 
+加 `-- --check` 时不写文件，改为逐屏断言"非空、不是纯色"（空窗口/布局失败会直接失败），
+CI 的 macOS job 会跑这一项；像素基线与机器字体渲染相关，因此不做逐像素比对。
+
 ## 打包
 
 **不需要任何证书**，也不支持交叉打包；三平台各自在对应系统上用同一 commit 构建，
@@ -307,6 +310,8 @@ cargo clippy --all-targets
 
 - `tests/menu_bar.rs` 验证窗口内菜单栏，只在 Windows/Linux 有意义——macOS 走原生菜单栏、
   `visible()` 恒为 false，所以文件顶部加了 `#![cfg(not(target_os = "macos"))]`，macOS 上是 0 例。
+- `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 断言隐藏窗口被复用，
+  其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
   Windows/Linux 尚未实机运行。
 - 纯逻辑（视口、排序、重采样目标尺寸、ICC 模式映射）有单测；GPUI 交互仍需真机验证。

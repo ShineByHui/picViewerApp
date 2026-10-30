@@ -2,18 +2,15 @@
 //!
 //! macOS hides dialog windows (`orderOut:`) so the same window can be shown
 //! again, but Windows and Linux destroy them on close. Reopening therefore has
-//! to build a fresh window instead of trying to re-show the dead cached handle —
-//! which is exactly what used to make Settings disappear for good after OK.
+//! to reuse the live handle on macOS and build a fresh window instead of trying
+//! to re-show a dead cached handle on the other platforms — the latter is what
+//! used to make Settings disappear for good after OK.
 
-#[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
 
-#[cfg(not(target_os = "macos"))]
-use gpui::TestAppContext;
-#[cfg(not(target_os = "macos"))]
+use gpui::{TestAppContext, Window};
 use picviewer::app_state::AppState;
 
-#[cfg(not(target_os = "macos"))]
 fn temp_dir(tag: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "picviewer-dialogs-{tag}-{}-{}",
@@ -28,7 +25,14 @@ fn temp_dir(tag: &str) -> PathBuf {
     path
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Dismiss a dialog the way its own close path does on this platform.
+fn dismiss(window: &mut Window) {
+    #[cfg(target_os = "macos")]
+    picviewer::ui::window::hide_window(window);
+    #[cfg(not(target_os = "macos"))]
+    window.remove_window();
+}
+
 #[gpui::test]
 async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) {
     let dir = temp_dir("settings");
@@ -57,9 +61,8 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
         "the first Settings window should be alive"
     );
 
-    // Dismiss it the way the OK button does on Windows/Linux.
     first
-        .update(cx, |_, window, _| window.remove_window())
+        .update(cx, |_, window, _| dismiss(window))
         .expect("dismissing the window");
 
     let second = cx.update(|cx| {
@@ -71,6 +74,11 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
     assert!(
         second.update(cx, |_, _, _| ()).is_ok(),
         "the reopened Settings window must not be the dead cached handle"
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        second, first,
+        "macOS keeps the dialog window alive and reuses the same handle"
     );
     assert_eq!(
         cx.update(|cx| cx.global::<AppState>().dialogs.options.view.is_some()),

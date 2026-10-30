@@ -57,10 +57,15 @@ pub fn render(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
+/// Render two frames and return the window image without writing it to disk.
+pub fn screenshot(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) -> image::RgbaImage {
+    render(cx, handle);
+    render(cx, handle);
+    cx.capture_screenshot(handle).expect("capture screenshot")
+}
+
 pub fn capture(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, path: &str) {
-    render(cx, handle);
-    render(cx, handle);
-    let image = cx.capture_screenshot(handle).expect("capture screenshot");
+    let image = screenshot(cx, handle);
     image.save(path).expect("save screenshot");
     println!("saved {path} ({}x{})", image.width(), image.height());
 }
