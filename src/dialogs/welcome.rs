@@ -12,6 +12,7 @@ use crate::{
 pub struct WelcomeDialog {
     focus_handle: FocusHandle,
     first_frame: bool,
+    applied_language: String,
 }
 
 impl WelcomeDialog {
@@ -19,12 +20,18 @@ impl WelcomeDialog {
         Self {
             focus_handle: cx.focus_handle(),
             first_frame: true,
+            applied_language: crate::i18n::language(),
         }
     }
 }
 
 impl gpui_kit::Render for WelcomeDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = crate::i18n::language();
+        if self.applied_language != language {
+            self.applied_language = language;
+            window.set_window_title(&crate::i18n::t("Welcome"));
+        }
         if self.first_frame {
             self.first_frame = false;
             crate::ui::window::install_hide_on_close(window, cx);

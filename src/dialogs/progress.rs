@@ -36,6 +36,7 @@ pub struct ProgressDialog {
     finished: bool,
     focus_handle: FocusHandle,
     first_frame: bool,
+    applied_language: String,
 }
 
 impl ProgressDialog {
@@ -54,6 +55,7 @@ impl ProgressDialog {
             finished: false,
             focus_handle: cx.focus_handle(),
             first_frame: true,
+            applied_language: crate::i18n::language(),
         }
     }
 
@@ -110,6 +112,11 @@ impl ProgressDialog {
 
 impl gpui_kit::Render for ProgressDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = crate::i18n::language();
+        if self.applied_language != language {
+            self.applied_language = language;
+            window.set_window_title(&crate::i18n::t("Open URL..."));
+        }
         if self.first_frame {
             self.first_frame = false;
             window_util::configure_dialog_window(window);

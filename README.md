@@ -259,7 +259,8 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
 - 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；
   隐藏标题栏、Dock 最近文件、窗口几何已接入。
 - 语言切换：`OptionsDialog::apply` 调用 `i18n::init` 换表，重建原生菜单并
-  `refresh_windows()`，所有标签在下一帧按新语言重新查表。
+  `refresh_windows()`；所有标签在下一帧按新语言重新查表，各对话框在 render 里检测语言变化后
+  同步自己的窗口标题（标题只在创建时设置，不像标签那样每帧重查）。
 - 对话框通过 `raise_existing` / 存储 handle 复用；显示统一走 `defer_show`。
 
 ### 解码、动画与缓存
