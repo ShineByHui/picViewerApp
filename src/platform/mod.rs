@@ -118,6 +118,36 @@ pub trait OpenWithService: Send + Sync {
     }
 }
 
+/// Outcome of a native file picker.
+pub enum Picked<T> {
+    /// The platform has no native picker; the caller should use GPUI's prompt.
+    Unsupported,
+    /// The user dismissed the panel.
+    Cancelled,
+    /// The user selected something.
+    Selected(T),
+}
+
+/// Native file pickers with image/format filters.
+///
+/// GPUI's `prompt_for_paths` cannot filter by type, so platforms that can offer
+/// a native panel implement this and the window layer falls back to GPUI's
+/// prompt only when the result is [`Picked::Unsupported`].
+pub trait FileDialogs: Send + Sync {
+    fn pick_image_files(&self, _multiple: bool, _directory: Option<&Path>) -> Picked<Vec<PathBuf>> {
+        Picked::Unsupported
+    }
+
+    fn pick_save_path(
+        &self,
+        _directory: &Path,
+        _suggested_name: &str,
+        _extensions: &[&str],
+    ) -> Picked<PathBuf> {
+        Picked::Unsupported
+    }
+}
+
 /// Native window and desktop integration.
 pub trait DesktopShell: Send + Sync {
     /// Apply the "hide titlebar" setting to the active native window.
@@ -236,6 +266,7 @@ pub trait AppPaths: Send + Sync {
 pub trait Platform:
     FileManager
     + OpenWithService
+    + FileDialogs
     + DesktopShell
     + Locale
     + Shortcuts
@@ -248,6 +279,7 @@ pub trait Platform:
 impl<T> Platform for T where
     T: FileManager
         + OpenWithService
+        + FileDialogs
         + DesktopShell
         + Locale
         + Shortcuts

@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::{
-    AppPaths, DesktopShell, FileManager, Locale, OpenWithApp, OpenWithService, PlatformLabels,
-    SettingsVisibility, Shortcuts,
+    AppPaths, DesktopShell, FileDialogs, FileManager, Locale, OpenWithApp, OpenWithService, Picked,
+    PlatformLabels, SettingsVisibility, Shortcuts,
 };
 use crate::errors::FileOpError;
 
@@ -123,6 +123,93 @@ impl OpenWithService for MacPlatform {
             .map_err(|error| {
                 FileOpError::from(format!("could not open {}: {error}", app.display()))
             })
+    }
+}
+
+/// Extensions accepted by the Open panel. Keep in sync with
+/// `image_document::is_image_path`.
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "ico", "heic", "heif", "jp2", "j2k",
+    "jxl", "avif", "svg", "svgz",
+];
+
+fn extension_array(
+    extensions: &[&str],
+) -> objc2::rc::Retained<objc2_foundation::NSArray<objc2_foundation::NSString>> {
+    use objc2_foundation::{NSArray, NSString};
+
+    let strings: Vec<objc2::rc::Retained<NSString>> = extensions
+        .iter()
+        .map(|extension| NSString::from_str(extension))
+        .collect();
+    NSArray::from_retained_slice(&strings)
+}
+
+impl FileDialogs for MacPlatform {
+    fn pick_image_files(&self, multiple: bool, directory: Option<&Path>) -> Picked<Vec<PathBuf>> {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+        use objc2_foundation::{NSString, NSURL};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return Picked::Unsupported;
+        };
+        let panel = NSOpenPanel::openPanel(mtm);
+        panel.setCanChooseFiles(true);
+        panel.setCanChooseDirectories(false);
+        panel.setAllowsMultipleSelection(multiple);
+        if let Some(directory) = directory {
+            let path = NSString::from_str(&directory.to_string_lossy());
+            panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&path)));
+        }
+        let types = extension_array(IMAGE_EXTENSIONS);
+        // Deprecated in favour of allowedContentTypes/UTType; the extension
+        // list keeps the dialog dependency-free and still filters correctly.
+        #[allow(deprecated)]
+        panel.setAllowedFileTypes(Some(&types));
+        if panel.runModal() != NSModalResponseOK {
+            return Picked::Cancelled;
+        }
+        let paths: Vec<PathBuf> = panel
+            .URLs()
+            .iter()
+            .filter_map(|url| url_to_path(&url))
+            .collect();
+        if paths.is_empty() {
+            Picked::Cancelled
+        } else {
+            Picked::Selected(paths)
+        }
+    }
+
+    fn pick_save_path(
+        &self,
+        directory: &Path,
+        suggested_name: &str,
+        extensions: &[&str],
+    ) -> Picked<PathBuf> {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
+        use objc2_foundation::{NSString, NSURL};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return Picked::Unsupported;
+        };
+        let panel = NSSavePanel::savePanel(mtm);
+        let name = NSString::from_str(suggested_name);
+        panel.setNameFieldStringValue(&name);
+        let dir = NSString::from_str(&directory.to_string_lossy());
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&dir)));
+        let types = extension_array(extensions);
+        #[allow(deprecated)]
+        panel.setAllowedFileTypes(Some(&types));
+        if panel.runModal() != NSModalResponseOK {
+            return Picked::Cancelled;
+        }
+        match panel.URL().and_then(|url| url_to_path(&url)) {
+            Some(path) => Picked::Selected(path),
+            None => Picked::Cancelled,
+        }
     }
 }
 

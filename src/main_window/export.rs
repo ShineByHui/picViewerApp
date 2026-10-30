@@ -114,23 +114,22 @@ impl MainWindow {
             .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
             .unwrap_or("frame");
         let suggested = format!("{stem}-{frame}.png");
+        match crate::platform::current().pick_save_path(&directory, &suggested, &["png"]) {
+            crate::platform::Picked::Selected(path) => {
+                crate::windows::remember_dialog_directory(cx, &path);
+                save_frame_to(document, frame, path, cx);
+                return;
+            }
+            crate::platform::Picked::Cancelled => return,
+            crate::platform::Picked::Unsupported => {}
+        }
         let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
         cx.spawn(async move |_this, cx| match receiver.await {
             Ok(Ok(Some(path))) => {
-                cx.update(|cx| crate::windows::remember_dialog_directory(cx, &path));
-                // Encoding a 4K frame takes long enough to be visible if it ran
-                // on the UI thread; do it (and the write) on the executor.
-                let task = cx.background_executor().spawn(async move {
-                    let Some(png) = document.frame_png_bytes(frame) else {
-                        return Err("Could not encode the current frame.".to_string());
-                    };
-                    std::fs::write(&path, png).map_err(|error| {
-                        crate::i18n::tf("Could not save frame: {}", &[&error.to_string()])
-                    })
+                cx.update(|cx| {
+                    crate::windows::remember_dialog_directory(cx, &path);
+                    save_frame_to(document, frame, path, cx);
                 });
-                if let Err(error) = task.await {
-                    cx.update(|cx| crate::windows::open_alert(cx, error));
-                }
             }
             Ok(Err(error)) => {
                 cx.update(|cx| {
@@ -144,6 +143,23 @@ impl MainWindow {
         })
         .detach();
     }
+}
+
+/// Encode and write one animation frame without blocking the UI thread.
+fn save_frame_to(document: ImageDocument, frame: usize, path: PathBuf, cx: &mut gpui_kit::App) {
+    let task = cx.background_executor().spawn(async move {
+        let Some(png) = document.frame_png_bytes(frame) else {
+            return Err("Could not encode the current frame.".to_string());
+        };
+        std::fs::write(&path, png)
+            .map_err(|error| crate::i18n::tf("Could not save frame: {}", &[&error.to_string()]))
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = task.await {
+            cx.update(|cx| crate::windows::open_alert(cx, error));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

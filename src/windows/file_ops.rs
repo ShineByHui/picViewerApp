@@ -15,6 +15,40 @@ fn filter_selected_images(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
     (images, skipped)
 }
+
+/// Route an Open selection into windows (shared by the native and GPUI paths).
+fn open_selected_images(cx: &mut App, paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    if let Some(chosen) = paths.first().cloned() {
+        remember_dialog_directory(cx, &chosen);
+    }
+    // The native panel filters by extension; the GPUI prompt cannot, so apply
+    // qView's extension filter after the fact and tell the user what was skipped.
+    let (paths, skipped) = filter_selected_images(paths);
+    if !skipped.is_empty() {
+        open_alert(
+            cx,
+            crate::i18n::tf(
+                "Skipped {} unsupported file(s).",
+                &[&skipped.len().to_string()],
+            ),
+        );
+    }
+    let mut paths = paths.into_iter();
+    let Some(first) = paths.next() else {
+        return;
+    };
+    if let Some(view) = active_main_view(cx) {
+        view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
+    } else {
+        open_main_window(cx, Some(first));
+    }
+    for path in paths {
+        open_main_window(cx, Some(path));
+    }
+}
 /// Pick an arbitrary application bundle for "Other…".
 pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -106,6 +140,18 @@ fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
 }
 /// Show the native multi-file picker and route the selection into windows.
 pub fn open_file_dialog(cx: &mut App) {
+    // macOS gets an NSOpenPanel restricted to image extensions; other platforms
+    // return Unsupported and keep using GPUI's unfiltered prompt.
+    let directory = dialog_directory(cx, None);
+    match crate::platform::current().pick_image_files(true, Some(&directory)) {
+        crate::platform::Picked::Selected(paths) => {
+            open_selected_images(cx, paths);
+            return;
+        }
+        crate::platform::Picked::Cancelled => return,
+        crate::platform::Picked::Unsupported => {}
+    }
+
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -115,43 +161,7 @@ pub fn open_file_dialog(cx: &mut App) {
 
     cx.spawn(async move |cx| match receiver.await {
         Ok(Ok(Some(paths))) => {
-            if paths.is_empty() {
-                return;
-            }
-            if let Some(chosen) = paths.first().cloned() {
-                cx.update(|cx| remember_dialog_directory(cx, &chosen));
-            }
-            // GPUI's prompt has no name filters, so apply qView's extension
-            // filter after the fact and tell the user what was skipped.
-            let (paths, skipped) = filter_selected_images(paths);
-            if !skipped.is_empty() {
-                cx.update(|cx| {
-                    open_alert(
-                        cx,
-                        crate::i18n::tf(
-                            "Skipped {} unsupported file(s).",
-                            &[&skipped.len().to_string()],
-                        ),
-                    );
-                });
-            }
-            let mut paths = paths.into_iter();
-            let Some(first) = paths.next() else {
-                return;
-            };
-            let main_view = cx.update(|cx| crate::windows::active_main_view(cx));
-            if let Some(view) = main_view {
-                view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
-            } else {
-                cx.update(|cx| {
-                    open_main_window(cx, Some(first));
-                });
-            }
-            for path in paths {
-                cx.update(|cx| {
-                    open_main_window(cx, Some(path));
-                });
-            }
+            cx.update(|cx| open_selected_images(cx, paths));
         }
         Ok(Ok(None)) => {}
         Ok(Err(error)) => {

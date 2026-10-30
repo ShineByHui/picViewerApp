@@ -1,6 +1,6 @@
 [package]
 name = "picViewerApp"
-version = "7.0.34"
+version = "7.0.35"
 edition = "2024"
 rust-version = "1.99"
 description = "A qView-style image viewer UI built with Rust and GPUI"
@@ -38,7 +38,7 @@ fast_image_resize = { version = "6.1", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError", "NSUserDefaults", "NSValue", "NSArray"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSResponder", "NSDocumentController", "NSWorkspace", "NSBitmapImageRep"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSPanel", "NSOpenPanel", "NSSavePanel", "NSResponder", "NSDocumentController", "NSWorkspace", "NSBitmapImageRep"] }
 objc2-core-graphics = { version = "0.3", features = ["CGColorSpace", "CGDirectDisplay", "CGDisplayConfiguration", "CGDataProvider"] }
 objc2-core-foundation = "0.3"
 core-foundation-sys = "0.8"

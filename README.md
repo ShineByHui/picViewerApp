@@ -45,6 +45,7 @@
 - Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
 - Save Image As：把当前图（动画取当前帧）另存为 PNG / JPEG / WebP，后台编码，不阻塞界面。
+- Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows/Linux 用 GPUI 对话框，选完按扩展名筛选并提示。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
 - 更新检查：手动 + 启动 4h 节流；默认读取 Gitee Releases 最新发布，`PICVIEWER_UPDATE_URL`
@@ -82,7 +83,6 @@
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
-| 文件对话框类型过滤 | `QFileDialog::getOpenFileNames` | `prompt_for_paths` 无 filter 参数，选完再过滤 |
 | 系统级安装器 | — | 只有 tar.gz / zip，无 deb/rpm/msi |
 
 ### 行为不完全一致
@@ -94,7 +94,8 @@
 | SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
 | 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
-| Open Recent 图标 | 原生菜单无图标（右键菜单有系统图标） | 全部用 `QFileIconProvider` |
+| Open Recent 图标 | 原生菜单无图标（右键菜单与窗口内菜单栏有系统图标） | 全部用 `QFileIconProvider` |
+| 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel` 按扩展名过滤；Windows/Linux 仍用 GPUI 对话框，选完再筛选 | 全部平台原生过滤 |
 
 补充：
 
@@ -108,7 +109,6 @@
 | --- | --- |
 | i18n 细节 | MIME、技术错误、部分应用名仍可能英文 |
 | 更新 feed | 默认读取 Gitee Releases 最新发布；可用 `PICVIEWER_UPDATE_URL` 覆盖 |
-| 文件对话框类型过滤 | `prompt_for_paths` 无 filter，选完再过滤 |
 | 系统级安装器 | 只有 tar.gz / zip |
 | CI 首跑 | workflow 已提交，未在真实 runner 验证 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图不计入，超大图不自动降采样 |
