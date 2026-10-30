@@ -56,7 +56,6 @@ struct ColorEditor {
 enum Overlay {
     Shortcut(ShortcutEditor),
     Color(ColorEditor),
-    Notice(SharedString),
 }
 
 pub struct OptionsDialog {
@@ -71,7 +70,9 @@ pub struct OptionsDialog {
     select_scroll: Option<ScrollHandle>,
     overlay: Option<Overlay>,
     selected_shortcut: Option<usize>,
-    language_notice_shown: bool,
+    /// Language the window title was last rendered for, so a hot switch can
+    /// retitle this window without re-setting the title every frame.
+    applied_language: String,
     bindings_suspended: bool,
     viewport_height: f32,
     first_frame: bool,
@@ -90,7 +91,7 @@ impl OptionsDialog {
             select_scroll: None,
             overlay: None,
             selected_shortcut: None,
-            language_notice_shown: false,
+            applied_language: crate::i18n::language(),
             bindings_suspended: false,
             viewport_height: 530.,
             first_frame: true,
@@ -104,7 +105,6 @@ impl OptionsDialog {
         self.select_scroll = None;
         self.overlay = None;
         self.selected_shortcut = None;
-        self.language_notice_shown = false;
         self.restore_bindings(cx);
         cx.notify();
     }
@@ -116,11 +116,17 @@ impl OptionsDialog {
         self.draft != Settings::default() || self.draft_shortcuts != shortcuts::default_map()
     }
     fn apply(&mut self, cx: &mut Context<Self>) {
+        let language_changed = cx.global::<AppState>().settings().language != self.draft.language;
         {
             let state = cx.global_mut::<AppState>();
             state.prefs.options = self.draft.clone();
             state.prefs.shortcuts = self.draft_shortcuts.clone();
             state.save();
+        }
+        if language_changed {
+            // Every label is looked up during render, so swapping the table
+            // before menus are rebuilt is enough to change language live.
+            crate::i18n::init(&self.draft.language);
         }
         crate::windows::rebind_keys(cx);
         crate::windows::refresh_menus(cx);
@@ -131,6 +137,9 @@ impl OptionsDialog {
                 main.apply_settings_changes(cx);
                 cx.notify();
             });
+        }
+        if language_changed {
+            cx.refresh_windows();
         }
         self.open_select = None;
         self.select_scroll = None;
@@ -160,19 +169,12 @@ impl OptionsDialog {
             SelectId::CropMode => self.draft.crop_mode = index as i32,
             SelectId::ColorSpace => self.draft.color_space_conversion = index as i32,
             SelectId::Language => {
-                let new_language = LANGUAGES
+                // The new language is applied when the user presses Apply/OK;
+                // `OptionsDialog::apply` swaps the i18n table without a restart.
+                self.draft.language = LANGUAGES
                     .get(index)
                     .map(|(code, _)| code.to_string())
                     .unwrap_or_else(|| "system".to_string());
-                if self.draft.language != new_language {
-                    self.draft.language = new_language;
-                    if !self.language_notice_shown {
-                        self.language_notice_shown = true;
-                        self.overlay = Some(Overlay::Notice(
-                            "You must restart picViewerApp to change the language.".into(),
-                        ));
-                    }
-                }
             }
             SelectId::Sort => self.draft.sort_mode = index as i32,
             SelectId::Preloading => self.draft.preloading_mode = index as i32,
@@ -442,6 +444,13 @@ impl gpui_kit::Render for OptionsDialog {
                 crate::windows::rebind_keys(cx);
                 false
             });
+        }
+        // Retitle after a live language switch (the title is set once when the
+        // window is created, unlike the labels which are translated per frame).
+        let language = crate::i18n::language();
+        if self.applied_language != language {
+            self.applied_language = language;
+            window.set_window_title(&crate::i18n::t("Settings"));
         }
         let palette = Palette::for_window(window);
         self.viewport_height = window.viewport_size().height.as_f32();

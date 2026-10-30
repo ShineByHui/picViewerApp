@@ -61,8 +61,8 @@
 - **右键菜单**：自绘（GPUI 无原生 context menu API），带 Material 图标、快捷键提示、
   子菜单、悬停高亮、边缘翻转。
 - **Settings**：顶部标签页 Window / Image / Miscellaneous / Shortcuts，选项、顺序、
-  默认值、控件联动对齐 qView；含颜色选择、语言选择、36 条快捷键表
-  （双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。
+  默认值、控件联动对齐 qView；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
+  36 条快捷键表（双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。
 - **其他窗口**：Welcome、About、File Info、Rename…、Open URL…、删除确认、Open With、下载进度。
 
 ## 与 qView 的已知差异
@@ -97,7 +97,7 @@
 
 补充：
 
-- i18n：主要界面已中文化，MIME/技术错误/部分应用名仍可能英文；语言切换需重启。
+- i18n：主要界面已中文化，MIME/技术错误/部分应用名仍可能英文；语言在 Apply/OK 后即时生效。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单不参与系统辅助功能菜单树；原生菜单栏可正常键盘/辅助功能访问。
 
@@ -105,7 +105,7 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| i18n 细节 | MIME、技术错误、部分应用名仍可能英文；语言切换需重启 |
+| i18n 细节 | MIME、技术错误、部分应用名仍可能英文 |
 | 更新 feed | 默认读取 Gitee Releases 最新发布；可用 `PICVIEWER_UPDATE_URL` 覆盖 |
 | 文件对话框类型过滤 | `prompt_for_paths` 无 filter，选完再过滤 |
 | 系统级安装器 | 只有 tar.gz / zip |
@@ -253,6 +253,8 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
   连续写入会合并，退出前 `Preferences::flush()` 等待落盘。
 - 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；
   隐藏标题栏、Dock 最近文件、窗口几何已接入。
+- 语言切换：`OptionsDialog::apply` 调用 `i18n::init` 换表，重建原生菜单并
+  `refresh_windows()`，所有标签在下一帧按新语言重新查表。
 - 对话框通过 `raise_existing` / 存储 handle 复用；显示统一走 `defer_show`。
 
 ### 解码、动画与缓存

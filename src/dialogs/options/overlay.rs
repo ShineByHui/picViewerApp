@@ -224,34 +224,6 @@ impl super::OptionsDialog {
                     );
                 content.into_any_element()
             }
-            Overlay::Notice(message) => {
-                let message = message.clone();
-                let mut content = div().flex().flex_col().gap(px(12.)).w(px(360.));
-                content = content
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.text))
-                            .child(i18n::t("Restart Required")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(palette.text))
-                            .child(message),
-                    )
-                    .child(div().flex().justify_end().child(widgets::button(
-                        cx,
-                        "notice-ok",
-                        "OK",
-                        true,
-                        true,
-                        palette,
-                        |this, _window, cx| this.dismiss_overlay(cx),
-                    )));
-                content.into_any_element()
-            }
         };
 
         div()
