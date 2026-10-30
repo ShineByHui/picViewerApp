@@ -138,14 +138,15 @@ ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
 ```text
 src/
   main.rs            入口
-  windows.rs         启动、全局动作、窗口/对话框复用
-  app_state.rs       全局偏好、最近文件、窗口/视图句柄
+  windows/           启动、窗口路由、对话框、文件操作、下载与更新
+  app_state.rs       全局偏好、命令状态、窗口/对话框注册表
+  errors.rs          ImageError / FileOpError / PlatformError
   app_menu.rs        原生菜单栏、Dock 菜单、Window 菜单
   actions.rs         Action 定义与动态键位注册
   shortcuts.rs       36 条快捷键、平台化显示、Settings 显示名
   settings.rs        qView 设置项与 JSON 持久化
   theme.rs           配色、尺寸、Material 图标码位
-  image_document/    解码、EXIF、SVG、ICC、元数据与错误
+  image_document/    门面、加载编排、元数据/探测/静态/动画/特殊格式解码
     apng.rs          APNG 分块解析/合成/按需解码
     color.rs         ICC 解析、显示配置、qcms 变换
   animation.rs       大动画按需解码（帧窗口 + 解码线程）
@@ -154,8 +155,8 @@ src/
   viewport.rs        适配/缩放/平移数学
   folder.rs          目录扫描、排序、前后导航
   platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置
-  main_window/       窗口状态、交互、动画、右键菜单、窗口内菜单栏
-  dialogs/           Settings / Welcome / About / Info / Rename / Open URL / Open With …
+  main_window/       编排与 Render；session/service/viewport/resample/playback/chrome 控制器
+  dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With …
   ui/                窗口 facade、自绘菜单、表单控件
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
 examples/snapshot.rs 全界面截图

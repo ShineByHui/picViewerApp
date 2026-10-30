@@ -247,18 +247,26 @@ src/main.rs
 | 文件 | 职责 |
 | --- | --- |
 | `src/main.rs` / `src/lib.rs` | 入口；模块声明 + `load_fonts()` |
-| `src/windows.rs` | 启动、全局 Action、窗口/对话框复用、删除执行与错误提示 |
-| `src/app_state.rs` | `AppState`：偏好、最近文件、窗口句柄、`has_image`/`fullscreen` |
+| `src/windows/` | `startup` / `main_windows` / `dialogs` / `file_ops` / `downloads` / `updates` / `global_actions`；启动、路由、对话框、文件与网络操作 |
+| `src/app_state.rs` | `AppState`：偏好、最近文件、窗口注册表、`CommandState`、`Dialogs` 注册表 |
+| `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError`（kind + 文案） |
 | `src/app_menu.rs` | 原生菜单栏 + Dock 菜单 + Window 菜单窗口列表 |
 | `src/actions.rs` | 全部 Action + 动态 key bindings |
 | `src/shortcuts.rs` | 36 条可配置快捷键、平台化默认键位/显示、Settings 显示名 |
 | `src/settings.rs` | 全部设置项、默认值、JSON 持久化、最近文件 |
 | `src/theme.rs` | `APP_NAME`/`APP_VERSION`、配色、尺寸、Material 图标 |
-| `src/main_window/mod.rs` | 查看器状态、加载、视口交互、删除/撤销、全屏、重采样 |
+| `src/main_window/mod.rs` | 查看器编排、Render、文件操作；状态拆分到下列控制器 |
+| `src/main_window/session.rs` | `DocumentSession`：文档/文件夹/加载 token/删除与最近文件 |
+| `src/main_window/document_service.rs` | `DocumentService`：缓存、LRU、全局预算、在途解码 |
+| `src/main_window/viewport_controller.rs` | `ViewportController`：ViewState + drag |
+| `src/main_window/resample_controller.rs` | `ResampleController`：静态/动画重采样缓存与任务 |
+| `src/main_window/playback.rs` | `SlideshowController`：动画帧/暂停/速度/幻灯片任务 |
+| `src/main_window/chrome.rs` | `WindowChrome`：标题栏、几何、represented file、窗口内菜单栏 |
 | `src/main_window/animation.rs` | 播放任务、暂停/速度/下一帧 |
 | `src/main_window/context_menu.rs` | 右键菜单条目与 Open With 子菜单 |
 | `src/main_window/menu_bar.rs` | Windows/Linux 窗口内菜单栏（macOS 不绘制） |
-| `src/image_document/mod.rs` | 文档加载、静态解码、元数据、动画扫描 |
+| `src/image_document/mod.rs` | 门面、`ImageDocument`、加载编排 |
+| `src/image_document/{meta,detect,render,static_decode,animation_scan,svg,foreign}.rs` | 元数据、格式探测、渲染、静态/动画/特殊格式解码 |
 | `src/image_document/apng.rs` | APNG 分块解析、逐帧合成、按需解码 |
 | `src/image_document/color.rs` | ICC 解析、显示配置、qcms 变换 |
 | `src/animation.rs` | 大动画按需解码：`FrameStore`、6 帧窗口、解码线程、朝向组合 |
@@ -269,7 +277,7 @@ src/main.rs
 | `src/platform/` | 跨平台服务：Trash/恢复/重命名/位置显示/隐藏文件/排序/配置/文案 |
 | `src/ui/window.rs` | 窗口 facade；macOS 隐藏代替销毁、深色外观 |
 | `src/ui/menu.rs` / `widgets.rs` | 自绘菜单；表单控件 |
-| `src/dialogs/options.rs` | Settings 四标签页 + 快捷键表 + 覆盖弹层（最大的界面文件） |
+| `src/dialogs/options/` | `window_page` / `image_page` / `misc_page` / `shortcuts_page` / `overlay` / `controls` + `mod.rs` 生命周期与 Render |
 | `src/dialogs/*.rs` | Welcome / About / File Info / Rename / Open URL / 删除确认 / Open With / 进度 |
 | `src/snapshot.rs` / `examples/snapshot.rs` | 无头渲染辅助；全界面截图 |
 | `assets/fonts/` | Lato / Material Icons（来自 qView 资源） |
