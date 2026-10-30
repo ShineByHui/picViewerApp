@@ -10,7 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{OpenWithApp, Platform};
+use super::{
+    AppPaths, DesktopShell, FileManager, Locale, OpenWithApp, OpenWithService, PlatformLabels,
+    SettingsVisibility, Shortcuts,
+};
 
 pub(crate) static PLATFORM: MacPlatform = MacPlatform;
 /// Open-with lists keyed by lowercase file extension. LaunchServices lookups
@@ -25,7 +28,7 @@ const OPEN_WITH_CACHE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) struct MacPlatform;
 
-impl Platform for MacPlatform {
+impl FileManager for MacPlatform {
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String> {
         use objc2::rc::autoreleasepool;
         use objc2_foundation::{NSFileManager, NSString, NSURL};
@@ -51,7 +54,6 @@ impl Platform for MacPlatform {
         let path = unsafe { autoreleasepool(|pool| ns_result.to_str(pool).to_owned()) };
         Ok(PathBuf::from(path))
     }
-
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {
         Command::new("open")
             .arg("-R")
@@ -60,7 +62,6 @@ impl Platform for MacPlatform {
             .map(|_| ())
             .map_err(|error| format!("could not reveal file in Finder: {error}"))
     }
-
     fn is_hidden(&self, path: &Path) -> bool {
         use std::os::macos::fs::MetadataExt;
         const UF_HIDDEN: u32 = 0x8000;
@@ -74,27 +75,9 @@ impl Platform for MacPlatform {
                 .map(|metadata| metadata.st_flags() & UF_HIDDEN != 0)
                 .unwrap_or(false)
     }
+}
 
-    fn file_manager_name(&self) -> &'static str {
-        "Finder"
-    }
-
-    fn primary_modifier(&self) -> &'static str {
-        "cmd"
-    }
-
-    fn primary_modifier_label(&self) -> &'static str {
-        "⌘"
-    }
-
-    fn uses_shortcut_symbols(&self) -> bool {
-        true
-    }
-
-    fn default_shortcut(&self, value: &str) -> String {
-        value.to_string()
-    }
-
+impl OpenWithService for MacPlatform {
     fn list_open_with_apps(&self, path: &Path, limit: Option<usize>) -> Vec<OpenWithApp> {
         let key = path
             .extension()
@@ -120,34 +103,12 @@ impl Platform for MacPlatform {
             None => apps,
         }
     }
-
     fn app_icon_rgba(&self, app: &Path) -> Option<AppIcon> {
         cached_file_icon(app)
     }
-
     fn file_icon_rgba(&self, path: &Path) -> Option<AppIcon> {
         cached_file_icon(path)
     }
-
-    fn format_datetime(&self, time: std::time::SystemTime) -> Option<String> {
-        use objc2::rc::autoreleasepool;
-        use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
-
-        let seconds = time
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_secs_f64();
-        autoreleasepool(|_pool| {
-            let date = NSDate::dateWithTimeIntervalSince1970(seconds);
-            let text = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
-                &date,
-                NSDateFormatterStyle::MediumStyle,
-                NSDateFormatterStyle::MediumStyle,
-            );
-            Some(text.to_string())
-        })
-    }
-
     fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
         std::process::Command::new("open")
             .arg("-a")
@@ -157,7 +118,9 @@ impl Platform for MacPlatform {
             .map(|_| ())
             .map_err(|error| format!("could not open {}: {error}", app.display()))
     }
+}
 
+impl DesktopShell for MacPlatform {
     fn note_recent_document(&self, path: &Path) {
         use objc2::MainThreadMarker;
         use objc2_app_kit::NSDocumentController;
@@ -171,7 +134,6 @@ impl Platform for MacPlatform {
         let url = NSURL::fileURLWithPath(&ns_path);
         controller.noteNewRecentDocumentURL(&url);
     }
-
     fn set_represented_file(&self, path: Option<&Path>) {
         use objc2::MainThreadMarker;
         use objc2_app_kit::NSApplication;
@@ -196,7 +158,6 @@ impl Platform for MacPlatform {
             }
         }
     }
-
     fn set_titlebar_hidden(&self, hidden: bool) {
         use objc2::MainThreadMarker;
         use objc2_app_kit::{NSApplication, NSWindowStyleMask, NSWindowTitleVisibility};
@@ -222,23 +183,27 @@ impl Platform for MacPlatform {
             NSWindowTitleVisibility::Visible
         });
     }
+}
 
-    fn config_dir(&self) -> Option<PathBuf> {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+impl Locale for MacPlatform {
+    fn format_datetime(&self, time: std::time::SystemTime) -> Option<String> {
+        use objc2::rc::autoreleasepool;
+        use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
+
+        let seconds = time
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs_f64();
+        autoreleasepool(|_pool| {
+            let date = NSDate::dateWithTimeIntervalSince1970(seconds);
+            let text = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
+                &date,
+                NSDateFormatterStyle::MediumStyle,
+                NSDateFormatterStyle::MediumStyle,
+            );
+            Some(text.to_string())
+        })
     }
-
-    fn show_menu_bar_setting(&self) -> bool {
-        false
-    }
-
-    fn show_hide_titlebar_setting(&self) -> bool {
-        true
-    }
-
-    fn show_quit_on_last_window_setting(&self) -> bool {
-        true
-    }
-
     fn compare_names(&self, left: &str, right: &str) -> Ordering {
         use core_foundation_sys::{
             base::{CFRelease, kCFAllocatorDefault},
@@ -286,6 +251,45 @@ impl Platform for MacPlatform {
             CFRelease(right_string as _);
             result.into()
         }
+    }
+}
+
+impl Shortcuts for MacPlatform {
+    fn primary_modifier(&self) -> &'static str {
+        "cmd"
+    }
+    fn primary_modifier_label(&self) -> &'static str {
+        "⌘"
+    }
+    fn uses_shortcut_symbols(&self) -> bool {
+        true
+    }
+    fn default_shortcut(&self, value: &str) -> String {
+        value.to_string()
+    }
+}
+
+impl PlatformLabels for MacPlatform {
+    fn file_manager_name(&self) -> &'static str {
+        "Finder"
+    }
+}
+
+impl SettingsVisibility for MacPlatform {
+    fn show_menu_bar_setting(&self) -> bool {
+        false
+    }
+    fn show_hide_titlebar_setting(&self) -> bool {
+        true
+    }
+    fn show_quit_on_last_window_setting(&self) -> bool {
+        true
+    }
+}
+
+impl AppPaths for MacPlatform {
+    fn config_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
     }
 }
 

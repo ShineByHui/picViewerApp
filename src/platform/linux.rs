@@ -7,20 +7,22 @@ use std::{
     process::Command,
 };
 
-use super::Platform;
+use super::{
+    AppPaths, DesktopShell, FileManager, Locale, OpenWithService, PlatformLabels,
+    SettingsVisibility, Shortcuts,
+};
 
 pub(crate) static PLATFORM: LinuxPlatform = LinuxPlatform;
 
 pub(crate) struct LinuxPlatform;
 
-impl Platform for LinuxPlatform {
+impl FileManager for LinuxPlatform {
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String> {
         // `trash` follows the freedesktop spec (including per-mount trash
         // folders) and returns the original path we need for undo.
         trash::delete(path).map_err(|error| format!("could not move file to Trash: {error}"))?;
         Ok(path.to_path_buf())
     }
-
     fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
         let items = trash::os_limited::list()
             .map_err(|error| format!("could not list the Trash: {error}"))?;
@@ -34,7 +36,6 @@ impl Platform for LinuxPlatform {
         trash::os_limited::restore_all(matching)
             .map_err(|error| format!("could not restore file from Trash: {error}"))
     }
-
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {
         let target = path.parent().unwrap_or_else(|| Path::new("."));
         Command::new("xdg-open")
@@ -43,18 +44,19 @@ impl Platform for LinuxPlatform {
             .map(|_| ())
             .map_err(|error| format!("could not open folder: {error}"))
     }
+    fn is_hidden(&self, path: &Path) -> bool {
+        path.file_name()
+            .map(|name| name.to_string_lossy().starts_with('.'))
+            .unwrap_or(false)
+    }
+}
 
+impl AppPaths for LinuxPlatform {
     fn config_dir(&self) -> Option<PathBuf> {
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
             Some(PathBuf::from(xdg))
         } else {
             std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
         }
-    }
-
-    fn is_hidden(&self, path: &Path) -> bool {
-        path.file_name()
-            .map(|name| name.to_string_lossy().starts_with('.'))
-            .unwrap_or(false)
     }
 }

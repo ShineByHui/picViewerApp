@@ -34,8 +34,8 @@ pub struct OpenWithApp {
     pub subtitle: String,
 }
 
-/// Operating-system services that differ between desktop platforms.
-pub trait Platform: Send + Sync {
+/// File inspection and mutation.
+pub trait FileManager: Send + Sync {
     /// Move a file to the system trash and return its resulting path, which is
     /// needed to undo the deletion.
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String>;
@@ -55,6 +55,25 @@ pub trait Platform: Send + Sync {
         common::rename(from, to)
     }
 
+    /// Restore a previously trashed file.
+    fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
+        common::restore_from_trash(trash_path, original_path)
+    }
+
+    /// Reveal/open the containing folder for a file.
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String>;
+
+    /// True for dotfiles and files marked hidden by the platform.
+    fn is_hidden(&self, path: &Path) -> bool;
+
+    /// Whether a plain file name is valid on this platform.
+    fn is_valid_file_name(&self, name: &str) -> bool {
+        common::is_valid_file_name(name)
+    }
+}
+
+/// Applications that can open a file, and their icons.
+pub trait OpenWithService: Send + Sync {
     /// Applications that can open `path`, for the Open With picker and menus.
     /// `limit` caps how many entries are cloned out of a cached list.
     fn list_open_with_apps(&self, _path: &Path, _limit: Option<usize>) -> Vec<OpenWithApp> {
@@ -71,38 +90,64 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// Open `path` with a specific application.
+    fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
+        common::open_with(path, app)
+    }
+}
+
+/// Native window and desktop integration.
+pub trait DesktopShell: Send + Sync {
+    /// Apply the "hide titlebar" setting to the active native window.
+    fn set_titlebar_hidden(&self, _hidden: bool) {}
+
+    /// Add a file to the platform's recent-documents list (Dock menu, etc.).
+    fn note_recent_document(&self, _path: &Path) {}
+
+    /// Set the represented file of the active window, which drives the titlebar
+    /// proxy icon on macOS.
+    fn set_represented_file(&self, _path: Option<&Path>) {}
+}
+
+/// Locale-specific formatting and collation.
+pub trait Locale: Send + Sync {
     /// Format a modification time using the system locale (qView uses
     /// QLocale's date-time format).
     fn format_datetime(&self, _time: std::time::SystemTime) -> Option<String> {
         None
     }
 
-    /// Open `path` with a specific application.
-    fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
-        common::open_with(path, app)
-    }
-
-    /// Restore a previously trashed file.
-    fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
-        common::restore_from_trash(trash_path, original_path)
-    }
-
-    /// Reveal/open the containing folder for a file.
-    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String>;
-
-    /// True for dotfiles and files marked hidden by the platform.
-    fn is_hidden(&self, path: &Path) -> bool;
-
     /// Locale-aware natural name ordering used by the folder model.
     fn compare_names(&self, left: &str, right: &str) -> Ordering {
         fallback_natural_cmp(left, right)
     }
+}
 
-    /// Whether a plain file name is valid on this platform.
-    fn is_valid_file_name(&self, name: &str) -> bool {
-        common::is_valid_file_name(name)
+/// Platform-specific shortcut conventions.
+pub trait Shortcuts: Send + Sync {
+    /// Key token used for the primary shortcut modifier (`cmd`/`ctrl`).
+    fn primary_modifier(&self) -> &'static str {
+        "ctrl"
     }
 
+    /// Display name for the primary shortcut modifier.
+    fn primary_modifier_label(&self) -> &'static str {
+        "Ctrl"
+    }
+
+    /// Whether shortcut hints use macOS glyphs (⌘⌥⇧⌃) or text (Ctrl+...).
+    fn uses_shortcut_symbols(&self) -> bool {
+        false
+    }
+
+    /// Translate a stored default shortcut into this platform's spelling.
+    fn default_shortcut(&self, value: &str) -> String {
+        value.replace("cmd-", &format!("{}-", self.primary_modifier()))
+    }
+}
+
+/// Human-readable labels for platform concepts.
+pub trait PlatformLabels: Send + Sync {
     /// Human-readable file manager name ("Finder", "Explorer", ...).
     fn file_manager_name(&self) -> &'static str {
         "File Manager"
@@ -127,30 +172,10 @@ pub trait Platform: Send + Sync {
     fn restore_label(&self) -> &'static str {
         "Restore from Trash"
     }
+}
 
-    /// Key token used for the primary shortcut modifier (`cmd`/`ctrl`).
-    fn primary_modifier(&self) -> &'static str {
-        "ctrl"
-    }
-
-    /// Display name for the primary shortcut modifier.
-    fn primary_modifier_label(&self) -> &'static str {
-        "Ctrl"
-    }
-
-    /// Whether shortcut hints use macOS glyphs (⌘⌥⇧⌃) or text (Ctrl+...).
-    fn uses_shortcut_symbols(&self) -> bool {
-        false
-    }
-
-    /// Translate a stored default shortcut into this platform's spelling.
-    fn default_shortcut(&self, value: &str) -> String {
-        value.replace("cmd-", &format!("{}-", self.primary_modifier()))
-    }
-
-    /// Platform config directory (before appending the app name).
-    fn config_dir(&self) -> Option<PathBuf>;
-
+/// Which platform-specific Settings rows to show.
+pub trait SettingsVisibility: Send + Sync {
     /// Whether the "Show menu bar" setting should be exposed.
     ///
     /// qView hides this checkbox on macOS, where the menu bar belongs to the
@@ -170,16 +195,39 @@ pub trait Platform: Send + Sync {
     fn show_quit_on_last_window_setting(&self) -> bool {
         false
     }
+}
 
-    /// Apply the "hide titlebar" setting to the active native window.
-    fn set_titlebar_hidden(&self, _hidden: bool) {}
+/// Application paths.
+pub trait AppPaths: Send + Sync {
+    /// Platform config directory (before appending the app name).
+    fn config_dir(&self) -> Option<PathBuf>;
+}
 
-    /// Add a file to the platform's recent-documents list (Dock menu, etc.).
-    fn note_recent_document(&self, _path: &Path) {}
+/// Aggregate of every platform service. Call sites keep using
+/// `platform::current()` and method syntax; implementations are split into
+/// focused traits below.
+pub trait Platform:
+    FileManager
+    + OpenWithService
+    + DesktopShell
+    + Locale
+    + Shortcuts
+    + PlatformLabels
+    + SettingsVisibility
+    + AppPaths
+{
+}
 
-    /// Set the represented file of the active window, which drives the titlebar
-    /// proxy icon on macOS.
-    fn set_represented_file(&self, _path: Option<&Path>) {}
+impl<T> Platform for T where
+    T: FileManager
+        + OpenWithService
+        + DesktopShell
+        + Locale
+        + Shortcuts
+        + PlatformLabels
+        + SettingsVisibility
+        + AppPaths
+{
 }
 
 /// The implementation for the current target.

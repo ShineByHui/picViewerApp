@@ -9,13 +9,16 @@ use std::{
     process::Command,
 };
 
-use super::Platform;
+use super::{
+    AppPaths, DesktopShell, FileManager, Locale, OpenWithService, PlatformLabels,
+    SettingsVisibility, Shortcuts,
+};
 
 pub(crate) static PLATFORM: WindowsPlatform = WindowsPlatform;
 
 pub(crate) struct WindowsPlatform;
 
-impl Platform for WindowsPlatform {
+impl FileManager for WindowsPlatform {
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String> {
         // The undo stack needs a handle on the recycled item. `trash` resolves
         // the item by matching the original path after the delete, which also
@@ -24,7 +27,6 @@ impl Platform for WindowsPlatform {
             .map_err(|error| format!("could not move file to the Recycle Bin: {error}"))?;
         Ok(path.to_path_buf())
     }
-
     fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
         let items = trash::os_limited::list()
             .map_err(|error| format!("could not list the Recycle Bin: {error}"))?;
@@ -39,7 +41,6 @@ impl Platform for WindowsPlatform {
         trash::os_limited::restore_all(matching)
             .map_err(|error| format!("could not restore file from the Recycle Bin: {error}"))
     }
-
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {
         Command::new("explorer")
             .arg(format!("/select,{}", path.display()))
@@ -47,23 +48,6 @@ impl Platform for WindowsPlatform {
             .map(|_| ())
             .map_err(|error| format!("could not reveal file in Explorer: {error}"))
     }
-
-    fn file_manager_name(&self) -> &'static str {
-        "Explorer"
-    }
-
-    fn trash_name(&self) -> &'static str {
-        "Recycle Bin"
-    }
-
-    fn move_to_trash_label(&self) -> &'static str {
-        "Delete"
-    }
-
-    fn restore_label(&self) -> &'static str {
-        "Undo Delete"
-    }
-
     fn is_valid_file_name(&self, name: &str) -> bool {
         if !super::common_is_valid_file_name(name) {
             return false;
@@ -104,13 +88,6 @@ impl Platform for WindowsPlatform {
                 | "LPT9"
         )
     }
-
-    fn config_dir(&self) -> Option<PathBuf> {
-        std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("LOCALAPPDATA"))
-            .map(PathBuf::from)
-    }
-
     fn is_hidden(&self, path: &Path) -> bool {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
@@ -123,6 +100,29 @@ impl Platform for WindowsPlatform {
             || std::fs::metadata(path)
                 .map(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
                 .unwrap_or(false)
+    }
+}
+
+impl PlatformLabels for WindowsPlatform {
+    fn file_manager_name(&self) -> &'static str {
+        "Explorer"
+    }
+    fn trash_name(&self) -> &'static str {
+        "Recycle Bin"
+    }
+    fn move_to_trash_label(&self) -> &'static str {
+        "Delete"
+    }
+    fn restore_label(&self) -> &'static str {
+        "Undo Delete"
+    }
+}
+
+impl AppPaths for WindowsPlatform {
+    fn config_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .map(PathBuf::from)
     }
 }
 
