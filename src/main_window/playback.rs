@@ -25,3 +25,16 @@ impl Default for SlideshowController {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_defaults_to_100_percent() {
+        let playback = SlideshowController::default();
+        assert_eq!(playback.animation_speed, 100);
+        assert!(!playback.animation_paused);
+        assert!(!playback.active);
+    }
+}

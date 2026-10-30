@@ -179,3 +179,31 @@ impl From<&str> for PlatformError {
         Self::new(PlatformErrorKind::Other, message)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_error_preserves_kind_and_message() {
+        let error = ImageError::new(ImageErrorKind::Decode, "bad image");
+        assert_eq!(error.kind(), ImageErrorKind::Decode);
+        assert_eq!(error.to_string(), "bad image");
+        assert_eq!(ImageError::from("plain").kind(), ImageErrorKind::Other);
+        assert_eq!(
+            error.with_kind(ImageErrorKind::Io).kind(),
+            ImageErrorKind::Io
+        );
+    }
+
+    #[test]
+    fn file_and_platform_errors_display_their_message() {
+        let file = FileOpError::new(FileOpErrorKind::Trash, "could not trash");
+        assert_eq!(file.kind(), FileOpErrorKind::Trash);
+        assert_eq!(file.to_string(), "could not trash");
+
+        let platform = PlatformError::new(PlatformErrorKind::Http, "HTTP 500");
+        assert_eq!(platform.kind(), PlatformErrorKind::Http);
+        assert_eq!(platform.to_string(), "HTTP 500");
+    }
+}

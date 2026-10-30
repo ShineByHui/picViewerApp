@@ -168,10 +168,267 @@ impl DocumentService {
             }
         }
     }
+
+    /// Join or start the shared decode for `path`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_load_job(
+        &mut self,
+        path: PathBuf,
+        rotation: u16,
+        mode: ColorSpaceMode,
+        known_meta: Option<ImageMeta>,
+        purpose: LoadPurpose,
+        current_path: Option<PathBuf>,
+        cx: &mut Context<MainWindow>,
+    ) -> Option<oneshot::Receiver<LoadResult>> {
+        let key = (path.clone(), rotation, mode);
+
+        if let Some(job) = self.load_jobs.get_mut(&key) {
+            if purpose == LoadPurpose::Preload {
+                job.cache_result = true;
+                return None;
+            }
+            let (sender, receiver) = oneshot::channel();
+            job.waiters.push(sender);
+            return Some(receiver);
+        }
+
+        let mut waiters = Vec::new();
+        let receiver = if purpose == LoadPurpose::Open {
+            let (sender, receiver) = oneshot::channel();
+            waiters.push(sender);
+            Some(receiver)
+        } else {
+            None
+        };
+        self.load_jobs.insert(
+            key.clone(),
+            LoadJob {
+                waiters,
+                cache_result: purpose == LoadPurpose::Preload,
+            },
+        );
+
+        let background_path = path.clone();
+        let task = cx.background_executor().spawn(async move {
+            let started = Instant::now();
+            let loaded = match known_meta {
+                Some(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
+                None => ImageDocument::load_with(&background_path, mode),
+            };
+            let result = loaded.and_then(|document| document.rotated(rotation));
+            match &result {
+                Ok(document) => crate::log_debug!(
+                    "decode {} ({}x{}, {} frame(s)) took {:?}",
+                    background_path.display(),
+                    document.meta.width,
+                    document.meta.height,
+                    document.meta.frames.max(1),
+                    started.elapsed()
+                ),
+                Err(error) => crate::log_debug!(
+                    "decode {} failed after {:?}: {error}",
+                    background_path.display(),
+                    started.elapsed()
+                ),
+            }
+            result
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                let Some(job) = this.service.load_jobs.remove(&key) else {
+                    return;
+                };
+                if job.cache_result
+                    && mode == color_mode(cx)
+                    && let Ok(document) = &result
+                {
+                    this.service.insert_cache(
+                        document.clone(),
+                        rotation,
+                        current_path.as_deref(),
+                        cx,
+                    );
+                }
+                for waiter in job.waiters {
+                    let _ = waiter.send(result.clone());
+                }
+            })
+            .ok();
+        })
+        .detach();
+
+        receiver
+    }
+
+    /// Preload `path` after a metadata probe decides whether it is worth it.
+    pub(super) fn spawn_preload(
+        &mut self,
+        path: PathBuf,
+        rotation: u16,
+        mode: ColorSpaceMode,
+        current_path: Option<PathBuf>,
+        cx: &mut Context<MainWindow>,
+    ) {
+        if self.cache.contains_key(&path)
+            || self.preload_inflight.contains(&path)
+            || self.has_load_job(&path)
+        {
+            return;
+        }
+        self.preload_inflight.insert(path.clone());
+
+        let background_path = path.clone();
+        let budget = self.cache_budget;
+        let task = cx.background_executor().spawn(async move {
+            let started = Instant::now();
+            let probe = crate::image_document::ImageMeta::read(&background_path);
+            crate::log_debug!(
+                "preload probe {} took {:?}",
+                background_path.display(),
+                started.elapsed()
+            );
+            match probe {
+                Ok(meta) => {
+                    if meta.file_size > budget / 2
+                        || meta.width as u64 * meta.height as u64 * 4 > budget
+                    {
+                        return PreloadProbe::Skip;
+                    }
+                    const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
+                    let extension = background_path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .map(|extension| extension.to_ascii_lowercase());
+                    let animated = matches!(
+                        meta.format,
+                        image::ImageFormat::Gif | image::ImageFormat::WebP
+                    ) || matches!(extension.as_deref(), Some("apng"));
+                    if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
+                        return PreloadProbe::Skip;
+                    }
+                    PreloadProbe::Decode(Some(meta))
+                }
+                Err(_) => PreloadProbe::Decode(None),
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            let probe = task.await;
+            this.update(cx, |this, cx| {
+                this.service.preload_inflight.remove(&path);
+                let PreloadProbe::Decode(meta) = probe else {
+                    return;
+                };
+                if this.service.cache_budget == 0 || this.service.cache.contains_key(&path) {
+                    return;
+                }
+                this.service.start_load_job(
+                    path,
+                    rotation,
+                    mode,
+                    meta,
+                    LoadPurpose::Preload,
+                    current_path,
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Preload neighbors around the current folder cursor.
+    pub(super) fn schedule_preload(
+        &mut self,
+        folder: Option<&Folder>,
+        settings: &Settings,
+        rotation: u16,
+        mode: ColorSpaceMode,
+        current_path: Option<PathBuf>,
+        cx: &mut Context<MainWindow>,
+    ) {
+        if settings.preloading_mode <= 0 {
+            return;
+        }
+        let Some(folder) = folder else {
+            return;
+        };
+        let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
+        let paths: Vec<PathBuf> = (-distance..=distance)
+            .filter(|offset| *offset != 0)
+            .filter_map(|offset| folder.peek(offset, settings.loop_folders_enabled).cloned())
+            .collect();
+        for path in paths {
+            self.spawn_preload(path, rotation, mode, current_path.clone(), cx);
+        }
+    }
 }
 
 impl Drop for DocumentService {
     fn drop(&mut self) {
         subtract_global_cache(self.cache_bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn demo_document() -> (PathBuf, ImageDocument) {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/demo.jpg");
+        let document = ImageDocument::load(&path).expect("decode demo image");
+        (path, document)
+    }
+
+    #[test]
+    fn cache_hit_returns_and_removes_the_document() {
+        let (path, document) = demo_document();
+        let mut service = DocumentService::default();
+        service.cache.insert(
+            path.clone(),
+            CachedDocument {
+                rotation: 0,
+                document: document.clone(),
+            },
+        );
+
+        let cached = service.take_cached(&path, 0, document.color_mode);
+        assert!(cached.is_some());
+        assert!(service.cache.is_empty());
+    }
+
+    #[test]
+    fn rotation_and_color_mode_mismatches_invalidate_the_cache() {
+        let (path, document) = demo_document();
+        let mut service = DocumentService::default();
+        service.cache.insert(
+            path.clone(),
+            CachedDocument {
+                rotation: 0,
+                document: document.clone(),
+            },
+        );
+        assert!(
+            service
+                .take_cached(&path, 90, document.color_mode)
+                .is_none()
+        );
+        assert!(service.cache.is_empty());
+
+        service.cache.insert(
+            path.clone(),
+            CachedDocument {
+                rotation: 0,
+                document: document.clone(),
+            },
+        );
+        let other_mode = match document.color_mode {
+            ColorSpaceMode::Disabled => ColorSpaceMode::Srgb,
+            _ => ColorSpaceMode::Disabled,
+        };
+        assert!(service.take_cached(&path, 0, other_mode).is_none());
+        assert!(service.cache.is_empty());
     }
 }

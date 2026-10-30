@@ -40,3 +40,16 @@ impl Default for WindowChrome {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chrome_starts_on_first_frame() {
+        let chrome = WindowChrome::default();
+        assert!(chrome.first_frame);
+        assert!(!chrome.launched_with_image);
+        assert!(chrome.menu_bar_bounds.borrow().is_empty());
+    }
+}

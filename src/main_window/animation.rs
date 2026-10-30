@@ -3,7 +3,7 @@ use super::*;
 impl MainWindow {
     pub(super) fn stop_animation(&mut self) {
         self.playback.animation_task = None;
-        self.clear_animation_resamples();
+        self.resample.clear_animation_resamples();
         self.playback.animation_frame = 0;
         self.playback.animation_paused = false;
         self.playback.animation_buffering = false;
@@ -114,7 +114,11 @@ impl MainWindow {
                             if let Some(document) = this.session.document.as_ref() {
                                 document.prefetch_frame(this.playback.animation_frame);
                             }
-                            this.prefetch_animation_resamples(cx);
+                            this.resample.prefetch_animation_resamples(
+                                this.session.document.as_ref(),
+                                &mut this.playback,
+                                cx,
+                            );
                             cx.notify();
                         }
                         true
@@ -149,7 +153,11 @@ impl MainWindow {
         };
         self.playback.animation_paused = true;
         self.playback.animation_frame = (self.playback.animation_frame + 1) % count;
-        self.prefetch_animation_resamples(cx);
+        self.resample.prefetch_animation_resamples(
+            self.session.document.as_ref(),
+            &mut self.playback,
+            cx,
+        );
         self.refresh_animation_task(cx);
         self.publish_menu_state(cx);
         cx.notify();

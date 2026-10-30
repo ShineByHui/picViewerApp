@@ -414,9 +414,16 @@ impl MainWindow {
         }
 
         let mode = color_mode(cx);
-        let Some(receiver) =
-            self.start_load_job(path.clone(), rotation, mode, None, LoadPurpose::Open, cx)
-        else {
+        let current = self.session.image_path.clone();
+        let Some(receiver) = self.service.start_load_job(
+            path.clone(),
+            rotation,
+            mode,
+            None,
+            LoadPurpose::Open,
+            current,
+            cx,
+        ) else {
             return;
         };
         self.session.load_task = Some(cx.spawn(async move |this, cx| {
@@ -433,101 +440,6 @@ impl MainWindow {
             })
             .ok();
         }));
-    }
-
-    /// Join or start the shared decode for `path`.
-    ///
-    /// Open and preload use the same job so navigating to a file that is
-    /// already being preloaded does not decode it a second time. Preload jobs
-    /// cache their document when they finish; open jobs hand it to the waiting
-    /// window through `oneshot`.
-    fn start_load_job(
-        &mut self,
-        path: PathBuf,
-        rotation: u16,
-        mode: ColorSpaceMode,
-        known_meta: Option<ImageMeta>,
-        purpose: LoadPurpose,
-        cx: &mut Context<Self>,
-    ) -> Option<oneshot::Receiver<LoadResult>> {
-        let key = (path.clone(), rotation, mode);
-
-        if let Some(job) = self.service.load_jobs.get_mut(&key) {
-            if purpose == LoadPurpose::Preload {
-                job.cache_result = true;
-                return None;
-            }
-            let (sender, receiver) = oneshot::channel();
-            job.waiters.push(sender);
-            return Some(receiver);
-        }
-
-        let mut waiters = Vec::new();
-        let receiver = if purpose == LoadPurpose::Open {
-            let (sender, receiver) = oneshot::channel();
-            waiters.push(sender);
-            Some(receiver)
-        } else {
-            None
-        };
-        self.service.load_jobs.insert(
-            key.clone(),
-            LoadJob {
-                waiters,
-                cache_result: purpose == LoadPurpose::Preload,
-            },
-        );
-
-        let background_path = path.clone();
-        let task = cx.background_executor().spawn(async move {
-            let started = Instant::now();
-            // Rotating on the executor keeps big images and long animations
-            // from stalling the UI when the viewer is rotated.
-            let loaded = match known_meta {
-                Some(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
-                None => ImageDocument::load_with(&background_path, mode),
-            };
-            let result = loaded.and_then(|document| document.rotated(rotation));
-            match &result {
-                Ok(document) => crate::log_debug!(
-                    "decode {} ({}x{}, {} frame(s)) took {:?}",
-                    background_path.display(),
-                    document.meta.width,
-                    document.meta.height,
-                    document.meta.frames.max(1),
-                    started.elapsed()
-                ),
-                Err(error) => crate::log_debug!(
-                    "decode {} failed after {:?}: {error}",
-                    background_path.display(),
-                    started.elapsed()
-                ),
-            }
-            result
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                let Some(job) = this.service.load_jobs.remove(&key) else {
-                    return;
-                };
-                if job.cache_result
-                    && mode == color_mode(cx)
-                    && let Ok(document) = &result
-                {
-                    let current = this.session.image_path.clone();
-                    this.service
-                        .insert_cache(document.clone(), rotation, current.as_deref(), cx);
-                }
-                for waiter in job.waiters {
-                    let _ = waiter.send(result.clone());
-                }
-            })
-            .ok();
-        })
-        .detach();
-
-        receiver
     }
 
     fn finish_load(
@@ -745,93 +657,15 @@ impl MainWindow {
 
     fn schedule_preload(&mut self, cx: &mut Context<Self>) {
         let settings = app_state::state(cx).settings().clone();
-        if settings.preloading_mode <= 0 {
-            return;
-        }
-        let Some(folder) = &self.session.folder else {
-            return;
-        };
-        let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
-        let paths: Vec<PathBuf> = (-distance..=distance)
-            .filter(|offset| *offset != 0)
-            .filter_map(|offset| folder.peek(offset, settings.loop_folders_enabled).cloned())
-            .collect();
-        for path in paths {
-            self.spawn_preload(path, cx);
-        }
-    }
-
-    fn spawn_preload(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.service.cache.contains_key(&path)
-            || self.service.preload_inflight.contains(&path)
-            || self.service.has_load_job(&path)
-        {
-            return;
-        }
-        self.service.preload_inflight.insert(path.clone());
-
-        let background_path = path.clone();
-        let budget = self.service.cache_budget;
-        let task = cx.background_executor().spawn(async move {
-            // qView skips files larger than half of the cache budget. Probe the
-            // header on the background thread: for HEIC/AVIF/JXL this reads the
-            // whole file, which must not happen while the UI is painting.
-            let started = Instant::now();
-            let probe = crate::image_document::ImageMeta::read(&background_path);
-            crate::log_debug!(
-                "preload probe {} took {:?}",
-                background_path.display(),
-                started.elapsed()
-            );
-            match probe {
-                Ok(meta) => {
-                    if meta.file_size > budget / 2
-                        || meta.width as u64 * meta.height as u64 * 4 > budget
-                    {
-                        return PreloadProbe::Skip;
-                    }
-                    // Animations have to be scanned end-to-end to learn their
-                    // delays, and big ones are mostly decoded only to be
-                    // rejected by the cache anyway. Leave them to on-demand
-                    // loading.
-                    const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
-                    let extension = background_path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .map(|extension| extension.to_ascii_lowercase());
-                    let animated = matches!(
-                        meta.format,
-                        image::ImageFormat::Gif | image::ImageFormat::WebP
-                    ) || matches!(extension.as_deref(), Some("apng"));
-                    if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
-                        return PreloadProbe::Skip;
-                    }
-                    // Reuse the probe so the header is not parsed twice.
-                    PreloadProbe::Decode(Some(meta))
-                }
-                Err(_) => PreloadProbe::Decode(None),
-            }
-        });
-
-        let rotation = self.session.rotation;
         let mode = color_mode(cx);
-        cx.spawn(async move |this, cx| {
-            let probe = task.await;
-            this.update(cx, |this, cx| {
-                this.service.preload_inflight.remove(&path);
-                let PreloadProbe::Decode(meta) = probe else {
-                    return;
-                };
-                // Preloading may have been disabled while the probe ran.
-                if this.service.cache_budget == 0 || this.service.cache.contains_key(&path) {
-                    return;
-                }
-                // Joins an in-flight open job if the user navigated here first.
-                this.start_load_job(path, rotation, mode, meta, LoadPurpose::Preload, cx);
-            })
-            .ok();
-        })
-        .detach();
+        self.service.schedule_preload(
+            self.session.folder.as_ref(),
+            &settings,
+            self.session.rotation,
+            mode,
+            self.session.image_path.clone(),
+            cx,
+        );
     }
 
     /// Move the folder cursor and open the neighbouring file. Returns false when
@@ -1599,169 +1433,6 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn current_render(&mut self, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        let (frame, animated, frame_index) = {
-            let document = self.session.document.as_ref()?;
-            // Frames are stored individually, so picking the current one is an
-            // `Arc` clone with no pixel copy.
-            self.playback.animation_buffering = false;
-            let count = document.meta.frames.max(1) as usize;
-            let index = self.playback.animation_frame % count;
-            let frame = if document.is_animated() {
-                self.playback.animation_buffering =
-                    document.is_lazily_decoded() && !document.frame_ready(index);
-                document
-                    .frame_image(index)
-                    .or_else(|| document.first_render())?
-            } else {
-                document.first_render()?
-            };
-            (frame, document.is_animated(), index)
-        };
-
-        if !animated {
-            if let Some((_, image)) = self.resample.resampled.clone() {
-                return Some(image);
-            }
-            return Some(frame);
-        }
-
-        let Some((width, height, smooth)) = self.resample.target else {
-            return Some(frame);
-        };
-        if !animation_target_within_budget(width, height) {
-            return Some(frame);
-        }
-        let key = ResampleKey {
-            frame: frame_index,
-            width,
-            height,
-            smooth,
-        };
-        let cached = self.resample.animation.get(&key).cloned();
-        // Keep the next frames warm on the background executor; until the
-        // current frame's resample lands, draw the full-resolution texture and
-        // let the GPU scale it.
-        self.prefetch_animation_resamples(cx);
-        cached.or(Some(frame))
-    }
-
-    /// Queue background resampling for the current frame and a short lookahead.
-    fn prefetch_animation_resamples(&mut self, cx: &mut Context<Self>) {
-        let Some((width, height, smooth)) = self.resample.target else {
-            return;
-        };
-        if !animation_target_within_budget(width, height) {
-            return;
-        }
-        let jobs = {
-            let Some(document) = self.session.document.as_ref() else {
-                return;
-            };
-            if !document.is_animated() {
-                return;
-            }
-            let count = document.meta.frames.max(1) as usize;
-            let current = self.playback.animation_frame % count;
-            let mut jobs = Vec::new();
-            let generation = self.resample.animation_generation;
-            for offset in 0..=ANIMATION_RESAMPLE_LOOKAHEAD {
-                let index = (current + offset) % count;
-                let key = ResampleKey {
-                    frame: index,
-                    width,
-                    height,
-                    smooth,
-                };
-                if self.resample.animation.contains_key(&key)
-                    || self.resample.animation_pending.contains(&(key, generation))
-                {
-                    continue;
-                }
-                let Some(image) = document.frame_image(index) else {
-                    // Lazy animations decode on demand; try again next frame.
-                    document.prefetch_frame(index);
-                    continue;
-                };
-                jobs.push((key, image));
-            }
-            jobs
-        };
-
-        for (key, image) in jobs {
-            self.spawn_animation_resample(key, image, cx);
-        }
-    }
-
-    fn spawn_animation_resample(
-        &mut self,
-        key: ResampleKey,
-        image: Arc<RenderImage>,
-        cx: &mut Context<Self>,
-    ) {
-        let generation = self.resample.animation_generation;
-        if !self.resample.animation_pending.insert((key, generation)) {
-            return;
-        }
-        let resample = if key.smooth {
-            crate::resample::Resample::Smooth
-        } else {
-            crate::resample::Resample::Nearest
-        };
-        let task = cx.background_executor().spawn(async move {
-            let started = Instant::now();
-            let result =
-                crate::resample::resize_render_image(&image, key.width, key.height, resample, 1);
-            crate::log_debug!(
-                "resample frame {} to {}x{} took {:?}",
-                key.frame,
-                key.width,
-                key.height,
-                started.elapsed()
-            );
-            result
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.resample.animation_pending.remove(&(key, generation));
-                if this.resample.animation_generation != generation {
-                    return;
-                }
-                if let Some(image) = result {
-                    let current = key.frame == this.playback.animation_frame;
-                    this.insert_animation_resample(key, image);
-                    // Next-frame results are picked up by the next animation
-                    // tick; only a resample of the visible frame needs a redraw.
-                    if current {
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn insert_animation_resample(&mut self, key: ResampleKey, image: Arc<RenderImage>) {
-        if self.resample.animation.insert(key, image).is_some() {
-            return;
-        }
-        self.resample.animation_order.push_back(key);
-        while self.resample.animation_order.len() > ANIMATION_RESAMPLE_CACHE {
-            if let Some(oldest) = self.resample.animation_order.pop_front() {
-                self.resample.animation.remove(&oldest);
-            }
-        }
-    }
-
-    /// Drop every cached frame; call when the document or target size changes.
-    fn clear_animation_resamples(&mut self) {
-        self.resample.animation.clear();
-        self.resample.animation_order.clear();
-        self.resample.animation_pending.clear();
-        self.resample.animation_generation = self.resample.animation_generation.wrapping_add(1);
-    }
-
     /// Debounce resampling by 50ms, like qView's `expensiveScaleTimerNew`.
     fn schedule_resample(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
         if self.resample.debounce.is_some() {
@@ -1809,7 +1480,7 @@ impl MainWindow {
             zoom,
         ) else {
             self.resample.resampled = None;
-            self.clear_animation_resamples();
+            self.resample.clear_animation_resamples();
             self.resample.target = None;
             return;
         };
@@ -1820,16 +1491,20 @@ impl MainWindow {
         // still worth it: it is what makes pixel art crisp past 100%.
         if width > image_width && height > image_height && smooth {
             self.resample.resampled = None;
-            self.clear_animation_resamples();
+            self.resample.clear_animation_resamples();
             self.resample.target = None;
             return;
         }
         self.resample.target = Some((width, height, smooth));
-        self.clear_animation_resamples();
+        self.resample.clear_animation_resamples();
         if frame_count > 1 {
             // Animations pre-resample current + lookahead in the background.
             self.resample.resampled = None;
-            self.prefetch_animation_resamples(cx);
+            self.resample.prefetch_animation_resamples(
+                self.session.document.as_ref(),
+                &mut self.playback,
+                cx,
+            );
             return;
         }
         let key = ResampleKey {
@@ -1844,7 +1519,10 @@ impl MainWindow {
         // Drop the stale texture so the viewer keeps drawing the original while
         // the new one is being produced.
         self.resample.resampled = None;
-        let Some(source) = self.current_render(cx) else {
+        let Some(source) =
+            self.resample
+                .current_render(self.session.document.as_ref(), &mut self.playback, cx)
+        else {
             return;
         };
         let frames = frame_count as usize;
@@ -2499,7 +2177,9 @@ impl gpui_kit::Render for MainWindow {
             .min_h(px(0.))
             .overflow_hidden();
 
-        let render = self.current_render(cx);
+        let render =
+            self.resample
+                .current_render(self.session.document.as_ref(), &mut self.playback, cx);
         if let (Some(document), Some(render)) = (&self.session.document, render) {
             let image_width = document.meta.width as f32;
             let image_height = document.meta.height as f32;

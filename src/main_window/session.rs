@@ -61,3 +61,23 @@ impl Default for DocumentSession {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_starts_with_app_name_and_recents_enabled() {
+        let session = DocumentSession::default();
+        assert_eq!(&*session.title_text, crate::theme::APP_NAME);
+        assert!(session.recording_recents());
+        assert!(!session.loading);
+        assert!(session.document.is_none());
+    }
+
+    impl DocumentSession {
+        fn recording_recents(&self) -> bool {
+            self.record_recents
+        }
+    }
+}

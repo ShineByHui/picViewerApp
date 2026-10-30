@@ -22,7 +22,7 @@
 | Windows | `D:\data\code\picViewerApp` | `D:\data\open-source\qView` |
 
 - 入口：`src/main.rs` → `picviewer::windows::run()` → 初始化 GPUI、状态、菜单、快捷键 → 主窗口。
-- 本机（macOS 27）状态：`cargo build` ✅；`cargo test --lib` 86 passed + 4 ignored ✅；
+- 本机（macOS 27）状态：`cargo build` ✅；`cargo test --lib` 97 passed + 4 ignored ✅；
   `tests/menu_bar.rs` 在 macOS 必然失败（§8.5）；无头截图 ✅（macOS/Linux）；
   `./scripts/bundle.sh` ✅。Windows/Linux 尚未实机验证。
 - 版本：以 `Cargo.toml` 为准。Git 远端 Gitee（`https://gitee.com/1099764422/picViewerApp.git`），
@@ -152,8 +152,8 @@ Linux `trash` crate（freedesktop）。撤销通过原路径 restore。
 | 项目 | 结果 |
 | --- | --- |
 | `cargo build` | ✅ |
-| `cargo test --lib` | ✅ 86 passed + 4 ignored |
-| `cargo test --lib --no-default-features` | ✅ 86 passed + 4 ignored（验证 `image::imageops::resize` 保底） |
+| `cargo test --lib` | ✅ 97 passed + 4 ignored |
+| `cargo test --lib --no-default-features` | ✅ 97 passed + 4 ignored（验证 `image::imageops::resize` 保底） |
 | 集成测试 | `ui` 2、`viewer_flow` 1 通过；`dialogs` 在 macOS 上 0 例；`menu_bar` 1 例失败（§8.5） |
 | `cargo clippy --all-targets` | ✅ 无代码警告（上游 `block` crate 有 future-incompat 提示） |
 | `./scripts/bundle.sh` | ✅ 产出 `.app` + zip，可正常启动 |

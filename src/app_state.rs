@@ -126,3 +126,32 @@ pub fn state(cx: &App) -> &AppState {
 pub fn state_mut(cx: &mut App) -> &mut AppState {
     cx.global_mut::<AppState>()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_state_defaults_to_disabled() {
+        let state = CommandState::default();
+        assert!(!state.has_image);
+        assert!(!state.has_folder);
+        assert!(!state.has_animation);
+        assert!(!state.animation_paused);
+        assert!(!state.has_undo);
+        assert!(!state.fullscreen);
+        assert!(!state.active_slideshow);
+        assert!(state.active_image_path.is_none());
+    }
+
+    #[test]
+    fn dialog_registry_starts_empty() {
+        let dialogs = Dialogs::default();
+        assert!(dialogs.options.window.is_none());
+        assert!(dialogs.options.view.is_none());
+        assert!(dialogs.message.window.is_none());
+        assert!(dialogs.progress.slot.window.is_none());
+        assert!(dialogs.progress.cancel.is_none());
+        assert_eq!(dialogs.progress.generation, 0);
+    }
+}

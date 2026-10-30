@@ -196,7 +196,7 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
 
 ```bash
 cargo build
-cargo test --lib          # 86 passed + 4 ignored
+cargo test --lib          # 97 passed + 4 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 会失败（见下）
 cargo clippy --all-targets
 ```
@@ -209,6 +209,7 @@ cargo clippy --all-targets
   Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
   `libxkbcommon-x11`、`libvulkan`、`pkg-config`。
 - workflow 已提交，但尚未在真实 runner 上跑过。
+- 依赖检查：`deny.toml` + CI 的 `cargo-deny` / `cargo-audit`；工具链由 `rust-toolchain.toml` 固定到 stable。
 
 ## 致谢与许可
 
