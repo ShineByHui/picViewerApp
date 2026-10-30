@@ -64,6 +64,9 @@ impl FileManager for MacPlatform {
             .map_err(|error| FileOpError::from(format!("could not reveal file in Finder: {error}")))
     }
     fn is_hidden(&self, path: &Path) -> bool {
+        self.is_hidden_with_metadata(path, std::fs::metadata(path).ok().as_ref())
+    }
+    fn is_hidden_with_metadata(&self, path: &Path, metadata: Option<&std::fs::Metadata>) -> bool {
         use std::os::macos::fs::MetadataExt;
         const UF_HIDDEN: u32 = 0x8000;
 
@@ -71,10 +74,10 @@ impl FileManager for MacPlatform {
             .file_name()
             .map(|name| name.to_string_lossy().starts_with('.'))
             .unwrap_or(false);
-        name_hidden
-            || std::fs::metadata(path)
-                .map(|metadata| metadata.st_flags() & UF_HIDDEN != 0)
-                .unwrap_or(false)
+        name_hidden || metadata.is_some_and(|metadata| metadata.st_flags() & UF_HIDDEN != 0)
+    }
+    fn hidden_needs_metadata(&self) -> bool {
+        true
     }
 }
 

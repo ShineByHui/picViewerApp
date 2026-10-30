@@ -21,6 +21,7 @@ use crate::errors::FileOpError;
 
 use std::{
     cmp::Ordering,
+    fs::Metadata,
     path::{Path, PathBuf},
 };
 
@@ -71,6 +72,21 @@ pub trait FileManager: Send + Sync {
 
     /// True for dotfiles and files marked hidden by the platform.
     fn is_hidden(&self, path: &Path) -> bool;
+
+    /// Hidden check that reuses metadata the caller already read.
+    ///
+    /// Folder scanning needs `stat` for date/size sorting anyway; platforms
+    /// where the hidden flag lives in that metadata override this to avoid a
+    /// second syscall per entry.
+    fn is_hidden_with_metadata(&self, path: &Path, metadata: Option<&Metadata>) -> bool {
+        let _ = metadata;
+        self.is_hidden(path)
+    }
+
+    /// Whether [`FileManager::is_hidden_with_metadata`] reads the metadata.
+    fn hidden_needs_metadata(&self) -> bool {
+        false
+    }
 
     /// Whether a plain file name is valid on this platform.
     fn is_valid_file_name(&self, name: &str) -> bool {

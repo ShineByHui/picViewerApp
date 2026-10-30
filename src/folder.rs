@@ -42,16 +42,41 @@ impl Folder {
         let current = std::path::absolute(current).unwrap_or_else(|_| current.to_path_buf());
 
         let platform = platform::current();
-        let mut entries = Vec::new();
+        // Date/size sorting and the macOS/Windows hidden flag both live in the
+        // same `stat`; read it once per entry when either needs it.
+        let needs_metadata = matches!(settings.sort_mode, 1..=3)
+            || (settings.skip_hidden && platform.hidden_needs_metadata());
+        let mut entries: Vec<ScanEntry> = Vec::new();
         if let Ok(read_dir) = fs::read_dir(&dir) {
             for entry in read_dir.flatten() {
                 let path = entry.path();
                 let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if name.starts_with("._") || !path.is_file() {
+                // `OsStr::as_encoded_bytes` avoids a lossy String per entry
+                // just to skip macOS resource forks.
+                if name.as_encoded_bytes().starts_with(b"._") {
                     continue;
                 }
-                if settings.skip_hidden && platform.is_hidden(&path) {
+                let file_type = entry.file_type().ok();
+                // Follow symlinks, like `Path::is_file` did, so linked images
+                // stay in the folder listing.
+                let is_file = match &file_type {
+                    Some(file_type) if !file_type.is_symlink() => file_type.is_file(),
+                    _ => path.is_file(),
+                };
+                if !is_file {
+                    continue;
+                }
+                let metadata = if needs_metadata {
+                    match &file_type {
+                        Some(file_type) if !file_type.is_symlink() => entry.metadata().ok(),
+                        _ => fs::metadata(&path).ok(),
+                    }
+                } else {
+                    None
+                };
+                if settings.skip_hidden
+                    && platform.is_hidden_with_metadata(&path, metadata.as_ref())
+                {
                     continue;
                 }
                 let matched = is_image_path(&path)
@@ -59,23 +84,31 @@ impl Folder {
                 if !matched {
                     continue;
                 }
-                entries.push(path);
+                entries.push(ScanEntry { path, metadata });
             }
         }
 
-        if !entries.iter().any(|path| path == &current) {
-            entries.push(current.clone());
+        if !entries.iter().any(|entry| entry.path == current) {
+            let metadata = if needs_metadata {
+                fs::metadata(&current).ok()
+            } else {
+                None
+            };
+            entries.push(ScanEntry {
+                path: current.clone(),
+                metadata,
+            });
         }
 
         sort_entries(&mut entries, settings);
         let index = entries
             .iter()
-            .position(|path| path == &current)
+            .position(|entry| entry.path == current)
             .unwrap_or(0);
 
         Some(Self {
             dir,
-            entries,
+            entries: entries.into_iter().map(|entry| entry.path).collect(),
             index,
         })
     }
@@ -257,14 +290,21 @@ impl Folder {
     }
 }
 
-fn sort_entries(entries: &mut [PathBuf], settings: &Settings) {
+/// A directory entry together with the metadata the scan already read.
+struct ScanEntry {
+    path: PathBuf,
+    metadata: Option<fs::Metadata>,
+}
+
+fn sort_entries(entries: &mut [ScanEntry], settings: &Settings) {
     let platform = platform::current();
     let mut records: Vec<Record> = entries
         .iter()
-        .map(|path| {
+        .map(|entry| {
             Record::new(
-                path,
-                settings.sort_mode == 5,
+                &entry.path,
+                entry.metadata.as_ref(),
+                settings.sort_mode,
                 settings.allow_mime_content_detection,
             )
         })
@@ -288,7 +328,7 @@ fn sort_entries(entries: &mut [PathBuf], settings: &Settings) {
     });
 
     for (target, record) in entries.iter_mut().zip(records) {
-        *target = record.path;
+        target.path = record.path;
     }
 }
 
@@ -304,20 +344,38 @@ struct Record {
 }
 
 impl Record {
-    fn new(path: &Path, randomize: bool, detect_content: bool) -> Self {
-        let metadata = fs::metadata(path).ok();
-        let file_name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let mime = mime_for_path(path, detect_content);
-        let random_key = if randomize { random_key(path) } else { 0 };
+    /// Build only the key the active sort mode compares on: name sorting must
+    /// not pay for `mtime`/MIME work, and random sorting needs neither.
+    fn new(
+        path: &Path,
+        metadata: Option<&fs::Metadata>,
+        sort_mode: i32,
+        detect_content: bool,
+    ) -> Self {
+        let name = if sort_mode == 5 {
+            String::new()
+        } else {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let mime = if sort_mode == 4 {
+            mime_for_path(path, detect_content)
+        } else {
+            String::new()
+        };
+        let metadata = if matches!(sort_mode, 1..=3) {
+            metadata
+        } else {
+            None
+        };
+        let random_key = if sort_mode == 5 { random_key(path) } else { 0 };
         Self {
             path: path.to_path_buf(),
-            name: file_name,
+            name,
             mime,
-            modified: metadata.as_ref().and_then(|meta| meta.modified().ok()),
-            created: metadata.as_ref().and_then(|meta| meta.created().ok()),
+            modified: metadata.and_then(|meta| meta.modified().ok()),
+            created: metadata.and_then(|meta| meta.created().ok()),
             size: metadata.map(|meta| meta.len()).unwrap_or(0),
             random_key,
         }

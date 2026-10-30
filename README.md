@@ -30,7 +30,8 @@
 - **窗口尺寸**：`windowresizemode` 为 1/2 时按图像尺寸调整，受最小/最大屏幕百分比限制。
 - **文件夹导航**：Name（自然排序）/ Modified / Created / Size / Type(MIME) / Random，
   升降序、跳过隐藏文件与 `._*`、可选 MIME 内容检测、循环、首/前/后/末/随机。
-  目录扫描在后台执行；打开与预加载共享同一个在途解码任务。
+  目录扫描在后台执行；扫描复用 `DirEntry` 元数据，按排序模式只读取实际需要的字段；
+  打开与预加载共享同一个在途解码任务。
 - **缩放画质**：`filteringenabled` 选择 Lanczos3 / Nearest，CPU 侧重采样
   （`fast_image_resize` SIMD，关闭 feature 时 `image::imageops::resize` 保底）；
   50ms debounce、3× 上限、接近原尺寸时跳过；动画帧使用同一套重采样，
