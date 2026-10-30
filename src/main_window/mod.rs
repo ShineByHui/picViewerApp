@@ -29,6 +29,7 @@ mod animation;
 mod chrome;
 mod context_menu;
 mod document_service;
+mod export;
 mod menu_bar;
 mod playback;
 mod resample_controller;
@@ -1806,6 +1807,9 @@ impl MainWindow {
             }))
             .on_action(cx.listener(|this, _: &ToggleSlideshow, _window, cx| {
                 this.toggle_slideshow(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveImageAs, _window, cx| {
+                this.save_image_as(cx);
             }))
             .on_action(cx.listener(|this, _: &SaveFrameAs, _window, cx| {
                 this.save_frame_as(cx);

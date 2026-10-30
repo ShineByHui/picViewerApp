@@ -75,6 +75,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     }
     file_items.extend([
         menu_action("Reload File", ReloadFile).disabled(!has_image),
+        menu_action("Save Image As...", SaveImageAs).disabled(!has_image),
         MenuItem::separator(),
     ]);
     if macos {

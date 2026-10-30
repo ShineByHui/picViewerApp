@@ -39,6 +39,7 @@ gpui_kit::actions!(
         LastFile,
         RandomFile,
         SaveFrameAs,
+        SaveImageAs,
         Pause,
         NextFrame,
         DecreaseSpeed,

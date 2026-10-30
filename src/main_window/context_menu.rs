@@ -333,6 +333,9 @@ impl MainWindow {
         let sc = |key: &str| shortcut_hint(cx, key);
 
         vec![
+            MenuEntry::action("Save Image As...", SaveImageAs)
+                .icon(icons::SAVE)
+                .enabled(has_image),
             MenuEntry::action("Save Frame As...", SaveFrameAs)
                 .icon(icons::SAVE)
                 .shortcut(sc("saveframeas").unwrap_or_default())

@@ -43,6 +43,7 @@
   Show in Finder / Show File Info、Open Recent。
 - Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
+- Save Image As：把当前图（动画取当前帧）另存为 PNG / JPEG / WebP，后台编码，不阻塞界面。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
 - 更新检查：手动 + 启动 4h 节流；默认读取 Gitee Releases 最新发布，`PICVIEWER_UPDATE_URL`
