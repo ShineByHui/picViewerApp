@@ -1,0 +1,63 @@
+use super::*;
+
+/// Per-window document, folder and file-operation state.
+pub(super) struct DocumentSession {
+    pub(super) image_path: Option<PathBuf>,
+    /// File currently being decoded. The viewer keeps drawing the previous
+    /// document until this one is ready, like qView's `waitingOnLoad`.
+    pub(super) pending_path: Option<PathBuf>,
+    pub(super) title_text: SharedString,
+    pub(super) image_width: u32,
+    pub(super) image_height: u32,
+    pub(super) image_size_bytes: u64,
+    pub(super) image_error: Option<ImageError>,
+    pub(super) document: Option<ImageDocument>,
+    /// Accumulated rotation in degrees, applied to every newly loaded image so
+    /// the orientation carries over while browsing (qView's `currentRotation`).
+    pub(super) rotation: u16,
+    pub(super) folder: Option<Folder>,
+    /// Key of the installed folder or the scan currently running.
+    pub(super) folder_scan_key: Option<FolderScanKey>,
+    pub(super) folder_scan_generation: u64,
+    pub(super) folder_scan_inflight: bool,
+    pub(super) loading: bool,
+    pub(super) load_token: u64,
+    pub(super) load_task: Option<Task<()>>,
+    pub(super) record_recents: bool,
+    pub(super) deleted_files: Vec<DeletedFile>,
+    pub(super) temporary_files: HashSet<PathBuf>,
+    pub(super) recents_dirty: bool,
+    pub(super) recents_save_task: Option<Task<()>>,
+    /// Bumped on every copy so a slow background PNG encode cannot overwrite a
+    /// newer clipboard entry.
+    pub(super) clipboard_generation: u64,
+}
+
+impl Default for DocumentSession {
+    fn default() -> Self {
+        Self {
+            image_path: None,
+            pending_path: None,
+            title_text: crate::theme::APP_NAME.into(),
+            image_width: 0,
+            image_height: 0,
+            image_size_bytes: 0,
+            image_error: None,
+            document: None,
+            rotation: 0,
+            folder: None,
+            folder_scan_key: None,
+            folder_scan_generation: 0,
+            folder_scan_inflight: false,
+            loading: false,
+            load_token: 0,
+            load_task: None,
+            record_recents: true,
+            deleted_files: Vec::new(),
+            temporary_files: HashSet::new(),
+            recents_dirty: false,
+            recents_save_task: None,
+            clipboard_generation: 0,
+        }
+    }
+}

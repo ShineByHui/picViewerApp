@@ -2,18 +2,18 @@ use super::*;
 
 impl MainWindow {
     pub(super) fn stop_animation(&mut self) {
-        self.animation_task = None;
+        self.playback.animation_task = None;
         self.clear_animation_resamples();
-        self.animation_frame = 0;
-        self.animation_paused = false;
-        self.animation_buffering = false;
+        self.playback.animation_frame = 0;
+        self.playback.animation_paused = false;
+        self.playback.animation_buffering = false;
         // `animation_speed` is intentionally kept: like qView's QMovie, the
         // speed carries over to the next animation.
     }
 
     pub(super) fn reset_animation(&mut self, cx: &mut Context<Self>) {
-        self.resampled = None;
-        self.resample_generation = self.resample_generation.wrapping_add(1);
+        self.resample.resampled = None;
+        self.resample.generation = self.resample.generation.wrapping_add(1);
         self.stop_animation();
         self.refresh_animation_task(cx);
     }
@@ -22,41 +22,43 @@ impl MainWindow {
     /// A paused animation drops its task entirely instead of polling, so it
     /// costs nothing until it is resumed.
     pub(super) fn refresh_animation_task(&mut self, cx: &mut Context<Self>) {
-        self.animation_task = None;
+        self.playback.animation_task = None;
         let playing = self
+            .session
             .document
             .as_ref()
             .map(|document| document.is_animated())
             .unwrap_or(false)
-            && !self.animation_paused
-            && self.animation_speed > 0;
+            && !self.playback.animation_paused
+            && self.playback.animation_speed > 0;
         if playing {
             self.start_animation_task(cx);
         }
     }
 
     pub(super) fn start_animation_task(&mut self, cx: &mut Context<Self>) {
-        if self.animation_task.is_some() {
+        if self.playback.animation_task.is_some() {
             return;
         }
-        self.animation_task = Some(cx.spawn(async move |this, cx| {
+        self.playback.animation_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let delay = this
                     .update(cx, |this, _cx| {
-                        let document = this.document.as_ref()?;
+                        let document = this.session.document.as_ref()?;
                         if !document.is_animated() {
                             return None;
                         }
-                        if this.animation_paused || this.animation_speed <= 0 {
+                        if this.playback.animation_paused || this.playback.animation_speed <= 0 {
                             return None;
                         }
                         let base = document
                             .delays
-                            .get(this.animation_frame)
+                            .get(this.playback.animation_frame)
                             .copied()
                             .unwrap_or(100) as f64;
                         Some(Duration::from_millis(
-                            ((base * 100.0 / this.animation_speed.max(1) as f64) as u64).max(10),
+                            ((base * 100.0 / this.playback.animation_speed.max(1) as f64) as u64)
+                                .max(10),
                         ))
                     })
                     .ok()
@@ -73,14 +75,14 @@ impl MainWindow {
                 loop {
                     let ready = this
                         .update(cx, |this, _cx| {
-                            let Some(document) = &this.document else {
+                            let Some(document) = &this.session.document else {
                                 return true;
                             };
-                            if !document.is_animated() || this.animation_paused {
+                            if !document.is_animated() || this.playback.animation_paused {
                                 return true;
                             }
                             let count = document.meta.frames.max(1) as usize;
-                            let next = (this.animation_frame + 1) % count;
+                            let next = (this.playback.animation_frame + 1) % count;
                             document.prefetch_frame(next);
                             document.frame_ready(next)
                         })
@@ -97,6 +99,7 @@ impl MainWindow {
                 let keep = this
                     .update(cx, |this, cx| {
                         let Some(count) = this
+                            .session
                             .document
                             .as_ref()
                             .filter(|document| document.is_animated())
@@ -104,11 +107,12 @@ impl MainWindow {
                         else {
                             return false;
                         };
-                        if !this.animation_paused {
-                            this.animation_frame = (this.animation_frame + 1) % count;
+                        if !this.playback.animation_paused {
+                            this.playback.animation_frame =
+                                (this.playback.animation_frame + 1) % count;
                             // Ask the lazy decoder to run ahead of playback.
-                            if let Some(document) = this.document.as_ref() {
-                                document.prefetch_frame(this.animation_frame);
+                            if let Some(document) = this.session.document.as_ref() {
+                                document.prefetch_frame(this.playback.animation_frame);
                             }
                             this.prefetch_animation_resamples(cx);
                             cx.notify();
@@ -125,12 +129,13 @@ impl MainWindow {
 
     pub(super) fn toggle_animation_pause(&mut self, cx: &mut Context<Self>) {
         if self
+            .session
             .document
             .as_ref()
             .map(|document| document.is_animated())
             .unwrap_or(false)
         {
-            self.animation_paused = !self.animation_paused;
+            self.playback.animation_paused = !self.playback.animation_paused;
             self.refresh_animation_task(cx);
             self.publish_menu_state(cx);
             cx.notify();
@@ -138,12 +143,12 @@ impl MainWindow {
     }
 
     pub(super) fn next_animation_frame(&mut self, cx: &mut Context<Self>) {
-        let count = match self.document.as_ref() {
+        let count = match self.session.document.as_ref() {
             Some(document) if document.is_animated() => document.meta.frames.max(1) as usize,
             _ => return,
         };
-        self.animation_paused = true;
-        self.animation_frame = (self.animation_frame + 1) % count;
+        self.playback.animation_paused = true;
+        self.playback.animation_frame = (self.playback.animation_frame + 1) % count;
         self.prefetch_animation_resamples(cx);
         self.refresh_animation_task(cx);
         self.publish_menu_state(cx);
@@ -152,13 +157,14 @@ impl MainWindow {
 
     pub(super) fn set_animation_speed(&mut self, speed: i32, cx: &mut Context<Self>) {
         if self
+            .session
             .document
             .as_ref()
             .map(|document| document.is_animated())
             .unwrap_or(false)
         {
             // qView allows 0 (frame timer stopped) up to 1000%.
-            self.animation_speed = speed.clamp(0, 1000);
+            self.playback.animation_speed = speed.clamp(0, 1000);
             self.refresh_animation_task(cx);
             cx.notify();
         }

@@ -26,7 +26,7 @@ impl MainWindow {
     pub fn open_context_menu_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         cx.global_mut::<AppState>().prefs.audit_recents();
         // A menu bar dropdown and the right-click menu never share the screen.
-        self.menu_bar = None;
+        self.chrome.menu_bar = None;
         self.context_menu = Some(ContextMenuState {
             position,
             open_submenu: None,
@@ -131,7 +131,8 @@ impl MainWindow {
         let mut entries = Vec::new();
         if has_image {
             let apps = platform.list_open_with_apps(
-                self.image_path
+                self.session
+                    .image_path
                     .as_deref()
                     .unwrap_or(std::path::Path::new("")),
                 Some(8),
@@ -290,6 +291,7 @@ impl MainWindow {
     /// qView's Go menu.
     pub(super) fn go_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let has_folder = self
+            .session
             .folder
             .as_ref()
             .map(|folder| !folder.is_empty())
@@ -323,6 +325,7 @@ impl MainWindow {
     pub(super) fn tools_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let has_image = self.has_image();
         let has_animation = self
+            .session
             .document
             .as_ref()
             .map(|document| document.is_animated())
@@ -335,7 +338,7 @@ impl MainWindow {
                 .shortcut(sc("saveframeas").unwrap_or_default())
                 .enabled(has_animation),
             MenuEntry::action(
-                if self.animation_paused {
+                if self.playback.animation_paused {
                     "Resume"
                 } else {
                     "Pause"
@@ -360,7 +363,7 @@ impl MainWindow {
                 .enabled(has_animation),
             MenuEntry::separator(),
             MenuEntry::action(
-                if self.slideshow_active {
+                if self.playback.active {
                     "Stop Slideshow"
                 } else {
                     "Start Slideshow"
@@ -445,7 +448,8 @@ impl MainWindow {
     }
 
     fn has_folder(&self) -> bool {
-        self.folder
+        self.session
+            .folder
             .as_ref()
             .map(|folder| !folder.is_empty())
             .unwrap_or(false)

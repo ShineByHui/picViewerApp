@@ -55,7 +55,7 @@ impl MainWindow {
 
     /// Open the menu at `index`, or close it when it is already open.
     pub fn toggle_menu_bar_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.menu_bar = match self.menu_bar {
+        self.chrome.menu_bar = match self.chrome.menu_bar {
             Some(state) if state.index == index => None,
             _ => Some(MenuBarState {
                 index,
@@ -70,7 +70,7 @@ impl MainWindow {
     /// Native bars follow the pointer between top-level menus while one is
     /// open; hovering a closed bar does nothing.
     pub(super) fn hover_menu_bar_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(state) = &mut self.menu_bar else {
+        let Some(state) = &mut self.chrome.menu_bar else {
             return;
         };
         if state.index == index {
@@ -82,7 +82,7 @@ impl MainWindow {
     }
 
     pub(super) fn close_menu_bar_menu(&mut self, cx: &mut Context<Self>) {
-        if self.menu_bar.take().is_some() {
+        if self.chrome.menu_bar.take().is_some() {
             cx.notify();
         }
     }
@@ -91,6 +91,7 @@ impl MainWindow {
     /// directly under the bar.
     pub(super) fn menu_bar_anchor(&self, index: usize) -> Point<Pixels> {
         let x = self
+            .chrome
             .menu_bar_bounds
             .borrow()
             .get(index)
@@ -101,18 +102,18 @@ impl MainWindow {
 
     /// Index of the open menu bar menu, for tests and automation.
     pub fn open_menu_bar_index(&self) -> Option<usize> {
-        self.menu_bar.map(|state| state.index)
+        self.chrome.menu_bar.map(|state| state.index)
     }
 
     /// Laid-out bounds of the top-level labels, for tests and automation.
     pub fn menu_bar_item_bounds(&self) -> Vec<Bounds<Pixels>> {
-        self.menu_bar_bounds.borrow().clone()
+        self.chrome.menu_bar_bounds.borrow().clone()
     }
 
     pub(super) fn render_menu_bar(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let menus = self.menu_bar_menus(cx);
-        let open = self.menu_bar.map(|state| state.index);
-        let bounds_sink = self.menu_bar_bounds.clone();
+        let open = self.chrome.menu_bar.map(|state| state.index);
+        let bounds_sink = self.chrome.menu_bar_bounds.clone();
 
         let mut items: Vec<AnyElement> = Vec::with_capacity(menus.len());
         for (index, (label, _)) in menus.iter().enumerate() {

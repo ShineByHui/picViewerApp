@@ -26,11 +26,21 @@ use gpui_kit::{
 };
 
 mod animation;
+mod chrome;
 mod context_menu;
 mod document_service;
 mod menu_bar;
+mod playback;
+mod resample_controller;
+mod session;
+mod viewport_controller;
 
+use chrome::*;
 use document_service::*;
+use playback::*;
+use resample_controller::*;
+use session::*;
+use viewport_controller::*;
 
 use crate::{
     actions::*,
@@ -171,82 +181,15 @@ const PRELOAD_EXTENDED_BUDGET: u64 = 2_048_000 * 1024;
 pub struct MainWindow {
     focus_handle: FocusHandle,
     context_menu: Option<ContextMenuState>,
-    /// The menu bar dropdown that is open, if any (Windows/Linux only).
-    menu_bar: Option<menu_bar::MenuBarState>,
-    /// Laid-out bounds of the menu bar labels, captured during prepaint so the
-    /// dropdown can be anchored under the label that opened it.
-    menu_bar_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    image_path: Option<PathBuf>,
-    /// File currently being decoded. The viewer keeps drawing the previous
-    /// document until this one is ready, like qView's `waitingOnLoad`.
-    pending_path: Option<PathBuf>,
-    title_text: SharedString,
-    image_width: u32,
-    image_height: u32,
-    image_size_bytes: u64,
-    image_error: Option<ImageError>,
-    document: Option<ImageDocument>,
-    /// Accumulated rotation in degrees, applied to every newly loaded image so
-    /// the orientation carries over while browsing (qView's `currentRotation`).
-    rotation: u16,
-    folder: Option<Folder>,
-    /// Key of the installed folder or the scan currently running.
-    folder_scan_key: Option<FolderScanKey>,
-    folder_scan_generation: u64,
-    folder_scan_inflight: bool,
-    view: ViewState,
-    drag: Option<DragState>,
-    loading: bool,
-    load_token: u64,
-    load_task: Option<Task<()>>,
-    service: DocumentService,
-    record_recents: bool,
-    deleted_files: Vec<DeletedFile>,
-    animation_frame: usize,
-    animation_paused: bool,
-    animation_speed: i32,
-    /// True while a lazily decoded animation is waiting for the next frame.
-    animation_buffering: bool,
-    /// Texture resampled to the current display size (qView's `scaleExpensively`).
-    resampled: Option<(ResampleKey, Arc<RenderImage>)>,
-    /// Target size requested for the current zoom, shared by stills and frames.
-    resample_target: Option<(u32, u32, bool)>,
-    /// Frames pre-resampled in the background for the current display size.
-    /// Bounded by `ANIMATION_RESAMPLE_CACHE` so playback does not pin memory.
-    animation_resampled: HashMap<ResampleKey, Arc<RenderImage>>,
-    animation_resampled_order: VecDeque<ResampleKey>,
-    animation_resample_pending: HashSet<(ResampleKey, u64)>,
-    /// Invalidates background resample results when the document or target size
-    /// changes.
-    animation_resample_generation: u64,
-    resample_task: Option<Task<()>>,
-    resample_debounce: Option<Task<()>>,
-    resample_generation: u64,
-    last_resample_zoom: Option<(u32, u32)>,
-    animation_task: Option<Task<()>>,
-    slideshow_active: bool,
-    slideshow_task: Option<Task<()>>,
-    temporary_files: HashSet<PathBuf>,
-    recents_dirty: bool,
-    recents_save_task: Option<Task<()>>,
-    /// Bumped on every copy so a slow background PNG encode cannot overwrite a
-    /// newer clipboard entry.
-    clipboard_generation: u64,
-    applied_hide_titlebar: Option<bool>,
-    applied_represented: Option<Option<PathBuf>>,
     color_mode: ColorSpaceMode,
-    pending_geometry: Option<crate::settings::WindowGeometry>,
-    geometry_save_task: Option<Task<()>>,
-    last_window_bounds: Option<(f32, f32, f32, f32)>,
-    pending_window_resize: bool,
-    first_image_loaded: bool,
-    launched_with_image: bool,
-    resize_suppressed: bool,
-    first_frame: bool,
-    applied_dark_mode: Option<bool>,
-    window_title_key: Option<WindowTitleKey>,
     /// Menu/command enablement snapshot derived from this window.
     commands: CommandState,
+    session: DocumentSession,
+    service: DocumentService,
+    viewport: ViewportController,
+    resample: ResampleController,
+    playback: SlideshowController,
+    chrome: WindowChrome,
 }
 
 impl MainWindow {
@@ -254,70 +197,20 @@ impl MainWindow {
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
-            menu_bar: None,
-            menu_bar_bounds: Rc::new(RefCell::new(Vec::new())),
-            image_path: None,
-            pending_path: None,
-            title_text: crate::theme::APP_NAME.into(),
-            image_width: 0,
-            image_height: 0,
-            image_size_bytes: 0,
-            image_error: None,
-            document: None,
-            rotation: 0,
-            folder: None,
-            folder_scan_key: None,
-            folder_scan_generation: 0,
-            folder_scan_inflight: false,
-            view: ViewState::default(),
-            drag: None,
-            loading: false,
-            load_token: 0,
-            load_task: None,
-            service: DocumentService::default(),
-            record_recents: true,
-            deleted_files: Vec::new(),
-            animation_frame: 0,
-            animation_paused: false,
-            animation_speed: 100,
-            animation_buffering: false,
-            resampled: None,
-            resample_target: None,
-            animation_resampled: HashMap::new(),
-            animation_resampled_order: VecDeque::new(),
-            animation_resample_pending: HashSet::new(),
-            animation_resample_generation: 0,
-            resample_task: None,
-            resample_debounce: None,
-            resample_generation: 0,
-            last_resample_zoom: None,
-            animation_task: None,
-            slideshow_active: false,
-            slideshow_task: None,
-            temporary_files: HashSet::new(),
-            recents_dirty: false,
-            recents_save_task: None,
-            clipboard_generation: 0,
-            applied_hide_titlebar: None,
-            applied_represented: None,
             color_mode: color_mode(cx),
-            pending_geometry: None,
-            geometry_save_task: None,
-            last_window_bounds: None,
-            pending_window_resize: false,
-            first_image_loaded: false,
-            launched_with_image: false,
-            resize_suppressed: false,
-            first_frame: true,
-            applied_dark_mode: None,
-            window_title_key: None,
             commands: CommandState::default(),
+            session: DocumentSession::default(),
+            service: DocumentService::default(),
+            viewport: ViewportController::default(),
+            resample: ResampleController::default(),
+            playback: SlideshowController::default(),
+            chrome: WindowChrome::default(),
         }
     }
 
     pub fn with_image(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut window = Self::new(cx);
-        window.launched_with_image = true;
+        window.chrome.launched_with_image = true;
         // Decode in the background so the window appears immediately; the
         // viewer shows its loading state until the first frame is installed.
         window.open_path(path, true, cx);
@@ -328,9 +221,9 @@ impl MainWindow {
     /// frame already has its image; navigation reloads in the background.
     pub fn set_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, true, cx);
-        let token = self.load_token;
+        let token = self.session.load_token;
         let mode = color_mode(cx);
-        let rotation = self.rotation;
+        let rotation = self.session.rotation;
         let result =
             ImageDocument::load_with(&path, mode).and_then(|document| document.rotated(rotation));
         self.finish_load(path, token, rotation, result, cx);
@@ -352,27 +245,27 @@ impl MainWindow {
         // (`waitingOnLoad`); the title, dimensions and view state only change
         // once the new document is installed. Do the same here: only clear the
         // viewer when it has nothing to show in the first place.
-        self.pending_path = Some(path.clone());
-        if self.document.is_none() {
-            self.image_path = Some(path.clone());
-            self.title_text = path
+        self.session.pending_path = Some(path.clone());
+        if self.session.document.is_none() {
+            self.session.image_path = Some(path.clone());
+            self.session.title_text = path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or(crate::theme::APP_NAME)
                 .to_string()
                 .into();
-            self.image_width = 0;
-            self.image_height = 0;
-            self.image_size_bytes = 0;
-            self.view = ViewState::default();
+            self.session.image_width = 0;
+            self.session.image_height = 0;
+            self.session.image_size_bytes = 0;
+            self.viewport.view = ViewState::default();
         }
-        self.image_error = None;
+        self.session.image_error = None;
         self.stop_animation();
-        self.loading = true;
-        self.drag = None;
-        self.pending_window_resize = false;
-        self.load_task = None;
-        self.load_token = self.load_token.wrapping_add(1);
+        self.session.loading = true;
+        self.viewport.drag = None;
+        self.chrome.pending_window_resize = false;
+        self.session.load_task = None;
+        self.session.load_token = self.session.load_token.wrapping_add(1);
 
         self.request_folder_scan(&path, rescan_folder, cx);
         self.service.preload_mode = settings.preloading_mode;
@@ -396,12 +289,12 @@ impl MainWindow {
         let settings = app_state::state(cx).settings().clone();
         // Filtering/scaling settings can change the display-sized texture even
         // if the zoom did not move; let render schedule a fresh resample.
-        self.last_resample_zoom = None;
+        self.resample.last_zoom = None;
 
         if self.color_mode != color_mode(cx) {
             self.color_mode = color_mode(cx);
             self.service.clear_cache();
-            if let Some(path) = self.image_path.clone() {
+            if let Some(path) = self.session.image_path.clone() {
                 self.open_path(path, false, cx);
             }
         }
@@ -414,18 +307,18 @@ impl MainWindow {
             } else {
                 self.trim_cache();
             }
-            if self.document.is_some() {
+            if self.session.document.is_some() {
                 self.schedule_preload(cx);
             }
         }
 
-        let folder_settings_changed = self.folder_scan_key.as_ref().is_none_or(|key| {
+        let folder_settings_changed = self.session.folder_scan_key.as_ref().is_none_or(|key| {
             key.sort_mode != settings.sort_mode
                 || key.sort_descending != settings.sort_descending
                 || key.skip_hidden != settings.skip_hidden
                 || key.mime_detection != settings.allow_mime_content_detection
         });
-        if folder_settings_changed && let Some(path) = self.image_path.clone() {
+        if folder_settings_changed && let Some(path) = self.session.image_path.clone() {
             self.request_folder_scan(&path, true, cx);
         }
     }
@@ -440,25 +333,31 @@ impl MainWindow {
     fn request_folder_scan(&mut self, path: &Path, rescan: bool, cx: &mut Context<Self>) {
         let settings = app_state::state(cx).settings().clone();
         let key = FolderScanKey::new(path, &settings);
-        let same_key = self.folder_scan_key.as_ref() == Some(&key);
+        let same_key = self.session.folder_scan_key.as_ref() == Some(&key);
 
-        if same_key && self.folder_scan_inflight {
+        if same_key && self.session.folder_scan_inflight {
             return;
         }
-        if same_key && !rescan && self.folder.is_some() {
+        if same_key && !rescan && self.session.folder.is_some() {
             return;
         }
 
         // Keep the old folder only while rescanning the same directory; it is
         // still valid for navigation until the new entries arrive.
-        if self.folder.as_ref().map(|folder| folder.dir.as_path()) != Some(key.dir.as_path()) {
-            self.folder = None;
+        if self
+            .session
+            .folder
+            .as_ref()
+            .map(|folder| folder.dir.as_path())
+            != Some(key.dir.as_path())
+        {
+            self.session.folder = None;
         }
 
-        self.folder_scan_key = Some(key);
-        self.folder_scan_inflight = true;
-        self.folder_scan_generation = self.folder_scan_generation.wrapping_add(1);
-        let generation = self.folder_scan_generation;
+        self.session.folder_scan_key = Some(key);
+        self.session.folder_scan_inflight = true;
+        self.session.folder_scan_generation = self.session.folder_scan_generation.wrapping_add(1);
+        let generation = self.session.folder_scan_generation;
         self.publish_menu_state(cx);
 
         let scan_path = path.to_path_buf();
@@ -475,21 +374,24 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let scanned = task.await;
             this.update(cx, |this, cx| {
-                if this.folder_scan_generation != generation {
+                if this.session.folder_scan_generation != generation {
                     return;
                 }
-                this.folder_scan_inflight = false;
+                this.session.folder_scan_inflight = false;
                 match scanned {
                     Some(mut folder) => {
                         // The user may have navigated while the scan ran.
-                        if let Some(current) =
-                            this.pending_path.as_ref().or(this.image_path.as_ref())
+                        if let Some(current) = this
+                            .session
+                            .pending_path
+                            .as_ref()
+                            .or(this.session.image_path.as_ref())
                         {
                             folder.select(current);
                         }
-                        this.folder = Some(folder);
+                        this.session.folder = Some(folder);
                     }
-                    None => this.folder = None,
+                    None => this.session.folder = None,
                 }
                 this.publish_menu_state(cx);
                 this.schedule_preload(cx);
@@ -502,9 +404,9 @@ impl MainWindow {
 
     fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, rescan_folder, cx);
-        let token = self.load_token;
+        let token = self.session.load_token;
 
-        let rotation = self.rotation;
+        let rotation = self.session.rotation;
         let mode = color_mode(cx);
         if let Some(document) = self.service.take_cached(&path, rotation, mode) {
             self.finish_load(path, token, rotation, Ok(document), cx);
@@ -517,7 +419,7 @@ impl MainWindow {
         else {
             return;
         };
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        self.session.load_task = Some(cx.spawn(async move |this, cx| {
             let result = receiver.await.unwrap_or_else(|_| {
                 Err(ImageError::new(
                     ImageErrorKind::Cancelled,
@@ -525,7 +427,7 @@ impl MainWindow {
                 ))
             });
             this.update(cx, |this, cx| {
-                if this.load_token == token {
+                if this.session.load_token == token {
                     this.finish_load(path, token, rotation, result, cx);
                 }
             })
@@ -613,7 +515,7 @@ impl MainWindow {
                     && mode == color_mode(cx)
                     && let Ok(document) = &result
                 {
-                    let current = this.image_path.clone();
+                    let current = this.session.image_path.clone();
                     this.service
                         .insert_cache(document.clone(), rotation, current.as_deref(), cx);
                 }
@@ -636,16 +538,18 @@ impl MainWindow {
         result: Result<ImageDocument, ImageError>,
         cx: &mut Context<Self>,
     ) {
-        if token != self.load_token || self.pending_path.as_deref() != Some(path.as_path()) {
+        if token != self.session.load_token
+            || self.session.pending_path.as_deref() != Some(path.as_path())
+        {
             return;
         }
-        self.loading = false;
+        self.session.loading = false;
         match result {
             Ok(document) => {
                 // The user may have rotated while the background load ran; the
                 // document was decoded with `decoded_rotation`, so apply the
                 // difference before installing it.
-                let delta = (self.rotation + 360 - decoded_rotation % 360) % 360;
+                let delta = (self.session.rotation + 360 - decoded_rotation % 360) % 360;
                 let document = match document.rotated(delta) {
                     Ok(document) => document,
                     Err(error) => {
@@ -664,33 +568,33 @@ impl MainWindow {
         // (see `open_path` / `set_image`), so no pixel work happens here.
         let settings = app_state::state(cx).settings().clone();
         let path = document.path.clone();
-        self.pending_path = None;
+        self.session.pending_path = None;
         self.service.cache_budget = preload_budget(settings.preloading_mode);
         self.service.preload_mode = settings.preloading_mode;
         self.service.remove_cached(&path);
-        self.image_path = Some(path.clone());
+        self.session.image_path = Some(path.clone());
         if is_temporary_image(&path) {
-            self.temporary_files.insert(path.clone());
+            self.session.temporary_files.insert(path.clone());
             self.cleanup_temporary_files(&path);
         }
-        self.title_text = document.name.clone().into();
-        self.image_width = document.meta.width;
-        self.image_height = document.meta.height;
-        self.image_size_bytes = document.meta.file_size;
-        self.image_error = None;
-        self.document = Some(document.clone());
+        self.session.title_text = document.name.clone().into();
+        self.session.image_width = document.meta.width;
+        self.session.image_height = document.meta.height;
+        self.session.image_size_bytes = document.meta.file_size;
+        self.session.image_error = None;
+        self.session.document = Some(document.clone());
         // The display-sized texture and its target belonged to the previous
         // document, so rebuild them for this image on the next frame.
-        self.resample_target = None;
-        self.last_resample_zoom = None;
+        self.resample.target = None;
+        self.resample.last_zoom = None;
         self.reset_animation(cx);
-        self.view = ViewState::default();
-        self.pending_window_resize = self.should_resize_window(cx);
-        self.first_image_loaded = true;
-        self.loading = false;
+        self.viewport.view = ViewState::default();
+        self.chrome.pending_window_resize = self.should_resize_window(cx);
+        self.chrome.first_image_loaded = true;
+        self.session.loading = false;
         self.trim_cache();
 
-        if self.record_recents {
+        if self.session.record_recents {
             cx.global_mut::<AppState>()
                 .prefs
                 .add_recent(&path.display().to_string());
@@ -707,43 +611,43 @@ impl MainWindow {
     /// Point the window at the file that just failed to load, so the error
     /// screen and the menus refer to it instead of the previous image.
     fn adopt_pending_path(&mut self) {
-        let Some(path) = self.pending_path.take() else {
+        let Some(path) = self.session.pending_path.take() else {
             return;
         };
-        self.title_text = path
+        self.session.title_text = path
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(crate::theme::APP_NAME)
             .to_string()
             .into();
-        self.image_path = Some(path);
+        self.session.image_path = Some(path);
     }
 
     fn install_error(&mut self, error: ImageError, cx: &mut Context<Self>) {
         self.adopt_pending_path();
-        self.loading = false;
-        self.document = None;
+        self.session.loading = false;
+        self.session.document = None;
         self.stop_animation();
-        self.animation_buffering = false;
-        self.image_error = Some(error);
-        self.image_width = 0;
-        self.image_height = 0;
-        self.image_size_bytes = 0;
-        self.drag = None;
-        self.pending_window_resize = false;
-        self.first_image_loaded = true;
+        self.playback.animation_buffering = false;
+        self.session.image_error = Some(error);
+        self.session.image_width = 0;
+        self.session.image_height = 0;
+        self.session.image_size_bytes = 0;
+        self.viewport.drag = None;
+        self.chrome.pending_window_resize = false;
+        self.chrome.first_image_loaded = true;
         self.publish_menu_state(cx);
         self.refresh_file_info(cx);
         cx.notify();
     }
 
     fn should_resize_window(&self, cx: &Context<Self>) -> bool {
-        if self.resize_suppressed {
+        if self.chrome.resize_suppressed {
             return false;
         }
         match app_state::state(cx).settings().window_resize_mode {
             2 => true,
-            1 => self.launched_with_image && !self.first_image_loaded,
+            1 => self.chrome.launched_with_image && !self.chrome.first_image_loaded,
             _ => false,
         }
     }
@@ -753,8 +657,8 @@ impl MainWindow {
     #[cfg(feature = "snapshot")]
     pub fn preview_zoom(&mut self, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.context_menu = None;
-        self.menu_bar = None;
-        let Some(document) = &self.document else {
+        self.chrome.menu_bar = None;
+        let Some(document) = &self.session.document else {
             return;
         };
         let width = document.meta.width as f32;
@@ -765,7 +669,7 @@ impl MainWindow {
         };
         let viewport = viewer_size(settings.menu_bar_enabled, window);
         let ratio = window.scale_factor();
-        self.view.zoom_to(
+        self.viewport.view.zoom_to(
             fit * factor,
             None,
             viewport.width.as_f32(),
@@ -780,15 +684,15 @@ impl MainWindow {
 
     /// Keep the snapshot harness from modifying the user's recent-files list.
     pub fn suppress_recents_recording(&mut self) {
-        self.record_recents = false;
+        self.session.record_recents = false;
     }
 
     /// Disable the automatic window-to-image resize. Used by the headless
     /// snapshot harness so captures keep their fixed size.
     pub fn suppress_window_resize(&mut self) {
-        self.pending_window_resize = false;
-        self.first_image_loaded = true;
-        self.resize_suppressed = true;
+        self.chrome.pending_window_resize = false;
+        self.chrome.first_image_loaded = true;
+        self.chrome.resize_suppressed = true;
     }
 
     fn desired_window_size(
@@ -797,7 +701,7 @@ impl MainWindow {
         pixel_ratio: f32,
         display_size: Size<Pixels>,
     ) -> Option<Size<Pixels>> {
-        let document = self.document.as_ref()?;
+        let document = self.session.document.as_ref()?;
         if document.meta.width == 0 || document.meta.height == 0 {
             return None;
         }
@@ -844,7 +748,7 @@ impl MainWindow {
         if settings.preloading_mode <= 0 {
             return;
         }
-        let Some(folder) = &self.folder else {
+        let Some(folder) = &self.session.folder else {
             return;
         };
         let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
@@ -909,7 +813,7 @@ impl MainWindow {
             }
         });
 
-        let rotation = self.rotation;
+        let rotation = self.session.rotation;
         let mode = color_mode(cx);
         cx.spawn(async move |this, cx| {
             let probe = task.await;
@@ -936,6 +840,7 @@ impl MainWindow {
     fn step_file(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
         let loop_enabled = app_state::state(cx).settings().loop_folders_enabled;
         let path = self
+            .session
             .folder
             .as_mut()
             .and_then(|folder| folder.step(delta, loop_enabled));
@@ -949,28 +854,28 @@ impl MainWindow {
     }
 
     fn go_first(&mut self, cx: &mut Context<Self>) {
-        let path = self.folder.as_mut().and_then(Folder::first);
+        let path = self.session.folder.as_mut().and_then(Folder::first);
         if let Some(path) = path {
             self.open_path(path, false, cx);
         }
     }
 
     fn go_last(&mut self, cx: &mut Context<Self>) {
-        let path = self.folder.as_mut().and_then(Folder::last);
+        let path = self.session.folder.as_mut().and_then(Folder::last);
         if let Some(path) = path {
             self.open_path(path, false, cx);
         }
     }
 
     fn go_random(&mut self, cx: &mut Context<Self>) {
-        let path = self.folder.as_mut().and_then(Folder::random);
+        let path = self.session.folder.as_mut().and_then(Folder::random);
         if let Some(path) = path {
             self.open_path(path, false, cx);
         }
     }
 
     fn reload_file(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.image_path.clone() else {
+        let Some(path) = self.session.image_path.clone() else {
             return;
         };
         self.service.remove_cached(&path);
@@ -978,7 +883,7 @@ impl MainWindow {
     }
 
     fn reveal_in_finder(&self) {
-        let Some(path) = self.image_path.as_ref() else {
+        let Some(path) = self.session.image_path.as_ref() else {
             return;
         };
         if let Err(error) = crate::platform::current().reveal_in_file_manager(path) {
@@ -987,7 +892,7 @@ impl MainWindow {
     }
 
     fn fit_scale(&self, settings: &Settings, window: &Window) -> Option<f32> {
-        let document = self.document.as_ref()?;
+        let document = self.session.document.as_ref()?;
         let viewport = viewer_size(settings.menu_bar_enabled, window);
         Some(viewport::fit_scale(
             viewport.width.as_f32(),
@@ -1007,7 +912,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(document) = &self.document else {
+        let Some(document) = &self.session.document else {
             return;
         };
         let width = document.meta.width as f32;
@@ -1023,7 +928,7 @@ impl MainWindow {
         let ratio = window.scale_factor();
         let min = viewport::min_scale(ratio);
         let max = viewport::max_scale(ratio, fit, settings.scaling_two_enabled);
-        self.view.zoom_to(
+        self.viewport.view.zoom_to(
             target,
             anchor,
             viewport.width.as_f32(),
@@ -1038,26 +943,26 @@ impl MainWindow {
 
     fn zoom_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
-        let target = self.view.scale * (1.0 + step);
+        let target = self.viewport.view.scale * (1.0 + step);
         self.zoom_to_scale(target, None, window, cx);
     }
 
     fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
-        let target = self.view.scale / (1.0 + step);
+        let target = self.viewport.view.scale / (1.0 + step);
         self.zoom_to_scale(target, None, window, cx);
     }
 
     fn reset_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = app_state::state(cx).settings().clone();
         if let Some(fit) = self.fit_scale(&settings, window) {
-            self.view.reset_fit(fit);
+            self.viewport.view.reset_fit(fit);
             cx.notify();
         }
     }
 
     fn original_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.view.set_original(window.scale_factor());
+        self.viewport.view.set_original(window.scale_factor());
         cx.notify();
     }
 
@@ -1067,7 +972,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.document.is_none() || self.context_menu.is_some() {
+        if self.session.document.is_none() || self.context_menu.is_some() {
             return;
         }
         let settings = app_state::state(cx).settings().clone();
@@ -1088,13 +993,13 @@ impl MainWindow {
             if event.modifiers.shift {
                 std::mem::swap(&mut dx, &mut dy);
             }
-            let Some(document) = &self.document else {
+            let Some(document) = &self.session.document else {
                 return;
             };
             let width = document.meta.width as f32;
             let height = document.meta.height as f32;
             let viewport = viewer_size(settings.menu_bar_enabled, window);
-            self.view.pan_by(
+            self.viewport.view.pan_by(
                 dx,
                 dy,
                 viewport.width.as_f32(),
@@ -1120,7 +1025,7 @@ impl MainWindow {
                 } else {
                     1.0 / (1.0 + step)
                 };
-            let target = self.view.scale * factor;
+            let target = self.viewport.view.scale * factor;
             let anchor = settings
                 .cursor_zoom
                 .then_some((event.position.x.as_f32(), event.position.y.as_f32()));
@@ -1130,7 +1035,8 @@ impl MainWindow {
     }
 
     fn file_name(&self) -> String {
-        self.image_path
+        self.session
+            .image_path
             .as_ref()
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
@@ -1140,13 +1046,14 @@ impl MainWindow {
 
     fn show_file_info(&mut self, cx: &mut Context<Self>) {
         let mut info = self
+            .session
             .image_path
             .as_deref()
             .map(FileInfo::from_path)
             .unwrap_or_default();
-        if let Some(document) = &self.document {
+        if let Some(document) = &self.session.document {
             info.apply_document(document);
-        } else if let Some(path) = &self.image_path
+        } else if let Some(path) = &self.session.image_path
             && let Ok(meta) = crate::image_document::ImageMeta::read(path)
         {
             // Decode failed, but the header still tells us the dimensions. This
@@ -1157,21 +1064,21 @@ impl MainWindow {
     }
 
     fn rename_file(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.image_path.clone() else {
+        let Some(path) = self.session.image_path.clone() else {
             return;
         };
         crate::windows::open_rename_window(cx, path, self.file_name());
     }
 
     fn open_with(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.image_path.clone() else {
+        let Some(path) = self.session.image_path.clone() else {
             return;
         };
         crate::windows::open_open_with_window(cx, path);
     }
 
     fn open_with_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(path) = self.image_path.clone() else {
+        let Some(path) = self.session.image_path.clone() else {
             return;
         };
         let apps = crate::platform::current().list_open_with_apps(&path, None);
@@ -1185,7 +1092,7 @@ impl MainWindow {
     }
 
     fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
-        let Some(path) = self.image_path.clone() else {
+        let Some(path) = self.session.image_path.clone() else {
             return;
         };
         if let Err(error) = crate::platform::current().check_deletable(&path) {
@@ -1200,7 +1107,7 @@ impl MainWindow {
     }
 
     pub fn perform_delete(&mut self, path: PathBuf, permanent: bool, cx: &mut Context<Self>) {
-        if self.image_path.as_ref() != Some(&path) {
+        if self.session.image_path.as_ref() != Some(&path) {
             return;
         }
         let platform = crate::platform::current();
@@ -1228,7 +1135,7 @@ impl MainWindow {
         };
 
         if let Some(trash_path) = trash_path {
-            self.deleted_files.push(DeletedFile {
+            self.session.deleted_files.push(DeletedFile {
                 trash_path,
                 original_path: path.clone(),
             });
@@ -1236,7 +1143,7 @@ impl MainWindow {
         self.service.remove_cached(&path);
 
         let settings = app_state::state(cx).settings().clone();
-        let next_path = self.folder.as_mut().and_then(|folder| {
+        let next_path = self.session.folder.as_mut().and_then(|folder| {
             if folder.current() == Some(&path) {
                 folder.remove_current(settings.after_delete, settings.loop_folders_enabled)
             } else {
@@ -1262,7 +1169,7 @@ impl MainWindow {
     }
 
     pub fn perform_rename(&mut self, old_path: PathBuf, new_path: PathBuf, cx: &mut Context<Self>) {
-        if self.image_path.as_ref() != Some(&old_path) {
+        if self.session.image_path.as_ref() != Some(&old_path) {
             return;
         }
         self.stop_slideshow(cx);
@@ -1271,14 +1178,14 @@ impl MainWindow {
     }
 
     fn undo_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.deleted_files.pop() else {
+        let Some(entry) = self.session.deleted_files.pop() else {
             self.refresh_undo_state(cx);
             return;
         };
         if let Err(error) =
             crate::platform::current().restore_from_trash(&entry.trash_path, &entry.original_path)
         {
-            self.deleted_files.push(entry);
+            self.session.deleted_files.push(entry);
             crate::windows::open_alert(cx, error);
             self.refresh_undo_state(cx);
             return;
@@ -1288,24 +1195,24 @@ impl MainWindow {
     }
 
     fn clear_current_image(&mut self, cx: &mut Context<Self>) {
-        self.resampled = None;
-        self.resample_generation = self.resample_generation.wrapping_add(1);
-        self.pending_path = None;
-        self.image_path = None;
-        self.document = None;
+        self.resample.resampled = None;
+        self.resample.generation = self.resample.generation.wrapping_add(1);
+        self.session.pending_path = None;
+        self.session.image_path = None;
+        self.session.document = None;
         self.stop_animation();
-        if self.slideshow_active {
+        if self.playback.active {
             self.stop_slideshow(cx);
         }
-        self.image_error = None;
-        self.title_text = crate::theme::APP_NAME.into();
-        self.image_width = 0;
-        self.image_height = 0;
-        self.image_size_bytes = 0;
-        self.view = ViewState::default();
-        self.drag = None;
-        self.loading = false;
-        self.pending_window_resize = false;
+        self.session.image_error = None;
+        self.session.title_text = crate::theme::APP_NAME.into();
+        self.session.image_width = 0;
+        self.session.image_height = 0;
+        self.session.image_size_bytes = 0;
+        self.viewport.view = ViewState::default();
+        self.viewport.drag = None;
+        self.session.loading = false;
+        self.chrome.pending_window_resize = false;
         self.publish_menu_state(cx);
         self.refresh_file_info(cx);
         cx.notify();
@@ -1319,22 +1226,24 @@ impl MainWindow {
     /// Derive the menu/command snapshot from this window.
     fn command_state(&self) -> CommandState {
         CommandState {
-            has_image: self.image_path.is_some(),
+            has_image: self.session.image_path.is_some(),
             has_folder: self
+                .session
                 .folder
                 .as_ref()
                 .map(|folder| !folder.is_empty())
                 .unwrap_or(false),
             has_animation: self
+                .session
                 .document
                 .as_ref()
                 .map(|document| document.is_animated())
                 .unwrap_or(false),
-            animation_paused: self.animation_paused,
-            has_undo: !self.deleted_files.is_empty(),
+            animation_paused: self.playback.animation_paused,
+            has_undo: !self.session.deleted_files.is_empty(),
             fullscreen: self.commands.fullscreen,
-            active_slideshow: self.slideshow_active,
-            active_image_path: self.image_path.clone(),
+            active_slideshow: self.playback.active,
+            active_image_path: self.session.image_path.clone(),
         }
     }
 
@@ -1357,7 +1266,7 @@ impl MainWindow {
         };
         // Keep the Window menu list in sync even for background windows.
         {
-            let title = self.title_text.to_string();
+            let title = self.session.title_text.to_string();
             let state = cx.global_mut::<AppState>();
             if state.window_titles.get(&entity_id) != Some(&title) {
                 state.window_titles.insert(entity_id, title);
@@ -1391,11 +1300,12 @@ impl MainWindow {
             return;
         }
         let mut info = self
+            .session
             .image_path
             .as_deref()
             .map(FileInfo::from_path)
             .unwrap_or_default();
-        if let Some(document) = &self.document {
+        if let Some(document) = &self.session.document {
             info.apply_document(document);
         }
         view.update(cx, |this, cx| this.set_info(info, cx));
@@ -1405,33 +1315,33 @@ impl MainWindow {
         // Track the rotation that subsequent images inherit; mirror/flip are
         // per-image only. Rotating with no image loaded is a no-op, like qView.
         let next_rotation = match transform {
-            ImageTransform::Rotate90 => Some((self.rotation + 90) % 360),
-            ImageTransform::Rotate180 => Some((self.rotation + 180) % 360),
-            ImageTransform::Rotate270 => Some((self.rotation + 270) % 360),
+            ImageTransform::Rotate90 => Some((self.session.rotation + 90) % 360),
+            ImageTransform::Rotate180 => Some((self.session.rotation + 180) % 360),
+            ImageTransform::Rotate270 => Some((self.session.rotation + 270) % 360),
             ImageTransform::Mirror | ImageTransform::Flip => None,
         };
-        let Some(document) = &self.document else {
+        let Some(document) = &self.session.document else {
             return;
         };
         match document.transformed(transform) {
             Ok(transformed) => {
                 let rotation_changed = next_rotation.is_some_and(|rotation| {
-                    let changed = rotation != self.rotation;
-                    self.rotation = rotation;
+                    let changed = rotation != self.session.rotation;
+                    self.session.rotation = rotation;
                     changed
                 });
                 if rotation_changed {
                     // Cached neighbours were decoded with the old orientation.
                     self.service.clear_cache();
                 }
-                self.document = Some(transformed.clone());
-                self.image_width = transformed.meta.width;
-                self.image_height = transformed.meta.height;
+                self.session.document = Some(transformed.clone());
+                self.session.image_width = transformed.meta.width;
+                self.session.image_height = transformed.meta.height;
                 self.reset_animation(cx);
                 if rotation_changed {
                     self.schedule_preload(cx);
                 }
-                self.view = ViewState::default();
+                self.viewport.view = ViewState::default();
                 self.publish_menu_state(cx);
                 self.refresh_file_info(cx);
                 cx.notify();
@@ -1441,18 +1351,18 @@ impl MainWindow {
     }
 
     fn schedule_recents_save(&mut self, cx: &mut Context<Self>) {
-        self.recents_dirty = true;
-        if self.recents_save_task.is_some() {
+        self.session.recents_dirty = true;
+        if self.session.recents_save_task.is_some() {
             return;
         }
-        self.recents_save_task = Some(cx.spawn(async move |this, cx| {
+        self.session.recents_save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.recents_save_task = None;
-                if this.recents_dirty {
-                    this.recents_dirty = false;
+                this.session.recents_save_task = None;
+                if this.session.recents_dirty {
+                    this.session.recents_dirty = false;
                     cx.global_mut::<AppState>().save();
                 }
             });
@@ -1461,13 +1371,14 @@ impl MainWindow {
 
     fn cleanup_temporary_files(&mut self, keep: &std::path::Path) {
         let stale: Vec<PathBuf> = self
+            .session
             .temporary_files
             .iter()
             .filter(|path| path.as_path() != keep)
             .cloned()
             .collect();
         for path in stale {
-            self.temporary_files.remove(&path);
+            self.session.temporary_files.remove(&path);
             let _ = std::fs::remove_file(path);
         }
     }
@@ -1478,15 +1389,16 @@ impl MainWindow {
     }
 
     fn save_frame_as(&mut self, cx: &mut Context<Self>) {
-        let Some(document) = self.document.clone() else {
+        let Some(document) = self.session.document.clone() else {
             return;
         };
         if !document.is_animated() {
             return;
         }
-        let frame = self.animation_frame % document.meta.frames.max(1) as usize;
-        let directory = crate::windows::dialog_directory(cx, self.image_path.as_deref());
+        let frame = self.playback.animation_frame % document.meta.frames.max(1) as usize;
+        let directory = crate::windows::dialog_directory(cx, self.session.image_path.as_deref());
         let stem = self
+            .session
             .image_path
             .as_ref()
             .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
@@ -1524,16 +1436,16 @@ impl MainWindow {
     }
 
     fn toggle_slideshow(&mut self, cx: &mut Context<Self>) {
-        if self.slideshow_active {
+        if self.playback.active {
             self.stop_slideshow(cx);
             return;
         }
-        if self.image_path.is_none() {
+        if self.session.image_path.is_none() {
             return;
         }
-        self.slideshow_active = true;
+        self.playback.active = true;
         self.publish_menu_state(cx);
-        self.slideshow_task = Some(cx.spawn(async move |this, cx| {
+        self.playback.task = Some(cx.spawn(async move |this, cx| {
             // The interval is measured from the previous step, not from the end
             // of the decode: qView's QTimer keeps ticking while the next file
             // loads, so waiting first and only then sleeping made every slide
@@ -1546,7 +1458,7 @@ impl MainWindow {
                 let mut waited_ms = 0u32;
                 loop {
                     let Some((active, loading)) = this
-                        .update(cx, |this, _cx| (this.slideshow_active, this.loading))
+                        .update(cx, |this, _cx| (this.playback.active, this.session.loading))
                         .ok()
                     else {
                         return;
@@ -1560,7 +1472,7 @@ impl MainWindow {
                     waited_ms += SLIDESHOW_LOAD_POLL_MS;
                 }
                 let still_active = this
-                    .update(cx, |this, _cx| this.slideshow_active)
+                    .update(cx, |this, _cx| this.playback.active)
                     .unwrap_or(false);
                 if !still_active {
                     return;
@@ -1579,12 +1491,12 @@ impl MainWindow {
                 // Lazy animations decode per frame. Keep the next frame warm,
                 // but never let it push the tick back.
                 let _ = this.update(cx, |this, _cx| {
-                    if let Some(document) = &this.document
+                    if let Some(document) = &this.session.document
                         && document.is_animated()
-                        && !this.animation_paused
+                        && !this.playback.animation_paused
                     {
                         let count = document.meta.frames.max(1) as usize;
-                        document.prefetch_frame((this.animation_frame + 1) % count);
+                        document.prefetch_frame((this.playback.animation_frame + 1) % count);
                     }
                 });
 
@@ -1601,7 +1513,7 @@ impl MainWindow {
 
                 let keep = this
                     .update(cx, |this, cx| {
-                        if !this.slideshow_active {
+                        if !this.playback.active {
                             return false;
                         }
                         let reversed = app_state::state(cx).settings().slideshow_reversed;
@@ -1609,7 +1521,7 @@ impl MainWindow {
                         if !advanced {
                             // End of the folder without looping: stop instead of
                             // idling, like qView's cancelSlideshow().
-                            this.slideshow_active = false;
+                            this.playback.active = false;
                             this.publish_menu_state(cx);
                         }
                         advanced
@@ -1634,17 +1546,17 @@ impl MainWindow {
             width: bounds.size.width.as_f32(),
             height: bounds.size.height.as_f32(),
         };
-        self.pending_geometry = Some(geometry);
-        if self.geometry_save_task.is_some() {
+        self.chrome.pending_geometry = Some(geometry);
+        if self.chrome.geometry_save_task.is_some() {
             return;
         }
-        self.geometry_save_task = Some(cx.spawn(async move |this, cx| {
+        self.chrome.geometry_save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.geometry_save_task = None;
-                let Some(geometry) = this.pending_geometry.take() else {
+                this.chrome.geometry_save_task = None;
+                let Some(geometry) = this.chrome.pending_geometry.take() else {
                     return;
                 };
                 let state = cx.global_mut::<AppState>();
@@ -1675,28 +1587,28 @@ impl MainWindow {
     }
 
     pub fn stop_slideshow_on_close(&mut self, cx: &mut Context<Self>) {
-        if self.slideshow_active {
+        if self.playback.active {
             self.stop_slideshow(cx);
         }
     }
 
     fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
-        self.slideshow_active = false;
-        self.slideshow_task = None;
+        self.playback.active = false;
+        self.playback.task = None;
         self.publish_menu_state(cx);
         cx.notify();
     }
 
     fn current_render(&mut self, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let (frame, animated, frame_index) = {
-            let document = self.document.as_ref()?;
+            let document = self.session.document.as_ref()?;
             // Frames are stored individually, so picking the current one is an
             // `Arc` clone with no pixel copy.
-            self.animation_buffering = false;
+            self.playback.animation_buffering = false;
             let count = document.meta.frames.max(1) as usize;
-            let index = self.animation_frame % count;
+            let index = self.playback.animation_frame % count;
             let frame = if document.is_animated() {
-                self.animation_buffering =
+                self.playback.animation_buffering =
                     document.is_lazily_decoded() && !document.frame_ready(index);
                 document
                     .frame_image(index)
@@ -1708,13 +1620,13 @@ impl MainWindow {
         };
 
         if !animated {
-            if let Some((_, image)) = self.resampled.clone() {
+            if let Some((_, image)) = self.resample.resampled.clone() {
                 return Some(image);
             }
             return Some(frame);
         }
 
-        let Some((width, height, smooth)) = self.resample_target else {
+        let Some((width, height, smooth)) = self.resample.target else {
             return Some(frame);
         };
         if !animation_target_within_budget(width, height) {
@@ -1726,7 +1638,7 @@ impl MainWindow {
             height,
             smooth,
         };
-        let cached = self.animation_resampled.get(&key).cloned();
+        let cached = self.resample.animation.get(&key).cloned();
         // Keep the next frames warm on the background executor; until the
         // current frame's resample lands, draw the full-resolution texture and
         // let the GPU scale it.
@@ -1736,23 +1648,23 @@ impl MainWindow {
 
     /// Queue background resampling for the current frame and a short lookahead.
     fn prefetch_animation_resamples(&mut self, cx: &mut Context<Self>) {
-        let Some((width, height, smooth)) = self.resample_target else {
+        let Some((width, height, smooth)) = self.resample.target else {
             return;
         };
         if !animation_target_within_budget(width, height) {
             return;
         }
         let jobs = {
-            let Some(document) = self.document.as_ref() else {
+            let Some(document) = self.session.document.as_ref() else {
                 return;
             };
             if !document.is_animated() {
                 return;
             }
             let count = document.meta.frames.max(1) as usize;
-            let current = self.animation_frame % count;
+            let current = self.playback.animation_frame % count;
             let mut jobs = Vec::new();
-            let generation = self.animation_resample_generation;
+            let generation = self.resample.animation_generation;
             for offset in 0..=ANIMATION_RESAMPLE_LOOKAHEAD {
                 let index = (current + offset) % count;
                 let key = ResampleKey {
@@ -1761,8 +1673,8 @@ impl MainWindow {
                     height,
                     smooth,
                 };
-                if self.animation_resampled.contains_key(&key)
-                    || self.animation_resample_pending.contains(&(key, generation))
+                if self.resample.animation.contains_key(&key)
+                    || self.resample.animation_pending.contains(&(key, generation))
                 {
                     continue;
                 }
@@ -1787,8 +1699,8 @@ impl MainWindow {
         image: Arc<RenderImage>,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.animation_resample_generation;
-        if !self.animation_resample_pending.insert((key, generation)) {
+        let generation = self.resample.animation_generation;
+        if !self.resample.animation_pending.insert((key, generation)) {
             return;
         }
         let resample = if key.smooth {
@@ -1812,12 +1724,12 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.animation_resample_pending.remove(&(key, generation));
-                if this.animation_resample_generation != generation {
+                this.resample.animation_pending.remove(&(key, generation));
+                if this.resample.animation_generation != generation {
                     return;
                 }
                 if let Some(image) = result {
-                    let current = key.frame == this.animation_frame;
+                    let current = key.frame == this.playback.animation_frame;
                     this.insert_animation_resample(key, image);
                     // Next-frame results are picked up by the next animation
                     // tick; only a resample of the visible frame needs a redraw.
@@ -1831,36 +1743,36 @@ impl MainWindow {
     }
 
     fn insert_animation_resample(&mut self, key: ResampleKey, image: Arc<RenderImage>) {
-        if self.animation_resampled.insert(key, image).is_some() {
+        if self.resample.animation.insert(key, image).is_some() {
             return;
         }
-        self.animation_resampled_order.push_back(key);
-        while self.animation_resampled_order.len() > ANIMATION_RESAMPLE_CACHE {
-            if let Some(oldest) = self.animation_resampled_order.pop_front() {
-                self.animation_resampled.remove(&oldest);
+        self.resample.animation_order.push_back(key);
+        while self.resample.animation_order.len() > ANIMATION_RESAMPLE_CACHE {
+            if let Some(oldest) = self.resample.animation_order.pop_front() {
+                self.resample.animation.remove(&oldest);
             }
         }
     }
 
     /// Drop every cached frame; call when the document or target size changes.
     fn clear_animation_resamples(&mut self) {
-        self.animation_resampled.clear();
-        self.animation_resampled_order.clear();
-        self.animation_resample_pending.clear();
-        self.animation_resample_generation = self.animation_resample_generation.wrapping_add(1);
+        self.resample.animation.clear();
+        self.resample.animation_order.clear();
+        self.resample.animation_pending.clear();
+        self.resample.animation_generation = self.resample.animation_generation.wrapping_add(1);
     }
 
     /// Debounce resampling by 50ms, like qView's `expensiveScaleTimerNew`.
     fn schedule_resample(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
-        if self.resample_debounce.is_some() {
+        if self.resample.debounce.is_some() {
             return;
         }
-        self.resample_debounce = Some(cx.spawn(async move |this, cx| {
+        self.resample.debounce = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(50))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.resample_debounce = None;
+                this.resample.debounce = None;
                 this.request_resample(scale_factor, cx);
             });
         }));
@@ -1872,7 +1784,7 @@ impl MainWindow {
     /// sizes, and fall back to the full-resolution texture past 3x zoom.
     fn request_resample(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
         let Some((image_width, image_height, frame_count)) =
-            self.document.as_ref().map(|document| {
+            self.session.document.as_ref().map(|document| {
                 (
                     document.meta.width,
                     document.meta.height,
@@ -1883,7 +1795,7 @@ impl MainWindow {
             return;
         };
         let settings = app_state::state(cx).settings().clone();
-        let zoom = self.view.scale;
+        let zoom = self.viewport.view.scale;
         let display = (
             image_width as f32 * zoom * scale_factor,
             image_height as f32 * zoom * scale_factor,
@@ -1896,9 +1808,9 @@ impl MainWindow {
             settings.scaling_two_enabled,
             zoom,
         ) else {
-            self.resampled = None;
+            self.resample.resampled = None;
             self.clear_animation_resamples();
-            self.resample_target = None;
+            self.resample.target = None;
             return;
         };
         let smooth = crate::resample::Resample::from_filtering_enabled(settings.filtering_enabled)
@@ -1907,16 +1819,16 @@ impl MainWindow {
         // already interpolates, so leave those to the GPU. Nearest resampling is
         // still worth it: it is what makes pixel art crisp past 100%.
         if width > image_width && height > image_height && smooth {
-            self.resampled = None;
+            self.resample.resampled = None;
             self.clear_animation_resamples();
-            self.resample_target = None;
+            self.resample.target = None;
             return;
         }
-        self.resample_target = Some((width, height, smooth));
+        self.resample.target = Some((width, height, smooth));
         self.clear_animation_resamples();
         if frame_count > 1 {
             // Animations pre-resample current + lookahead in the background.
-            self.resampled = None;
+            self.resample.resampled = None;
             self.prefetch_animation_resamples(cx);
             return;
         }
@@ -1926,12 +1838,12 @@ impl MainWindow {
             height,
             smooth,
         };
-        if self.resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
+        if self.resample.resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
             return;
         }
         // Drop the stale texture so the viewer keeps drawing the original while
         // the new one is being produced.
-        self.resampled = None;
+        self.resample.resampled = None;
         let Some(source) = self.current_render(cx) else {
             return;
         };
@@ -1941,8 +1853,8 @@ impl MainWindow {
         } else {
             crate::resample::Resample::Nearest
         };
-        self.resample_generation = self.resample_generation.wrapping_add(1);
-        let generation = self.resample_generation;
+        self.resample.generation = self.resample.generation.wrapping_add(1);
+        let generation = self.resample.generation;
         let task = cx.background_executor().spawn(async move {
             let started = Instant::now();
             let result =
@@ -1956,15 +1868,15 @@ impl MainWindow {
             );
             result
         });
-        self.resample_task = Some(cx.spawn(async move |this, cx| {
+        self.resample.task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.resample_generation != generation {
+                if this.resample.generation != generation {
                     return;
                 }
-                this.resample_task = None;
+                this.resample.task = None;
                 if let Some(image) = result {
-                    this.resampled = Some((key, image));
+                    this.resample.resampled = Some((key, image));
                     cx.notify();
                 }
             });
@@ -1972,14 +1884,14 @@ impl MainWindow {
     }
 
     fn copy_current(&mut self, cx: &mut Context<Self>) {
-        let Some(document) = self.document.clone() else {
+        let Some(document) = self.session.document.clone() else {
             return;
         };
-        let Some(path) = self.image_path.clone() else {
+        let Some(path) = self.session.image_path.clone() else {
             return;
         };
         let frame = if document.is_animated() {
-            self.animation_frame % document.meta.frames.max(1) as usize
+            self.playback.animation_frame % document.meta.frames.max(1) as usize
         } else {
             0
         };
@@ -1990,15 +1902,15 @@ impl MainWindow {
         });
 
         // The generation counter keeps a late bitmap from clobbering a newer copy.
-        self.clipboard_generation = self.clipboard_generation.wrapping_add(1);
-        let generation = self.clipboard_generation;
+        self.session.clipboard_generation = self.session.clipboard_generation.wrapping_add(1);
+        let generation = self.session.clipboard_generation;
         let task = cx
             .background_executor()
             .spawn(async move { document.frame_png_bytes(frame) });
         cx.spawn(async move |this, cx| {
             let png = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.clipboard_generation != generation {
+                if this.session.clipboard_generation != generation {
                     return;
                 }
                 let Some(png) = png else {
@@ -2116,18 +2028,18 @@ impl MainWindow {
     }
 
     pub fn image_path_ref(&self) -> Option<&std::path::Path> {
-        self.image_path.as_deref()
+        self.session.image_path.as_deref()
     }
 
     pub fn has_image(&self) -> bool {
-        self.image_path.is_some()
+        self.session.image_path.is_some()
     }
 
     /// Whether the background folder scan has finished. Used by UI tests that
     /// depend on folder navigation being available.
     #[doc(hidden)]
     pub fn folder_ready(&self) -> bool {
-        !self.folder_scan_inflight && self.folder.is_some()
+        !self.session.folder_scan_inflight && self.session.folder.is_some()
     }
 
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2139,9 +2051,10 @@ impl MainWindow {
     }
 
     fn window_title(&self, settings: &RenderSettings) -> SharedString {
-        if self.image_path.is_some() {
-            let name = self.title_text.clone();
+        if self.session.image_path.is_some() {
+            let name = self.session.title_text.clone();
             let (position, count) = self
+                .session
                 .folder
                 .as_ref()
                 .map(|folder| (folder.index() + 1, folder.len()))
@@ -2152,9 +2065,9 @@ impl MainWindow {
                 2 => format!("{position}/{count} - {name}").into(),
                 3 => format!(
                     "{position}/{count} - {name} - {}x{} - {} - {}",
-                    self.image_width,
-                    self.image_height,
-                    crate::dialogs::info::format_bytes(self.image_size_bytes),
+                    self.session.image_width,
+                    self.session.image_height,
+                    crate::dialogs::info::format_bytes(self.session.image_size_bytes),
                     crate::theme::APP_NAME
                 )
                 .into(),
@@ -2198,13 +2111,13 @@ impl MainWindow {
                 this.next_animation_frame(cx);
             }))
             .on_action(cx.listener(|this, _: &DecreaseSpeed, _window, cx| {
-                this.set_animation_speed(this.animation_speed - 25, cx);
+                this.set_animation_speed(this.playback.animation_speed - 25, cx);
             }))
             .on_action(cx.listener(|this, _: &ResetSpeed, _window, cx| {
                 this.set_animation_speed(100, cx);
             }))
             .on_action(cx.listener(|this, _: &IncreaseSpeed, _window, cx| {
-                this.set_animation_speed(this.animation_speed + 25, cx);
+                this.set_animation_speed(this.playback.animation_speed + 25, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleSlideshow, _window, cx| {
                 this.toggle_slideshow(cx);
@@ -2298,8 +2211,8 @@ impl MainWindow {
 
 impl gpui_kit::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.first_frame {
-            self.first_frame = false;
+        if self.chrome.first_frame {
+            self.chrome.first_frame = false;
             crate::ui::window::install_main_window_close(window, cx);
             window.focus(&self.focus_handle, cx);
         }
@@ -2308,18 +2221,23 @@ impl gpui_kit::Render for MainWindow {
         }
 
         let settings = RenderSettings::from_settings(app_state::state(cx).settings());
-        if window.is_window_active() && self.applied_hide_titlebar != Some(settings.hide_titlebar) {
+        if window.is_window_active()
+            && self.chrome.applied_hide_titlebar != Some(settings.hide_titlebar)
+        {
             crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
-            self.applied_hide_titlebar = Some(settings.hide_titlebar);
+            self.chrome.applied_hide_titlebar = Some(settings.hide_titlebar);
         }
-        let represented_matches = match (&self.applied_represented, self.image_path.as_deref()) {
+        let represented_matches = match (
+            &self.chrome.applied_represented,
+            self.session.image_path.as_deref(),
+        ) {
             (Some(Some(applied)), Some(current)) => applied.as_path() == current,
             (Some(None), None) => true,
             _ => false,
         };
         if window.is_window_active() && !represented_matches {
-            crate::platform::current().set_represented_file(self.image_path.as_deref());
-            self.applied_represented = Some(self.image_path.clone());
+            crate::platform::current().set_represented_file(self.session.image_path.as_deref());
+            self.chrome.applied_represented = Some(self.session.image_path.clone());
         }
         let bounds = window.bounds();
         let key = (
@@ -2328,13 +2246,13 @@ impl gpui_kit::Render for MainWindow {
             bounds.size.width.as_f32(),
             bounds.size.height.as_f32(),
         );
-        if self.last_window_bounds != Some(key) {
-            self.last_window_bounds = Some(key);
+        if self.chrome.last_window_bounds != Some(key) {
+            self.chrome.last_window_bounds = Some(key);
             self.schedule_geometry_save(bounds, cx);
         }
 
-        if self.pending_window_resize {
-            self.pending_window_resize = false;
+        if self.chrome.pending_window_resize {
+            self.chrome.pending_window_resize = false;
             if !window.is_fullscreen() {
                 let display_size = window
                     .display(cx)
@@ -2350,6 +2268,7 @@ impl gpui_kit::Render for MainWindow {
 
         let viewport_size = viewer_size(settings.menu_bar_enabled, window);
         if let Some((image_width, image_height)) = self
+            .session
             .document
             .as_ref()
             .map(|document| (document.meta.width as f32, document.meta.height as f32))
@@ -2363,8 +2282,8 @@ impl gpui_kit::Render for MainWindow {
                 settings.past_actual_size_enabled,
                 window.scale_factor(),
             );
-            self.view.update_fit(fit);
-            self.view.clamp_pan(
+            self.viewport.view.update_fit(fit);
+            self.viewport.view.clamp_pan(
                 viewport_size.width.as_f32(),
                 viewport_size.height.as_f32(),
                 image_width,
@@ -2372,11 +2291,11 @@ impl gpui_kit::Render for MainWindow {
             );
             // qView regenerates the scaled pixmap whenever the zoom changes;
             // debounce so dragging the window does not thrash the CPU.
-            let zoom = self.view.scale;
+            let zoom = self.viewport.view.scale;
             let scale_factor = window.scale_factor();
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
-            if self.last_resample_zoom != Some(zoom_key) {
-                self.last_resample_zoom = Some(zoom_key);
+            if self.resample.last_zoom != Some(zoom_key) {
+                self.resample.last_zoom = Some(zoom_key);
                 self.schedule_resample(scale_factor, cx);
             }
         }
@@ -2388,29 +2307,30 @@ impl gpui_kit::Render for MainWindow {
         } else {
             0xFFFFFF
         };
-        if self.applied_dark_mode != Some(settings.force_dark_mode) {
-            self.applied_dark_mode = Some(settings.force_dark_mode);
+        if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {
+            self.chrome.applied_dark_mode = Some(settings.force_dark_mode);
             crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);
         }
         let (position, count) = self
+            .session
             .folder
             .as_ref()
             .map(|folder| (folder.index() + 1, folder.len()))
             .unwrap_or((1, 1));
         let title_key = WindowTitleKey {
-            has_image: self.image_path.is_some(),
+            has_image: self.session.image_path.is_some(),
             titlebar_mode: settings.titlebar_mode,
-            name: self.title_text.clone(),
+            name: self.session.title_text.clone(),
             position,
             count,
-            width: self.image_width,
-            height: self.image_height,
-            size_bytes: self.image_size_bytes,
+            width: self.session.image_width,
+            height: self.session.image_height,
+            size_bytes: self.session.image_size_bytes,
         };
-        if self.window_title_key.as_ref() != Some(&title_key) {
+        if self.chrome.window_title_key.as_ref() != Some(&title_key) {
             let title = self.window_title(&settings);
             window.set_window_title(&title);
-            self.window_title_key = Some(title_key);
+            self.chrome.window_title_key = Some(title_key);
         }
         let fullscreen = window.is_fullscreen();
         self.commands.fullscreen = fullscreen;
@@ -2427,7 +2347,7 @@ impl gpui_kit::Render for MainWindow {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     self_focus(window, this, cx);
                     if event.click_count == 2 {
-                        this.drag = None;
+                        this.viewport.drag = None;
                         this.toggle_full_screen(window, cx);
                         return;
                     }
@@ -2437,12 +2357,12 @@ impl gpui_kit::Render for MainWindow {
                     let ctrl_drag = app_state::state(cx).settings().ctrl_drag_window
                         && (event.modifiers.platform || event.modifiers.control);
                     if ctrl_drag && !window.is_fullscreen() {
-                        this.drag = None;
+                        this.viewport.drag = None;
                         window.start_window_move();
                         return;
                     }
-                    if this.document.is_some() {
-                        this.drag = Some(DragState {
+                    if this.session.document.is_some() {
+                        this.viewport.drag = Some(DragState {
                             last: event.position,
                         });
                     }
@@ -2470,16 +2390,16 @@ impl gpui_kit::Render for MainWindow {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     self_focus(window, this, cx);
-                    this.drag = None;
+                    this.viewport.drag = None;
                     this.open_context_menu_at(event.position, cx);
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let Some(drag) = this.drag else {
+                let Some(drag) = this.viewport.drag else {
                     return;
                 };
                 if event.pressed_button != Some(MouseButton::Left) {
-                    this.drag = None;
+                    this.viewport.drag = None;
                     return;
                 }
                 let dx = event.position.x.as_f32() - drag.last.x.as_f32();
@@ -2487,10 +2407,11 @@ impl gpui_kit::Render for MainWindow {
                 if dx == 0.0 && dy == 0.0 {
                     return;
                 }
-                this.drag = Some(DragState {
+                this.viewport.drag = Some(DragState {
                     last: event.position,
                 });
                 let Some((image_width, image_height)) = this
+                    .session
                     .document
                     .as_ref()
                     .map(|document| (document.meta.width as f32, document.meta.height as f32))
@@ -2499,7 +2420,7 @@ impl gpui_kit::Render for MainWindow {
                 };
                 let settings = app_state::state(cx).settings().clone();
                 let viewport = viewer_size(settings.menu_bar_enabled, window);
-                this.view.pan_by(
+                this.viewport.view.pan_by(
                     dx,
                     dy,
                     viewport.width.as_f32(),
@@ -2512,13 +2433,13 @@ impl gpui_kit::Render for MainWindow {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
-                    this.drag = None;
+                    this.viewport.drag = None;
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
-                    this.drag = None;
+                    this.viewport.drag = None;
                 }),
             )
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
@@ -2530,7 +2451,7 @@ impl gpui_kit::Render for MainWindow {
                 let cursor_zoom = app_state::state(cx).settings().cursor_zoom;
                 let anchor =
                     cursor_zoom.then_some((event.position.x.as_f32(), event.position.y.as_f32()));
-                let target = this.view.scale * factor;
+                let target = this.viewport.view.scale * factor;
                 this.zoom_to_scale(target, anchor, window, cx);
                 cx.stop_propagation();
             }))
@@ -2545,7 +2466,7 @@ impl gpui_kit::Render for MainWindow {
                     if this.context_menu.is_some() {
                         cx.stop_propagation();
                         this.close_context_menu(cx);
-                    } else if this.menu_bar.is_some() {
+                    } else if this.chrome.menu_bar.is_some() {
                         cx.stop_propagation();
                         this.close_menu_bar_menu(cx);
                     } else if window.is_fullscreen() {
@@ -2564,10 +2485,10 @@ impl gpui_kit::Render for MainWindow {
         // setting is switched off while a menu is open, drop it too.
         let menu_bar_visible = menu_bar::visible(settings.menu_bar_enabled);
         if !menu_bar_visible {
-            self.menu_bar = None;
+            self.chrome.menu_bar = None;
             // The prepaint listener only runs while the bar is drawn; drop the
             // stale label bounds so nobody anchors a dropdown to them.
-            self.menu_bar_bounds.borrow_mut().clear();
+            self.chrome.menu_bar_bounds.borrow_mut().clear();
         }
 
         let mut viewport = div()
@@ -2579,11 +2500,12 @@ impl gpui_kit::Render for MainWindow {
             .overflow_hidden();
 
         let render = self.current_render(cx);
-        if let (Some(document), Some(render)) = (&self.document, render) {
+        if let (Some(document), Some(render)) = (&self.session.document, render) {
             let image_width = document.meta.width as f32;
             let image_height = document.meta.height as f32;
-            let (display_width, display_height) = self.view.display_size(image_width, image_height);
-            let (origin_x, origin_y) = self.view.origin(
+            let (display_width, display_height) =
+                self.viewport.view.display_size(image_width, image_height);
+            let (origin_x, origin_y) = self.viewport.view.origin(
                 viewport_size.width.as_f32(),
                 viewport_size.height.as_f32(),
                 display_width,
@@ -2603,7 +2525,7 @@ impl gpui_kit::Render for MainWindow {
                             .object_fit(ObjectFit::Fill),
                     ),
             );
-        } else if let Some(error) = &self.image_error {
+        } else if let Some(error) = &self.session.image_error {
             viewport = viewport.child(
                 div()
                     .size_full()
@@ -2622,7 +2544,7 @@ impl gpui_kit::Render for MainWindow {
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(0x9A9A9F))
-                            .child(self.title_text.clone()),
+                            .child(self.session.title_text.clone()),
                     )
                     .child(
                         div()
@@ -2632,7 +2554,7 @@ impl gpui_kit::Render for MainWindow {
                             .child(error.to_string()),
                     ),
             );
-        } else if self.loading {
+        } else if self.session.loading {
             viewport = viewport.child(
                 div()
                     .size_full()
@@ -2652,7 +2574,7 @@ impl gpui_kit::Render for MainWindow {
         content = content.child(viewport);
         let mut root = root.child(content);
 
-        if self.animation_buffering {
+        if self.playback.animation_buffering {
             root = root.child(
                 div()
                     .absolute()
@@ -2668,7 +2590,7 @@ impl gpui_kit::Render for MainWindow {
             );
         }
 
-        if self.slideshow_active {
+        if self.playback.active {
             root = root.child(
                 div()
                     .absolute()
@@ -2739,20 +2661,20 @@ impl gpui_kit::Render for MainWindow {
 
         // The menu bar dropdown. Its backdrop starts below the bar, so the
         // other top-level labels stay hoverable and switch the open menu.
-        if let Some(state) = self.menu_bar
+        if let Some(state) = self.chrome.menu_bar
             && let Some((_, mut entries)) = self.menu_bar_menus(cx).into_iter().nth(state.index)
         {
             crate::i18n::translate_entries(&mut entries);
             let position = self.menu_bar_anchor(state.index);
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));
             let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
-                if let Some(state) = &mut this.menu_bar {
+                if let Some(state) = &mut this.chrome.menu_bar {
                     state.open_submenu = index;
                 }
                 cx.notify();
             });
             let select: MenuSelect<Self> = Rc::new(|this, action, window, cx| {
-                this.menu_bar = None;
+                this.chrome.menu_bar = None;
                 window.dispatch_action(action, cx);
                 cx.notify();
             });
@@ -2827,7 +2749,7 @@ fn perceived_brightness(color: u32) -> f32 {
 
 impl Drop for MainWindow {
     fn drop(&mut self) {
-        for path in self.temporary_files.drain() {
+        for path in self.session.temporary_files.drain() {
             let _ = std::fs::remove_file(path);
         }
     }
