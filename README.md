@@ -27,7 +27,8 @@
 - **视口**：缩放 / 平移 / 原始尺寸 / 适应窗口；滚轮、拖拽、双指捏合、中键；
   `scrollzoom`、`fractionalzoom`、`cursorzoom`、`scalingtwoenabled` 等设置生效。
 - **适配模式**：Fit whole image / Fit height / Fit width；窗口缩放后保持。
-- **窗口尺寸**：`windowresizemode` 为 1/2 时按图像尺寸调整，受最小/最大屏幕百分比限制。
+- **窗口尺寸**：`windowresizemode` 为 1/2 时按图像尺寸调整，受最小/最大屏幕百分比限制；
+  计算时扣除标题栏/边框和菜单栏，百分比相对整屏、以可用区域为上界（对齐 qView `resizeWindow`）。
 - **文件夹导航**：Name（自然排序）/ Modified / Created / Size / Type(MIME) / Random，
   升降序、跳过隐藏文件与 `._*`、可选 MIME 内容检测、循环、首/前/后/末/随机。
   目录扫描在后台执行；扫描复用 `DirEntry` 元数据，按排序模式只读取实际需要的字段；
@@ -93,7 +94,6 @@
 | SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
 | 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
-| 窗口自动尺寸 | 屏幕可见区域 + 百分比近似 | 还扣除边框/标题栏/菜单栏 |
 | Open Recent 图标 | 原生菜单无图标（右键菜单有系统图标） | 全部用 `QFileIconProvider` |
 
 补充：
@@ -120,7 +120,7 @@
 
 1. **CI 首跑**：三平台 workflow 真跑一次，修依赖。
 2. **跨平台实机**：Windows/Linux 跑一遍回收站、窗口内菜单栏、Settings 平台可见项。
-3. **收尾体验**：最近文件系统图标、窗口自动尺寸扣减。
+3. **收尾体验**：最近文件系统图标。
 4. **性能**：用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample，再决定超大图降采样/分段加载。
 5. **分发**：deb/rpm/msi；正式签名/公证只在公开发布前做。
 

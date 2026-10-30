@@ -619,43 +619,28 @@ impl MainWindow {
         &self,
         settings: &RenderSettings,
         pixel_ratio: f32,
-        display_size: Size<Pixels>,
+        screen_size: Size<Pixels>,
+        available_size: Size<Pixels>,
+        frame_inset: Size<Pixels>,
     ) -> Option<Size<Pixels>> {
         let document = self.session.document.as_ref()?;
         if document.meta.width == 0 || document.meta.height == 0 {
             return None;
         }
         let ratio = pixel_ratio.max(0.1);
-        let mut width = document.meta.width as f32 / ratio;
-        let mut height = document.meta.height as f32 / ratio;
-
-        let display_width = display_size.width.as_f32().max(1.0);
-        let display_height = display_size.height.as_f32().max(1.0);
-        let min_percentage = settings.min_window_resized_percentage.clamp(1, 100) as f32 / 100.0;
-        let max_percentage = settings.max_window_resized_percentage.clamp(1, 100) as f32 / 100.0;
-        let min_width = display_width * min_percentage;
-        let min_height = display_height * min_percentage;
-        let max_width = display_width * max_percentage;
-        let max_height = display_height * max_percentage;
-
-        if width < min_width && height < min_height {
-            let factor = (min_width / width).min(min_height / height);
-            width *= factor;
-            height *= factor;
-        } else if width > max_width || height > max_height {
-            let factor = (max_width / width).min(max_height / height);
-            width *= factor;
-            height *= factor;
-        }
-
-        width = width.clamp(160.0, display_width);
-        height = height.clamp(120.0, display_height);
-        // qView sizes the window as the image plus `extraWidgetsSize`, which
-        // includes the menu bar, so the picture keeps its pixel size.
-        let inset = menu_bar::inset(settings.menu_bar_enabled);
-        if inset > 0. {
-            height = (height + inset).min(display_height);
-        }
+        let (width, height) = viewport::window_size_for_image(viewport::WindowSizeInput {
+            image_width: document.meta.width as f32 / ratio,
+            image_height: document.meta.height as f32 / ratio,
+            screen_width: screen_size.width.as_f32(),
+            screen_height: screen_size.height.as_f32(),
+            available_width: available_size.width.as_f32(),
+            available_height: available_size.height.as_f32(),
+            frame_width: frame_inset.width.as_f32(),
+            frame_height: frame_inset.height.as_f32(),
+            menu_height: menu_bar::inset(settings.menu_bar_enabled),
+            min_percentage: settings.min_window_resized_percentage.clamp(1, 100) as f32 / 100.0,
+            max_percentage: settings.max_window_resized_percentage.clamp(1, 100) as f32 / 100.0,
+        });
         Some(size(px(width), px(height)))
     }
 
@@ -1540,13 +1525,24 @@ impl MainWindow {
         if self.chrome.pending_window_resize {
             self.chrome.pending_window_resize = false;
             if !window.is_fullscreen() {
-                let display_size = window
+                let content_size = window.viewport_size();
+                let (screen_size, available_size) = window
                     .display(cx)
-                    .map(|display| display.visible_bounds().size)
-                    .unwrap_or_else(|| window.viewport_size());
-                if let Some(window_size) =
-                    self.desired_window_size(&settings, window.scale_factor(), display_size)
-                {
+                    .map(|display| (display.bounds().size, display.visible_bounds().size))
+                    .unwrap_or((content_size, content_size));
+                // qView deducts the window frame (titlebar and borders) from
+                // the available area before fitting the image.
+                let frame_inset = size(
+                    px((bounds.size.width.as_f32() - content_size.width.as_f32()).max(0.0)),
+                    px((bounds.size.height.as_f32() - content_size.height.as_f32()).max(0.0)),
+                );
+                if let Some(window_size) = self.desired_window_size(
+                    &settings,
+                    window.scale_factor(),
+                    screen_size,
+                    available_size,
+                    frame_inset,
+                ) {
                     window.resize(window_size);
                 }
             }

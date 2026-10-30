@@ -181,6 +181,64 @@ pub fn fit_scale(
     scale.max(0.0001)
 }
 
+/// Inputs for qView's `resizeWindow` decision.
+#[derive(Clone, Copy, Debug)]
+pub struct WindowSizeInput {
+    pub image_width: f32,
+    pub image_height: f32,
+    /// Full screen size; the min/max percentages are relative to this.
+    pub screen_width: f32,
+    pub screen_height: f32,
+    /// Screen area available to the window (excludes menu bar and dock).
+    pub available_width: f32,
+    pub available_height: f32,
+    /// Window frame decorations: titlebar and borders.
+    pub frame_width: f32,
+    pub frame_height: f32,
+    /// Height of the viewer's own menu bar, which lives inside the content.
+    pub menu_height: f32,
+    pub min_percentage: f32,
+    pub max_percentage: f32,
+}
+
+/// Window frame size (content plus decorations) that shows the image at its
+/// natural size, clamped by the window-resize percentages.
+///
+/// Mirrors qView: percentages are taken from the full screen size but bounded
+/// by the available area minus the frame and menu bar, so the picture never
+/// ends up under the dock or titlebar.
+pub fn window_size_for_image(input: WindowSizeInput) -> (f32, f32) {
+    let image_width = input.image_width.max(1.0);
+    let image_height = input.image_height.max(1.0);
+    let screen_width = input.screen_width.max(1.0);
+    let screen_height = input.screen_height.max(1.0);
+    let available_width = (input.available_width - input.frame_width).max(160.0);
+    let available_height =
+        (input.available_height - input.frame_height - input.menu_height).max(120.0);
+
+    let min_width = (screen_width * input.min_percentage).min(available_width);
+    let min_height = (screen_height * input.min_percentage).min(available_height);
+    let max_width = (screen_width * input.max_percentage).min(available_width);
+    let max_height = (screen_height * input.max_percentage).min(available_height);
+
+    let mut width = image_width;
+    let mut height = image_height;
+    if width < min_width && height < min_height {
+        let factor = (min_width / width).min(min_height / height);
+        width *= factor;
+        height *= factor;
+    } else if width > max_width || height > max_height {
+        let factor = (max_width / width).min(max_height / height);
+        width *= factor;
+        height *= factor;
+    }
+
+    let window_width = (width + input.frame_width).clamp(160.0, screen_width.max(160.0));
+    let window_height =
+        (height + input.menu_height + input.frame_height).clamp(120.0, screen_height.max(120.0));
+    (window_width, window_height)
+}
+
 pub fn min_scale(pixel_ratio: f32) -> f32 {
     (original_scale(pixel_ratio) * 0.02).max(0.00001)
 }
@@ -305,5 +363,46 @@ mod tests {
         view.zoom_to(1.0, None, 500.0, 500.0, 1000.0, 500.0, 0.01, 10.0);
         view.update_fit(0.1);
         approx(view.scale, 1.0);
+    }
+
+    fn window_input(image: (f32, f32)) -> WindowSizeInput {
+        WindowSizeInput {
+            image_width: image.0,
+            image_height: image.1,
+            screen_width: 1920.0,
+            screen_height: 1080.0,
+            available_width: 1920.0,
+            available_height: 1055.0,
+            frame_width: 0.0,
+            frame_height: 28.0,
+            menu_height: 24.0,
+            min_percentage: 0.01,
+            max_percentage: 1.0,
+        }
+    }
+
+    #[test]
+    fn window_size_deducts_frame_and_menu_bar() {
+        let (width, height) = window_size_for_image(window_input((2000.0, 1000.0)));
+        // Width is the limit: 1920; the image is 2000x1000 -> 1920x960, plus
+        // the 24px menu bar and 28px titlebar.
+        approx(width, 1920.0);
+        approx(height, 1012.0);
+    }
+
+    #[test]
+    fn window_size_grows_small_images_to_the_minimum() {
+        let mut input = window_input((100.0, 50.0));
+        input.min_percentage = 0.5;
+        let (width, height) = window_size_for_image(input);
+        approx(width, 960.0);
+        approx(height, 532.0);
+    }
+
+    #[test]
+    fn window_size_keeps_images_that_already_fit() {
+        let (width, height) = window_size_for_image(window_input((800.0, 600.0)));
+        approx(width, 800.0);
+        approx(height, 652.0);
     }
 }
