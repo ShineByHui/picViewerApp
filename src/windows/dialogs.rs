@@ -363,6 +363,12 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
 }
 /// Show a simple OK-only error dialog, reusing the message window slot.
 pub fn open_alert(cx: &mut App, message: impl ToString) {
+    open_alert_with_link(cx, message, None);
+}
+
+/// Like [`open_alert`], with an optional "Download" button that opens `link`
+/// in the browser (used by the update check).
+pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<String>) {
     let message = message.to_string();
     let (window, view) = {
         let state = cx.global::<AppState>();
@@ -381,14 +387,16 @@ pub fn open_alert(cx: &mut App, message: impl ToString) {
         let _ = window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Error"))
         });
-        view.update(cx, |this, cx| this.reset_alert(message, cx));
+        view.update(cx, |this, cx| {
+            this.reset_alert_with_link(message.clone(), link.clone(), cx)
+        });
         defer_show(window, cx);
         return;
     }
 
     let options = dialog_options("Error", 460., 170., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| MessageDialog::new_alert(message, cx))
+        cx.new(move |cx| MessageDialog::new_alert_with_link(message, link, cx))
     });
     if let Ok((handle, view)) = opened {
         let state = cx.global_mut::<AppState>();

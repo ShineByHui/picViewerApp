@@ -15,6 +15,8 @@ pub struct MessageDialog {
     first_frame: bool,
     focus_requested: bool,
     alert: bool,
+    /// Optional "Download" target shown by update alerts.
+    link: Option<String>,
     delete_action: Option<(PathBuf, bool)>,
 }
 
@@ -34,13 +36,23 @@ impl MessageDialog {
             first_frame: true,
             focus_requested: true,
             alert: false,
+            link: None,
             delete_action: None,
         }
     }
 
     pub fn new_alert(message: String, cx: &mut Context<Self>) -> Self {
+        Self::new_alert_with_link(message, None, cx)
+    }
+
+    pub fn new_alert_with_link(
+        message: String,
+        link: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut dialog = Self::new(message, None, "OK", cx);
         dialog.alert = true;
+        dialog.link = link;
         dialog
     }
 
@@ -57,16 +69,27 @@ impl MessageDialog {
         self.confirm_label = confirm_label;
         self.focus_requested = true;
         self.alert = false;
+        self.link = None;
         self.delete_action = None;
         cx.notify();
     }
 
     pub fn reset_alert(&mut self, message: String, cx: &mut Context<Self>) {
+        self.reset_alert_with_link(message, None, cx);
+    }
+
+    pub fn reset_alert_with_link(
+        &mut self,
+        message: String,
+        link: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.message = i18n::t(&message).to_string();
         self.checkbox_label = None;
         self.checked = false;
         self.confirm_label = "OK";
         self.alert = true;
+        self.link = link;
         self.delete_action = None;
         self.focus_requested = true;
         cx.notify();
@@ -132,12 +155,31 @@ impl gpui_kit::Render for MessageDialog {
             ));
         }
 
-        root.child(div().flex_1()).child(if self.alert {
-            div().flex().justify_end().child(crate::ui::widgets::button(
+        let footer = if self.alert {
+            let mut buttons = div().flex().justify_end().gap(px(8.));
+            if self.link.is_some() {
+                buttons = buttons.child(crate::ui::widgets::button(
+                    cx,
+                    "message-download",
+                    "Download",
+                    true,
+                    true,
+                    palette,
+                    |this, window, _cx| {
+                        if let Some(url) = this.link.clone()
+                            && let Err(error) = crate::platform::current().open_url(&url)
+                        {
+                            crate::log_warn!("could not open update page: {error}");
+                        }
+                        this.close(window);
+                    },
+                ));
+            }
+            buttons.child(crate::ui::widgets::button(
                 cx,
                 "message-ok",
                 "OK",
-                true,
+                self.link.is_none(),
                 true,
                 palette,
                 |this, window, _cx| this.close(window),
@@ -172,6 +214,8 @@ impl gpui_kit::Render for MessageDialog {
                         }
                     },
                 ))
-        })
+        };
+
+        root.child(div().flex_1()).child(footer)
     }
 }

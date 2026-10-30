@@ -45,6 +45,8 @@
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
+- 更新检查：手动 + 启动 4h 节流；默认读取 Gitee Releases 最新发布，`PICVIEWER_UPDATE_URL`
+  可覆盖；发现新版本时弹窗带 Download 按钮，直接打开下载页。
 - 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。
 - 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 菜单与最近文件、
   标题栏 proxy icon、Window 菜单窗口列表、CLI `--help/--version`。
@@ -104,7 +106,7 @@
 | 项目 | 状态 |
 | --- | --- |
 | i18n 细节 | MIME、技术错误、部分应用名仍可能英文；语言切换需重启 |
-| 更新 feed | 需 `PICVIEWER_UPDATE_URL` 指向 JSON feed，否则更新检查只显示未配置提示 |
+| 更新 feed | 默认读取 Gitee Releases 最新发布；可用 `PICVIEWER_UPDATE_URL` 覆盖 |
 | 文件对话框类型过滤 | `prompt_for_paths` 无 filter，选完再过滤 |
 | 系统级安装器 | 只有 tar.gz / zip |
 | CI 首跑 | workflow 已提交，未在真实 runner 验证 |

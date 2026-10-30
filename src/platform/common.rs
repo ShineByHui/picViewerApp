@@ -68,6 +68,30 @@ pub fn open_with(path: &Path, app: &Path) -> Result<(), FileOpError> {
         .map_err(|error| FileOpError::from(format!("could not launch {}: {error}", app.display())))
 }
 
+/// Open a URL in the platform's default browser.
+pub fn open_url(url: &str) -> Result<(), FileOpError> {
+    let mut command;
+    #[cfg(target_os = "macos")]
+    {
+        command = std::process::Command::new("open");
+        command.arg(url);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        command = std::process::Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        command = std::process::Command::new("xdg-open");
+        command.arg(url);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| FileOpError::from(format!("could not open URL: {error}")))
+}
+
 /// Shared writability check mirroring qView's "No write permission or file is
 /// read-only" guard.
 pub fn check_deletable(path: &Path) -> Result<(), FileOpError> {

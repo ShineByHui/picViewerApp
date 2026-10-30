@@ -129,6 +129,11 @@ pub trait DesktopShell: Send + Sync {
     /// Set the represented file of the active window, which drives the titlebar
     /// proxy icon on macOS.
     fn set_represented_file(&self, _path: Option<&Path>) {}
+
+    /// Open an external URL in the user's default browser.
+    fn open_url(&self, url: &str) -> Result<(), FileOpError> {
+        common::open_url(url)
+    }
 }
 
 /// Locale-specific formatting and collation.
