@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::errors::FileOpError;
+
 /// Natural ordering fallback: numbers compare by value, text byte-wise.
 /// Natural ordering helper shared by platform backends.
 pub fn natural_cmp(left: &str, right: &str) -> Ordering {
@@ -52,22 +54,23 @@ pub fn fallback_natural_cmp(left: &str, right: &str) -> Ordering {
 }
 
 /// Shared permanent deletion.
-pub fn delete_permanently(path: &Path) -> Result<(), String> {
-    std::fs::remove_file(path).map_err(|error| format!("could not delete file: {error}"))
+pub fn delete_permanently(path: &Path) -> Result<(), FileOpError> {
+    std::fs::remove_file(path)
+        .map_err(|error| FileOpError::from(format!("could not delete file: {error}")))
 }
 
 /// Shared fallback for launching an application with a file argument.
-pub fn open_with(path: &Path, app: &Path) -> Result<(), String> {
+pub fn open_with(path: &Path, app: &Path) -> Result<(), FileOpError> {
     std::process::Command::new(app)
         .arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("could not launch {}: {error}", app.display()))
+        .map_err(|error| FileOpError::from(format!("could not launch {}: {error}", app.display())))
 }
 
 /// Shared writability check mirroring qView's "No write permission or file is
 /// read-only" guard.
-pub fn check_deletable(path: &Path) -> Result<(), String> {
+pub fn check_deletable(path: &Path) -> Result<(), FileOpError> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -79,7 +82,8 @@ pub fn check_deletable(path: &Path) -> Result<(), String> {
         return Err(crate::i18n::tf(
             "Can't delete {}:\nNo write permission or file is read-only.",
             &[&name],
-        ));
+        )
+        .into());
     }
     // qView checks the file itself, so mirror that instead of only checking the
     // containing directory (which is what an actual delete/unlink needs).
@@ -88,7 +92,8 @@ pub fn check_deletable(path: &Path) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Err(crate::i18n::tf(
             "Can't delete {}:\nNo write permission or file is read-only.",
             &[&name],
-        )),
+        )
+        .into()),
         Err(_) => Ok(()),
     }
 }
@@ -104,18 +109,16 @@ pub fn is_valid_file_name(name: &str) -> bool {
 }
 
 /// Shared rename implementation.
-pub fn rename(from: &Path, to: &Path) -> Result<(), String> {
-    std::fs::rename(from, to).map_err(|error| format!("could not rename file: {error}"))
+pub fn rename(from: &Path, to: &Path) -> Result<(), FileOpError> {
+    std::fs::rename(from, to)
+        .map_err(|error| FileOpError::from(format!("could not rename file: {error}")))
 }
 
 /// Shared Trash restoration: rename first, copy across filesystems as a
 /// fallback.
-pub fn restore_from_trash(trash_path: &Path, original_path: &Path) -> Result<(), String> {
+pub fn restore_from_trash(trash_path: &Path, original_path: &Path) -> Result<(), FileOpError> {
     if original_path.exists() {
-        return Err(format!(
-            "cannot restore: {} already exists",
-            original_path.display()
-        ));
+        return Err(format!("cannot restore: {} already exists", original_path.display()).into());
     }
     if let Some(parent) = original_path.parent() {
         std::fs::create_dir_all(parent)
@@ -125,12 +128,15 @@ pub fn restore_from_trash(trash_path: &Path, original_path: &Path) -> Result<(),
         Ok(()) => Ok(()),
         Err(rename_error) => {
             std::fs::copy(trash_path, original_path).map_err(|copy_error| {
-                format!(
+                FileOpError::from(format!(
                     "could not restore file: rename failed ({rename_error}), copy failed ({copy_error})"
-                )
+                ))
             })?;
-            std::fs::remove_file(trash_path)
-                .map_err(|error| format!("restored file but could not remove Trash copy: {error}"))
+            std::fs::remove_file(trash_path).map_err(|error| {
+                FileOpError::from(format!(
+                    "restored file but could not remove Trash copy: {error}"
+                ))
+            })
         }
     }
 }

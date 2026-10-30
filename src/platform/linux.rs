@@ -11,19 +11,24 @@ use super::{
     AppPaths, DesktopShell, FileManager, Locale, OpenWithService, PlatformLabels,
     SettingsVisibility, Shortcuts,
 };
+use crate::errors::FileOpError;
 
 pub(crate) static PLATFORM: LinuxPlatform = LinuxPlatform;
 
 pub(crate) struct LinuxPlatform;
 
 impl FileManager for LinuxPlatform {
-    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String> {
+    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, FileOpError> {
         // `trash` follows the freedesktop spec (including per-mount trash
         // folders) and returns the original path we need for undo.
         trash::delete(path).map_err(|error| format!("could not move file to Trash: {error}"))?;
         Ok(path.to_path_buf())
     }
-    fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
+    fn restore_from_trash(
+        &self,
+        trash_path: &Path,
+        original_path: &Path,
+    ) -> Result<(), FileOpError> {
         let items = trash::os_limited::list()
             .map_err(|error| format!("could not list the Trash: {error}"))?;
         let matching: Vec<trash::TrashItem> = items
@@ -36,7 +41,7 @@ impl FileManager for LinuxPlatform {
         trash::os_limited::restore_all(matching)
             .map_err(|error| format!("could not restore file from Trash: {error}"))
     }
-    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
         let target = path.parent().unwrap_or_else(|| Path::new("."));
         Command::new("xdg-open")
             .arg(target)

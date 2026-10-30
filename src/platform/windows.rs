@@ -13,13 +13,14 @@ use super::{
     AppPaths, DesktopShell, FileManager, Locale, OpenWithService, PlatformLabels,
     SettingsVisibility, Shortcuts,
 };
+use crate::errors::FileOpError;
 
 pub(crate) static PLATFORM: WindowsPlatform = WindowsPlatform;
 
 pub(crate) struct WindowsPlatform;
 
 impl FileManager for WindowsPlatform {
-    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String> {
+    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, FileOpError> {
         // The undo stack needs a handle on the recycled item. `trash` resolves
         // the item by matching the original path after the delete, which also
         // works when the Recycle Bin renames a duplicate.
@@ -27,7 +28,11 @@ impl FileManager for WindowsPlatform {
             .map_err(|error| format!("could not move file to the Recycle Bin: {error}"))?;
         Ok(path.to_path_buf())
     }
-    fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
+    fn restore_from_trash(
+        &self,
+        trash_path: &Path,
+        original_path: &Path,
+    ) -> Result<(), FileOpError> {
         let items = trash::os_limited::list()
             .map_err(|error| format!("could not list the Recycle Bin: {error}"))?;
         let matching: Vec<trash::TrashItem> = items
@@ -41,7 +46,7 @@ impl FileManager for WindowsPlatform {
         trash::os_limited::restore_all(matching)
             .map_err(|error| format!("could not restore file from the Recycle Bin: {error}"))
     }
-    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
         Command::new("explorer")
             .arg(format!("/select,{}", path.display()))
             .spawn()

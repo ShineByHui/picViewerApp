@@ -172,7 +172,10 @@ impl MainWindow {
                 .shortcut(sc("openurl").unwrap_or_default()),
         ];
         if state.prefs.options.save_recents {
-            entries.push(MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx)).icon(icons::HISTORY));
+            entries.push(
+                MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx))
+                    .icon(icons::HISTORY),
+            );
         }
         entries.extend([
             MenuEntry::action("Reload File", ReloadFile)
@@ -401,7 +404,8 @@ impl MainWindow {
         ];
         if state.prefs.options.save_recents {
             entries.push(
-                MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx)).icon(icons::HISTORY),
+                MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx))
+                    .icon(icons::HISTORY),
             );
         }
         entries.extend([

@@ -1,6 +1,8 @@
 use super::*;
 
-pub(crate) fn decode_heic(bytes: &[u8]) -> Result<(Vec<image::Frame>, Option<Vec<u8>>), String> {
+pub(crate) fn decode_heic(
+    bytes: &[u8],
+) -> Result<(Vec<image::Frame>, Option<Vec<u8>>), ImageError> {
     let decoded =
         heic_decoder::decode(bytes).map_err(|error| format!("HEIC decode failed: {error}"))?;
     let icc = decoded.metadata.icc_profile.clone();
@@ -14,7 +16,7 @@ pub(crate) fn decode_heic(bytes: &[u8]) -> Result<(Vec<image::Frame>, Option<Vec
     swap_rgba_to_bgra(&mut image);
     Ok((vec![image::Frame::new(image)], icc))
 }
-pub(crate) fn decode_avif(bytes: &[u8]) -> Result<Vec<image::Frame>, String> {
+pub(crate) fn decode_avif(bytes: &[u8]) -> Result<Vec<image::Frame>, ImageError> {
     let decoded = avif_rust::image_from_bytes(bytes)
         .map_err(|error| format!("AVIF decode failed: {error}"))?;
     let width = u32::try_from(decoded.width).map_err(|_| "AVIF width overflow".to_string())?;

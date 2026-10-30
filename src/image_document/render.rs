@@ -30,7 +30,7 @@ pub(crate) fn render_frames(frames: Vec<Frame>) -> FrameStore {
             .collect(),
     )
 }
-pub(crate) fn first_frame_dimensions(frames: &[Frame]) -> Result<(u32, u32), String> {
+pub(crate) fn first_frame_dimensions(frames: &[Frame]) -> Result<(u32, u32), ImageError> {
     let frame = frames
         .first()
         .ok_or_else(|| "image contained no frames".to_string())?;

@@ -32,6 +32,7 @@ pub use color::{ColorProfile, ColorSpaceMode, apply_color_conversion, target_pro
 use color::{embedded_icc, icc_transform, make_frame_processor, resolve_icc_pair};
 
 use crate::animation::{DEFAULT_LAZY_THRESHOLD, FrameProcessorFactory, FrameStore, LazyAnimation};
+use crate::errors::ImageError;
 use gpui_kit::{DevicePixels, RenderImage, Size, SvgRenderer, SvgSize};
 use image::{
     DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader,
@@ -101,13 +102,13 @@ impl ImageTransform {
 
 impl ImageDocument {
     /// Decode an image with color conversion disabled.
-    pub fn load(path: &Path) -> Result<Self, String> {
+    pub fn load(path: &Path) -> Result<Self, ImageError> {
         Self::load_with(path, ColorSpaceMode::Disabled)
     }
 
     /// Decode an image, converting into `mode`'s target color space when the
     /// decoder exposes an ICC profile.
-    pub fn load_with(path: &Path, mode: ColorSpaceMode) -> Result<Self, String> {
+    pub fn load_with(path: &Path, mode: ColorSpaceMode) -> Result<Self, ImageError> {
         Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, None)
     }
 
@@ -117,7 +118,7 @@ impl ImageDocument {
         path: &Path,
         mode: ColorSpaceMode,
         meta: ImageMeta,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ImageError> {
         Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, Some(meta))
     }
 
@@ -129,7 +130,7 @@ impl ImageDocument {
         path: &Path,
         mode: ColorSpaceMode,
         lazy_threshold: u64,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ImageError> {
         Self::load_with_inner(path, mode, lazy_threshold, None)
     }
 
@@ -138,7 +139,7 @@ impl ImageDocument {
         mode: ColorSpaceMode,
         lazy_threshold: u64,
         known_meta: Option<ImageMeta>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ImageError> {
         // Map the file instead of reading a second copy into the heap; lazy
         // animations copy the bytes into their worker only when needed.
         let file = fs::File::open(path).map_err(|err| format!("could not read file: {err}"))?;
@@ -161,7 +162,8 @@ impl ImageDocument {
                 meta.width,
                 meta.height,
                 MAX_DECODED_BYTES / (1024 * 1024)
-            ));
+            )
+            .into());
         }
         let name = path
             .file_name()
@@ -229,7 +231,7 @@ impl ImageDocument {
                         info.frame_count,
                         decoded_bytes / (1024 * 1024),
                         MAX_ANIMATION_BYTES / (1024 * 1024)
-                    ));
+                    ).into());
                 }
                 if decoded_bytes > lazy_threshold {
                     let frame_count = info.frame_count;
@@ -275,7 +277,7 @@ impl ImageDocument {
                     frame_count,
                     decoded_bytes / (1024 * 1024),
                     MAX_ANIMATION_BYTES / (1024 * 1024)
-                ));
+                ).into());
             }
 
             meta.format = format;
@@ -395,7 +397,8 @@ impl ImageDocument {
                 "animated image is too large to decode safely ({} frames, {} MiB)",
                 frames.len(),
                 decoded_bytes / (1024 * 1024)
-            ));
+            )
+            .into());
         }
 
         let delays = frames
@@ -431,7 +434,7 @@ impl ImageDocument {
 
     /// Apply a persisted rotation (0/90/180/270) to every frame. Used by the
     /// background loader so rotating does not block the UI thread.
-    pub fn rotated(self, degrees: u16) -> Result<Self, String> {
+    pub fn rotated(self, degrees: u16) -> Result<Self, ImageError> {
         match ImageTransform::for_rotation(degrees) {
             Some(transform) => self.transformed(transform),
             None => Ok(self),
@@ -465,7 +468,7 @@ impl ImageDocument {
 
     /// Return a transformed copy (rotation/mirror/flip). Animated frame delays
     /// are preserved.
-    pub fn transformed(&self, transform: ImageTransform) -> Result<Self, String> {
+    pub fn transformed(&self, transform: ImageTransform) -> Result<Self, ImageError> {
         let frames = self
             .frames
             .transformed(transform)
@@ -1189,7 +1192,8 @@ mod tests {
         // The `png` crate rejects out-of-bounds APNG subframes before our own
         // validation runs; either message is an acceptable rejection.
         assert!(
-            error.contains("outside the canvas") || error.contains("out-of-bounds"),
+            error.to_string().contains("outside the canvas")
+                || error.to_string().contains("out-of-bounds"),
             "{error}"
         );
         let _ = fs::remove_file(path);
@@ -1244,7 +1248,7 @@ mod tests {
             Ok(_) => panic!("APNG without pixel data must be rejected"),
             Err(error) => error,
         };
-        assert!(!error.is_empty());
+        assert!(!error.to_string().is_empty());
         let _ = fs::remove_file(path);
     }
 
@@ -1266,7 +1270,7 @@ mod tests {
             Ok(_) => panic!("short fdAT must be rejected"),
             Err(error) => error,
         };
-        assert!(error.contains("truncated fdAT"), "{error}");
+        assert!(error.to_string().contains("truncated fdAT"), "{error}");
         let _ = fs::remove_file(path);
     }
 
@@ -1420,7 +1424,7 @@ mod tests {
             Ok(_) => panic!("oversized frame declaration should fail"),
             Err(error) => error,
         };
-        assert!(error.contains("too many frames"), "{error}");
+        assert!(error.to_string().contains("too many frames"), "{error}");
         let _ = fs::remove_file(path);
     }
 

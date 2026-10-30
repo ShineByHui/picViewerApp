@@ -14,6 +14,7 @@ use super::{
     AppPaths, DesktopShell, FileManager, Locale, OpenWithApp, OpenWithService, PlatformLabels,
     SettingsVisibility, Shortcuts,
 };
+use crate::errors::FileOpError;
 
 pub(crate) static PLATFORM: MacPlatform = MacPlatform;
 /// Open-with lists keyed by lowercase file extension. LaunchServices lookups
@@ -29,7 +30,7 @@ const OPEN_WITH_CACHE_TTL: Duration = Duration::from_secs(30);
 pub(crate) struct MacPlatform;
 
 impl FileManager for MacPlatform {
-    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String> {
+    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, FileOpError> {
         use objc2::rc::autoreleasepool;
         use objc2_foundation::{NSFileManager, NSString, NSURL};
 
@@ -54,13 +55,13 @@ impl FileManager for MacPlatform {
         let path = unsafe { autoreleasepool(|pool| ns_result.to_str(pool).to_owned()) };
         Ok(PathBuf::from(path))
     }
-    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
         Command::new("open")
             .arg("-R")
             .arg(path)
             .spawn()
             .map(|_| ())
-            .map_err(|error| format!("could not reveal file in Finder: {error}"))
+            .map_err(|error| FileOpError::from(format!("could not reveal file in Finder: {error}")))
     }
     fn is_hidden(&self, path: &Path) -> bool {
         use std::os::macos::fs::MetadataExt;
@@ -109,14 +110,16 @@ impl OpenWithService for MacPlatform {
     fn file_icon_rgba(&self, path: &Path) -> Option<AppIcon> {
         cached_file_icon(path)
     }
-    fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
+    fn open_with(&self, path: &Path, app: &Path) -> Result<(), FileOpError> {
         std::process::Command::new("open")
             .arg("-a")
             .arg(app)
             .arg(path)
             .spawn()
             .map(|_| ())
-            .map_err(|error| format!("could not open {}: {error}", app.display()))
+            .map_err(|error| {
+                FileOpError::from(format!("could not open {}: {error}", app.display()))
+            })
     }
 }
 

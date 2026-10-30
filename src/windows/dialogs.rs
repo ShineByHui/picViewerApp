@@ -362,7 +362,8 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
     }
 }
 /// Show a simple OK-only error dialog, reusing the message window slot.
-pub fn open_alert(cx: &mut App, message: String) {
+pub fn open_alert(cx: &mut App, message: impl ToString) {
+    let message = message.to_string();
     let (window, view) = {
         let state = cx.global::<AppState>();
         (

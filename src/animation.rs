@@ -23,6 +23,7 @@ use image::{
     codecs::{gif::GifDecoder, webp::WebPDecoder},
 };
 
+use crate::errors::ImageError;
 use crate::image_document::{ApngFrames, ImageTransform};
 
 /// Decoded frames kept around the playhead. Small enough to bound memory,
@@ -508,7 +509,7 @@ enum FrameEnumerator {
 }
 
 impl FrameEnumerator {
-    fn new(bytes: &Arc<[u8]>, format: ImageFormat) -> Result<Self, String> {
+    fn new(bytes: &Arc<[u8]>, format: ImageFormat) -> Result<Self, ImageError> {
         match format {
             ImageFormat::Gif => {
                 let decoder = GifDecoder::new(Cursor::new(bytes.clone()))
@@ -520,14 +521,14 @@ impl FrameEnumerator {
                 let mut decoder = WebPDecoder::new(Cursor::new(bytes.clone()))
                     .map_err(|error| format!("could not decode WebP: {error}"))?;
                 if !decoder.has_animation() {
-                    return Err("WebP is not animated".to_string());
+                    return Err("WebP is not animated".to_string().into());
                 }
                 let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
                 let frames: image::Frames<'static> = decoder.into_frames();
                 Ok(Self::Image(frames))
             }
             ImageFormat::Png => Ok(Self::Apng(ApngFrames::new(bytes.clone())?)),
-            other => Err(format!("lazy decoding is not supported for {other:?}")),
+            other => Err(format!("lazy decoding is not supported for {other:?}").into()),
         }
     }
 

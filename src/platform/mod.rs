@@ -17,6 +17,8 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::message_box;
 
+use crate::errors::FileOpError;
+
 use std::{
     cmp::Ordering,
     path::{Path, PathBuf},
@@ -38,30 +40,34 @@ pub struct OpenWithApp {
 pub trait FileManager: Send + Sync {
     /// Move a file to the system trash and return its resulting path, which is
     /// needed to undo the deletion.
-    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, String>;
+    fn move_to_trash(&self, path: &Path) -> Result<PathBuf, FileOpError>;
 
     /// Reject deletion for read-only files / missing write permission.
-    fn check_deletable(&self, path: &Path) -> Result<(), String> {
+    fn check_deletable(&self, path: &Path) -> Result<(), FileOpError> {
         common::check_deletable(path)
     }
 
     /// Permanently delete a file.
-    fn delete_permanently(&self, path: &Path) -> Result<(), String> {
+    fn delete_permanently(&self, path: &Path) -> Result<(), FileOpError> {
         common::delete_permanently(path)
     }
 
     /// Rename/move a file within the same filesystem.
-    fn rename(&self, from: &Path, to: &Path) -> Result<(), String> {
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), FileOpError> {
         common::rename(from, to)
     }
 
     /// Restore a previously trashed file.
-    fn restore_from_trash(&self, trash_path: &Path, original_path: &Path) -> Result<(), String> {
+    fn restore_from_trash(
+        &self,
+        trash_path: &Path,
+        original_path: &Path,
+    ) -> Result<(), FileOpError> {
         common::restore_from_trash(trash_path, original_path)
     }
 
     /// Reveal/open the containing folder for a file.
-    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String>;
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError>;
 
     /// True for dotfiles and files marked hidden by the platform.
     fn is_hidden(&self, path: &Path) -> bool;
@@ -91,7 +97,7 @@ pub trait OpenWithService: Send + Sync {
     }
 
     /// Open `path` with a specific application.
-    fn open_with(&self, path: &Path, app: &Path) -> Result<(), String> {
+    fn open_with(&self, path: &Path, app: &Path) -> Result<(), FileOpError> {
         common::open_with(path, app)
     }
 }

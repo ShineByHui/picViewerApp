@@ -1,0 +1,181 @@
+//! Typed application errors.
+//!
+//! These wrap the human-readable messages the UI already shows. `Display`
+//! keeps the existing English source strings (the i18n catalogs are keyed by
+//! them), while `kind` lets callers distinguish decode, I/O and platform
+//! failures without parsing text.
+
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageErrorKind {
+    Io,
+    Metadata,
+    Unsupported,
+    Decode,
+    TooLarge,
+    Animation,
+    Svg,
+    Color,
+    Transform,
+    Cancelled,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImageError {
+    kind: ImageErrorKind,
+    message: String,
+}
+
+impl ImageError {
+    pub fn new(kind: ImageErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn kind(&self) -> ImageErrorKind {
+        self.kind
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn with_kind(mut self, kind: ImageErrorKind) -> Self {
+        self.kind = kind;
+        self
+    }
+}
+
+impl fmt::Display for ImageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ImageError {}
+
+impl From<String> for ImageError {
+    fn from(message: String) -> Self {
+        Self::new(ImageErrorKind::Other, message)
+    }
+}
+
+impl From<&str> for ImageError {
+    fn from(message: &str) -> Self {
+        Self::new(ImageErrorKind::Other, message)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOpErrorKind {
+    DeleteBlocked,
+    Trash,
+    Restore,
+    Rename,
+    Reveal,
+    Save,
+    OpenWith,
+    InvalidName,
+    AlreadyExists,
+    Io,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileOpError {
+    kind: FileOpErrorKind,
+    message: String,
+}
+
+impl FileOpError {
+    pub fn new(kind: FileOpErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn kind(&self) -> FileOpErrorKind {
+        self.kind
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for FileOpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for FileOpError {}
+
+impl From<String> for FileOpError {
+    fn from(message: String) -> Self {
+        Self::new(FileOpErrorKind::Other, message)
+    }
+}
+
+impl From<&str> for FileOpError {
+    fn from(message: &str) -> Self {
+        Self::new(FileOpErrorKind::Other, message)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlatformErrorKind {
+    Dialog,
+    Http,
+    UpdateFeed,
+    Io,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlatformError {
+    kind: PlatformErrorKind,
+    message: String,
+}
+
+impl PlatformError {
+    pub fn new(kind: PlatformErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn kind(&self) -> PlatformErrorKind {
+        self.kind
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for PlatformError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PlatformError {}
+
+impl From<String> for PlatformError {
+    fn from(message: String) -> Self {
+        Self::new(PlatformErrorKind::Other, message)
+    }
+}
+
+impl From<&str> for PlatformError {
+    fn from(message: &str) -> Self {
+        Self::new(PlatformErrorKind::Other, message)
+    }
+}

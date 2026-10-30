@@ -26,6 +26,7 @@ use crate::{
         prompt::PromptDialog,
         welcome::WelcomeDialog,
     },
+    errors::PlatformError,
     main_window::MainWindow,
 };
 

@@ -16,7 +16,7 @@ pub(crate) struct AnimationMeta {
 pub(crate) fn animation_iterator<'a>(
     bytes: &'a [u8],
     format: ImageFormat,
-) -> Result<image::Frames<'a>, String> {
+) -> Result<image::Frames<'a>, ImageError> {
     use image::AnimationDecoder as _;
 
     match format {
@@ -30,7 +30,7 @@ pub(crate) fn animation_iterator<'a>(
             let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
             Ok(decoder.into_frames())
         }
-        other => Err(format!("{other:?} is not a streamed animation format")),
+        other => Err(format!("{other:?} is not a streamed animation format").into()),
     }
 }
 pub(crate) fn animation_metadata(bytes: &[u8], format: ImageFormat) -> Option<AnimationMeta> {
@@ -171,7 +171,7 @@ pub(crate) fn decode_animation_prefix(
     format: ImageFormat,
     limit: usize,
     icc: Option<&(Vec<u8>, Vec<u8>)>,
-) -> Result<Vec<Frame>, String> {
+) -> Result<Vec<Frame>, ImageError> {
     let transform = icc.and_then(|(source, target)| icc_transform(source, target));
     let mut frames = Vec::with_capacity(limit.min(crate::animation::WINDOW));
     for frame in animation_iterator(bytes, format)?.take(limit) {
@@ -185,7 +185,7 @@ pub(crate) fn decode_animation_prefix(
         frames.push(frame);
     }
     if frames.is_empty() {
-        return Err("animation contained no decodable frames".to_string());
+        return Err("animation contained no decodable frames".to_string().into());
     }
     Ok(frames)
 }
@@ -206,7 +206,7 @@ pub(crate) fn scan_image_animation(
     format: ImageFormat,
     threshold: u64,
     icc: Option<&(Vec<u8>, Vec<u8>)>,
-) -> Result<AnimationScan, String> {
+) -> Result<AnimationScan, ImageError> {
     let transform = icc.and_then(|(source, target)| icc_transform(source, target));
     let mut frames: Vec<Frame> = Vec::new();
     let mut delays: Vec<u32> = Vec::new();
@@ -237,13 +237,15 @@ pub(crate) fn scan_image_animation(
             return Err(format!(
                 "animation has too many frames (limit {})",
                 MAX_ANIMATION_FRAMES
-            ));
+            )
+            .into());
         }
         if total > MAX_ANIMATION_BYTES {
             return Err(format!(
                 "animation is too large to decode safely (limit {} MiB)",
                 MAX_ANIMATION_BYTES / (1024 * 1024)
-            ));
+            )
+            .into());
         }
         delays.push(frame_delay_ms(&frame));
         // qcms `BGRA8` expects GPUI's byte order, so convert before filtering.
@@ -261,7 +263,7 @@ pub(crate) fn scan_image_animation(
     }
 
     if delays.is_empty() || width == 0 || height == 0 {
-        return Err("animation contained no decodable frames".to_string());
+        return Err("animation contained no decodable frames".to_string().into());
     }
     let frame_count = delays.len();
     Ok(AnimationScan {

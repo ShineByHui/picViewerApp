@@ -109,11 +109,7 @@ impl MainWindow {
         self.menu_bar_bounds.borrow().clone()
     }
 
-    pub(super) fn render_menu_bar(
-        &self,
-        cx: &mut Context<Self>,
-        palette: Palette,
-    ) -> AnyElement {
+    pub(super) fn render_menu_bar(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let menus = self.menu_bar_menus(cx);
         let open = self.menu_bar.map(|state| state.index);
         let bounds_sink = self.menu_bar_bounds.clone();
@@ -131,7 +127,11 @@ impl MainWindow {
                 .text_color(rgb(palette.text))
                 .bg(rgb(palette.menu_bg))
                 .cursor_pointer()
-                .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.on_accent)))
+                .hover(move |style| {
+                    style
+                        .bg(rgb(palette.hover))
+                        .text_color(rgb(palette.on_accent))
+                })
                 .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                     if *hovered {
                         this.hover_menu_bar_menu(index, cx);

@@ -14,17 +14,17 @@ pub struct ImageMeta {
 }
 impl ImageMeta {
     /// Read image dimensions without decoding all pixels.
-    pub fn read(path: &Path) -> Result<Self, String> {
+    pub fn read(path: &Path) -> Result<Self, ImageError> {
         Self::read_inner(path, None)
     }
 
     /// Like [`ImageMeta::read`], but reuses bytes the caller already read for
     /// decoding, so special formats are not loaded from disk twice.
-    pub fn read_with_bytes(path: &Path, bytes: &[u8]) -> Result<Self, String> {
+    pub fn read_with_bytes(path: &Path, bytes: &[u8]) -> Result<Self, ImageError> {
         Self::read_inner(path, Some(bytes))
     }
 
-    fn read_inner(path: &Path, known_bytes: Option<&[u8]>) -> Result<Self, String> {
+    fn read_inner(path: &Path, known_bytes: Option<&[u8]>) -> Result<Self, ImageError> {
         register_decoder_hooks();
         let metadata =
             fs::metadata(path).map_err(|err| format!("could not read metadata: {err}"))?;
@@ -129,19 +129,19 @@ impl ImageMeta {
 pub(crate) fn image_bytes<'a>(
     path: &Path,
     known: Option<&'a [u8]>,
-) -> Result<Cow<'a, [u8]>, String> {
+) -> Result<Cow<'a, [u8]>, ImageError> {
     match known {
         Some(bytes) => Ok(Cow::Borrowed(bytes)),
         None => fs::read(path)
             .map(Cow::Owned)
-            .map_err(|err| format!("could not read file: {err}")),
+            .map_err(|err| ImageError::from(format!("could not read file: {err}"))),
     }
 }
 /// Read the format, dimensions and EXIF orientation from a reader that may be
 /// either a file or an in-memory buffer.
 pub(crate) fn format_and_dimensions<R: BufRead + Seek>(
     reader: ImageReader<R>,
-) -> Result<(ImageFormat, u32, u32, Orientation), String> {
+) -> Result<(ImageFormat, u32, u32, Orientation), ImageError> {
     let reader = reader
         .with_guessed_format()
         .map_err(|err| format!("could not detect image format: {err}"))?;

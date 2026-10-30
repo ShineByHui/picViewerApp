@@ -8,7 +8,7 @@ pub(crate) fn register_decoder_hooks() {
         hayro_jpeg2000::integration::register_decoding_hook();
     });
 }
-pub(crate) fn decode_hooked(bytes: &[u8]) -> Result<Vec<image::Frame>, String> {
+pub(crate) fn decode_hooked(bytes: &[u8]) -> Result<Vec<image::Frame>, ImageError> {
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| format!("could not detect image format: {error}"))?;
@@ -27,14 +27,14 @@ pub(crate) fn finish_single_frame(
     mut meta: ImageMeta,
     frames: Vec<image::Frame>,
     color_mode: ColorSpaceMode,
-) -> Result<ImageDocument, String> {
+) -> Result<ImageDocument, ImageError> {
     let (width, height) = first_frame_dimensions(&frames)?;
     let decoded_bytes = (width as u64)
         .saturating_mul(height as u64)
         .saturating_mul(4)
         .saturating_mul(frames.len() as u64);
     if decoded_bytes > MAX_DECODED_BYTES {
-        return Err("image is too large to decode safely".to_string());
+        return Err("image is too large to decode safely".to_string().into());
     }
     let frame_count = frames.len();
     meta.width = width;
@@ -59,7 +59,7 @@ pub(crate) fn frame_delay_ms(frame: &Frame) -> u32 {
         (numerator / denominator).max(10)
     }
 }
-pub(crate) fn decode_static(bytes: &[u8], format: ImageFormat) -> Result<Vec<Frame>, String> {
+pub(crate) fn decode_static(bytes: &[u8], format: ImageFormat) -> Result<Vec<Frame>, ImageError> {
     let reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut decoder = reader
         .into_decoder()

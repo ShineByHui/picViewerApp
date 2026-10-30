@@ -114,7 +114,7 @@ pub fn apply_color_conversion(
     frames: &mut [Frame],
     icc: Option<&[u8]>,
     target: &ColorProfile,
-) -> Result<(), String> {
+) -> Result<(), ImageError> {
     let Some((source, target_icc)) = resolve_icc_pair(icc, target) else {
         return Ok(());
     };
@@ -199,7 +199,7 @@ fn builtin_target_icc(profile: &ColorProfile) -> Option<Vec<u8>> {
     }
 }
 
-fn apply_icc_frames(frames: &mut [Frame], source: &[u8], target: &[u8]) -> Result<(), String> {
+fn apply_icc_frames(frames: &mut [Frame], source: &[u8], target: &[u8]) -> Result<(), ImageError> {
     let source = qcms::Profile::new_from_slice(source, false)
         .ok_or_else(|| "could not parse source ICC profile".to_string())?;
     let target = qcms::Profile::new_from_slice(target, false)

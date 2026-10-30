@@ -20,9 +20,9 @@ pub(super) struct PngChunk<'a> {
 }
 
 /// Split a PNG byte stream into chunks, validating the length fields.
-pub(super) fn png_chunks(bytes: &[u8]) -> Result<Vec<PngChunk<'_>>, String> {
+pub(super) fn png_chunks(bytes: &[u8]) -> Result<Vec<PngChunk<'_>>, ImageError> {
     if !bytes.starts_with(&PNG_SIGNATURE) {
-        return Err("not a PNG stream".to_string());
+        return Err("not a PNG stream".to_string().into());
     }
     let mut chunks = Vec::new();
     let mut offset = PNG_SIGNATURE.len();
@@ -41,7 +41,7 @@ pub(super) fn png_chunks(bytes: &[u8]) -> Result<Vec<PngChunk<'_>>, String> {
             .ok_or_else(|| "PNG chunk length overflow".to_string())?;
         // Trailing 4 bytes are the CRC, which the `png` crate verifies itself.
         if end + 4 > bytes.len() {
-            return Err("truncated PNG chunk".to_string());
+            return Err("truncated PNG chunk".to_string().into());
         }
         let is_end = &kind == b"IEND";
         chunks.push(PngChunk {
@@ -143,14 +143,14 @@ pub(super) struct ApngSource {
     pub(super) frames: Vec<ApngFrameControl>,
 }
 
-pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, String> {
+pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, ImageError> {
     let chunks = png_chunks(bytes)?;
     let ihdr = chunks
         .iter()
         .find(|chunk| &chunk.kind == b"IHDR")
         .ok_or_else(|| "APNG is missing its IHDR chunk".to_string())?;
     if ihdr.data.len() < 13 {
-        return Err("APNG has a truncated IHDR chunk".to_string());
+        return Err("APNG has a truncated IHDR chunk".to_string().into());
     }
     let header = ApngHeader {
         width: be_u32(&ihdr.data[0..4]),
@@ -162,7 +162,7 @@ pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, String> {
         interlace: ihdr.data[12],
     };
     if header.width == 0 || header.height == 0 {
-        return Err("APNG has empty dimensions".to_string());
+        return Err("APNG has empty dimensions".to_string().into());
     }
 
     // Palette chunks are required to decode indexed frames.
@@ -183,18 +183,20 @@ pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, String> {
                     if count as usize > MAX_ANIMATION_FRAMES {
                         return Err(format!(
                             "animation has too many frames (limit {MAX_ANIMATION_FRAMES})"
-                        ));
+                        )
+                        .into());
                     }
                 }
             }
             b"fcTL" => {
                 if chunk.data.len() < 26 {
-                    return Err("APNG has a truncated fcTL chunk".to_string());
+                    return Err("APNG has a truncated fcTL chunk".to_string().into());
                 }
                 if frames.len() >= MAX_ANIMATION_FRAMES {
                     return Err(format!(
                         "animation has too many frames (limit {MAX_ANIMATION_FRAMES})"
-                    ));
+                    )
+                    .into());
                 }
                 if !saw_idat && frames.is_empty() {
                     idat_is_first_frame = true;
@@ -220,7 +222,7 @@ pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, String> {
             }
             b"fdAT" => {
                 if chunk.data.len() < 4 {
-                    return Err("APNG has a truncated fdAT chunk".to_string());
+                    return Err("APNG has a truncated fdAT chunk".to_string().into());
                 }
                 if let Some(frame) = frames.last_mut() {
                     frame
@@ -233,22 +235,22 @@ pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, String> {
     }
 
     if frames.is_empty() {
-        return Err("APNG contains no animation frames".to_string());
+        return Err("APNG contains no animation frames".to_string().into());
     }
     if idat_is_first_frame && frames[0].data.is_empty() && !idat_ranges.is_empty() {
         frames[0].data = idat_ranges;
     }
     for (index, frame) in frames.iter().enumerate() {
         if frame.width == 0 || frame.height == 0 {
-            return Err(format!("APNG frame {index} has empty dimensions"));
+            return Err(format!("APNG frame {index} has empty dimensions").into());
         }
         if frame.x.saturating_add(frame.width) > header.width
             || frame.y.saturating_add(frame.height) > header.height
         {
-            return Err(format!("APNG frame {index} lies outside the canvas"));
+            return Err(format!("APNG frame {index} lies outside the canvas").into());
         }
         if frame.data.is_empty() {
-            return Err(format!("APNG frame {index} has no pixel data"));
+            return Err(format!("APNG frame {index} has no pixel data").into());
         }
     }
 
@@ -262,7 +264,8 @@ pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, String> {
             "animation is too large to decode safely ({} frames, limit {} MiB)",
             frames.len(),
             MAX_ANIMATION_BYTES / (1024 * 1024)
-        ));
+        )
+        .into());
     }
 
     Ok(ApngSource {
@@ -282,7 +285,7 @@ pub(crate) struct ApngFrames {
 }
 
 impl ApngFrames {
-    pub(crate) fn new(bytes: Arc<[u8]>) -> Result<Self, String> {
+    pub(crate) fn new(bytes: Arc<[u8]>) -> Result<Self, ImageError> {
         let source = parse_apng(&bytes)?;
         let canvas = image::RgbaImage::from_pixel(
             source.header.width,
@@ -312,7 +315,7 @@ pub(super) fn compose_apng_frame(
     source: &ApngSource,
     frame: &ApngFrameControl,
     canvas: &mut image::RgbaImage,
-) -> Result<Frame, String> {
+) -> Result<Frame, ImageError> {
     let decoded = decode_apng_frame(bytes, &source.header, &source.palette_chunks, frame)?;
     let restore = (frame.dispose == 2).then(|| canvas.clone());
     composite_apng_frame(canvas, &decoded, frame.x, frame.y, frame.blend);
@@ -342,7 +345,7 @@ fn decode_apng_frame(
     header: &ApngHeader,
     palette_chunks: &[([u8; 4], Vec<u8>)],
     frame: &ApngFrameControl,
-) -> Result<image::RgbaImage, String> {
+) -> Result<image::RgbaImage, ImageError> {
     let mut png = Vec::with_capacity(64);
     png.extend_from_slice(&PNG_SIGNATURE);
     push_png_chunk(
@@ -362,7 +365,9 @@ fn decode_apng_frame(
         .map_err(|err| format!("could not decode APNG frame: {err}"))?
         .to_rgba8();
     if decoded.width() != frame.width || decoded.height() != frame.height {
-        return Err("APNG frame decoded with unexpected dimensions".to_string());
+        return Err("APNG frame decoded with unexpected dimensions"
+            .to_string()
+            .into());
     }
     Ok(decoded)
 }

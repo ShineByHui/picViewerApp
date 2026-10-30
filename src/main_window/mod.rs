@@ -33,6 +33,7 @@ use crate::{
     actions::*,
     app_state::{self, AppState},
     dialogs::info::FileInfo,
+    errors::{ImageError, ImageErrorKind},
     folder::Folder,
     image_document::{ColorSpaceMode, ImageDocument, ImageMeta, ImageTransform},
     settings::Settings,
@@ -156,7 +157,7 @@ struct WindowTitleKey {
     size_bytes: u64,
 }
 
-type LoadResult = Result<ImageDocument, String>;
+type LoadResult = Result<ImageDocument, ImageError>;
 type LoadKey = (PathBuf, u16, ColorSpaceMode);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,7 +237,7 @@ pub struct MainWindow {
     image_width: u32,
     image_height: u32,
     image_size_bytes: u64,
-    image_error: Option<String>,
+    image_error: Option<ImageError>,
     document: Option<ImageDocument>,
     /// Accumulated rotation in degrees, applied to every newly loaded image so
     /// the orientation carries over while browsing (qView's `currentRotation`).
@@ -580,9 +581,12 @@ impl MainWindow {
             return;
         };
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("image load was cancelled".to_string()));
+            let result = receiver.await.unwrap_or_else(|_| {
+                Err(ImageError::new(
+                    ImageErrorKind::Cancelled,
+                    "image load was cancelled",
+                ))
+            });
             this.update(cx, |this, cx| {
                 if this.load_token == token {
                     this.finish_load(path, token, rotation, result, cx);
@@ -696,7 +700,7 @@ impl MainWindow {
         path: PathBuf,
         token: u64,
         decoded_rotation: u16,
-        result: Result<ImageDocument, String>,
+        result: Result<ImageDocument, ImageError>,
         cx: &mut Context<Self>,
     ) {
         if token != self.load_token || self.pending_path.as_deref() != Some(path.as_path()) {
@@ -782,7 +786,7 @@ impl MainWindow {
         self.image_path = Some(path);
     }
 
-    fn install_error(&mut self, error: String, cx: &mut Context<Self>) {
+    fn install_error(&mut self, error: ImageError, cx: &mut Context<Self>) {
         self.adopt_pending_path();
         self.loading = false;
         self.document = None;
@@ -1595,7 +1599,7 @@ impl MainWindow {
                 self.refresh_file_info(cx);
                 cx.notify();
             }
-            Err(error) => crate::windows::open_alert(cx, error),
+            Err(error) => crate::windows::open_alert(cx, error.to_string()),
         }
     }
 
@@ -2790,7 +2794,7 @@ impl gpui_kit::Render for MainWindow {
                             .max_w(px(460.))
                             .text_size(px(11.5))
                             .text_color(rgb(0x8A8A8F))
-                            .child(error.clone()),
+                            .child(error.to_string()),
                     ),
             );
         } else if self.loading {
