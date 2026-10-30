@@ -45,7 +45,7 @@ cargo build --release --offline
 | `src/app_state.rs` | 全局偏好、最近文件、`CommandState`、窗口注册表与 `Dialogs` 注册表 |
 | `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
 | `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
-| `src/main_window/` | `mod.rs` 编排与 `sync_window_state`；`view.rs` 元素树；`session` / `document_service` / `viewport_controller` / `resample_controller` / `playback` / `chrome` 控制器；`animation` / `context_menu` / `menu_bar` |
+| `src/main_window/` | `mod.rs` 编排与 `sync_window_state`；`view.rs` 元素树；`session` / `document_service` / `viewport_controller` / `resample_controller` / `playback` / `chrome` 控制器；`file_ops` / `clipboard` / `export`；`animation` / `context_menu` / `menu_bar` |
 | `src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
 | `src/viewport.rs` / `src/folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
 | `src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |

@@ -26,6 +26,121 @@ impl Default for SlideshowController {
     }
 }
 
+impl MainWindow {
+    pub(super) fn toggle_slideshow(&mut self, cx: &mut Context<Self>) {
+        if self.playback.active {
+            self.stop_slideshow(cx);
+            return;
+        }
+        if self.session.image_path.is_none() {
+            return;
+        }
+        self.playback.active = true;
+        self.publish_menu_state(cx);
+        self.playback.task = Some(cx.spawn(async move |this, cx| {
+            // The interval is measured from the previous step, not from the end
+            // of the decode: qView's QTimer keeps ticking while the next file
+            // loads, so waiting first and only then sleeping made every slide
+            // cost `interval + decode` instead of `interval`.
+            let mut cycle_start = Instant::now();
+            loop {
+                // Wait for the image to be on screen — this is what stops a slow
+                // decode from being skipped — but the time spent here counts
+                // against the interval below rather than extending it.
+                let mut waited_ms = 0u32;
+                loop {
+                    let Some((active, loading)) = this
+                        .update(cx, |this, _cx| (this.playback.active, this.session.loading))
+                        .ok()
+                    else {
+                        return;
+                    };
+                    if !active || !loading || waited_ms >= SLIDESHOW_LOAD_WAIT_MS {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(SLIDESHOW_LOAD_POLL_MS as u64))
+                        .await;
+                    waited_ms += SLIDESHOW_LOAD_POLL_MS;
+                }
+                let still_active = this
+                    .update(cx, |this, _cx| this.playback.active)
+                    .unwrap_or(false);
+                if !still_active {
+                    return;
+                }
+
+                let interval = this
+                    .update(cx, |_this, cx| {
+                        let seconds = app_state::state(cx).settings().slideshow_timer.max(0.1);
+                        Duration::from_secs_f64(seconds)
+                    })
+                    .ok();
+                let Some(interval) = interval else {
+                    break;
+                };
+
+                // Lazy animations decode per frame. Keep the next frame warm,
+                // but never let it push the tick back.
+                let _ = this.update(cx, |this, _cx| {
+                    if let Some(document) = &this.session.document
+                        && document.is_animated()
+                        && !this.playback.animation_paused
+                    {
+                        let count = document.meta.frames.max(1) as usize;
+                        document.prefetch_frame((this.playback.animation_frame + 1) % count);
+                    }
+                });
+
+                match (cycle_start + interval).checked_duration_since(Instant::now()) {
+                    Some(remaining) => cx.background_executor().timer(remaining).await,
+                    // Decoding outlasted the interval: advance now, but give the
+                    // frame a moment on screen instead of flashing past it.
+                    None => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(MIN_SLIDE_DISPLAY_MS))
+                            .await
+                    }
+                }
+
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if !this.playback.active {
+                            return false;
+                        }
+                        let reversed = app_state::state(cx).settings().slideshow_reversed;
+                        let advanced = this.step_file(if reversed { -1 } else { 1 }, cx);
+                        if !advanced {
+                            // End of the folder without looping: stop instead of
+                            // idling, like qView's cancelSlideshow().
+                            this.playback.active = false;
+                            this.publish_menu_state(cx);
+                        }
+                        advanced
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+                cycle_start = Instant::now();
+            }
+        }));
+    }
+
+    pub fn stop_slideshow_on_close(&mut self, cx: &mut Context<Self>) {
+        if self.playback.active {
+            self.stop_slideshow(cx);
+        }
+    }
+
+    pub(super) fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
+        self.playback.active = false;
+        self.playback.task = None;
+        self.publish_menu_state(cx);
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

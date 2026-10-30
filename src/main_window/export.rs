@@ -97,6 +97,55 @@ fn encode_image(rgba: &RgbaImage, format: ImageFormat) -> Result<Vec<u8>, String
     Ok(output.into_inner())
 }
 
+impl MainWindow {
+    pub(super) fn save_frame_as(&mut self, cx: &mut Context<Self>) {
+        let Some(document) = self.session.document.clone() else {
+            return;
+        };
+        if !document.is_animated() {
+            return;
+        }
+        let frame = self.playback.animation_frame % document.meta.frames.max(1) as usize;
+        let directory = crate::windows::dialog_directory(cx, self.session.image_path.as_deref());
+        let stem = self
+            .session
+            .image_path
+            .as_ref()
+            .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
+            .unwrap_or("frame");
+        let suggested = format!("{stem}-{frame}.png");
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |_this, cx| match receiver.await {
+            Ok(Ok(Some(path))) => {
+                cx.update(|cx| crate::windows::remember_dialog_directory(cx, &path));
+                // Encoding a 4K frame takes long enough to be visible if it ran
+                // on the UI thread; do it (and the write) on the executor.
+                let task = cx.background_executor().spawn(async move {
+                    let Some(png) = document.frame_png_bytes(frame) else {
+                        return Err("Could not encode the current frame.".to_string());
+                    };
+                    std::fs::write(&path, png).map_err(|error| {
+                        crate::i18n::tf("Could not save frame: {}", &[&error.to_string()])
+                    })
+                });
+                if let Err(error) = task.await {
+                    cx.update(|cx| crate::windows::open_alert(cx, error));
+                }
+            }
+            Ok(Err(error)) => {
+                cx.update(|cx| {
+                    crate::windows::open_alert(
+                        cx,
+                        crate::i18n::tf("Could not open save dialog: {}", &[&error.to_string()]),
+                    );
+                });
+            }
+            _ => {}
+        })
+        .detach();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
