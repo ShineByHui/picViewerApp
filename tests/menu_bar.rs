@@ -14,8 +14,7 @@ use std::{path::PathBuf, time::Duration};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use gpui_kit::{
-    AppContext, Bounds, Point, WindowBounds, WindowHandle, WindowOptions, base::Root, px,
-    size,
+    AppContext, Bounds, Point, WindowBounds, WindowHandle, WindowOptions, base::Root, px, size,
 };
 use image::{ImageBuffer, Rgba};
 use picviewer::{app_state::AppState, main_window::MainWindow};

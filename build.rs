@@ -66,7 +66,10 @@ fn find_rc() -> Option<PathBuf> {
         _ => "x64",
     };
     let kits = env::var_os("ProgramFiles(x86)").or_else(|| env::var_os("ProgramFiles"))?;
-    let bin = PathBuf::from(kits).join("Windows Kits").join("10").join("bin");
+    let bin = PathBuf::from(kits)
+        .join("Windows Kits")
+        .join("10")
+        .join("bin");
 
     let mut versions: Vec<PathBuf> = std::fs::read_dir(bin)
         .ok()?

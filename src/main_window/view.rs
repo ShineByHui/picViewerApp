@@ -393,7 +393,6 @@ impl MainWindow {
             ));
         }
 
-        root.children(overlays)
-        .into_any_element()
+        root.children(overlays).into_any_element()
     }
 }

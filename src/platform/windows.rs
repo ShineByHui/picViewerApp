@@ -105,9 +105,8 @@ impl FileManager for WindowsPlatform {
             .map(|name| name.to_string_lossy().starts_with('.'))
             .unwrap_or(false);
         name_hidden
-            || metadata.is_some_and(|metadata| {
-                metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
-            })
+            || metadata
+                .is_some_and(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
     }
     fn hidden_needs_metadata(&self) -> bool {
         true
