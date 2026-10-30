@@ -48,6 +48,16 @@ impl ImageError {
         self.kind = kind;
         self
     }
+
+    /// Keep a more specific kind set by a lower layer; fill in `kind` only when
+    /// the error is still unclassified.
+    pub fn or_kind(self, kind: ImageErrorKind) -> Self {
+        if self.kind == ImageErrorKind::Other {
+            self.with_kind(kind)
+        } else {
+            self
+        }
+    }
 }
 
 impl fmt::Display for ImageError {
@@ -106,6 +116,14 @@ impl FileOpError {
     pub fn message(&self) -> &str {
         &self.message
     }
+
+    pub fn or_kind(self, kind: FileOpErrorKind) -> Self {
+        if self.kind == FileOpErrorKind::Other {
+            Self::new(kind, self.message)
+        } else {
+            self
+        }
+    }
 }
 
 impl fmt::Display for FileOpError {
@@ -157,6 +175,14 @@ impl PlatformError {
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    pub fn or_kind(self, kind: PlatformErrorKind) -> Self {
+        if self.kind == PlatformErrorKind::Other {
+            Self::new(kind, self.message)
+        } else {
+            self
+        }
     }
 }
 

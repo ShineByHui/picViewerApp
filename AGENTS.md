@@ -14,7 +14,7 @@
   基线是上游 `main` 分支（最新发布 7.1 之后）；macOS 克隆当前 HEAD `b436dff`（2026-10-23），
   Windows 克隆可能更旧，以 `git -C <qView 路径> log -1` 为准。
 - **技术栈**：Rust 2024、`gpui-kit` 0.8.0（底层 `gpui-pre =0.3.9`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
-- **规模**：`src/` 约 42 个文件；`main_window/mod.rs` 是核心，改它基本等于全 crate 重编。
+- **规模**：`src/` 约 55 个文件；`main_window/mod.rs` 仍是编排核心，状态与重采样/加载已拆到子模块。
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
 - **图形/界面语言**：界面源字符串用英文，运行时走 `i18n::t()` 查 qView 翻译表；默认简体中文。
 
@@ -41,17 +41,18 @@ cargo build --release --offline
 | 路径 | 职责 |
 | --- | --- |
 | `src/main.rs` → `windows::run()` | 入口：初始化 GPUI、状态、菜单、快捷键，开主窗口 |
-| `src/windows.rs` | 窗口生命周期、全局动作、对话框的打开/复用（**改动请看 §5 的销毁语义**） |
-| `src/app_state.rs` | 全局偏好、最近文件、窗口与视图句柄（`options_window` 等缓存槽） |
+| `src/windows/` | `startup` / `main_windows` / `dialogs` / `file_ops` / `downloads` / `updates` / `global_actions`；对话框走 `Dialogs` 注册表 |
+| `src/app_state.rs` | 全局偏好、最近文件、`CommandState`、窗口注册表与 `Dialogs` 注册表 |
+| `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
 | `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
-| `src/main_window/` | `mod.rs` 状态与交互；`animation.rs` 播放；`context_menu.rs` 右键菜单条目；`menu_bar.rs` 窗口内菜单栏 |
-| `src/image_document/` | 解码、EXIF、SVG、ICC；`apng.rs` 逐帧合成；`color.rs` 色彩管理 |
+| `src/main_window/` | `mod.rs` 编排与 Render；`session` / `document_service` / `viewport_controller` / `resample_controller` / `playback` / `chrome` 控制器；`animation` / `context_menu` / `menu_bar` |
+| `src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
 | `src/viewport.rs` / `src/folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
 | `src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
 | `src/settings.rs` / `src/shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
 | `src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
 | `src/ui/` | `window.rs` 平台窗口 facade；`menu.rs` 浮动菜单/下拉；`widgets.rs` 表单控件 |
-| `src/dialogs/` | Settings / Welcome / About / File Info / Rename / Open URL / Progress / Message / Open With |
+| `src/dialogs/` | `options/`（按页面拆分）/ Welcome / About / File Info / Rename / Open URL / Progress / Message / Open With |
 | `tests/` | `ui.rs`、`viewer_flow.rs`、`menu_bar.rs`、`dialogs.rs`（平台限制见 §6） |
 
 ## 4. 硬性约束（违反会破坏兼容性或平台行为）
@@ -73,7 +74,7 @@ cargo build --release --offline
 
 1. **对话框"关闭"的语义不同**：macOS 是隐藏（窗口复用）；Windows/Linux 的 `hide_window` 实际执行
    `window.remove_window()`，窗口被销毁。所以复用缓存句柄前必须用
-   `windows.rs::dialog_window_alive()` 探测，否则会出现「关掉设置后再也打不开」这类静默失败。
+   `windows/dialogs.rs::dialog_window_alive()` 探测，否则会出现「关掉设置后再也打不开」这类静默失败。
 2. **窗口内菜单栏只存在于 Windows/Linux**：`main_window/menu_bar.rs` 由 `menu_bar_enabled`
    （Settings → Show menubar，默认关）控制；macOS 用系统菜单栏，所以该选项在 macOS 隐藏。
    新增菜单项时改 `context_menu.rs` 的 `*_menu_entries()`，右键菜单与菜单栏会同时生效。

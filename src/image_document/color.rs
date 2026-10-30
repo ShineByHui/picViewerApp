@@ -119,6 +119,7 @@ pub fn apply_color_conversion(
         return Ok(());
     };
     apply_icc_frames(frames, &source, &target_icc)
+        .map_err(|error| error.or_kind(ImageErrorKind::Color))
 }
 
 /// Resolve the source/target ICC pair once, so per-frame conversion (streamed

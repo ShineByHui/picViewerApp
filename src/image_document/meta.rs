@@ -15,13 +15,13 @@ pub struct ImageMeta {
 impl ImageMeta {
     /// Read image dimensions without decoding all pixels.
     pub fn read(path: &Path) -> Result<Self, ImageError> {
-        Self::read_inner(path, None)
+        Self::read_inner(path, None).map_err(|error| error.or_kind(ImageErrorKind::Metadata))
     }
 
     /// Like [`ImageMeta::read`], but reuses bytes the caller already read for
     /// decoding, so special formats are not loaded from disk twice.
     pub fn read_with_bytes(path: &Path, bytes: &[u8]) -> Result<Self, ImageError> {
-        Self::read_inner(path, Some(bytes))
+        Self::read_inner(path, Some(bytes)).map_err(|error| error.or_kind(ImageErrorKind::Metadata))
     }
 
     fn read_inner(path: &Path, known_bytes: Option<&[u8]>) -> Result<Self, ImageError> {

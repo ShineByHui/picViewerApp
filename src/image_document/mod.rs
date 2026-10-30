@@ -32,7 +32,7 @@ pub use color::{ColorProfile, ColorSpaceMode, apply_color_conversion, target_pro
 use color::{embedded_icc, icc_transform, make_frame_processor, resolve_icc_pair};
 
 use crate::animation::{DEFAULT_LAZY_THRESHOLD, FrameProcessorFactory, FrameStore, LazyAnimation};
-use crate::errors::ImageError;
+use crate::errors::{ImageError, ImageErrorKind};
 use gpui_kit::{DevicePixels, RenderImage, Size, SvgRenderer, SvgSize};
 use image::{
     DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader,
@@ -110,6 +110,7 @@ impl ImageDocument {
     /// decoder exposes an ICC profile.
     pub fn load_with(path: &Path, mode: ColorSpaceMode) -> Result<Self, ImageError> {
         Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, None)
+            .map_err(|error| error.or_kind(ImageErrorKind::Decode))
     }
 
     /// Same as [`ImageDocument::load_with`], but reuses a header probe the
@@ -120,6 +121,7 @@ impl ImageDocument {
         meta: ImageMeta,
     ) -> Result<Self, ImageError> {
         Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, Some(meta))
+            .map_err(|error| error.or_kind(ImageErrorKind::Decode))
     }
 
     /// `lazy_threshold` is the decoded size above which an animated GIF/WebP is
@@ -469,10 +471,12 @@ impl ImageDocument {
     /// Return a transformed copy (rotation/mirror/flip). Animated frame delays
     /// are preserved.
     pub fn transformed(&self, transform: ImageTransform) -> Result<Self, ImageError> {
-        let frames = self
-            .frames
-            .transformed(transform)
-            .ok_or_else(|| "could not read a frame for transformation".to_string())?;
+        let frames = self.frames.transformed(transform).ok_or_else(|| {
+            ImageError::new(
+                ImageErrorKind::Transform,
+                "could not read a frame for transformation",
+            )
+        })?;
 
         let mut meta = self.meta.clone();
         if matches!(

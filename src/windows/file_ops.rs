@@ -87,6 +87,7 @@ pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
         return;
     }
     if let Err(error) = crate::platform::current().rename(&path, &target) {
+        let error = error.or_kind(crate::errors::FileOpErrorKind::Rename);
         open_alert(cx, error);
         return;
     }

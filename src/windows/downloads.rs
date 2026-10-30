@@ -25,13 +25,19 @@ pub fn open_url(cx: &mut App, url: String) {
 
         let outcome: Result<Option<PathBuf>, PlatformError> = async {
             let mut response = request.await.map_err(|error| {
-                crate::i18n::tf("Could not download image: {}", &[&error.to_string()])
+                PlatformError::new(
+                    crate::errors::PlatformErrorKind::Http,
+                    crate::i18n::tf("Could not download image: {}", &[&error.to_string()]),
+                )
             })?;
             if !response.status().is_success() {
-                return Err(crate::errors::PlatformError::from(crate::i18n::tf(
-                    "Download failed with HTTP {}.",
-                    &[&response.status().to_string()],
-                )));
+                return Err(PlatformError::new(
+                    crate::errors::PlatformErrorKind::Http,
+                    crate::i18n::tf(
+                        "Download failed with HTTP {}.",
+                        &[&response.status().to_string()],
+                    ),
+                ));
             }
             let content_type = response
                 .headers()
@@ -47,7 +53,10 @@ pub fn open_url(cx: &mut App, url: String) {
             // Fail before downloading anything when the server already says the
             // body is too large.
             if total.is_some_and(|total| total > MAX_DOWNLOAD) {
-                return Err(PlatformError::from("Image download exceeded 64 MB."));
+                return Err(PlatformError::new(
+                    crate::errors::PlatformErrorKind::Http,
+                    "Image download exceeded 64 MB.",
+                ));
             }
 
             let body = response.body_mut();
@@ -66,7 +75,10 @@ pub fn open_url(cx: &mut App, url: String) {
                 }
                 received = received.saturating_add(read as u64);
                 if received > MAX_DOWNLOAD {
-                    return Err(PlatformError::from("Image download exceeded 64 MB."));
+                    return Err(PlatformError::new(
+                        crate::errors::PlatformErrorKind::Http,
+                        "Image download exceeded 64 MB.",
+                    ));
                 }
                 bytes.extend_from_slice(&buffer[..read]);
                 if let Some(view) = &progress_view {

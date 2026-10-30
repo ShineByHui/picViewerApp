@@ -46,7 +46,7 @@ use crate::{
     actions::*,
     app_state::{self, AppState, CommandState},
     dialogs::info::FileInfo,
-    errors::{ImageError, ImageErrorKind},
+    errors::{FileOpErrorKind, ImageError, ImageErrorKind},
     folder::Folder,
     image_document::{ColorSpaceMode, ImageDocument, ImageMeta, ImageTransform},
     settings::Settings,
@@ -921,6 +921,7 @@ impl MainWindow {
             return;
         };
         if let Err(error) = crate::platform::current().open_with(&path, &app.path) {
+            let error = error.or_kind(FileOpErrorKind::OpenWith);
             crate::windows::open_alert(cx, error);
         }
     }
@@ -930,6 +931,7 @@ impl MainWindow {
             return;
         };
         if let Err(error) = crate::platform::current().check_deletable(&path) {
+            let error = error.or_kind(FileOpErrorKind::DeleteBlocked);
             crate::windows::open_alert(cx, error);
             return;
         }
@@ -946,12 +948,14 @@ impl MainWindow {
         }
         let platform = crate::platform::current();
         if let Err(error) = platform.check_deletable(&path) {
+            let error = error.or_kind(FileOpErrorKind::DeleteBlocked);
             crate::windows::open_alert(cx, error);
             return;
         }
 
         let trash_path = if permanent {
             if let Err(error) = platform.delete_permanently(&path) {
+                let error = error.or_kind(FileOpErrorKind::Io);
                 crate::windows::open_alert(cx, error);
                 self.refresh_after_failed_delete(&path, cx);
                 return;
@@ -961,6 +965,7 @@ impl MainWindow {
             match platform.move_to_trash(&path) {
                 Ok(trash_path) => Some(trash_path),
                 Err(error) => {
+                    let error = error.or_kind(FileOpErrorKind::Trash);
                     crate::windows::open_alert(cx, error);
                     self.refresh_after_failed_delete(&path, cx);
                     return;
@@ -1019,6 +1024,7 @@ impl MainWindow {
         if let Err(error) =
             crate::platform::current().restore_from_trash(&entry.trash_path, &entry.original_path)
         {
+            let error = error.or_kind(FileOpErrorKind::Restore);
             self.session.deleted_files.push(entry);
             crate::windows::open_alert(cx, error);
             self.refresh_undo_state(cx);
