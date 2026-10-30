@@ -67,7 +67,8 @@
 - **Settings**：顶部标签页 Window / Image / Miscellaneous / Shortcuts，选项、顺序、
   默认值、控件联动对齐 qView；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
   36 条快捷键表（双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。
-- **其他窗口**：Welcome、About、File Info、Rename…、Open URL…、删除确认、Open With、下载进度。
+- **其他窗口**：Welcome、About、File Info、Rename…、Open URL…、删除确认、Open With、
+  Export Image、下载进度。
 
 ## 与 qView 的已知差异
 
@@ -109,8 +110,6 @@
 | 项目 | 状态 |
 | --- | --- |
 | i18n 细节 | MIME、技术错误、部分应用名仍可能英文 |
-| 更新 feed | 默认读取 Gitee Releases 最新发布；可用 `PICVIEWER_UPDATE_URL` 覆盖 |
-| 系统级安装器 | 只有 tar.gz / zip |
 | CI 首跑 | workflow 已提交，未在真实 runner 验证 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图不计入，超大图不自动降采样 |
 | 配置迁移 | `config_version` 只写不读，无增量迁移链 |
@@ -121,7 +120,7 @@
 
 1. **CI 首跑**：三平台 workflow 真跑一次，修依赖。
 2. **跨平台实机**：Windows/Linux 跑一遍回收站、窗口内菜单栏、Settings 平台可见项。
-3. **收尾体验**：最近文件系统图标。
+3. **收尾体验**：最近文件系统图标（原生菜单受 GPUI `MenuItem` 无图标字段限制，自绘菜单已有）。
 4. **性能**：用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample，再决定超大图降采样/分段加载。
 5. **分发**：deb/rpm/msi；正式签名/公证只在公开发布前做。
 
@@ -161,7 +160,7 @@ cargo run --offline -- --about
 cargo run --offline --example snapshot --features snapshot
 ```
 
-用 GPUI 的 Metal 无头渲染器把每个界面输出到 `target/screenshots/`（已 gitignore）。
+用 GPUI 的无头渲染器（macOS 走 Metal）把每个界面输出到 `target/screenshots/`（已 gitignore）。
 `snapshot` feature 不进入正式二进制；截图不含原生标题栏，改 UI 后需重跑并肉眼检查。
 
 加 `-- --check` 时不写文件，改为逐屏断言"非空、不是纯色"（空窗口/布局失败会直接失败），
@@ -192,7 +191,7 @@ ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
 ```text
 src/
   main.rs            入口
-  windows/           启动、窗口路由、对话框、文件操作、下载与更新
+  windows/           启动、窗口路由、对话框、文件操作、导出、下载与更新
   app_state.rs       全局偏好、命令状态、窗口/对话框注册表
   errors.rs          ImageError / FileOpError / PlatformError
   exporter.rs        Save Image As 的编码与缩放（PNG/JPEG/WebP）
@@ -209,7 +208,7 @@ src/
   i18n.rs            翻译表加载与查找（assets/i18n/*.json）
   viewport.rs        适配/缩放/平移数学
   folder.rs          目录扫描、排序、前后导航
-  platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置
+  platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框
   main_window/       编排与窗口副作用（mod.rs）、元素树（view.rs）；session/service/viewport/resample/playback/chrome 控制器；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
@@ -248,9 +247,17 @@ Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列�
 ### 平台层
 
 Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、配置目录、平台文案、快捷键格式
-统一走 `src/platform/Platform`。macOS 用 `NSFileManager`/CoreFoundation；
-Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原路径 restore。
-新增平台能力时扩展 trait，不要在 UI 代码里散落 `cfg(target_os)`。
+统一走 `src/platform/Platform`。macOS 用 `NSFileManager`/CoreFoundation，文件选择用
+`NSOpenPanel`/`NSSavePanel`；Windows/Linux 用 `trash` crate（Shell API / freedesktop），
+撤销通过原路径 restore。新增平台能力时扩展 trait，不要在 UI 代码里散落 `cfg(target_os)`。
+文件选择由 `FileDialogs` 子 trait 提供：返回 `Unsupported` 时调用方回退到 GPUI 的
+`prompt_for_paths`/`prompt_for_new_path`。
+
+### 导出
+
+Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质量与缩放百分比，
+再走平台保存面板（macOS 为 `NSSavePanel`，按所选扩展名过滤）。编码与缩放由
+`exporter.rs` 完成并放到后台 executor；写入前统一扩展名，同名覆盖由系统保存面板确认。
 
 ### 状态与设置
 
@@ -306,7 +313,7 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
 
 ```bash
 cargo build
-cargo test --lib          # 97 passed + 4 ignored
+cargo test --lib          # 105 passed + 4 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```
@@ -317,7 +324,8 @@ cargo clippy --all-targets
   其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
   Windows/Linux 尚未实机运行。
-- 纯逻辑（视口、排序、重采样目标尺寸、ICC 模式映射）有单测；GPUI 交互仍需真机验证。
+- 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
+  GPUI 交互仍需真机验证。
 - `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
   `check-cross.yml` 额外验证 `src/platform` 的三目标编译。
   Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
