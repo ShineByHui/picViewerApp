@@ -141,15 +141,16 @@ fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
 /// Show the native multi-file picker and route the selection into windows.
 pub fn open_file_dialog(cx: &mut App) {
     // macOS gets an NSOpenPanel restricted to image extensions; other platforms
-    // return Unsupported and keep using GPUI's unfiltered prompt.
+    // return None and keep using GPUI's unfiltered prompt.
     let directory = dialog_directory(cx, None);
-    match crate::platform::current().pick_image_files(true, Some(&directory)) {
-        crate::platform::Picked::Selected(paths) => {
-            open_selected_images(cx, paths);
-            return;
-        }
-        crate::platform::Picked::Cancelled => return,
-        crate::platform::Picked::Unsupported => {}
+    if let Some(receiver) = crate::platform::current().pick_image_files(true, Some(&directory)) {
+        cx.spawn(async move |cx| {
+            if let Ok(Some(paths)) = receiver.await {
+                cx.update(|cx| open_selected_images(cx, paths));
+            }
+        })
+        .detach();
+        return;
     }
 
     let receiver = cx.prompt_for_paths(PathPromptOptions {

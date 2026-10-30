@@ -250,8 +250,9 @@ Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、�
 统一走 `src/platform/Platform`。macOS 用 `NSFileManager`/CoreFoundation，文件选择用
 `NSOpenPanel`/`NSSavePanel`；Windows/Linux 用 `trash` crate（Shell API / freedesktop），
 撤销通过原路径 restore。新增平台能力时扩展 trait，不要在 UI 代码里散落 `cfg(target_os)`。
-文件选择由 `FileDialogs` 子 trait 提供：返回 `Unsupported` 时调用方回退到 GPUI 的
-`prompt_for_paths`/`prompt_for_new_path`。
+文件选择由 `FileDialogs` 子 trait 提供：返回 `None` 时调用方回退到 GPUI 的
+`prompt_for_paths`/`prompt_for_new_path`。原生面板以 oneshot receiver 异步返回，
+调用方用 `cx.spawn` 等待，**不能**在 action 回调里 `runModal`。
 
 ### 导出
 
@@ -308,6 +309,8 @@ Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质�
    对话框另设 `setExcludedFromWindowsMenu:` 双保险，但隐藏对话框仍可能出现在自动列表。
 7. `--settings` / `--welcome` / `--about` 是开发开关。
 8. 受限沙箱才会出现 `~/Library` 写入告警，正常 IDE/终端不会出现。
+9. 原生文件面板必须用 `beginWithCompletionHandler:` 异步打开；在 action 回调里 `runModal`
+   会嵌套 AppKit 事件循环并重入 GPUI 的 `App` RefCell（`RefCell already borrowed` → abort）。
 
 ## 测试与 CI
 

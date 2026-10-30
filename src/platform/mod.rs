@@ -19,6 +19,8 @@ pub(crate) use windows::message_box;
 
 use crate::errors::FileOpError;
 
+use futures::channel::oneshot;
+
 use std::{
     cmp::Ordering,
     fs::Metadata,
@@ -118,24 +120,23 @@ pub trait OpenWithService: Send + Sync {
     }
 }
 
-/// Outcome of a native file picker.
-pub enum Picked<T> {
-    /// The platform has no native picker; the caller should use GPUI's prompt.
-    Unsupported,
-    /// The user dismissed the panel.
-    Cancelled,
-    /// The user selected something.
-    Selected(T),
-}
-
 /// Native file pickers with image/format filters.
 ///
 /// GPUI's `prompt_for_paths` cannot filter by type, so platforms that can offer
-/// a native panel implement this and the window layer falls back to GPUI's
-/// prompt only when the result is [`Picked::Unsupported`].
+/// a native panel implement this. `None` means the platform has no native
+/// picker and the caller should fall back to GPUI's prompt; the returned
+/// receiver resolves to `None` when the user cancels.
+///
+/// The panel must be opened asynchronously (`beginWithCompletionHandler:` on
+/// macOS): running a modal event loop from a GPUI action handler re-enters the
+/// app while its `RefCell` is already borrowed.
 pub trait FileDialogs: Send + Sync {
-    fn pick_image_files(&self, _multiple: bool, _directory: Option<&Path>) -> Picked<Vec<PathBuf>> {
-        Picked::Unsupported
+    fn pick_image_files(
+        &self,
+        _multiple: bool,
+        _directory: Option<&Path>,
+    ) -> Option<oneshot::Receiver<Option<Vec<PathBuf>>>> {
+        None
     }
 
     fn pick_save_path(
@@ -143,8 +144,8 @@ pub trait FileDialogs: Send + Sync {
         _directory: &Path,
         _suggested_name: &str,
         _extensions: &[&str],
-    ) -> Picked<PathBuf> {
-        Picked::Unsupported
+    ) -> Option<oneshot::Receiver<Option<PathBuf>>> {
+        None
     }
 }
 

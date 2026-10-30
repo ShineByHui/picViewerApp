@@ -33,14 +33,19 @@ impl MainWindow {
             .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
             .unwrap_or("frame");
         let suggested = format!("{stem}-{frame}.png");
-        match crate::platform::current().pick_save_path(&directory, &suggested, &["png"]) {
-            crate::platform::Picked::Selected(path) => {
-                crate::windows::remember_dialog_directory(cx, &path);
-                save_frame_to(document, frame, path, cx);
-                return;
-            }
-            crate::platform::Picked::Cancelled => return,
-            crate::platform::Picked::Unsupported => {}
+        if let Some(receiver) =
+            crate::platform::current().pick_save_path(&directory, &suggested, &["png"])
+        {
+            cx.spawn(async move |_this, cx| {
+                if let Ok(Some(path)) = receiver.await {
+                    cx.update(|cx| {
+                        crate::windows::remember_dialog_directory(cx, &path);
+                        save_frame_to(document, frame, path, cx);
+                    });
+                }
+            })
+            .detach();
+            return;
         }
         let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
         cx.spawn(async move |_this, cx| match receiver.await {

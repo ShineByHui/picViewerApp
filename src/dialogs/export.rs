@@ -9,7 +9,7 @@ use gpui_kit::{
 use crate::{
     exporter::{self, ExportOptions},
     image_document::ImageDocument,
-    platform::{self, Picked},
+    platform,
     theme::Palette,
     ui::widgets,
 };
@@ -81,28 +81,33 @@ impl ExportDialog {
         let extension = exporter::format_extension(format);
         let suggested = format!("{stem}.{extension}");
 
-        match platform::current().pick_save_path(&directory, &suggested, &[extension]) {
-            Picked::Selected(path) => {
-                crate::windows::remember_dialog_directory(cx, &path);
-                crate::windows::start_export(cx, document, frame, path, options);
-                crate::ui::window::hide_window(window);
-            }
-            Picked::Cancelled => {}
-            Picked::Unsupported => {
-                // GPUI's save prompt has no type filter; the extension is
-                // normalized again before writing.
-                let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
-                cx.spawn(async move |_this, cx| {
-                    if let Ok(Ok(Some(path))) = receiver.await {
-                        cx.update(|cx| {
-                            crate::windows::remember_dialog_directory(cx, &path);
-                            crate::windows::start_export(cx, document, frame, path, options);
-                        });
-                    }
-                })
-                .detach();
-                crate::ui::window::hide_window(window);
-            }
+        if let Some(receiver) =
+            platform::current().pick_save_path(&directory, &suggested, &[extension])
+        {
+            cx.spawn(async move |_this, cx| {
+                if let Ok(Some(path)) = receiver.await {
+                    cx.update(|cx| {
+                        crate::windows::remember_dialog_directory(cx, &path);
+                        crate::windows::start_export(cx, document, frame, path, options);
+                    });
+                }
+            })
+            .detach();
+            crate::ui::window::hide_window(window);
+        } else {
+            // GPUI's save prompt has no type filter; the extension is
+            // normalized again before writing.
+            let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+            cx.spawn(async move |_this, cx| {
+                if let Ok(Ok(Some(path))) = receiver.await {
+                    cx.update(|cx| {
+                        crate::windows::remember_dialog_directory(cx, &path);
+                        crate::windows::start_export(cx, document, frame, path, options);
+                    });
+                }
+            })
+            .detach();
+            crate::ui::window::hide_window(window);
         }
     }
 }

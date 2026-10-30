@@ -11,7 +11,7 @@ use std::{
 };
 
 use super::{
-    AppPaths, DesktopShell, FileDialogs, FileManager, Locale, OpenWithApp, OpenWithService, Picked,
+    AppPaths, DesktopShell, FileDialogs, FileManager, Locale, OpenWithApp, OpenWithService,
     PlatformLabels, SettingsVisibility, Shortcuts,
 };
 use crate::errors::FileOpError;
@@ -146,14 +146,16 @@ fn extension_array(
 }
 
 impl FileDialogs for MacPlatform {
-    fn pick_image_files(&self, multiple: bool, directory: Option<&Path>) -> Picked<Vec<PathBuf>> {
+    fn pick_image_files(
+        &self,
+        multiple: bool,
+        directory: Option<&Path>,
+    ) -> Option<futures::channel::oneshot::Receiver<Option<Vec<PathBuf>>>> {
         use objc2::MainThreadMarker;
         use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
         use objc2_foundation::{NSString, NSURL};
 
-        let Some(mtm) = MainThreadMarker::new() else {
-            return Picked::Unsupported;
-        };
+        let mtm = MainThreadMarker::new()?;
         let panel = NSOpenPanel::openPanel(mtm);
         panel.setCanChooseFiles(true);
         panel.setCanChooseDirectories(false);
@@ -163,23 +165,32 @@ impl FileDialogs for MacPlatform {
             panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&path)));
         }
         let types = extension_array(IMAGE_EXTENSIONS);
-        // Deprecated in favour of allowedContentTypes/UTType; the extension
-        // list keeps the dialog dependency-free and still filters correctly.
         #[allow(deprecated)]
         panel.setAllowedFileTypes(Some(&types));
-        if panel.runModal() != NSModalResponseOK {
-            return Picked::Cancelled;
-        }
-        let paths: Vec<PathBuf> = panel
-            .URLs()
-            .iter()
-            .filter_map(|url| url_to_path(&url))
-            .collect();
-        if paths.is_empty() {
-            Picked::Cancelled
-        } else {
-            Picked::Selected(paths)
-        }
+
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let sender = std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
+        let panel_for_handler = panel.clone();
+        // AppKit retains the block; returning immediately avoids re-entering
+        // GPUI's borrowed App while the panel's event loop runs. `RcBlock`
+        // wants an `Fn`, so the one-shot sender goes through a slot.
+        let handler = block2::RcBlock::new(move |response: isize| {
+            let selection = if response == NSModalResponseOK {
+                let paths: Vec<PathBuf> = panel_for_handler
+                    .URLs()
+                    .iter()
+                    .filter_map(|url| url_to_path(&url))
+                    .collect();
+                (!paths.is_empty()).then_some(paths)
+            } else {
+                None
+            };
+            if let Some(sender) = sender.lock().ok().and_then(|mut slot| slot.take()) {
+                let _ = sender.send(selection);
+            }
+        });
+        panel.beginWithCompletionHandler(&handler);
+        Some(receiver)
     }
 
     fn pick_save_path(
@@ -187,14 +198,12 @@ impl FileDialogs for MacPlatform {
         directory: &Path,
         suggested_name: &str,
         extensions: &[&str],
-    ) -> Picked<PathBuf> {
+    ) -> Option<futures::channel::oneshot::Receiver<Option<PathBuf>>> {
         use objc2::MainThreadMarker;
         use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
         use objc2_foundation::{NSString, NSURL};
 
-        let Some(mtm) = MainThreadMarker::new() else {
-            return Picked::Unsupported;
-        };
+        let mtm = MainThreadMarker::new()?;
         let panel = NSSavePanel::savePanel(mtm);
         let name = NSString::from_str(suggested_name);
         panel.setNameFieldStringValue(&name);
@@ -203,13 +212,22 @@ impl FileDialogs for MacPlatform {
         let types = extension_array(extensions);
         #[allow(deprecated)]
         panel.setAllowedFileTypes(Some(&types));
-        if panel.runModal() != NSModalResponseOK {
-            return Picked::Cancelled;
-        }
-        match panel.URL().and_then(|url| url_to_path(&url)) {
-            Some(path) => Picked::Selected(path),
-            None => Picked::Cancelled,
-        }
+
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let sender = std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
+        let panel_for_handler = panel.clone();
+        let handler = block2::RcBlock::new(move |response: isize| {
+            let selection = if response == NSModalResponseOK {
+                panel_for_handler.URL().and_then(|url| url_to_path(&url))
+            } else {
+                None
+            };
+            if let Some(sender) = sender.lock().ok().and_then(|mut slot| slot.take()) {
+                let _ = sender.send(selection);
+            }
+        });
+        panel.beginWithCompletionHandler(&handler);
+        Some(receiver)
     }
 }
 
