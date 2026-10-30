@@ -18,6 +18,7 @@ use crate::{
     app_state::{self, AppState},
     dialogs::{
         about::AboutDialog,
+        export::ExportDialog,
         info::{FileInfo, InfoDialog},
         message::MessageDialog,
         open_with::OpenWithDialog,
@@ -32,6 +33,7 @@ use crate::{
 
 mod dialogs;
 mod downloads;
+mod exports;
 mod file_ops;
 mod global_actions;
 mod main_windows;
@@ -44,6 +46,7 @@ pub use dialogs::open_about_window;
 pub use dialogs::open_alert;
 pub use dialogs::open_alert_with_link;
 pub use dialogs::open_delete_confirmation;
+pub use dialogs::open_export_window;
 pub use dialogs::open_info_window;
 pub use dialogs::open_open_url_window;
 pub use dialogs::open_open_with_window;
@@ -51,6 +54,7 @@ pub use dialogs::open_options_window;
 pub use dialogs::open_rename_window;
 pub use dialogs::open_welcome_window;
 pub use downloads::open_url;
+pub use exports::start_export;
 pub use file_ops::choose_open_with_app;
 pub use file_ops::open_file_dialog;
 pub use file_ops::perform_delete;

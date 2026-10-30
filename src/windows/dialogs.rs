@@ -42,6 +42,48 @@ pub fn open_options_window(cx: &mut App) {
         Err(error) => crate::log_error!("could not open Settings window: {error:?}"),
     }
 }
+/// Show the "Save Image As" options dialog for `document`.
+pub fn open_export_window(
+    cx: &mut App,
+    document: crate::image_document::ImageDocument,
+    source: Option<PathBuf>,
+    frame: usize,
+) {
+    let (window, view) = {
+        let state = cx.global::<AppState>();
+        (
+            state.dialogs.export.window,
+            state.dialogs.export.view.clone(),
+        )
+    };
+    let window = window.filter(|window| dialog_window_alive(*window, cx));
+    if window.is_none() {
+        let state = cx.global_mut::<AppState>();
+        state.dialogs.export.window = None;
+        state.dialogs.export.view = None;
+    }
+    if let (Some(window), Some(view)) = (window, view) {
+        view.update(cx, |this, cx| this.reset(document, source, frame, cx));
+        defer_show(window, cx);
+        return;
+    }
+
+    let options = dialog_options("Export Image", 400., 260., cx);
+    let opened = gpui_kit::open_window(options, cx, |_, cx| {
+        cx.new(move |cx| {
+            let mut dialog = ExportDialog::new(cx);
+            dialog.reset(document, source, frame, cx);
+            dialog
+        })
+    });
+    if let Ok((handle, view)) = opened {
+        let state = cx.global_mut::<AppState>();
+        state.dialogs.export.window = Some(handle);
+        state.dialogs.export.view = Some(view);
+        defer_show(handle, cx);
+    }
+}
+
 pub(super) fn dialog_options(
     title: &'static str,
     width: f32,

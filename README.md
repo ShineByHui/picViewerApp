@@ -44,7 +44,8 @@
   Show in Finder / Show File Info、Open Recent。
 - Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
-- Save Image As：把当前图（动画取当前帧）另存为 PNG / JPEG / WebP，后台编码，不阻塞界面。
+- Save Image As：导出对话框可选 PNG / JPEG / WebP、JPEG 质量与缩放百分比；
+  动画导出当前帧；后台编码不阻塞界面；同名覆盖由系统保存面板确认。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows/Linux 用 GPUI 对话框，选完按扩展名筛选并提示。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
@@ -194,6 +195,7 @@ src/
   windows/           启动、窗口路由、对话框、文件操作、下载与更新
   app_state.rs       全局偏好、命令状态、窗口/对话框注册表
   errors.rs          ImageError / FileOpError / PlatformError
+  exporter.rs        Save Image As 的编码与缩放（PNG/JPEG/WebP）
   app_menu.rs        原生菜单栏、Dock 菜单、Window 菜单
   actions.rs         Action 定义与动态键位注册
   shortcuts.rs       36 条快捷键、平台化显示、Settings 显示名
@@ -210,7 +212,7 @@ src/
   platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置
   main_window/       编排与窗口副作用（mod.rs）、元素树（view.rs）；session/service/viewport/resample/playback/chrome 控制器；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
-  dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With …
+  dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
 examples/snapshot.rs 全界面截图

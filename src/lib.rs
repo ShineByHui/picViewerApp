@@ -4,6 +4,7 @@ pub mod app_menu;
 pub mod app_state;
 pub mod dialogs;
 pub mod errors;
+pub mod exporter;
 pub mod folder;
 pub mod i18n;
 pub mod image_document;

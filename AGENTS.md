@@ -44,6 +44,7 @@ cargo build --release --offline
 | `src/windows/` | `startup` / `main_windows` / `dialogs` / `file_ops` / `downloads` / `updates` / `global_actions`；对话框走 `Dialogs` 注册表 |
 | `src/app_state.rs` | 全局偏好、最近文件、`CommandState`、窗口注册表与 `Dialogs` 注册表 |
 | `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
+| `src/exporter.rs` | Save Image As 的编码/缩放（PNG/JPEG/WebP） |
 | `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
 | `src/main_window/` | `mod.rs` 编排与 `sync_window_state`；`view.rs` 元素树；`session` / `document_service` / `viewport_controller` / `resample_controller` / `playback` / `chrome` 控制器；`file_ops` / `clipboard` / `export`；`animation` / `context_menu` / `menu_bar` |
 | `src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
@@ -52,7 +53,7 @@ cargo build --release --offline
 | `src/settings.rs` / `src/shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
 | `src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
 | `src/ui/` | `window.rs` 平台窗口 facade；`menu.rs` 浮动菜单/下拉；`widgets.rs` 表单控件 |
-| `src/dialogs/` | `options/`（按页面拆分）/ Welcome / About / File Info / Rename / Open URL / Progress / Message / Open With |
+| `src/dialogs/` | `options/`（按页面拆分）/ Welcome / About / File Info / Rename / Open URL / Progress / Message / Open With / Export |
 | `tests/` | `ui.rs`、`viewer_flow.rs`、`menu_bar.rs`、`dialogs.rs`（平台限制见 §6） |
 
 ## 4. 硬性约束（违反会破坏兼容性或平台行为）
