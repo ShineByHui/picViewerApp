@@ -27,7 +27,10 @@ use gpui_kit::{
 
 mod animation;
 mod context_menu;
+mod document_service;
 mod menu_bar;
+
+use document_service::*;
 
 use crate::{
     actions::*,
@@ -76,14 +79,6 @@ struct ResampleKey {
 struct ContextMenuState {
     position: Point<Pixels>,
     open_submenu: Option<usize>,
-}
-
-/// A prefetched document plus the rotation it was decoded with. Rotating the
-/// viewer invalidates every entry, because the cache stores rotated pixels.
-#[derive(Clone)]
-struct CachedDocument {
-    rotation: u16,
-    document: ImageDocument,
 }
 
 /// Everything a background folder scan depends on. While this stays equal,
@@ -157,27 +152,6 @@ struct WindowTitleKey {
     size_bytes: u64,
 }
 
-type LoadResult = Result<ImageDocument, ImageError>;
-type LoadKey = (PathBuf, u16, ColorSpaceMode);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoadPurpose {
-    Open,
-    Preload,
-}
-
-/// One in-flight decode. Open and preload both join the same job, so a file
-/// that is already being preloaded is not decoded twice.
-struct LoadJob {
-    waiters: Vec<oneshot::Sender<LoadResult>>,
-    cache_result: bool,
-}
-
-enum PreloadProbe {
-    Decode(Option<ImageMeta>),
-    Skip,
-}
-
 #[derive(Clone)]
 struct DeletedFile {
     trash_path: PathBuf,
@@ -193,33 +167,6 @@ struct DragState {
 /// Extended mode. Keep the same decoded-image budget here.
 const PRELOAD_ADJACENT_BUDGET: u64 = 256_000 * 1024;
 const PRELOAD_EXTENDED_BUDGET: u64 = 2_048_000 * 1024;
-
-/// Process-wide cap for decoded-image caches. A single window may use its own
-/// mode budget, but N windows must not multiply that into unbounded memory.
-const GLOBAL_CACHE_BUDGET: u64 = PRELOAD_EXTENDED_BUDGET;
-static GLOBAL_CACHE_BYTES: AtomicU64 = AtomicU64::new(0);
-
-fn global_cache_bytes() -> u64 {
-    GLOBAL_CACHE_BYTES.load(Ordering::Relaxed)
-}
-
-fn subtract_global_cache(bytes: u64) {
-    let _ = GLOBAL_CACHE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-        Some(current.saturating_sub(bytes))
-    });
-}
-
-fn cache_over_global_budget() -> bool {
-    global_cache_bytes() > GLOBAL_CACHE_BUDGET
-}
-
-fn preload_budget(mode: i32) -> u64 {
-    match mode {
-        0 => 0,
-        2 => PRELOAD_EXTENDED_BUDGET,
-        _ => PRELOAD_ADJACENT_BUDGET,
-    }
-}
 
 pub struct MainWindow {
     focus_handle: FocusHandle,
@@ -252,12 +199,7 @@ pub struct MainWindow {
     loading: bool,
     load_token: u64,
     load_task: Option<Task<()>>,
-    /// Decodes shared by open and preload, keyed by path + rotation + color mode.
-    load_jobs: HashMap<LoadKey, LoadJob>,
-    cache: HashMap<PathBuf, CachedDocument>,
-    cache_order: VecDeque<PathBuf>,
-    cache_bytes: u64,
-    cache_budget: u64,
+    service: DocumentService,
     record_recents: bool,
     deleted_files: Vec<DeletedFile>,
     animation_frame: usize,
@@ -296,9 +238,6 @@ pub struct MainWindow {
     pending_geometry: Option<crate::settings::WindowGeometry>,
     geometry_save_task: Option<Task<()>>,
     last_window_bounds: Option<(f32, f32, f32, f32)>,
-    /// Paths currently probing metadata before a preload decode starts.
-    preload_inflight: HashSet<PathBuf>,
-    preload_mode: i32,
     pending_window_resize: bool,
     first_image_loaded: bool,
     launched_with_image: bool,
@@ -335,11 +274,7 @@ impl MainWindow {
             loading: false,
             load_token: 0,
             load_task: None,
-            load_jobs: HashMap::new(),
-            cache: HashMap::new(),
-            cache_order: VecDeque::new(),
-            cache_bytes: 0,
-            cache_budget: 0,
+            service: DocumentService::default(),
             record_recents: true,
             deleted_files: Vec::new(),
             animation_frame: 0,
@@ -369,8 +304,6 @@ impl MainWindow {
             pending_geometry: None,
             geometry_save_task: None,
             last_window_bounds: None,
-            preload_inflight: HashSet::new(),
-            preload_mode: 0,
             pending_window_resize: false,
             first_image_loaded: false,
             launched_with_image: false,
@@ -442,10 +375,10 @@ impl MainWindow {
         self.load_token = self.load_token.wrapping_add(1);
 
         self.request_folder_scan(&path, rescan_folder, cx);
-        self.preload_mode = settings.preloading_mode;
-        self.cache_budget = preload_budget(settings.preloading_mode);
-        if self.cache_budget == 0 {
-            self.clear_cache();
+        self.service.preload_mode = settings.preloading_mode;
+        self.service.cache_budget = preload_budget(settings.preloading_mode);
+        if self.service.cache_budget == 0 {
+            self.service.clear_cache();
         } else {
             self.trim_cache();
         }
@@ -467,17 +400,17 @@ impl MainWindow {
 
         if self.color_mode != color_mode(cx) {
             self.color_mode = color_mode(cx);
-            self.clear_cache();
+            self.service.clear_cache();
             if let Some(path) = self.image_path.clone() {
                 self.open_path(path, false, cx);
             }
         }
 
-        if self.preload_mode != settings.preloading_mode {
-            self.preload_mode = settings.preloading_mode;
-            self.cache_budget = preload_budget(settings.preloading_mode);
-            if self.cache_budget == 0 {
-                self.clear_cache();
+        if self.service.preload_mode != settings.preloading_mode {
+            self.service.preload_mode = settings.preloading_mode;
+            self.service.cache_budget = preload_budget(settings.preloading_mode);
+            if self.service.cache_budget == 0 {
+                self.service.clear_cache();
             } else {
                 self.trim_cache();
             }
@@ -572,7 +505,8 @@ impl MainWindow {
         let token = self.load_token;
 
         let rotation = self.rotation;
-        if let Some(document) = self.take_cached(&path, rotation, cx) {
+        let mode = color_mode(cx);
+        if let Some(document) = self.service.take_cached(&path, rotation, mode) {
             self.finish_load(path, token, rotation, Ok(document), cx);
             return;
         }
@@ -616,7 +550,7 @@ impl MainWindow {
     ) -> Option<oneshot::Receiver<LoadResult>> {
         let key = (path.clone(), rotation, mode);
 
-        if let Some(job) = self.load_jobs.get_mut(&key) {
+        if let Some(job) = self.service.load_jobs.get_mut(&key) {
             if purpose == LoadPurpose::Preload {
                 job.cache_result = true;
                 return None;
@@ -634,7 +568,7 @@ impl MainWindow {
         } else {
             None
         };
-        self.load_jobs.insert(
+        self.service.load_jobs.insert(
             key.clone(),
             LoadJob {
                 waiters,
@@ -672,14 +606,16 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                let Some(job) = this.load_jobs.remove(&key) else {
+                let Some(job) = this.service.load_jobs.remove(&key) else {
                     return;
                 };
                 if job.cache_result
                     && mode == color_mode(cx)
                     && let Ok(document) = &result
                 {
-                    this.insert_cache(document.clone(), rotation, cx);
+                    let current = this.image_path.clone();
+                    this.service
+                        .insert_cache(document.clone(), rotation, current.as_deref(), cx);
                 }
                 for waiter in job.waiters {
                     let _ = waiter.send(result.clone());
@@ -690,12 +626,6 @@ impl MainWindow {
         .detach();
 
         receiver
-    }
-
-    fn has_load_job(&self, path: &Path) -> bool {
-        self.load_jobs
-            .keys()
-            .any(|(job_path, _, _)| job_path == path)
     }
 
     fn finish_load(
@@ -735,9 +665,9 @@ impl MainWindow {
         let settings = app_state::state(cx).settings().clone();
         let path = document.path.clone();
         self.pending_path = None;
-        self.cache_budget = preload_budget(settings.preloading_mode);
-        self.preload_mode = settings.preloading_mode;
-        self.remove_cached(&path);
+        self.service.cache_budget = preload_budget(settings.preloading_mode);
+        self.service.preload_mode = settings.preloading_mode;
+        self.service.remove_cached(&path);
         self.image_path = Some(path.clone());
         if is_temporary_image(&path) {
             self.temporary_files.insert(path.clone());
@@ -905,94 +835,8 @@ impl MainWindow {
         Some(size(px(width), px(height)))
     }
 
-    fn take_cached(
-        &mut self,
-        path: &PathBuf,
-        rotation: u16,
-        cx: &Context<Self>,
-    ) -> Option<ImageDocument> {
-        let cached = self.cache.get(path)?;
-        if cached.rotation != rotation {
-            self.remove_cached(path);
-            return None;
-        }
-        let document = cached.document.clone();
-        let current_size = std::fs::metadata(path).ok().map(|metadata| metadata.len());
-        if current_size != Some(document.meta.file_size) {
-            self.remove_cached(path);
-            return None;
-        }
-        if document.color_mode != color_mode(cx) {
-            self.remove_cached(path);
-            return None;
-        }
-        self.remove_cached(path);
-        Some(document)
-    }
-
-    fn remove_cached(&mut self, path: &PathBuf) {
-        if let Some(cached) = self.cache.remove(path) {
-            let bytes = cached.document.memory_estimate();
-            self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
-            subtract_global_cache(bytes);
-        }
-        self.cache_order.retain(|entry| entry != path);
-    }
-
-    fn clear_cache(&mut self) {
-        subtract_global_cache(self.cache_bytes);
-        self.cache.clear();
-        self.cache_order.clear();
-        self.cache_bytes = 0;
-    }
-
-    fn insert_cache(&mut self, document: ImageDocument, rotation: u16, cx: &mut Context<Self>) {
-        if self.cache_budget == 0 || self.image_path.as_ref() == Some(&document.path) {
-            return;
-        }
-        let bytes = document.memory_estimate();
-        if bytes == 0 || bytes > self.cache_budget / 2 {
-            return;
-        }
-        // Preloading a long animation would pin hundreds of megabytes for a file
-        // the user may never open; above 32 MiB decoded it is re-decoded instead.
-        const MAX_PRELOADED_ANIMATION_BYTES: u64 = 32 * 1024 * 1024;
-        if document.is_animated() && bytes > MAX_PRELOADED_ANIMATION_BYTES {
-            return;
-        }
-        self.remove_cached(&document.path);
-        let path = document.path.clone();
-        self.cache_bytes = self.cache_bytes.saturating_add(bytes);
-        GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        self.cache
-            .insert(path.clone(), CachedDocument { rotation, document });
-        self.cache_order.push_back(path);
-        self.trim_cache();
-
-        // This window may have nothing left to evict while another window
-        // still holds the memory; let the other windows trim too.
-        if cache_over_global_budget() {
-            let entity_id = cx.entity().entity_id();
-            // Defer: we are inside this window's update, so touching other
-            // window entities now would be re-entrant.
-            cx.defer(move |cx| crate::windows::trim_other_window_caches(cx, entity_id));
-        }
-    }
-
     pub(crate) fn trim_cache(&mut self) {
-        while self.cache_bytes > self.cache_budget
-            || self.cache.len() > 32
-            || cache_over_global_budget()
-        {
-            let Some(oldest) = self.cache_order.pop_front() else {
-                break;
-            };
-            if let Some(cached) = self.cache.remove(&oldest) {
-                let bytes = cached.document.memory_estimate();
-                self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
-                subtract_global_cache(bytes);
-            }
-        }
+        self.service.trim_cache();
     }
 
     fn schedule_preload(&mut self, cx: &mut Context<Self>) {
@@ -1014,16 +858,16 @@ impl MainWindow {
     }
 
     fn spawn_preload(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.cache.contains_key(&path)
-            || self.preload_inflight.contains(&path)
-            || self.has_load_job(&path)
+        if self.service.cache.contains_key(&path)
+            || self.service.preload_inflight.contains(&path)
+            || self.service.has_load_job(&path)
         {
             return;
         }
-        self.preload_inflight.insert(path.clone());
+        self.service.preload_inflight.insert(path.clone());
 
         let background_path = path.clone();
-        let budget = self.cache_budget;
+        let budget = self.service.cache_budget;
         let task = cx.background_executor().spawn(async move {
             // qView skips files larger than half of the cache budget. Probe the
             // header on the background thread: for HEIC/AVIF/JXL this reads the
@@ -1070,12 +914,12 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let probe = task.await;
             this.update(cx, |this, cx| {
-                this.preload_inflight.remove(&path);
+                this.service.preload_inflight.remove(&path);
                 let PreloadProbe::Decode(meta) = probe else {
                     return;
                 };
                 // Preloading may have been disabled while the probe ran.
-                if this.cache_budget == 0 || this.cache.contains_key(&path) {
+                if this.service.cache_budget == 0 || this.service.cache.contains_key(&path) {
                     return;
                 }
                 // Joins an in-flight open job if the user navigated here first.
@@ -1129,7 +973,7 @@ impl MainWindow {
         let Some(path) = self.image_path.clone() else {
             return;
         };
-        self.remove_cached(&path);
+        self.service.remove_cached(&path);
         self.open_path(path, true, cx);
     }
 
@@ -1389,7 +1233,7 @@ impl MainWindow {
                 original_path: path.clone(),
             });
         }
-        self.remove_cached(&path);
+        self.service.remove_cached(&path);
 
         let settings = app_state::state(cx).settings().clone();
         let next_path = self.folder.as_mut().and_then(|folder| {
@@ -1408,7 +1252,7 @@ impl MainWindow {
     /// qView reopens the image when deletion fails so the viewer never sits on
     /// a half-cleared document.
     fn refresh_after_failed_delete(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
-        self.remove_cached(&path.to_path_buf());
+        self.service.remove_cached(&path.to_path_buf());
         self.open_path(path.to_path_buf(), true, cx);
     }
 
@@ -1422,7 +1266,7 @@ impl MainWindow {
             return;
         }
         self.stop_slideshow(cx);
-        self.remove_cached(&old_path);
+        self.service.remove_cached(&old_path);
         self.open_path(new_path, true, cx);
     }
 
@@ -1578,7 +1422,7 @@ impl MainWindow {
                 });
                 if rotation_changed {
                     // Cached neighbours were decoded with the old orientation.
-                    self.clear_cache();
+                    self.service.clear_cache();
                 }
                 self.document = Some(transformed.clone());
                 self.image_width = transformed.meta.width;
@@ -2983,7 +2827,6 @@ fn perceived_brightness(color: u32) -> f32 {
 
 impl Drop for MainWindow {
     fn drop(&mut self) {
-        subtract_global_cache(self.cache_bytes);
         for path in self.temporary_files.drain() {
             let _ = std::fs::remove_file(path);
         }
