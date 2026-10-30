@@ -278,7 +278,7 @@ Windows/Linux 用 `trash` crate（Shell API / freedesktop），撤销通过原�
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。静态图后台任务 +
   generation 防竞态；动画帧在后台预缩放（4MP/帧预算、4 帧缓存）；50ms debounce。
 - **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
-  i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`。
+  i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`；查找走 `AtomicPtr` 快照，不加锁。
 - **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、
   目录扫描和拖放目录扫描用 `Priority::Low`，大目录扫描不会把当前图的解码与缩放挤到后面。
 - **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、

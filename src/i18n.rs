@@ -8,7 +8,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock, RwLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicPtr, Ordering},
+    },
 };
 
 use gpui_kit::SharedString;
@@ -45,8 +48,28 @@ static MAPS: &[(&str, &str)] = &[
     ("zh_Hant", include_str!("../assets/i18n/zh_Hant.json")),
 ];
 
-static CURRENT: OnceLock<RwLock<HashMap<String, Arc<str>>>> = OnceLock::new();
-static LANGUAGE: OnceLock<RwLock<String>> = OnceLock::new();
+/// One immutable translation snapshot. `init` swaps the pointer to a fresh
+/// catalog; readers never take a lock.
+struct Catalog {
+    map: HashMap<String, Arc<str>>,
+    language: String,
+}
+
+static CURRENT: OnceLock<AtomicPtr<Catalog>> = OnceLock::new();
+
+fn slot() -> &'static AtomicPtr<Catalog> {
+    CURRENT.get_or_init(|| AtomicPtr::new(std::ptr::null_mut()))
+}
+
+fn catalog() -> Option<&'static Catalog> {
+    let pointer = slot().load(Ordering::Acquire);
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: `init` only publishes pointers obtained from `Box::leak` and never
+    // frees them, so a catalog that was visible before the swap stays valid.
+    Some(unsafe { &*pointer })
+}
 
 pub fn init(language: &str) {
     let code = if language == "system" {
@@ -64,20 +87,18 @@ pub fn init(language: &str) {
                 .collect()
         })
         .unwrap_or_default();
-    *CURRENT
-        .get_or_init(|| RwLock::new(HashMap::new()))
-        .write()
-        .unwrap() = map;
-    *LANGUAGE
-        .get_or_init(|| RwLock::new(String::new()))
-        .write()
-        .unwrap() = code;
+    let catalog: &'static Catalog = Box::leak(Box::new(Catalog {
+        map,
+        language: code,
+    }));
+    // Old catalogs are intentionally leaked: a render on another thread may
+    // still hold the previous reference, and switching languages is rare.
+    slot().swap(catalog as *const Catalog as *mut Catalog, Ordering::AcqRel);
 }
 
 pub fn language() -> String {
-    LANGUAGE
-        .get()
-        .and_then(|language| language.read().ok().map(|language| language.clone()))
+    catalog()
+        .map(|catalog| catalog.language.clone())
         .unwrap_or_default()
 }
 
@@ -87,7 +108,7 @@ pub fn language() -> String {
 /// shortcut table, which uses qView's `ShortcutManager` names rather than the
 /// menu labels) can test for a namespaced key and fall back themselves.
 pub fn try_t(source: &str) -> Option<SharedString> {
-    let map = CURRENT.get()?.read().ok()?;
+    let map = &catalog()?.map;
     // Most sources have no mnemonic marker, so avoid allocating a normalized
     // key on every lookup (rendering translates labels repeatedly).
     let translated = if source.contains('&') {
