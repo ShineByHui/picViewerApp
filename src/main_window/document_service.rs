@@ -210,30 +210,38 @@ impl DocumentService {
         );
 
         let background_path = path.clone();
-        let task = cx.background_executor().spawn(async move {
-            let started = Instant::now();
-            let loaded = match known_meta {
-                Some(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
-                None => ImageDocument::load_with(&background_path, mode),
-            };
-            let result = loaded.and_then(|document| document.rotated(rotation));
-            match &result {
-                Ok(document) => crate::log_debug!(
-                    "decode {} ({}x{}, {} frame(s)) took {:?}",
-                    background_path.display(),
-                    document.meta.width,
-                    document.meta.height,
-                    document.meta.frames.max(1),
-                    started.elapsed()
-                ),
-                Err(error) => crate::log_debug!(
-                    "decode {} failed after {:?}: {error}",
-                    background_path.display(),
-                    started.elapsed()
-                ),
-            }
-            result
-        });
+        // The file the user is opening must not queue behind preloads or scans.
+        let priority = if purpose == LoadPurpose::Open {
+            Priority::High
+        } else {
+            Priority::Low
+        };
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(priority, async move {
+                let started = Instant::now();
+                let loaded = match known_meta {
+                    Some(meta) => ImageDocument::load_with_known_meta(&background_path, mode, meta),
+                    None => ImageDocument::load_with(&background_path, mode),
+                };
+                let result = loaded.and_then(|document| document.rotated(rotation));
+                match &result {
+                    Ok(document) => crate::log_debug!(
+                        "decode {} ({}x{}, {} frame(s)) took {:?}",
+                        background_path.display(),
+                        document.meta.width,
+                        document.meta.height,
+                        document.meta.frames.max(1),
+                        started.elapsed()
+                    ),
+                    Err(error) => crate::log_debug!(
+                        "decode {} failed after {:?}: {error}",
+                        background_path.display(),
+                        started.elapsed()
+                    ),
+                }
+                result
+            });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -281,38 +289,40 @@ impl DocumentService {
 
         let background_path = path.clone();
         let budget = self.cache_budget;
-        let task = cx.background_executor().spawn(async move {
-            let started = Instant::now();
-            let probe = crate::image_document::ImageMeta::read(&background_path);
-            crate::log_debug!(
-                "preload probe {} took {:?}",
-                background_path.display(),
-                started.elapsed()
-            );
-            match probe {
-                Ok(meta) => {
-                    if meta.file_size > budget / 2
-                        || meta.width as u64 * meta.height as u64 * 4 > budget
-                    {
-                        return PreloadProbe::Skip;
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                let started = Instant::now();
+                let probe = crate::image_document::ImageMeta::read(&background_path);
+                crate::log_debug!(
+                    "preload probe {} took {:?}",
+                    background_path.display(),
+                    started.elapsed()
+                );
+                match probe {
+                    Ok(meta) => {
+                        if meta.file_size > budget / 2
+                            || meta.width as u64 * meta.height as u64 * 4 > budget
+                        {
+                            return PreloadProbe::Skip;
+                        }
+                        const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
+                        let extension = background_path
+                            .extension()
+                            .and_then(|extension| extension.to_str())
+                            .map(|extension| extension.to_ascii_lowercase());
+                        let animated = matches!(
+                            meta.format,
+                            image::ImageFormat::Gif | image::ImageFormat::WebP
+                        ) || matches!(extension.as_deref(), Some("apng"));
+                        if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
+                            return PreloadProbe::Skip;
+                        }
+                        PreloadProbe::Decode(Some(meta))
                     }
-                    const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
-                    let extension = background_path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .map(|extension| extension.to_ascii_lowercase());
-                    let animated = matches!(
-                        meta.format,
-                        image::ImageFormat::Gif | image::ImageFormat::WebP
-                    ) || matches!(extension.as_deref(), Some("apng"));
-                    if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
-                        return PreloadProbe::Skip;
-                    }
-                    PreloadProbe::Decode(Some(meta))
+                    Err(_) => PreloadProbe::Decode(None),
                 }
-                Err(_) => PreloadProbe::Decode(None),
-            }
-        });
+            });
 
         cx.spawn(async move |this, cx| {
             let probe = task.await;

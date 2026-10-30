@@ -138,19 +138,22 @@ impl ResampleController {
         } else {
             crate::resample::Resample::Nearest
         };
-        let task = cx.background_executor().spawn(async move {
-            let started = Instant::now();
-            let result =
-                crate::resample::resize_render_image(&image, key.width, key.height, resample, 1);
-            crate::log_debug!(
-                "resample frame {} to {}x{} took {:?}",
-                key.frame,
-                key.width,
-                key.height,
-                started.elapsed()
-            );
-            result
-        });
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::High, async move {
+                let started = Instant::now();
+                let result = crate::resample::resize_render_image(
+                    &image, key.width, key.height, resample, 1,
+                );
+                crate::log_debug!(
+                    "resample frame {} to {}x{} took {:?}",
+                    key.frame,
+                    key.width,
+                    key.height,
+                    started.elapsed()
+                );
+                result
+            });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

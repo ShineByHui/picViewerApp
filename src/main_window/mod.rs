@@ -21,8 +21,8 @@ use futures::channel::oneshot;
 use gpui_kit::{
     AnyElement, Bounds, ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths,
     FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
-    Pixels, Point, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, Size, Task, Window,
-    div, img, prelude::*, px, rgb, size,
+    Pixels, Point, Priority, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, Size, Task,
+    Window, div, img, prelude::*, px, rgb, size,
 };
 
 mod animation;
@@ -365,16 +365,20 @@ impl MainWindow {
         self.publish_menu_state(cx);
 
         let scan_path = path.to_path_buf();
-        let task = cx.background_executor().spawn(async move {
-            let started = Instant::now();
-            let scanned = Folder::scan(&scan_path, &settings);
-            crate::log_debug!(
-                "folder scan {} took {:?}",
-                scan_path.display(),
-                started.elapsed()
-            );
-            scanned
-        });
+        // Directory walks can be long on network folders; keep them below the
+        // foreground decode/resample work that the user is waiting on.
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                let started = Instant::now();
+                let scanned = Folder::scan(&scan_path, &settings);
+                crate::log_debug!(
+                    "folder scan {} took {:?}",
+                    scan_path.display(),
+                    started.elapsed()
+                );
+                scanned
+            });
         cx.spawn(async move |this, cx| {
             let scanned = task.await;
             this.update(cx, |this, cx| {
@@ -1225,19 +1229,21 @@ impl MainWindow {
         };
         self.resample.generation = self.resample.generation.wrapping_add(1);
         let generation = self.resample.generation;
-        let task = cx.background_executor().spawn(async move {
-            let started = Instant::now();
-            let result =
-                crate::resample::resize_render_image(&source, width, height, resample, frames);
-            crate::log_debug!(
-                "resample still to {}x{} ({} frame(s)) took {:?}",
-                width,
-                height,
-                frames,
-                started.elapsed()
-            );
-            result
-        });
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::High, async move {
+                let started = Instant::now();
+                let result =
+                    crate::resample::resize_render_image(&source, width, height, resample, frames);
+                crate::log_debug!(
+                    "resample still to {}x{} ({} frame(s)) took {:?}",
+                    width,
+                    height,
+                    frames,
+                    started.elapsed()
+                );
+                result
+            });
         self.resample.task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -1258,19 +1264,21 @@ impl MainWindow {
         let settings = app_state::state(cx).settings().clone();
         // Dropping a folder means "open its first image"; scanning it on the UI
         // thread would freeze the window for large/network folders.
-        let task = cx.background_executor().spawn(async move {
-            paths
-                .into_iter()
-                .filter_map(|path| {
-                    if path.is_dir() {
-                        Folder::scan_directory(&path, &settings)
-                            .and_then(|folder| folder.entries().first().cloned())
-                    } else {
-                        Some(path)
-                    }
-                })
-                .collect::<Vec<PathBuf>>()
-        });
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                paths
+                    .into_iter()
+                    .filter_map(|path| {
+                        if path.is_dir() {
+                            Folder::scan_directory(&path, &settings)
+                                .and_then(|folder| folder.entries().first().cloned())
+                        } else {
+                            Some(path)
+                        }
+                    })
+                    .collect::<Vec<PathBuf>>()
+            });
         cx.spawn(async move |this, cx| {
             let resolved = task.await;
             this.update(cx, |this, cx| {
