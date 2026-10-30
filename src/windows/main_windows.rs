@@ -1,0 +1,241 @@
+//! main windows for windows.
+
+use super::*;
+
+pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<MainWindow>> {
+    cx.global::<AppState>()
+        .main_windows
+        .clone()
+        .into_iter()
+        .find(|view| {
+            view.downgrade()
+                .read_with(cx, |main, _| main.image_path_ref() == Some(path))
+                .unwrap_or(false)
+        })
+}
+pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf {
+    let state = cx.global::<AppState>();
+    if let Some(dir) = state.prefs.last_file_dialog_dir.as_ref()
+        && std::path::Path::new(dir).is_dir()
+    {
+        return PathBuf::from(dir);
+    }
+    if let Some(dir) = fallback
+        && let Some(parent) = dir.parent()
+    {
+        return parent.to_path_buf();
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+pub fn remember_dialog_directory(cx: &mut App, path: &std::path::Path) {
+    let directory = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent()
+            .map(|parent| parent.to_path_buf())
+            .unwrap_or_default()
+    };
+    if directory.as_os_str().is_empty() {
+        return;
+    }
+    let state = cx.global_mut::<AppState>();
+    let value = directory.display().to_string();
+    if state.prefs.last_file_dialog_dir.as_ref() != Some(&value) {
+        state.prefs.last_file_dialog_dir = Some(value);
+        state.save();
+    }
+}
+pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
+    let state = cx.global::<AppState>();
+    if let Some(view) = state.active_main.clone()
+        && entity_is_alive(&view, cx)
+    {
+        return Some(view);
+    }
+    state
+        .main_windows
+        .iter()
+        .rev()
+        .find(|view| entity_is_alive(view, cx))
+        .cloned()
+}
+pub fn open_recent(cx: &mut App, index: usize) {
+    let path = cx
+        .global::<AppState>()
+        .prefs
+        .recents
+        .get(index)
+        .map(|recent| PathBuf::from(&recent.path));
+    let Some(path) = path else {
+        return;
+    };
+    if let Some(view) = aim_main_view(cx) {
+        view.update(cx, |main, cx| main.open_path_from_dialog(path, cx));
+    } else {
+        open_main_window(cx, Some(path));
+    }
+}
+pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
+    cx.global::<AppState>()
+        .main_windows
+        .clone()
+        .into_iter()
+        .filter(|view| entity_is_alive(view, cx))
+        .find(|view| {
+            view.downgrade()
+                .read_with(cx, |main, _| !main.has_image())
+                .unwrap_or(false)
+        })
+}
+pub fn aim_main_view(cx: &App) -> Option<Entity<MainWindow>> {
+    empty_main_view(cx).or_else(|| active_main_view(cx))
+}
+pub fn entity_is_alive(view: &Entity<MainWindow>, cx: &App) -> bool {
+    view.downgrade().read_with(cx, |_, _| ()).is_ok()
+}
+pub fn prune_main_windows(cx: &mut App) {
+    let windows = cx.global::<AppState>().main_windows.clone();
+    let alive: Vec<Entity<MainWindow>> = windows
+        .into_iter()
+        .filter(|view| view.downgrade().read_with(cx, |_, _| ()).is_ok())
+        .collect();
+    let alive_ids: Vec<_> = alive.iter().map(|view| view.entity_id()).collect();
+    let state = cx.global_mut::<AppState>();
+    state.window_titles.retain(|id, _| alive_ids.contains(id));
+    state.main_windows = alive.clone();
+    let active_alive = state
+        .active_main
+        .as_ref()
+        .map(|view| {
+            alive
+                .iter()
+                .any(|candidate| candidate.entity_id() == view.entity_id())
+        })
+        .unwrap_or(false);
+    if !active_alive {
+        state.active_main = alive.last().cloned();
+    }
+}
+pub fn focus_main_window(cx: &mut App, index: usize) {
+    let target = cx
+        .global::<AppState>()
+        .main_windows
+        .get(index)
+        .cloned()
+        .filter(|view| entity_is_alive(view, cx));
+    let Some(target) = target else {
+        return;
+    };
+    cx.global_mut::<AppState>().active_main = Some(target.clone());
+    // No `Window` handle is available from an app-level action, so fall back to
+    // the App-level update that only re-renders; AppKit already knows the window
+    // from the menu item's target.
+    target.update(cx, |_, cx| cx.notify());
+}
+pub fn save_active_window_geometry(cx: &mut App) {
+    let handles = cx.windows();
+    let handle = cx
+        .active_window()
+        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        .or_else(|| {
+            handles
+                .into_iter()
+                .find(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        });
+    let Some(handle) = handle else {
+        return;
+    };
+    let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
+        return;
+    };
+    let state = cx.global_mut::<AppState>();
+    state.prefs.window_geometry = Some(crate::settings::WindowGeometry {
+        x: bounds.origin.x.as_f32(),
+        y: bounds.origin.y.as_f32(),
+        width: bounds.size.width.as_f32(),
+        height: bounds.size.height.as_f32(),
+    });
+    state.save();
+}
+pub fn refresh_menus(cx: &mut App) {
+    prune_main_windows(cx);
+    cx.global_mut::<AppState>().prefs.audit_recents();
+    cx.set_menus(app_menu::build(cx));
+}
+pub(crate) fn trim_other_window_caches(cx: &mut App, except: gpui_kit::EntityId) {
+    let views = cx.global::<AppState>().main_windows.clone();
+    for view in views {
+        if view.entity_id() == except {
+            continue;
+        }
+        view.update(cx, |window, _| window.trim_cache());
+    }
+}
+pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity<MainWindow> {
+    prune_main_windows(cx);
+    let geometry = cx
+        .global::<AppState>()
+        .prefs
+        .window_geometry
+        .clone()
+        .filter(|geometry| geometry.width >= 160. && geometry.height >= 120.);
+    let bounds = geometry
+        .map(|geometry| {
+            WindowBounds::Windowed(Bounds::new(
+                point(px(geometry.x), px(geometry.y)),
+                size(px(geometry.width), px(geometry.height)),
+            ))
+        })
+        .unwrap_or_else(|| {
+            WindowBounds::Windowed(Bounds::centered(None, size(px(640.), px(480.)), cx))
+        });
+    let has_file = file.is_some();
+    let recent_path = file.as_ref().map(|path| path.display().to_string());
+    let (_handle, view) = gpui_kit::open_window(
+        WindowOptions {
+            window_bounds: Some(bounds),
+            titlebar: Some(TitlebarOptions {
+                title: Some(crate::theme::APP_NAME.into()),
+                appears_transparent: false,
+                traffic_light_position: None,
+            }),
+            focus: true,
+            is_resizable: true,
+            is_minimizable: true,
+            window_min_size: Some(size(px(160.), px(120.))),
+            ..Default::default()
+        },
+        cx,
+        |_, cx| match file {
+            Some(path) => cx.new(|cx| MainWindow::with_image(path, cx)),
+            None => cx.new(MainWindow::new),
+        },
+    )
+    .expect("could not open picViewerApp window");
+
+    {
+        let state = cx.global_mut::<AppState>();
+        state.active_main = Some(view.clone());
+        if !state
+            .main_windows
+            .iter()
+            .any(|existing| existing.entity_id() == view.entity_id())
+        {
+            state.main_windows.push(view.clone());
+        }
+        if has_file {
+            state.has_image = true;
+        }
+    }
+    if has_file {
+        if let Some(path) = recent_path {
+            let state = cx.global_mut::<AppState>();
+            state.prefs.add_recent(&path);
+            state.save();
+        }
+        refresh_menus(cx);
+    }
+    view
+}

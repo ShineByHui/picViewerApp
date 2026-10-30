@@ -1538,7 +1538,7 @@ impl MainWindow {
     fn refresh_file_info(&self, cx: &mut Context<Self>) {
         let (window, view) = {
             let state = app_state::state(cx);
-            (state.info_window, state.info_view.clone())
+            (state.dialogs.info.window, state.dialogs.info.view.clone())
         };
         let (Some(window), Some(view)) = (window, view) else {
             return;

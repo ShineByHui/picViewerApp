@@ -1,0 +1,74 @@
+//! Window lifecycle and application wiring.
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, Entity, PathPromptOptions, TitlebarOptions,
+    WindowBounds, WindowKind, WindowOptions, http_client::AsyncBody, point, px, size,
+};
+
+use crate::{
+    actions, app_menu,
+    app_state::{self, AppState},
+    dialogs::{
+        about::AboutDialog,
+        info::{FileInfo, InfoDialog},
+        message::MessageDialog,
+        open_with::OpenWithDialog,
+        options::OptionsDialog,
+        progress::ProgressDialog,
+        prompt::PromptDialog,
+        welcome::WelcomeDialog,
+    },
+    main_window::MainWindow,
+};
+
+mod dialogs;
+mod downloads;
+mod file_ops;
+mod global_actions;
+mod main_windows;
+mod startup;
+mod updates;
+
+use dialogs::*;
+
+pub use dialogs::open_about_window;
+pub use dialogs::open_alert;
+pub use dialogs::open_delete_confirmation;
+pub use dialogs::open_info_window;
+pub use dialogs::open_open_url_window;
+pub use dialogs::open_open_with_window;
+pub use dialogs::open_options_window;
+pub use dialogs::open_rename_window;
+pub use dialogs::open_welcome_window;
+pub use downloads::open_url;
+pub use file_ops::choose_open_with_app;
+pub use file_ops::open_file_dialog;
+pub use file_ops::perform_delete;
+pub use file_ops::perform_rename;
+pub use global_actions::rebind_keys;
+pub use global_actions::register_global_actions;
+pub use main_windows::active_main_view;
+pub use main_windows::aim_main_view;
+pub use main_windows::dialog_directory;
+pub use main_windows::empty_main_view;
+pub use main_windows::entity_is_alive;
+pub use main_windows::focus_main_window;
+pub use main_windows::open_main_window;
+pub use main_windows::open_recent;
+pub use main_windows::prune_main_windows;
+pub use main_windows::refresh_menus;
+pub use main_windows::remember_dialog_directory;
+pub use main_windows::save_active_window_geometry;
+pub(crate) use main_windows::trim_other_window_caches;
+pub use main_windows::view_for_image_path;
+pub use startup::run;
+pub use updates::check_for_updates;
+pub use updates::check_updates;

@@ -1,0 +1,159 @@
+//! startup for windows.
+
+use super::*;
+
+pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        show_cli_text(&format!(
+            "picViewerApp {}\n\nUsage: picViewerApp [options] [file ...]\n\nOptions:\n  -h, --help       Show this help\n  -V, --version    Show the version\n      --settings   Open Settings on launch\n      --welcome    Open Welcome on launch\n      --about      Open About on launch",
+            crate::theme::APP_VERSION
+        ));
+        return;
+    }
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        show_cli_text(&format!("picViewerApp {}", crate::theme::APP_VERSION));
+        return;
+    }
+    crate::log_info!("starting picViewerApp {}", crate::theme::APP_VERSION);
+    cleanup_stale_temp_files();
+    let open_settings = args.iter().any(|arg| arg == "--settings");
+    let open_welcome = args.iter().any(|arg| arg == "--welcome");
+    let open_about = args.iter().any(|arg| arg == "--about");
+    let (open_tx, mut open_rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
+    let application = gpui_kit::application();
+    application.on_open_urls(move |urls| {
+        let _ = open_tx.unbounded_send(urls);
+    });
+    application.run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        crate::load_fonts(cx);
+        app_state::init(cx);
+        crate::i18n::init(&app_state::state(cx).prefs.options.language);
+
+        register_global_actions(cx);
+        let quit_subscription = cx.on_app_quit(|cx| {
+            save_active_window_geometry(cx);
+            async {}
+        });
+        cx.global_mut::<AppState>().quit_subscription = Some(quit_subscription);
+        rebind_keys(cx);
+        cx.spawn(async move |cx| {
+            use futures::StreamExt as _;
+            while let Some(urls) = open_rx.next().await {
+                cx.update(move |cx| handle_open_urls(cx, urls));
+            }
+        })
+        .detach();
+        cx.set_menus(app_menu::build(cx));
+        install_dock_menu(cx);
+
+        let initial_files: Vec<PathBuf> = std::env::args()
+            .skip(1)
+            .filter(|arg| !arg.starts_with('-'))
+            .map(PathBuf::from)
+            .collect();
+        let mut files = initial_files.into_iter();
+        let first = files.next();
+        open_main_window(cx, first);
+        for path in files {
+            open_main_window(cx, Some(path));
+        }
+
+        if !app_state::state(cx).prefs.first_launch {
+            {
+                let state = cx.global_mut::<AppState>();
+                state.prefs.first_launch = true;
+                state.prefs.config_version = crate::theme::APP_VERSION.to_string();
+                state.save();
+            }
+            open_welcome_window(cx);
+        }
+
+        if app_state::state(cx).settings().update_notifications {
+            check_updates(cx, true);
+        }
+
+        if open_settings {
+            open_options_window(cx);
+        }
+        if open_welcome {
+            open_welcome_window(cx);
+        }
+        if open_about {
+            open_about_window(cx);
+        }
+
+        cx.activate(true);
+    });
+}
+fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
+    let mut paths = Vec::new();
+    for url in urls {
+        if url.starts_with("file://") {
+            if let Ok(parsed) = url::Url::parse(&url)
+                && let Ok(path) = parsed.to_file_path()
+            {
+                paths.push(path);
+            }
+        } else if url.starts_with("http://") || url.starts_with("https://") {
+            open_url(cx, url);
+        }
+    }
+    let mut paths = paths.into_iter();
+    if let Some(first) = paths.next() {
+        // Finder opens a file into a window; qView only reuses an empty one
+        // when the launch came from a "new document" style entry point.
+        if let Some(view) = active_main_view(cx) {
+            view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
+        } else {
+            open_main_window(cx, Some(first));
+        }
+    }
+    for path in paths {
+        open_main_window(cx, Some(path));
+    }
+}
+fn install_dock_menu(cx: &mut App) {
+    use gpui_kit::MenuItem;
+
+    cx.set_dock_menu(vec![
+        MenuItem::action(crate::i18n::t("New Window"), actions::NewWindow),
+        MenuItem::action(crate::i18n::t("Open..."), actions::Open),
+    ]);
+}
+fn cleanup_stale_temp_files() {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("picviewer-url-") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        if now
+            .duration_since(modified)
+            .map(|age| age > MAX_AGE)
+            .unwrap_or(false)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+fn show_cli_text(text: &str) {
+    #[cfg(all(windows, not(debug_assertions)))]
+    crate::platform::message_box("picViewerApp", text);
+    #[cfg(not(all(windows, not(debug_assertions))))]
+    println!("{text}");
+}

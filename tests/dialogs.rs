@@ -5,11 +5,15 @@
 //! to build a fresh window instead of trying to re-show the dead cached handle —
 //! which is exactly what used to make Settings disappear for good after OK.
 
+#[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "macos"))]
 use gpui::TestAppContext;
+#[cfg(not(target_os = "macos"))]
 use picviewer::app_state::AppState;
 
+#[cfg(not(target_os = "macos"))]
 fn temp_dir(tag: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "picviewer-dialogs-{tag}-{}-{}",
@@ -44,7 +48,7 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
 
     let first = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().options_window
+        cx.global::<AppState>().dialogs.options.window
     });
     cx.run_until_parked();
     let first = first.expect("the first Settings window should be created");
@@ -60,7 +64,7 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
 
     let second = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().options_window
+        cx.global::<AppState>().dialogs.options.window
     });
     cx.run_until_parked();
     let second = second.expect("Settings should open again after being dismissed");
@@ -69,7 +73,7 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
         "the reopened Settings window must not be the dead cached handle"
     );
     assert_eq!(
-        cx.update(|cx| cx.global::<AppState>().options_view.is_some()),
+        cx.update(|cx| cx.global::<AppState>().dialogs.options.view.is_some()),
         true,
         "the reopened dialog keeps a live view for Apply/OK"
     );

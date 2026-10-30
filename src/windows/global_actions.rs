@@ -1,0 +1,166 @@
+//! actions for windows.
+
+use super::*;
+
+pub fn rebind_keys(cx: &mut App) {
+    let shortcut_map = app_state::state(cx).prefs.shortcuts.clone();
+    cx.clear_key_bindings();
+    cx.bind_keys(actions::build_key_bindings(&shortcut_map));
+}
+fn active_window(cx: &mut App) -> Option<gpui_kit::AnyWindowHandle> {
+    cx.active_window()
+}
+fn close_window(cx: &mut App) {
+    if let Some(handle) = active_window(cx) {
+        let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
+    }
+}
+fn close_all_windows(cx: &mut App) {
+    let windows = cx.windows();
+    for handle in windows {
+        let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
+    }
+}
+fn clear_recents(cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    state.prefs.recents.clear();
+    state.save();
+    refresh_menus(cx);
+}
+pub fn register_global_actions(cx: &mut App) {
+    cx.on_action(|_: &actions::Quit, cx| {
+        save_active_window_geometry(cx);
+        cx.global_mut::<AppState>().save();
+        crate::settings::Preferences::flush();
+        cx.quit();
+    });
+    cx.on_action(|_: &actions::NewWindow, cx| {
+        open_main_window(cx, None);
+    });
+    cx.on_action(|_: &actions::CloseWindow, cx| {
+        close_window(cx);
+    });
+    cx.on_action(|_: &actions::CloseAll, cx| {
+        close_all_windows(cx);
+    });
+    cx.on_action(|_: &actions::ClearRecents, cx| {
+        clear_recents(cx);
+    });
+    cx.on_action(|_: &actions::MinimizeWindow, cx| {
+        if let Some(handle) = cx.active_window() {
+            let _ = handle.update(cx, |_, window, _| window.minimize_window());
+        }
+    });
+    cx.on_action(|_: &actions::ZoomWindow, cx| {
+        if let Some(handle) = cx.active_window() {
+            let _ = handle.update(cx, |_, window, _| window.zoom_window());
+        }
+    });
+    cx.on_action(move |_: &actions::FocusWindow0, cx| {
+        focus_main_window(cx, 0);
+    });
+    cx.on_action(move |_: &actions::FocusWindow1, cx| {
+        focus_main_window(cx, 1);
+    });
+    cx.on_action(move |_: &actions::FocusWindow2, cx| {
+        focus_main_window(cx, 2);
+    });
+    cx.on_action(move |_: &actions::FocusWindow3, cx| {
+        focus_main_window(cx, 3);
+    });
+    cx.on_action(move |_: &actions::FocusWindow4, cx| {
+        focus_main_window(cx, 4);
+    });
+    cx.on_action(move |_: &actions::FocusWindow5, cx| {
+        focus_main_window(cx, 5);
+    });
+    cx.on_action(move |_: &actions::FocusWindow6, cx| {
+        focus_main_window(cx, 6);
+    });
+    cx.on_action(move |_: &actions::FocusWindow7, cx| {
+        focus_main_window(cx, 7);
+    });
+    cx.on_action(move |_: &actions::FocusWindow8, cx| {
+        focus_main_window(cx, 8);
+    });
+    cx.on_action(move |_: &actions::FocusWindow9, cx| {
+        focus_main_window(cx, 9);
+    });
+    cx.on_action(move |_: &actions::FocusWindow10, cx| {
+        focus_main_window(cx, 10);
+    });
+    cx.on_action(move |_: &actions::FocusWindow11, cx| {
+        focus_main_window(cx, 11);
+    });
+    cx.on_action(move |_: &actions::FocusWindow12, cx| {
+        focus_main_window(cx, 12);
+    });
+    cx.on_action(move |_: &actions::FocusWindow13, cx| {
+        focus_main_window(cx, 13);
+    });
+    cx.on_action(move |_: &actions::FocusWindow14, cx| {
+        focus_main_window(cx, 14);
+    });
+    cx.on_action(move |_: &actions::FocusWindow15, cx| {
+        focus_main_window(cx, 15);
+    });
+    cx.on_action(|_: &actions::BringAllToFront, cx| {
+        cx.activate(true);
+    });
+    cx.on_action(|_: &actions::Open, cx| {
+        open_file_dialog(cx);
+    });
+    cx.on_action(move |_: &actions::Recent1, cx| {
+        open_recent(cx, 0);
+    });
+    cx.on_action(move |_: &actions::Recent2, cx| {
+        open_recent(cx, 1);
+    });
+    cx.on_action(move |_: &actions::Recent3, cx| {
+        open_recent(cx, 2);
+    });
+    cx.on_action(move |_: &actions::Recent4, cx| {
+        open_recent(cx, 3);
+    });
+    cx.on_action(move |_: &actions::Recent5, cx| {
+        open_recent(cx, 4);
+    });
+    cx.on_action(move |_: &actions::Recent6, cx| {
+        open_recent(cx, 5);
+    });
+    cx.on_action(move |_: &actions::Recent7, cx| {
+        open_recent(cx, 6);
+    });
+    cx.on_action(move |_: &actions::Recent8, cx| {
+        open_recent(cx, 7);
+    });
+    cx.on_action(move |_: &actions::Recent9, cx| {
+        open_recent(cx, 8);
+    });
+    cx.on_action(move |_: &actions::Recent10, cx| {
+        open_recent(cx, 9);
+    });
+
+    cx.on_action(|_: &actions::CheckForUpdates, cx| {
+        check_for_updates(cx);
+    });
+    cx.on_action(|_: &actions::Settings, cx| {
+        open_options_window(cx);
+    });
+    cx.on_action(|_: &actions::About, cx| {
+        open_about_window(cx);
+    });
+    cx.on_action(|_: &actions::Welcome, cx| {
+        open_welcome_window(cx);
+    });
+    cx.on_action(|_: &actions::HideApp, cx| {
+        cx.hide();
+    });
+    cx.on_action(|_: &actions::HideOthers, cx| {
+        cx.hide_other_apps();
+    });
+    cx.on_action(|_: &actions::ShowAll, cx| {
+        cx.unhide_other_apps();
+    });
+    cx.on_action(|_: &actions::Noop, _cx| {});
+}

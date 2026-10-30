@@ -8,11 +8,49 @@ use crate::{
     dialogs::{
         about::AboutDialog, info::InfoDialog, message::MessageDialog, open_with::OpenWithDialog,
         options::OptionsDialog, progress::ProgressDialog, prompt::PromptDialog,
+        welcome::WelcomeDialog,
     },
     main_window::MainWindow,
 };
 
 use crate::settings::Preferences;
+
+/// A reused dialog window and, when the opener needs to talk to it, its view.
+pub struct DialogSlot<T> {
+    pub window: Option<AnyWindowHandle>,
+    pub view: Option<Entity<T>>,
+}
+
+impl<T> Default for DialogSlot<T> {
+    fn default() -> Self {
+        Self {
+            window: None,
+            view: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ProgressDialogs {
+    pub slot: DialogSlot<ProgressDialog>,
+    /// Cancel flag of the transfer currently shown in the progress window.
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// Bumped for every download so a superseded transfer cannot update or
+    /// hide the reused progress window.
+    pub generation: u64,
+}
+
+#[derive(Default)]
+pub struct Dialogs {
+    pub options: DialogSlot<OptionsDialog>,
+    pub about: DialogSlot<AboutDialog>,
+    pub welcome: DialogSlot<WelcomeDialog>,
+    pub info: DialogSlot<InfoDialog>,
+    pub prompt: DialogSlot<PromptDialog>,
+    pub message: DialogSlot<MessageDialog>,
+    pub progress: ProgressDialogs,
+    pub open_with: DialogSlot<OpenWithDialog>,
+}
 
 pub struct AppState {
     pub prefs: Preferences,
@@ -36,26 +74,7 @@ pub struct AppState {
     pub active_image_path: Option<std::path::PathBuf>,
     /// Window titles for the Window menu, keyed by entity id.
     pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
-    pub options_window: Option<AnyWindowHandle>,
-    pub options_view: Option<Entity<OptionsDialog>>,
-    pub about_window: Option<AnyWindowHandle>,
-    pub about_view: Option<Entity<AboutDialog>>,
-    pub welcome_window: Option<AnyWindowHandle>,
-    pub info_window: Option<AnyWindowHandle>,
-    pub info_view: Option<Entity<InfoDialog>>,
-    pub prompt_window: Option<AnyWindowHandle>,
-    pub prompt_view: Option<Entity<PromptDialog>>,
-    pub message_window: Option<AnyWindowHandle>,
-    pub message_view: Option<Entity<MessageDialog>>,
-    pub progress_window: Option<AnyWindowHandle>,
-    pub progress_view: Option<Entity<ProgressDialog>>,
-    /// Cancel flag of the transfer currently shown in the progress window.
-    pub progress_cancel: Option<Arc<AtomicBool>>,
-    /// Bumped for every download so a superseded transfer cannot update or hide
-    /// the reused progress window.
-    pub progress_generation: u64,
-    pub open_with_window: Option<AnyWindowHandle>,
-    pub open_with_view: Option<Entity<OpenWithDialog>>,
+    pub dialogs: Dialogs,
 }
 
 impl Default for AppState {
@@ -83,23 +102,7 @@ impl AppState {
             main_windows: Vec::new(),
             active_image_path: None,
             window_titles: std::collections::HashMap::new(),
-            options_window: None,
-            options_view: None,
-            about_window: None,
-            about_view: None,
-            welcome_window: None,
-            info_window: None,
-            info_view: None,
-            prompt_window: None,
-            prompt_view: None,
-            message_window: None,
-            message_view: None,
-            progress_window: None,
-            progress_view: None,
-            progress_cancel: None,
-            progress_generation: 0,
-            open_with_window: None,
-            open_with_view: None,
+            dialogs: Dialogs::default(),
         }
     }
 
