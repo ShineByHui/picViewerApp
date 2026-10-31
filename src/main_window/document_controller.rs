@@ -1,0 +1,354 @@
+use super::*;
+
+impl MainWindow {
+    /// Synchronously load an image. Used when opening a window so the first
+    /// frame already has its image; navigation reloads in the background.
+    pub fn set_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = self.prepare_open(path, true, cx);
+        let token = self.session.load_token;
+        let mode = color_mode(cx);
+        let rotation = self.session.rotation;
+        let result =
+            ImageDocument::load_with(&path, mode).and_then(|document| document.rotated(rotation));
+        self.finish_load(path, token, rotation, result, cx);
+    }
+
+    fn prepare_open(
+        &mut self,
+        path: PathBuf,
+        rescan_folder: bool,
+        cx: &mut Context<Self>,
+    ) -> PathBuf {
+        // Make the path absolute without resolving symlinks: deleting or
+        // renaming must affect the link the user opened, not its target, and
+        // folder navigation must stay in the link's directory (like qView).
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let settings = app_state::state(cx).settings().clone();
+        cx.global_mut::<AppState>().prefs.audit_recents();
+        // qView keeps the loaded pixmap on screen while the next file decodes
+        // (`waitingOnLoad`); the title, dimensions and view state only change
+        // once the new document is installed. Do the same here: only clear the
+        // viewer when it has nothing to show in the first place.
+        self.session.pending_path = Some(path.clone());
+        if self.session.document.is_none() {
+            self.session.image_path = Some(path.clone());
+            self.session.title_text = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(crate::theme::APP_NAME)
+                .to_string()
+                .into();
+            self.session.image_width = 0;
+            self.session.image_height = 0;
+            self.session.image_size_bytes = 0;
+            self.viewport.view = ViewState::default();
+        }
+        self.session.image_error = None;
+        self.stop_animation();
+        self.session.loading = true;
+        self.viewport.drag = None;
+        self.chrome.pending_window_resize = false;
+        self.session.load_task = None;
+        self.session.load_token = self.session.load_token.wrapping_add(1);
+
+        self.request_folder_scan(&path, rescan_folder, cx);
+        self.service.preload_mode = settings.preloading_mode;
+        self.service.cache_budget = preload_budget(settings.preloading_mode);
+        if self.service.cache_budget == 0 {
+            self.service.clear_cache();
+        } else {
+            self.trim_cache();
+        }
+
+        self.publish_menu_state(cx);
+        cx.notify();
+        path
+    }
+
+    /// React to settings that need an action, not just a repaint.
+    ///
+    /// Called by the Settings dialog after Apply/OK. Rendering only reads
+    /// settings; it must not start rescans or reopen documents.
+    pub(crate) fn apply_settings_changes(&mut self, cx: &mut Context<Self>) {
+        let settings = app_state::state(cx).settings().clone();
+        // Filtering/scaling settings can change the display-sized texture even
+        // if the zoom did not move; let render schedule a fresh resample.
+        self.resample.last_zoom = None;
+
+        if self.color_mode != color_mode(cx) {
+            self.color_mode = color_mode(cx);
+            self.service.clear_cache();
+            if let Some(path) = self.session.image_path.clone() {
+                self.open_path(path, false, cx);
+            }
+        }
+
+        if self.service.preload_mode != settings.preloading_mode {
+            self.service.preload_mode = settings.preloading_mode;
+            self.service.cache_budget = preload_budget(settings.preloading_mode);
+            if self.service.cache_budget == 0 {
+                self.service.clear_cache();
+            } else {
+                self.trim_cache();
+            }
+            if self.session.document.is_some() {
+                self.schedule_preload(cx);
+            }
+        }
+
+        let folder_settings_changed = self.session.folder_scan_key.as_ref().is_none_or(|key| {
+            key.sort_mode != settings.sort_mode
+                || key.sort_descending != settings.sort_descending
+                || key.skip_hidden != settings.skip_hidden
+                || key.mime_detection != settings.allow_mime_content_detection
+        });
+        if folder_settings_changed && let Some(path) = self.session.image_path.clone() {
+            self.request_folder_scan(&path, true, cx);
+        }
+    }
+
+    /// Start (or coalesce) a background scan for the folder containing `path`.
+    ///
+    /// Scanning can touch every entry in a directory and, with MIME detection
+    /// enabled, read file contents — never do that on the UI thread. While a
+    /// scan for a *different* directory is running the old folder is dropped so
+    /// navigation cannot wander through the previous folder; when the scan
+    /// finishes it is re-selected on the image that is on screen now.
+    fn request_folder_scan(&mut self, path: &Path, rescan: bool, cx: &mut Context<Self>) {
+        let settings = app_state::state(cx).settings().clone();
+        let key = FolderScanKey::new(path, &settings);
+        let same_key = self.session.folder_scan_key.as_ref() == Some(&key);
+
+        if same_key && self.session.folder_scan_inflight {
+            return;
+        }
+        if same_key && !rescan && self.session.folder.is_some() {
+            return;
+        }
+
+        // Keep the old folder only while rescanning the same directory; it is
+        // still valid for navigation until the new entries arrive.
+        if self
+            .session
+            .folder
+            .as_ref()
+            .map(|folder| folder.dir.as_path())
+            != Some(key.dir.as_path())
+        {
+            self.session.folder = None;
+        }
+
+        self.session.folder_scan_key = Some(key);
+        self.session.folder_scan_inflight = true;
+        self.session.folder_scan_generation = self.session.folder_scan_generation.wrapping_add(1);
+        let generation = self.session.folder_scan_generation;
+        self.publish_menu_state(cx);
+
+        let scan_path = path.to_path_buf();
+        // Directory walks can be long on network folders; keep them below the
+        // foreground decode/resample work that the user is waiting on.
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                let started = Instant::now();
+                let scanned = Folder::scan(&scan_path, &settings);
+                crate::log_debug!(
+                    "folder scan {} took {:?}",
+                    scan_path.display(),
+                    started.elapsed()
+                );
+                scanned
+            });
+        cx.spawn(async move |this, cx| {
+            let scanned = task.await;
+            this.update(cx, |this, cx| {
+                if this.session.folder_scan_generation != generation {
+                    return;
+                }
+                this.session.folder_scan_inflight = false;
+                match scanned {
+                    Some(mut folder) => {
+                        // The user may have navigated while the scan ran.
+                        if let Some(current) = this
+                            .session
+                            .pending_path
+                            .as_ref()
+                            .or(this.session.image_path.as_ref())
+                        {
+                            folder.select(current);
+                        }
+                        this.session.folder = Some(folder);
+                    }
+                    None => this.session.folder = None,
+                }
+                this.publish_menu_state(cx);
+                this.schedule_preload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
+        let path = self.prepare_open(path, rescan_folder, cx);
+        let token = self.session.load_token;
+
+        let rotation = self.session.rotation;
+        let mode = color_mode(cx);
+        if let Some(document) = self.service.take_cached(&path, rotation, mode) {
+            self.finish_load(path, token, rotation, Ok(document), cx);
+            return;
+        }
+
+        let mode = color_mode(cx);
+        let current = self.session.image_path.clone();
+        let Some(receiver) = self.service.start_load_job(
+            path.clone(),
+            rotation,
+            mode,
+            None,
+            LoadPurpose::Open,
+            current,
+            cx,
+        ) else {
+            return;
+        };
+        self.session.load_task = Some(cx.spawn(async move |this, cx| {
+            let result = receiver.await.unwrap_or_else(|_| {
+                Err(ImageError::new(
+                    ImageErrorKind::Cancelled,
+                    "image load was cancelled",
+                ))
+            });
+            this.update(cx, |this, cx| {
+                if this.session.load_token == token {
+                    this.finish_load(path, token, rotation, result, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn finish_load(
+        &mut self,
+        path: PathBuf,
+        token: u64,
+        decoded_rotation: u16,
+        result: Result<ImageDocument, ImageError>,
+        cx: &mut Context<Self>,
+    ) {
+        if token != self.session.load_token
+            || self.session.pending_path.as_deref() != Some(path.as_path())
+        {
+            return;
+        }
+        self.session.loading = false;
+        match result {
+            Ok(document) => {
+                // The user may have rotated while the background load ran; the
+                // document was decoded with `decoded_rotation`, so apply the
+                // difference before installing it.
+                let delta = (self.session.rotation + 360 - decoded_rotation % 360) % 360;
+                let document = match document.rotated(delta) {
+                    Ok(document) => document,
+                    Err(error) => {
+                        self.install_error(error, cx);
+                        return;
+                    }
+                };
+                self.install_document(document, cx);
+            }
+            Err(error) => self.install_error(error, cx),
+        }
+    }
+
+    fn install_document(&mut self, document: ImageDocument, cx: &mut Context<Self>) {
+        // Loaders apply the persisted rotation before handing the document over
+        // (see `open_path` / `set_image`), so no pixel work happens here.
+        let settings = app_state::state(cx).settings().clone();
+        let path = document.path.clone();
+        self.session.pending_path = None;
+        self.service.cache_budget = preload_budget(settings.preloading_mode);
+        self.service.preload_mode = settings.preloading_mode;
+        self.service.remove_cached(&path);
+        self.session.image_path = Some(path.clone());
+        if is_temporary_image(&path) {
+            self.session.temporary_files.insert(path.clone());
+            self.cleanup_temporary_files(&path);
+        }
+        self.session.title_text = document.name.clone().into();
+        self.session.image_width = document.meta.width;
+        self.session.image_height = document.meta.height;
+        self.session.image_size_bytes = document.meta.file_size;
+        self.session.image_error = None;
+        self.session.document = Some(document.clone());
+        // The display-sized texture and its target belonged to the previous
+        // document, so rebuild them for this image on the next frame.
+        self.resample.target = None;
+        self.resample.last_zoom = None;
+        self.reset_animation(cx);
+        self.viewport.view = ViewState::default();
+        self.chrome.pending_window_resize = self.should_resize_window(cx);
+        self.chrome.first_image_loaded = true;
+        self.session.loading = false;
+        self.trim_cache();
+
+        if self.session.record_recents {
+            cx.global_mut::<AppState>()
+                .prefs
+                .add_recent(&path.display().to_string());
+            crate::platform::current().note_recent_document(&path);
+            self.schedule_recents_save(cx);
+        }
+
+        self.publish_menu_state(cx);
+        self.schedule_preload(cx);
+        self.refresh_file_info(cx);
+        cx.notify();
+    }
+
+    /// Point the window at the file that just failed to load, so the error
+    /// screen and the menus refer to it instead of the previous image.
+    fn adopt_pending_path(&mut self) {
+        let Some(path) = self.session.pending_path.take() else {
+            return;
+        };
+        self.session.title_text = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(crate::theme::APP_NAME)
+            .to_string()
+            .into();
+        self.session.image_path = Some(path);
+    }
+
+    fn install_error(&mut self, error: ImageError, cx: &mut Context<Self>) {
+        self.adopt_pending_path();
+        self.session.loading = false;
+        self.session.document = None;
+        self.stop_animation();
+        self.playback.animation_buffering = false;
+        self.session.image_error = Some(error);
+        self.session.image_width = 0;
+        self.session.image_height = 0;
+        self.session.image_size_bytes = 0;
+        self.viewport.drag = None;
+        self.chrome.pending_window_resize = false;
+        self.chrome.first_image_loaded = true;
+        self.publish_menu_state(cx);
+        self.refresh_file_info(cx);
+        cx.notify();
+    }
+
+    fn should_resize_window(&self, cx: &Context<Self>) -> bool {
+        if self.chrome.resize_suppressed {
+            return false;
+        }
+        match app_state::state(cx).settings().window_resize_mode {
+            2 => true,
+            1 => self.chrome.launched_with_image && !self.chrome.first_image_loaded,
+            _ => false,
+        }
+    }
+}

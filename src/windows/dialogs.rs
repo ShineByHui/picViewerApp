@@ -57,12 +57,7 @@ pub fn open_options_window(cx: &mut App) {
     let options = dialog_options("Settings", 640., 530., cx);
     match gpui_kit::open_window(options, cx, |_, cx| cx.new(OptionsDialog::new)) {
         Ok((handle, view)) => {
-            remember_dialog(
-                cx,
-                |state| &mut state.dialogs.options,
-                handle,
-                Some(view),
-            );
+            remember_dialog(cx, |state| &mut state.dialogs.options, handle, Some(view));
             defer_show(handle, cx);
         }
         Err(error) => crate::log_error!("could not open Settings window: {error:?}"),

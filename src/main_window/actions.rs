@@ -1,0 +1,136 @@
+use super::*;
+
+impl MainWindow {
+    pub(super) fn attach_actions(
+        mut root: gpui_kit::Stateful<gpui_kit::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        root = root
+            .on_action(cx.listener(|this, _: &ReloadFile, _window, cx| {
+                this.reload_file(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RestoreFromTrash, _window, cx| {
+                this.undo_delete(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Copy, _window, cx| {
+                this.copy_current(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RotateRight, _window, cx| {
+                this.apply_transform(ImageTransform::Rotate90, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RotateLeft, _window, cx| {
+                this.apply_transform(ImageTransform::Rotate270, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Mirror, _window, cx| {
+                this.apply_transform(ImageTransform::Mirror, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Flip, _window, cx| {
+                this.apply_transform(ImageTransform::Flip, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Pause, _window, cx| {
+                this.toggle_animation_pause(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextFrame, _window, cx| {
+                this.next_animation_frame(cx);
+            }))
+            .on_action(cx.listener(|this, _: &DecreaseSpeed, _window, cx| {
+                this.set_animation_speed(this.playback.animation_speed - 25, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetSpeed, _window, cx| {
+                this.set_animation_speed(100, cx);
+            }))
+            .on_action(cx.listener(|this, _: &IncreaseSpeed, _window, cx| {
+                this.set_animation_speed(this.playback.animation_speed + 25, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSlideshow, _window, cx| {
+                this.toggle_slideshow(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveImageAs, _window, cx| {
+                this.save_image_as(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveFrameAs, _window, cx| {
+                this.save_frame_as(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, _window, cx| {
+                this.paste_from_clipboard(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, _cx| {
+                this.reveal_in_finder();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
+                this.zoom_in(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
+                this.zoom_out(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetZoom, window, cx| {
+                this.reset_zoom(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OriginalSize, window, cx| {
+                this.original_size(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FirstFile, _window, cx| {
+                this.stop_slideshow(cx);
+                this.go_first(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousFile, _window, cx| {
+                this.stop_slideshow(cx);
+                this.step_file(-1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextFile, _window, cx| {
+                this.stop_slideshow(cx);
+                this.step_file(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LastFile, _window, cx| {
+                this.stop_slideshow(cx);
+                this.go_last(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RandomFile, _window, cx| {
+                this.stop_slideshow(cx);
+                this.go_random(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowFileInfo, _window, cx| {
+                this.show_file_info(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Rename, _window, cx| {
+                this.rename_file(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenUrl, _window, cx| {
+                this.open_url_dialog(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWithOther, _window, cx| {
+                this.open_with(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith0, _window, cx| {
+                this.open_with_index(0, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith1, _window, cx| {
+                this.open_with_index(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith2, _window, cx| {
+                this.open_with_index(2, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith3, _window, cx| {
+                this.open_with_index(3, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith4, _window, cx| {
+                this.open_with_index(4, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith5, _window, cx| {
+                this.open_with_index(5, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith6, _window, cx| {
+                this.open_with_index(6, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWith7, _window, cx| {
+                this.open_with_index(7, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MoveToTrash, _window, cx| {
+                this.delete_file(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DeletePermanently, _window, cx| {
+                this.delete_file(true, cx);
+            }));
+        root
+    }
+}

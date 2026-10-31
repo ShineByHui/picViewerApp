@@ -53,3 +53,146 @@ mod tests {
         assert!(chrome.menu_bar_bounds.borrow().is_empty());
     }
 }
+
+impl MainWindow {
+    /// Apply the window-level side effects for this frame (chrome, geometry,
+    /// title, viewport fit) and return the settings snapshot and fullscreen
+    /// state the element tree needs.
+    ///
+    /// Everything here used to live at the top of `render`; keeping it in one
+    /// named place makes it obvious which work is a state transition and which
+    /// is pure element building (see `view::render_root`).
+    pub(super) fn sync_window_state(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (RenderSettings, bool) {
+        if self.chrome.first_frame {
+            self.chrome.first_frame = false;
+            crate::ui::window::install_main_window_close(window, cx);
+            window.focus(&self.focus_handle, cx);
+        }
+        if window.is_window_active() {
+            self.publish_menu_state(cx);
+        }
+
+        let settings = RenderSettings::from_settings(app_state::state(cx).settings());
+        if window.is_window_active()
+            && self.chrome.applied_hide_titlebar != Some(settings.hide_titlebar)
+        {
+            crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
+            self.chrome.applied_hide_titlebar = Some(settings.hide_titlebar);
+        }
+        let represented_matches = match (
+            &self.chrome.applied_represented,
+            self.session.image_path.as_deref(),
+        ) {
+            (Some(Some(applied)), Some(current)) => applied.as_path() == current,
+            (Some(None), None) => true,
+            _ => false,
+        };
+        if window.is_window_active() && !represented_matches {
+            crate::platform::current().set_represented_file(self.session.image_path.as_deref());
+            self.chrome.applied_represented = Some(self.session.image_path.clone());
+        }
+        let bounds = window.bounds();
+        let key = (
+            bounds.origin.x.as_f32(),
+            bounds.origin.y.as_f32(),
+            bounds.size.width.as_f32(),
+            bounds.size.height.as_f32(),
+        );
+        if self.chrome.last_window_bounds != Some(key) {
+            self.chrome.last_window_bounds = Some(key);
+            self.schedule_geometry_save(bounds, cx);
+        }
+
+        if self.chrome.pending_window_resize {
+            self.chrome.pending_window_resize = false;
+            if !window.is_fullscreen() {
+                let content_size = window.viewport_size();
+                let (screen_size, available_size) = window
+                    .display(cx)
+                    .map(|display| (display.bounds().size, display.visible_bounds().size))
+                    .unwrap_or((content_size, content_size));
+                // qView deducts the window frame (titlebar and borders) from
+                // the available area before fitting the image.
+                let frame_inset = size(
+                    px((bounds.size.width.as_f32() - content_size.width.as_f32()).max(0.0)),
+                    px((bounds.size.height.as_f32() - content_size.height.as_f32()).max(0.0)),
+                );
+                if let Some(window_size) = self.desired_window_size(
+                    &settings,
+                    window.scale_factor(),
+                    screen_size,
+                    available_size,
+                    frame_inset,
+                ) {
+                    window.resize(window_size);
+                }
+            }
+        }
+
+        let viewport_size = viewer_size(settings.menu_bar_enabled, window);
+        if let Some((image_width, image_height)) = self
+            .session
+            .document
+            .as_ref()
+            .map(|document| (document.meta.width as f32, document.meta.height as f32))
+        {
+            let fit = viewport::fit_scale(
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+                image_width,
+                image_height,
+                settings.crop_mode,
+                settings.past_actual_size_enabled,
+                window.scale_factor(),
+            );
+            self.viewport.view.update_fit(fit);
+            self.viewport.view.clamp_pan(
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+                image_width,
+                image_height,
+            );
+            // qView regenerates the scaled pixmap whenever the zoom changes;
+            // debounce so dragging the window does not thrash the CPU.
+            let zoom = self.viewport.view.scale;
+            let scale_factor = window.scale_factor();
+            let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
+            if self.resample.last_zoom != Some(zoom_key) {
+                self.resample.last_zoom = Some(zoom_key);
+                self.schedule_resample(scale_factor, cx);
+            }
+        }
+        if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {
+            self.chrome.applied_dark_mode = Some(settings.force_dark_mode);
+            crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);
+        }
+        let (position, count) = self
+            .session
+            .folder
+            .as_ref()
+            .map(|folder| (folder.index() + 1, folder.len()))
+            .unwrap_or((1, 1));
+        let title_key = WindowTitleKey {
+            has_image: self.session.image_path.is_some(),
+            titlebar_mode: settings.titlebar_mode,
+            name: self.session.title_text.clone(),
+            position,
+            count,
+            width: self.session.image_width,
+            height: self.session.image_height,
+            size_bytes: self.session.image_size_bytes,
+        };
+        if self.chrome.window_title_key.as_ref() != Some(&title_key) {
+            let title = self.window_title(&settings);
+            window.set_window_title(&title);
+            self.chrome.window_title_key = Some(title_key);
+        }
+        let fullscreen = window.is_fullscreen();
+        self.commands.fullscreen = fullscreen;
+        (settings, fullscreen)
+    }
+}
