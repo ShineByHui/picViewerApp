@@ -20,6 +20,21 @@ use crate::shortcuts;
 pub const CONFIG_DIR_NAME: &str = "picViewerApp";
 pub const CONFIG_FILE_NAME: &str = "settings.json";
 
+/// Ordered schema migrations. `config_schema` is an index into this table;
+/// older files without the field are treated as schema 0.
+type Migration = fn(&mut Preferences);
+const MIGRATIONS: &[Migration] = &[migrate_v0_to_v1];
+
+fn migrate_v0_to_v1(prefs: &mut Preferences) {
+    // v0 predates the numeric schema. Normalize the shortcut table before the
+    // next save so keys added by newer releases are present.
+    prefs.ensure_shortcuts();
+}
+
+fn legacy_schema() -> u32 {
+    0
+}
+
 enum SaveRequest {
     Write(Box<Preferences>),
     /// Acknowledge after every preceding write has hit disk.
@@ -282,6 +297,10 @@ pub struct Preferences {
     pub shortcuts: BTreeMap<String, Vec<String>>,
     pub recents: Vec<RecentFile>,
     pub first_launch: bool,
+    /// Numeric schema version, independent of the app version in
+    /// `config_version`. Missing in older files, which makes them schema 0.
+    #[serde(default = "legacy_schema")]
+    pub config_schema: u32,
     pub config_version: String,
     pub window_geometry: Option<WindowGeometry>,
     /// Directory last used by an open/save dialog, mirroring qView's
@@ -302,6 +321,7 @@ impl Default for Preferences {
             shortcuts: shortcuts::default_map(),
             recents: Vec::new(),
             first_launch: false,
+            config_schema: MIGRATIONS.len() as u32,
             config_version: crate::theme::APP_VERSION.to_string(),
             window_geometry: None,
             last_file_dialog_dir: None,
@@ -319,8 +339,7 @@ impl Preferences {
         match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
                 Ok(mut prefs) => {
-                    prefs.ensure_shortcuts();
-                    prefs.audit_recents();
+                    prefs.migrate();
                     prefs
                 }
                 Err(error) => {
@@ -369,6 +388,18 @@ impl Preferences {
                 prefs
             }
         }
+    }
+
+    /// Run every pending schema migration, then normalize parts that can gain
+    /// entries between releases (shortcuts) and stamp the writing version.
+    fn migrate(&mut self) {
+        while (self.config_schema as usize) < MIGRATIONS.len() {
+            MIGRATIONS[self.config_schema as usize](self);
+            self.config_schema += 1;
+        }
+        self.ensure_shortcuts();
+        self.audit_recents();
+        self.config_version = crate::theme::APP_VERSION.to_string();
     }
 
     fn ensure_shortcuts(&mut self) {
@@ -594,6 +625,28 @@ mod tests {
             None => unsafe { std::env::remove_var("PICVIEWER_CONFIG_DIR") },
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_configs_are_migrated_to_the_current_schema() {
+        let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.config_schema, 0, "missing schema means a v0 file");
+        prefs.shortcuts.clear();
+
+        prefs.migrate();
+
+        assert_eq!(prefs.config_schema, MIGRATIONS.len() as u32);
+        assert!(prefs.shortcuts.contains_key("open"));
+        assert_eq!(prefs.config_version, crate::theme::APP_VERSION);
+    }
+
+    #[test]
+    fn current_configs_stay_on_the_current_schema() {
+        let mut prefs = Preferences::default();
+        prefs.migrate();
+        let schema = prefs.config_schema;
+        prefs.migrate();
+        assert_eq!(prefs.config_schema, schema);
     }
 
     #[test]
