@@ -336,7 +336,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 
 ```bash
 cargo build
-cargo test --lib          # 120 passed + 4 ignored
+cargo test --lib          # 121 passed + 4 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```

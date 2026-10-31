@@ -58,7 +58,10 @@ impl FileInfo {
                 crate::image_document::DocumentOrigin::Memory { source, .. } => {
                     crate::i18n::t(source.label()).to_string()
                 }
-                crate::image_document::DocumentOrigin::File(_) => String::new(),
+                crate::image_document::DocumentOrigin::File(path) => path
+                    .parent()
+                    .map(|parent| parent.display().to_string())
+                    .unwrap_or_default(),
             },
             ..Default::default()
         };
@@ -272,4 +275,18 @@ fn info_row(label: &'static str, value: String, palette: Palette) -> impl IntoEl
                 .cursor_text()
                 .child(value),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_info_fills_file_location_from_the_path() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/demo.jpg");
+        let document = crate::image_document::ImageDocument::load(&path).unwrap();
+        let info = FileInfo::from_document(&document);
+        assert_eq!(info.name, "demo.jpg");
+        assert_eq!(info.location, path.parent().unwrap().display().to_string());
+    }
 }
