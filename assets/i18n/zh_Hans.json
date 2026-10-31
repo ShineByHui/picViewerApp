@@ -353,5 +353,7 @@
 "shortcut/Rotate Right": "向右旋转",
 "shortcut/Rotate Left": "向左旋转",
 "shortcut/Flip": "垂直翻转",
-"shortcut/Close All": "关闭所有"
+"shortcut/Close All": "关闭所有",
+"Clipboard": "剪贴板",
+"Memory": "内存"
 }

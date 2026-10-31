@@ -73,12 +73,30 @@ enum ImageSource<'a> {
     Bytes { path: &'a Path, bytes: &'a [u8] },
 }
 
+/// Where a memory-backed document came from, shown in File Info.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemorySource {
+    Clipboard,
+    Download,
+    Other,
+}
+
+impl MemorySource {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Clipboard => "Clipboard",
+            Self::Download => "Download",
+            Self::Other => "Memory",
+        }
+    }
+}
+
 /// Where a document came from. Memory documents (clipboard/downloads) have no
 /// filesystem path, so path-based actions must be disabled for them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentOrigin {
     File(PathBuf),
-    Memory { name: String },
+    Memory { name: String, source: MemorySource },
 }
 
 impl DocumentOrigin {
@@ -95,7 +113,7 @@ impl DocumentOrigin {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default(),
-            Self::Memory { name } => name,
+            Self::Memory { name, .. } => name,
         }
     }
 }
@@ -210,6 +228,17 @@ impl ImageDocument {
         bytes: &[u8],
         mode: ColorSpaceMode,
     ) -> Result<Self, ImageError> {
+        Self::load_from_bytes_with_source(path, bytes, mode, MemorySource::Other)
+    }
+
+    /// Same as [`ImageDocument::load_from_bytes`], but records which in-memory
+    /// source the bytes came from for File Info.
+    pub fn load_from_bytes_with_source(
+        path: &Path,
+        bytes: &[u8],
+        mode: ColorSpaceMode,
+        source: MemorySource,
+    ) -> Result<Self, ImageError> {
         Self::load_from_source(
             ImageSource::Bytes { path, bytes },
             mode,
@@ -219,7 +248,7 @@ impl ImageDocument {
         .map_err(|error| error.or_kind(ImageErrorKind::Decode))
         .map(|document| {
             let name = document.name.clone();
-            document.with_origin(DocumentOrigin::Memory { name })
+            document.with_origin(DocumentOrigin::Memory { name, source })
         })
     }
 

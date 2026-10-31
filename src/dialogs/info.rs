@@ -48,6 +48,24 @@ impl FileInfo {
         info
     }
 
+    /// Snapshot for a memory-backed image: the name and size are known, and the
+    /// location row shows where the bytes came from instead of a path.
+    pub fn from_document(document: &crate::image_document::ImageDocument) -> Self {
+        let mut info = Self {
+            name: document.name.clone(),
+            size_bytes: document.meta.file_size,
+            location: match &document.origin {
+                crate::image_document::DocumentOrigin::Memory { source, .. } => {
+                    crate::i18n::t(source.label()).to_string()
+                }
+                crate::image_document::DocumentOrigin::File(_) => String::new(),
+            },
+            ..Default::default()
+        };
+        info.apply_document(document);
+        info
+    }
+
     /// Fill in the values that are already known from the decoded document.
     pub fn apply_document(&mut self, document: &crate::image_document::ImageDocument) {
         self.apply_meta(&document.meta);

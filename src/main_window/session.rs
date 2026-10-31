@@ -100,6 +100,7 @@ mod tests {
 
         session.origin = Some(DocumentOrigin::Memory {
             name: "clipboard.png".to_string(),
+            source: crate::image_document::MemorySource::Clipboard,
         });
         assert_eq!(session.file_path(), None);
         assert_eq!(session.display_name(), Some("clipboard.png"));

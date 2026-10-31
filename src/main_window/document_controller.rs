@@ -232,9 +232,18 @@ impl MainWindow {
 
     /// Decode an image that has no file backing (clipboard or downloaded
     /// bytes) and show it. `name` is only a display name and format hint.
-    pub fn open_memory(&mut self, name: String, bytes: Vec<u8>, cx: &mut Context<Self>) {
+    pub fn open_memory(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        source: MemorySource,
+        cx: &mut Context<Self>,
+    ) {
         self.session.pending_path = None;
-        self.session.origin = Some(DocumentOrigin::Memory { name: name.clone() });
+        self.session.origin = Some(DocumentOrigin::Memory {
+            name: name.clone(),
+            source,
+        });
         if self.session.document.is_none() {
             self.session.title_text = name.clone().into();
             self.session.image_width = 0;
@@ -249,9 +258,9 @@ impl MainWindow {
         let token = self.session.load_token;
         let mode = color_mode(cx);
         let path_hint = PathBuf::from(&name);
-        let task = cx
-            .background_executor()
-            .spawn(async move { ImageDocument::load_from_bytes(&path_hint, &bytes, mode) });
+        let task = cx.background_executor().spawn(async move {
+            ImageDocument::load_from_bytes_with_source(&path_hint, &bytes, mode, source)
+        });
         self.session.load_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {

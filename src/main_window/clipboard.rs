@@ -100,7 +100,7 @@ impl MainWindow {
                 );
             }
             let (name, bytes) = images.remove(0);
-            self.open_memory(name, bytes, cx);
+            self.open_memory(name, bytes, MemorySource::Clipboard, cx);
         } else if !text_paths.is_empty() {
             self.open_dropped_files(text_paths, cx);
         }

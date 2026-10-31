@@ -102,7 +102,12 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
         output.into_inner()
     };
     view.update(cx, |main, cx| {
-        main.open_memory("clipboard.png".to_string(), bytes, cx);
+        main.open_memory(
+            "clipboard.png".to_string(),
+            bytes,
+            picviewer::image_document::MemorySource::Clipboard,
+            cx,
+        );
     });
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
     assert!(cx.update(|cx| view.read(cx).has_image()));

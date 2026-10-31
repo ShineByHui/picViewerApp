@@ -54,7 +54,9 @@ use crate::{
     dialogs::info::FileInfo,
     errors::{FileOpErrorKind, ImageError, ImageErrorKind},
     folder::Folder,
-    image_document::{ColorSpaceMode, DocumentOrigin, ImageDocument, ImageMeta, ImageTransform},
+    image_document::{
+        ColorSpaceMode, DocumentOrigin, ImageDocument, ImageMeta, ImageTransform, MemorySource,
+    },
     settings::Settings,
     shortcuts,
     theme::{Palette, icons},
@@ -523,16 +525,19 @@ impl MainWindow {
                 .session
                 .document
                 .as_ref()
-                .map(|document| FileInfo {
-                    name: document.name.clone(),
-                    size_bytes: document.meta.file_size,
+                .map(FileInfo::from_document)
+                .unwrap_or_else(|| FileInfo {
+                    name: self.session.display_name().unwrap_or("").to_string(),
                     ..Default::default()
-                })
-                .unwrap_or_default(),
+                }),
         };
-        if let Some(document) = &self.session.document {
+        if self.session.file_path().is_some()
+            && let Some(document) = &self.session.document
+        {
             info.apply_document(document);
-        } else if let Some(path) = self.session.file_path()
+        }
+        if self.session.document.is_none()
+            && let Some(path) = self.session.file_path()
             && let Ok(meta) = crate::image_document::ImageMeta::read(path)
         {
             // Decode failed, but the header still tells us the dimensions. This
@@ -666,14 +671,15 @@ impl MainWindow {
                 .session
                 .document
                 .as_ref()
-                .map(|document| FileInfo {
-                    name: document.name.clone(),
-                    size_bytes: document.meta.file_size,
+                .map(FileInfo::from_document)
+                .unwrap_or_else(|| FileInfo {
+                    name: self.session.display_name().unwrap_or("").to_string(),
                     ..Default::default()
-                })
-                .unwrap_or_default(),
+                }),
         };
-        if let Some(document) = &self.session.document {
+        if self.session.file_path().is_some()
+            && let Some(document) = &self.session.document
+        {
             info.apply_document(document);
         }
         view.update(cx, |this, cx| this.set_info(info, cx));

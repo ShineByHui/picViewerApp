@@ -123,7 +123,14 @@ pub fn open_url(cx: &mut App, url: String) {
                         Some(view) => view,
                         None => open_main_window(cx, None),
                     };
-                    target.update(cx, |main, cx| main.open_memory(name, bytes, cx));
+                    target.update(cx, |main, cx| {
+                        main.open_memory(
+                            name,
+                            bytes,
+                            crate::image_document::MemorySource::Download,
+                            cx,
+                        )
+                    });
                 });
             }
             Ok(None) => {}
