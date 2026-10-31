@@ -1,4 +1,4 @@
-//! main windows for windows.
+//! Main-window registry, opening and action routing.
 
 use super::*;
 

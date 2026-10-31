@@ -1,4 +1,4 @@
-//! file ops for windows.
+//! Application-level file selection and routing into windows.
 
 use super::*;
 

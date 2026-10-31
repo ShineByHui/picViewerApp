@@ -1,4 +1,7 @@
-//! Window lifecycle and application wiring.
+//! Application shell: window lifecycle, dialogs and app wiring.
+//!
+//! This module is named after the windows it manages; OS-specific code lives in
+//! `platform/windows.rs`.
 
 use std::{
     path::PathBuf,

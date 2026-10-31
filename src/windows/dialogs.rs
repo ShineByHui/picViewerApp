@@ -1,4 +1,4 @@
-//! dialogs for windows.
+//! Reusable dialog windows and their show/reuse lifecycle.
 
 use super::*;
 

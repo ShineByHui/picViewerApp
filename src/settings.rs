@@ -1,9 +1,8 @@
 //! Persistent options, modelled on qView's SettingsManager.
 //!
 //! Every option keeps qView's key and default value so the Settings dialog can
-//! reproduce the upstream layout one-to-one. The viewer-specific implementation
-//! of these options is wired up in a later stage; this module owns the state and
-//! the on-disk format.
+//! reproduce the upstream layout one-to-one. This module owns the preference
+//! state, schema migrations and the on-disk format.
 
 use serde::{Deserialize, Serialize};
 use std::{

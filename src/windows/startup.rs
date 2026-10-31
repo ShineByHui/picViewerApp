@@ -1,4 +1,4 @@
-//! startup for windows.
+//! Application startup, CLI handling and initial windows.
 
 use super::*;
 

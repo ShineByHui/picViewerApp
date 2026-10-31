@@ -1,4 +1,4 @@
-//! updates for windows.
+//! Update checks against the release feed.
 
 use super::*;
 

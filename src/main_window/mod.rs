@@ -1,8 +1,8 @@
 //! The image window: qView's chrome plus the viewer core.
 //!
 //! Images are decoded in `image_document`, positioned by the pure `viewport`
-//! math, and navigated through `folder`. File operations and the remaining
-//! viewer features are still intentionally left as action stubs.
+//! math, and navigated through `folder`. Loading, resampling, playback and
+//! window chrome live in the controllers declared below.
 
 use std::{
     cell::RefCell,

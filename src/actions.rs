@@ -1,6 +1,5 @@
 //! All user-triggerable commands. The UI shell dispatches these from the native
-//! menu, the context menu and configurable key bindings. Image operations are
-//! intentionally left as stubs in this first stage.
+//! menu, the context menu and configurable key bindings.
 
 use std::collections::BTreeMap;
 

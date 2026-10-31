@@ -352,9 +352,8 @@ impl ImageDocument {
             .as_ref()
             .and_then(|target| resolve_icc_pair(icc.as_deref(), target));
 
-        // GIF and animated WebP can be streamed, so oversized ones are decoded
-        // on demand. APNG stays on the eager path for now (its frames are
-        // assembled by `decode_apng` and capped by the animation budget).
+        // GIF and animated WebP are streamed here; APNG is handled by its own
+        // lazy path further down because its frames must be composited first.
         let streamed_animation = matches!(format, ImageFormat::Gif)
             || (format == ImageFormat::WebP && webp_is_animated(bytes));
         if streamed_animation {

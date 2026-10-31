@@ -1,4 +1,4 @@
-//! downloads for windows.
+//! Open URL downloads and progress reporting.
 
 use super::*;
 

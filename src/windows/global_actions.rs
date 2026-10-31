@@ -1,4 +1,4 @@
-//! actions for windows.
+//! Global action registration and keyboard bindings.
 
 use super::*;
 
