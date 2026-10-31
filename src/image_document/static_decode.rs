@@ -8,7 +8,7 @@ pub(crate) fn register_decoder_hooks() {
         hayro_jpeg2000::integration::register_decoding_hook();
     });
 }
-pub(crate) fn decode_hooked(bytes: &[u8]) -> Result<Vec<image::Frame>, ImageError> {
+pub(crate) fn decode_hooked(bytes: &[u8]) -> Result<Vec<DecodedFrame>, ImageError> {
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| format!("could not detect image format: {error}"))?;
@@ -19,16 +19,25 @@ pub(crate) fn decode_hooked(bytes: &[u8]) -> Result<Vec<image::Frame>, ImageErro
     let mut image = image::DynamicImage::from_decoder(decoder)
         .map_err(|error| format!("image decode failed: {error}"))?;
     image.apply_orientation(orientation);
-    Ok(vec![image::Frame::new(image.into_rgba8())])
+    decoded_from_rgba(image.into_rgba8())
+}
+fn decoded_from_rgba(image: image::RgbaImage) -> Result<Vec<DecodedFrame>, ImageError> {
+    let (width, height) = image.dimensions();
+    let frame = DecodedFrame::from_rgba(width, height, image.into_raw())
+        .ok_or_else(|| "decoder produced an invalid RGBA buffer".to_string())?;
+    Ok(vec![frame])
 }
 pub(crate) fn finish_single_frame(
     path: &Path,
     name: String,
     mut meta: ImageMeta,
-    frames: Vec<image::Frame>,
+    frames: Vec<DecodedFrame>,
     color_mode: ColorSpaceMode,
 ) -> Result<ImageDocument, ImageError> {
-    let (width, height) = first_frame_dimensions(&frames)?;
+    let Some(first) = frames.first() else {
+        return Err("image contained no frames".to_string().into());
+    };
+    let (width, height) = first.dimensions();
     let decoded_bytes = (width as u64)
         .saturating_mul(height as u64)
         .saturating_mul(4)
@@ -41,14 +50,14 @@ pub(crate) fn finish_single_frame(
     meta.height = height;
     meta.frames = frame_count as u32;
     meta.mime_override = special_mime(path);
-    Ok(ImageDocument {
-        path: path.to_path_buf(),
+    Ok(ImageDocument::from_parts(
+        path.to_path_buf(),
         name,
         meta,
-        frames: render_frames(frames),
-        delays: vec![0; frame_count],
+        render_decoded_frames(frames),
+        vec![0; frame_count],
         color_mode,
-    })
+    ))
 }
 pub(crate) fn frame_delay_ms(frame: &Frame) -> u32 {
     // `numer_denom_ms` is already a fraction of milliseconds.
@@ -59,7 +68,10 @@ pub(crate) fn frame_delay_ms(frame: &Frame) -> u32 {
         (numerator / denominator).max(10)
     }
 }
-pub(crate) fn decode_static(bytes: &[u8], format: ImageFormat) -> Result<Vec<Frame>, ImageError> {
+pub(crate) fn decode_static(
+    bytes: &[u8],
+    format: ImageFormat,
+) -> Result<Vec<DecodedFrame>, ImageError> {
     let reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut decoder = reader
         .into_decoder()
@@ -68,7 +80,5 @@ pub(crate) fn decode_static(bytes: &[u8], format: ImageFormat) -> Result<Vec<Fra
     let mut image = DynamicImage::from_decoder(decoder)
         .map_err(|err| format!("could not decode image: {err}"))?;
     image.apply_orientation(orientation);
-    let mut frame = Frame::new(image.into_rgba8());
-    swap_rgba_to_bgra(frame.buffer_mut());
-    Ok(vec![frame])
+    decoded_from_rgba(image.into_rgba8())
 }

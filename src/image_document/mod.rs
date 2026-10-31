@@ -29,7 +29,10 @@ use apng::{PNG_SIGNATURE, compose_apng_frame, is_apng, parse_apng};
 #[cfg(test)]
 use apng::{png_chunks, push_png_chunk};
 pub use color::{ColorProfile, ColorSpaceMode, apply_color_conversion, target_profile};
-use color::{embedded_icc, icc_transform, make_frame_processor, resolve_icc_pair};
+use color::{
+    apply_color_conversion_decoded, embedded_icc, icc_transform, make_frame_processor,
+    resolve_icc_pair,
+};
 
 use crate::animation::{DEFAULT_LAZY_THRESHOLD, FrameProcessorFactory, FrameStore, LazyAnimation};
 use crate::errors::{ImageError, ImageErrorKind};
@@ -46,7 +49,7 @@ pub(crate) use detect::{is_avif, is_heic, is_jp2, is_jxl, is_svg, special_mime};
 pub(crate) use foreign::*;
 pub use meta::ImageMeta;
 pub use render::render_image_from_rgba;
-pub(crate) use render::{first_frame_dimensions, render_frames, swap_rgba_to_bgra};
+pub(crate) use render::{DecodedFrame, render_decoded_frames, render_frames, swap_rgba_to_bgra};
 pub(crate) use static_decode::*;
 pub(crate) use svg::*;
 
@@ -61,6 +64,14 @@ const MAX_ANIMATION_FRAMES: usize = 10_000;
 /// 2 GiB matches the extended preload cache budget and leaves headroom on
 /// machines that also hold still images and textures.
 const MAX_ANIMATION_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Byte source for a decode. `Bytes` is for images already in memory
+/// (clipboard, downloads, tests); `path` is still used for the display name,
+/// format hints and the document path.
+enum ImageSource<'a> {
+    File { path: &'a Path },
+    Bytes { path: &'a Path, bytes: &'a [u8] },
+}
 
 /// A fully decoded image. `render` is ready for GPUI's `img()` element.
 #[derive(Clone)]
@@ -101,6 +112,26 @@ impl ImageTransform {
 }
 
 impl ImageDocument {
+    /// Single owner of the document layout, so every decode path produces the
+    /// same shape (and future fields only have to be added here).
+    fn from_parts(
+        path: PathBuf,
+        name: String,
+        meta: ImageMeta,
+        frames: FrameStore,
+        delays: Vec<u32>,
+        color_mode: ColorSpaceMode,
+    ) -> Self {
+        Self {
+            path,
+            name,
+            meta,
+            frames,
+            delays,
+            color_mode,
+        }
+    }
+
     /// Decode an image with color conversion disabled.
     pub fn load(path: &Path) -> Result<Self, ImageError> {
         Self::load_with(path, ColorSpaceMode::Disabled)
@@ -136,26 +167,60 @@ impl ImageDocument {
         Self::load_with_inner(path, mode, lazy_threshold, None)
     }
 
+    /// Decode bytes that are already in memory. The file at `path` is never
+    /// opened; the path only supplies the name and format hints.
+    pub fn load_from_bytes(
+        path: &Path,
+        bytes: &[u8],
+        mode: ColorSpaceMode,
+    ) -> Result<Self, ImageError> {
+        Self::load_from_source(
+            ImageSource::Bytes { path, bytes },
+            mode,
+            DEFAULT_LAZY_THRESHOLD,
+            None,
+        )
+        .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
     fn load_with_inner(
         path: &Path,
         mode: ColorSpaceMode,
         lazy_threshold: u64,
         known_meta: Option<ImageMeta>,
     ) -> Result<Self, ImageError> {
+        Self::load_from_source(ImageSource::File { path }, mode, lazy_threshold, known_meta)
+    }
+
+    fn load_from_source(
+        source: ImageSource<'_>,
+        mode: ColorSpaceMode,
+        lazy_threshold: u64,
+        known_meta: Option<ImageMeta>,
+    ) -> Result<Self, ImageError> {
         // Map the file instead of reading a second copy into the heap; lazy
         // animations copy the bytes into their worker only when needed.
-        let file = fs::File::open(path).map_err(|err| format!("could not read file: {err}"))?;
-        let mapping = unsafe { memmap2::Mmap::map(&file).ok() };
+        let mapping;
         let fallback;
-        let bytes: &[u8] = match &mapping {
-            Some(mapping) => mapping,
-            None => {
-                fallback = fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
-                &fallback
+        let (path, bytes, in_memory) = match source {
+            ImageSource::File { path } => {
+                let file =
+                    fs::File::open(path).map_err(|err| format!("could not read file: {err}"))?;
+                mapping = unsafe { memmap2::Mmap::map(&file).ok() };
+                match &mapping {
+                    Some(mapping) => (path, &mapping[..], false),
+                    None => {
+                        fallback =
+                            fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+                        (path, &fallback[..], false)
+                    }
+                }
             }
+            ImageSource::Bytes { path, bytes } => (path, bytes, true),
         };
         let mut meta = match known_meta {
             Some(meta) => meta,
+            None if in_memory => ImageMeta::read_bytes(path, bytes)?,
             None => ImageMeta::read_with_bytes(path, bytes)?,
         };
         if meta.width as u64 * meta.height as u64 * 4 > MAX_DECODED_BYTES {
@@ -177,14 +242,14 @@ impl ImageDocument {
         if is_heic(path) {
             let (mut frames, icc) = decode_heic(bytes)?;
             if let Some(target) = target_profile(mode) {
-                apply_color_conversion(&mut frames, icc.as_deref(), &target)?;
+                apply_color_conversion_decoded(&mut frames, icc.as_deref(), &target)?;
             }
             return finish_single_frame(path, name, meta, frames, mode);
         }
         if is_avif(path) {
             let mut frames = decode_avif(bytes)?;
             if let Some(target) = target_profile(mode) {
-                apply_color_conversion(&mut frames, None, &target)?;
+                apply_color_conversion_decoded(&mut frames, None, &target)?;
             }
             return finish_single_frame(path, name, meta, frames, mode);
         }
@@ -193,16 +258,16 @@ impl ImageDocument {
             return finish_single_frame(path, name, meta, frames, mode);
         }
         if meta.is_svg {
-            let render = decode_svg(bytes)?;
+            let frame = decode_svg(bytes)?;
             meta.frames = 1;
-            return Ok(Self {
-                path: path.to_path_buf(),
+            return Ok(Self::from_parts(
+                path.to_path_buf(),
                 name,
                 meta,
-                frames: FrameStore::All(vec![render]),
-                delays: vec![0],
-                color_mode: mode,
-            });
+                render_decoded_frames(vec![frame]),
+                vec![0],
+                mode,
+            ));
         }
 
         let format =
@@ -255,14 +320,14 @@ impl ImageDocument {
                         frame_count as u32,
                         seed,
                     );
-                    return Ok(Self {
-                        path: path.to_path_buf(),
+                    return Ok(Self::from_parts(
+                        path.to_path_buf(),
                         name,
                         meta,
-                        frames: FrameStore::Lazy(lazy),
-                        delays: info.delays,
-                        color_mode: mode,
-                    });
+                        FrameStore::Lazy(lazy),
+                        info.delays,
+                        mode,
+                    ));
                 }
             }
 
@@ -297,25 +362,25 @@ impl ImageDocument {
                     frame_count as u32,
                     scan.frames,
                 );
-                return Ok(Self {
-                    path: path.to_path_buf(),
+                return Ok(Self::from_parts(
+                    path.to_path_buf(),
                     name,
                     meta,
-                    frames: FrameStore::Lazy(lazy),
+                    FrameStore::Lazy(lazy),
                     delays,
-                    color_mode: mode,
-                });
+                    mode,
+                ));
             }
 
             // `scan_image_animation` already produced BGRA frames.
-            return Ok(Self {
-                path: path.to_path_buf(),
+            return Ok(Self::from_parts(
+                path.to_path_buf(),
                 name,
                 meta,
-                frames: render_frames(scan.frames),
+                render_frames(scan.frames),
                 delays,
-                color_mode: mode,
-            });
+                mode,
+            ));
         }
 
         // APNG: frame controls are parsed up front (delays/frame count need no
@@ -366,72 +431,64 @@ impl ImageDocument {
                     frame_count as u32,
                     frames,
                 );
-                return Ok(Self {
-                    path: path.to_path_buf(),
+                return Ok(Self::from_parts(
+                    path.to_path_buf(),
                     name,
                     meta,
-                    frames: FrameStore::Lazy(lazy),
+                    FrameStore::Lazy(lazy),
                     delays,
-                    color_mode: mode,
-                });
+                    mode,
+                ));
             }
-            return Ok(Self {
-                path: path.to_path_buf(),
+            return Ok(Self::from_parts(
+                path.to_path_buf(),
                 name,
                 meta,
-                frames: render_frames(frames),
+                render_frames(frames),
                 delays,
-                color_mode: mode,
-            });
+                mode,
+            ));
         }
 
         let mut frames = decode_static(bytes, format)?;
         if let Some(target) = target {
-            apply_color_conversion(&mut frames, icc.as_deref(), &target)?;
+            apply_color_conversion_decoded(&mut frames, icc.as_deref(), &target)?;
         }
-        let (width, height) = first_frame_dimensions(&frames)?;
+        let Some(first) = frames.first() else {
+            return Err("image contained no frames".to_string().into());
+        };
+        let (width, height) = first.dimensions();
         let decoded_bytes = (width as u64)
             .saturating_mul(height as u64)
             .saturating_mul(4)
             .saturating_mul(frames.len() as u64);
         if decoded_bytes > MAX_DECODED_BYTES {
             return Err(format!(
-                "animated image is too large to decode safely ({} frames, {} MiB)",
-                frames.len(),
-                decoded_bytes / (1024 * 1024)
+                "image is too large to decode safely ({}x{}, limit {} MiB)",
+                width,
+                height,
+                MAX_DECODED_BYTES / (1024 * 1024)
             )
             .into());
         }
 
-        let delays = frames
-            .iter()
-            .map(|frame| {
-                // `numer_denom_ms` is already a fraction of milliseconds, so the
-                // delay is simply numerator / denominator (clamped like qView's
-                // minimum frame time).
-                let (numerator, denominator) = frame.delay().numer_denom_ms();
-                if numerator == 0 || denominator == 0 {
-                    100
-                } else {
-                    (numerator / denominator).max(10)
-                }
-            })
-            .collect();
+        let frame_count = frames.len();
+        let delays = vec![0; frame_count];
 
         meta.format = format;
         meta.width = width;
         meta.height = height;
-        meta.frames = frames.len() as u32;
+        meta.frames = frame_count as u32;
         meta.mime_override = special_mime(path);
 
-        Ok(Self {
-            path: path.to_path_buf(),
+        Ok(Self::from_parts(
+            path.to_path_buf(),
             name,
             meta,
-            frames: render_frames(frames),
+            render_decoded_frames(frames),
             delays,
-            color_mode: mode,
-        })
+            mode,
+        ))
     }
 
     /// Apply a persisted rotation (0/90/180/270) to every frame. Used by the
@@ -582,6 +639,29 @@ mod tests {
         assert_eq!(document.first_render().unwrap().size(0).height.0, 3);
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn loads_from_memory_and_preserves_channel_order() {
+        let bytes = {
+            let image = ImageBuffer::from_pixel(2, 1, Rgba([200u8, 100, 50, 255]));
+            let mut output = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut output, ImageFormat::Png).unwrap();
+            output.into_inner()
+        };
+        let path = temp_path("png");
+        let document =
+            ImageDocument::load_from_bytes(&path, &bytes, ColorSpaceMode::Disabled).unwrap();
+        assert_eq!((document.meta.width, document.meta.height), (2, 1));
+        let rgba = document.frame_rgba(0).unwrap();
+        assert_eq!(rgba.get_pixel(0, 0), &Rgba([200, 100, 50, 255]));
+    }
+
+    #[test]
+    fn decoded_frame_swaps_rgba_to_bgra() {
+        let mut frame = DecodedFrame::from_rgba(1, 1, vec![1, 2, 3, 4]).unwrap();
+        assert_eq!(frame.bgra_mut(), &[3, 2, 1, 4]);
+        assert!(DecodedFrame::from_rgba(2, 2, vec![0; 3]).is_none());
     }
 
     #[test]

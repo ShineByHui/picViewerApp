@@ -25,11 +25,24 @@ impl ImageMeta {
     }
 
     fn read_inner(path: &Path, known_bytes: Option<&[u8]>) -> Result<Self, ImageError> {
-        register_decoder_hooks();
         let metadata =
             fs::metadata(path).map_err(|err| format!("could not read metadata: {err}"))?;
-        let file_size = metadata.len();
-        let modified = metadata.modified().ok();
+        Self::read_with_metadata(path, known_bytes, metadata.len(), metadata.modified().ok())
+    }
+
+    /// Metadata for bytes already in memory; no filesystem access.
+    pub(crate) fn read_bytes(path: &Path, bytes: &[u8]) -> Result<Self, ImageError> {
+        Self::read_with_metadata(path, Some(bytes), bytes.len() as u64, None)
+            .map_err(|error| error.or_kind(ImageErrorKind::Metadata))
+    }
+
+    fn read_with_metadata(
+        path: &Path,
+        known_bytes: Option<&[u8]>,
+        file_size: u64,
+        modified: Option<SystemTime>,
+    ) -> Result<Self, ImageError> {
+        register_decoder_hooks();
 
         if is_avif(path) {
             let bytes = image_bytes(path, known_bytes)?;

@@ -1,5 +1,70 @@
 use super::*;
 
+/// One decoded frame in GPUI's BGRA byte order.
+///
+/// Decoders produce this instead of `RenderImage`, so decoding stays testable
+/// (and fuzzable) without the renderer and every RGBA→BGRA conversion happens
+/// at one boundary.
+pub(crate) struct DecodedFrame {
+    /// An `RgbaImage` whose bytes are already BGRA; `RenderImage` reads the
+    /// buffer as-is.
+    buffer: image::RgbaImage,
+}
+
+impl DecodedFrame {
+    /// Build from RGBA bytes, which is what `image` and the foreign decoders
+    /// produce. Swaps the red and blue channels in place.
+    pub(crate) fn from_rgba(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Self> {
+        if rgba.len()
+            != (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?
+        {
+            return None;
+        }
+        swap_rgba_to_bgra_bytes(&mut rgba);
+        Self::from_bgra(width, height, rgba)
+    }
+
+    /// Build from bytes that are already in BGRA order (e.g. `SvgRenderer`).
+    pub(crate) fn from_bgra(width: u32, height: u32, bgra: Vec<u8>) -> Option<Self> {
+        if bgra.len()
+            != (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?
+        {
+            return None;
+        }
+        Some(Self {
+            buffer: image::RgbaImage::from_raw(width, height, bgra)?,
+        })
+    }
+
+    /// Copy the first frame of an already-BGRA render image (SVG).
+    pub(crate) fn from_render_image(image: &RenderImage) -> Option<Self> {
+        let size = image.size(0);
+        let width = u32::try_from(size.width.0).ok()?;
+        let height = u32::try_from(size.height.0).ok()?;
+        Self::from_bgra(width, height, image.as_bytes(0)?.to_vec())
+    }
+
+    pub(crate) fn dimensions(&self) -> (u32, u32) {
+        self.buffer.dimensions()
+    }
+
+    pub(crate) fn bgra_mut(&mut self) -> &mut [u8] {
+        self.buffer.as_mut()
+    }
+
+    pub(crate) fn into_render(self) -> Arc<RenderImage> {
+        Arc::new(RenderImage::new(vec![Frame::new(self.buffer)]))
+    }
+}
+
+pub(crate) fn render_decoded_frames(frames: Vec<DecodedFrame>) -> FrameStore {
+    FrameStore::All(frames.into_iter().map(DecodedFrame::into_render).collect())
+}
+
 /// Wrap raw RGBA pixels (e.g. an application icon) in a `RenderImage`.
 pub fn render_image_from_rgba(
     width: u32,
@@ -29,13 +94,6 @@ pub(crate) fn render_frames(frames: Vec<Frame>) -> FrameStore {
             .map(|frame| Arc::new(RenderImage::new(vec![frame])))
             .collect(),
     )
-}
-pub(crate) fn first_frame_dimensions(frames: &[Frame]) -> Result<(u32, u32), ImageError> {
-    let frame = frames
-        .first()
-        .ok_or_else(|| "image contained no frames".to_string())?;
-    let (width, height) = frame.buffer().dimensions();
-    Ok((width, height))
 }
 pub(crate) fn swap_rgba_to_bgra(buffer: &mut image::RgbaImage) {
     for pixel in buffer.as_chunks_mut::<4>().0 {

@@ -122,6 +122,24 @@ pub fn apply_color_conversion(
         .map_err(|error| error.or_kind(ImageErrorKind::Color))
 }
 
+/// Same as [`apply_color_conversion`], for decoded frames that have not been
+/// wrapped in a `RenderImage` yet.
+pub fn apply_color_conversion_decoded(
+    frames: &mut [DecodedFrame],
+    icc: Option<&[u8]>,
+    target: &ColorProfile,
+) -> Result<(), ImageError> {
+    let Some((source, target_icc)) = resolve_icc_pair(icc, target) else {
+        return Ok(());
+    };
+    let transform = icc_transform_or_error(&source, &target_icc)
+        .map_err(|error| error.or_kind(ImageErrorKind::Color))?;
+    for frame in frames {
+        transform.apply(frame.bgra_mut());
+    }
+    Ok(())
+}
+
 /// Resolve the source/target ICC pair once, so per-frame conversion (streamed
 /// animations) does not re-resolve the display profile for every frame.
 pub(super) fn resolve_icc_pair(
@@ -201,19 +219,24 @@ fn builtin_target_icc(profile: &ColorProfile) -> Option<Vec<u8>> {
 }
 
 fn apply_icc_frames(frames: &mut [Frame], source: &[u8], target: &[u8]) -> Result<(), ImageError> {
+    let transform = icc_transform_or_error(source, target)?;
+    for frame in frames.iter_mut() {
+        transform.apply(frame.buffer_mut().as_mut());
+    }
+    Ok(())
+}
+
+fn icc_transform_or_error(source: &[u8], target: &[u8]) -> Result<qcms::Transform, ImageError> {
     let source = qcms::Profile::new_from_slice(source, false)
         .ok_or_else(|| "could not parse source ICC profile".to_string())?;
     let target = qcms::Profile::new_from_slice(target, false)
         .ok_or_else(|| "could not parse target ICC profile".to_string())?;
-    let transform = qcms::Transform::new(
+    qcms::Transform::new(
         &source,
         &target,
         qcms::DataType::BGRA8,
         qcms::Intent::Perceptual,
     )
-    .ok_or_else(|| "could not create the ICC transform".to_string())?;
-    for frame in frames.iter_mut() {
-        transform.apply(frame.buffer_mut().as_mut());
-    }
-    Ok(())
+    .ok_or_else(|| "could not create the ICC transform".to_string())
+    .map_err(ImageError::from)
 }
