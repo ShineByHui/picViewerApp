@@ -197,23 +197,23 @@ impl MainWindow {
         let mode = color_mode(cx);
         if let Some(document) = self.service.take_cached(&path, rotation, mode) {
             let expected_size = document.meta.file_size;
+            let expected_modified = document.meta.modified;
             let background_path = path.clone();
             // The cache is keyed by path, so a file could have been replaced
-            // since it was decoded. Check it off the UI thread before using it.
+            // since it was decoded. Check size and mtime off the UI thread
+            // before using it.
             cx.spawn(async move |this, cx| {
-                let actual_size = cx
+                let unchanged = cx
                     .background_executor()
                     .spawn(async move {
-                        std::fs::metadata(&background_path)
-                            .ok()
-                            .map(|metadata| metadata.len())
+                        file_matches(&background_path, expected_size, expected_modified)
                     })
                     .await;
                 this.update(cx, |this, cx| {
                     if this.session.load_token != token {
                         return;
                     }
-                    if actual_size == Some(expected_size) {
+                    if unchanged {
                         this.finish_load(path, token, rotation, Ok(document), cx);
                     } else {
                         this.start_load(path, token, rotation, cx);
@@ -396,5 +396,41 @@ impl MainWindow {
             1 => self.chrome.launched_with_image && !self.chrome.first_image_loaded,
             _ => false,
         }
+    }
+}
+
+/// Whether a cached document's file is still the one that was decoded.
+fn file_matches(
+    path: &Path,
+    expected_size: u64,
+    expected_modified: Option<std::time::SystemTime>,
+) -> bool {
+    std::fs::metadata(path).ok().is_some_and(|metadata| {
+        metadata.len() == expected_size && metadata.modified().ok() == expected_modified
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_matches;
+
+    #[test]
+    fn file_identity_requires_the_same_size_and_mtime() {
+        let path = std::env::temp_dir().join(format!(
+            "picviewer-cache-check-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&path, b"abc").unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        assert!(file_matches(&path, 3, Some(modified)));
+        assert!(!file_matches(&path, 4, Some(modified)));
+        assert!(!file_matches(&path, 3, None));
+
+        let _ = std::fs::remove_file(path);
     }
 }
