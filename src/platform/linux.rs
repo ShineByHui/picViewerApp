@@ -2,7 +2,6 @@
 //! (`trash` crate, which also handles mount points and restore) and xdg-open.
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -38,8 +37,9 @@ impl FileManager for LinuxPlatform {
         if matching.is_empty() {
             return super::common::restore_from_trash(trash_path, original_path);
         }
-        trash::os_limited::restore_all(matching)
-            .map_err(|error| format!("could not restore file from Trash: {error}"))
+        trash::os_limited::restore_all(matching).map_err(|error| {
+            FileOpError::from(format!("could not restore file from Trash: {error}"))
+        })
     }
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
         let target = path.parent().unwrap_or_else(|| Path::new("."));
@@ -47,7 +47,7 @@ impl FileManager for LinuxPlatform {
             .arg(target)
             .spawn()
             .map(|_| ())
-            .map_err(|error| format!("could not open folder: {error}"))
+            .map_err(|error| FileOpError::from(format!("could not open folder: {error}")))
     }
     fn is_hidden(&self, path: &Path) -> bool {
         path.file_name()
@@ -55,6 +55,16 @@ impl FileManager for LinuxPlatform {
             .unwrap_or(false)
     }
 }
+
+// Remaining services use the trait defaults: no native picker (GPUI's prompt is
+// used instead), no desktop-shell integration, generic labels.
+impl OpenWithService for LinuxPlatform {}
+impl DesktopShell for LinuxPlatform {}
+impl Locale for LinuxPlatform {}
+impl Shortcuts for LinuxPlatform {}
+impl PlatformLabels for LinuxPlatform {}
+impl SettingsVisibility for LinuxPlatform {}
+impl super::FileDialogs for LinuxPlatform {}
 
 impl AppPaths for LinuxPlatform {
     fn config_dir(&self) -> Option<PathBuf> {

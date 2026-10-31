@@ -43,15 +43,20 @@ impl FileManager for WindowsPlatform {
             // Fall back to a plain move in case the item was restored elsewhere.
             return super::common::restore_from_trash(trash_path, original_path);
         }
-        trash::os_limited::restore_all(matching)
-            .map_err(|error| format!("could not restore file from the Recycle Bin: {error}"))
+        trash::os_limited::restore_all(matching).map_err(|error| {
+            FileOpError::from(format!(
+                "could not restore file from the Recycle Bin: {error}"
+            ))
+        })
     }
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
         Command::new("explorer")
             .arg(format!("/select,{}", path.display()))
             .spawn()
             .map(|_| ())
-            .map_err(|error| format!("could not reveal file in Explorer: {error}"))
+            .map_err(|error| {
+                FileOpError::from(format!("could not reveal file in Explorer: {error}"))
+            })
     }
     fn is_valid_file_name(&self, name: &str) -> bool {
         if !super::common_is_valid_file_name(name) {
@@ -112,6 +117,16 @@ impl FileManager for WindowsPlatform {
         true
     }
 }
+
+// The remaining services currently use the trait defaults: Windows opens files
+// through `Open With` (std::process), offers no native picker (GPUI's prompt is
+// used instead) and has no dock/shell integration to mirror.
+impl OpenWithService for WindowsPlatform {}
+impl DesktopShell for WindowsPlatform {}
+impl Locale for WindowsPlatform {}
+impl Shortcuts for WindowsPlatform {}
+impl SettingsVisibility for WindowsPlatform {}
+impl super::FileDialogs for WindowsPlatform {}
 
 impl PlatformLabels for WindowsPlatform {
     fn file_manager_name(&self) -> &'static str {
