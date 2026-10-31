@@ -271,6 +271,10 @@ pub struct LazyAnimation {
     orientation: Orientation,
     window: Arc<Mutex<FrameWindow>>,
     sender: Mutex<Option<Sender<Request>>>,
+    /// Last target handed to the worker. Rendering and playback poll the same
+    /// frame repeatedly, so identical requests are dropped before they can
+    /// queue up behind a slow decode.
+    last_request: Mutex<Option<usize>>,
     /// False once the worker thread exited (normally or by panicking).
     alive: Arc<AtomicBool>,
     frame_count: u32,
@@ -297,6 +301,7 @@ impl LazyAnimation {
             orientation: Orientation::default(),
             window: Arc::new(Mutex::new(window)),
             sender: Mutex::new(None),
+            last_request: Mutex::new(None),
             alive: Arc::new(AtomicBool::new(false)),
             frame_count,
         })
@@ -323,7 +328,36 @@ impl LazyAnimation {
     }
 
     pub fn request(&self, target: usize) {
-        let _ = self.sender().send(Request { target, done: None });
+        if !self.mark_request(target) {
+            return;
+        }
+        if !self.send(Request { target, done: None }) {
+            self.clear_request(target);
+        }
+    }
+
+    /// Returns false when the worker is alive and already working towards
+    /// `target`. A dead worker always gets a fresh request so it can restart.
+    fn mark_request(&self, target: usize) -> bool {
+        let mut guard = match self.last_request.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if self.alive.load(Ordering::SeqCst) && *guard == Some(target) {
+            return false;
+        }
+        *guard = Some(target);
+        true
+    }
+
+    fn clear_request(&self, target: usize) {
+        let mut guard = match self.last_request.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if *guard == Some(target) {
+            *guard = None;
+        }
     }
 
     /// Block until `index` is decoded; used by Save Frame As / Copy.
@@ -376,6 +410,7 @@ impl LazyAnimation {
             orientation: self.orientation.then(transform),
             window: Arc::new(Mutex::new(window)),
             sender: Mutex::new(None),
+            last_request: Mutex::new(None),
             alive: Arc::new(AtomicBool::new(false)),
             frame_count: self.frame_count,
         })
@@ -576,6 +611,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn repeated_requests_for_the_same_target_are_coalesced() {
+        let processor: FrameProcessorFactory = Arc::new(|| Box::new(|frame: Frame| frame));
+        let lazy = LazyAnimation::new(
+            Arc::from(&b""[..]),
+            ImageFormat::Gif,
+            processor,
+            1,
+            Vec::new(),
+        );
+        lazy.alive.store(true, Ordering::SeqCst);
+
+        assert!(lazy.mark_request(3));
+        assert!(
+            !lazy.mark_request(3),
+            "the duplicate render tick is dropped"
+        );
+        assert!(lazy.mark_request(4));
+        assert!(lazy.mark_request(3), "a backward seek is a new target");
+        lazy.clear_request(3);
+        assert!(lazy.mark_request(3), "a cleared request can be retried");
     }
 
     #[test]
