@@ -7,9 +7,7 @@ impl MainWindow {
         let Some(document) = self.session.document.clone() else {
             return;
         };
-        let Some(path) = self.session.image_path.clone() else {
-            return;
-        };
+        let path = self.session.file_path_owned();
         let frame = if document.is_animated() {
             self.playback.animation_frame % document.meta.frames.max(1) as usize
         } else {
@@ -17,9 +15,12 @@ impl MainWindow {
         };
         // Put the path on the clipboard immediately so paste-as-file works
         // before the PNG finishes encoding; the bitmap is added afterwards.
-        cx.write_to_clipboard(ClipboardItem {
-            entries: clipboard_path_entries(&path),
-        });
+        // Memory images have no file path, so only the bitmap is written.
+        if let Some(path) = &path {
+            cx.write_to_clipboard(ClipboardItem {
+                entries: clipboard_path_entries(path),
+            });
+        }
 
         // The generation counter keeps a late bitmap from clobbering a newer copy.
         self.session.clipboard_generation = self.session.clipboard_generation.wrapping_add(1);
@@ -36,7 +37,10 @@ impl MainWindow {
                 let Some(png) = png else {
                     return;
                 };
-                let mut entries = clipboard_path_entries(&path);
+                let mut entries = path
+                    .as_ref()
+                    .map(|path| clipboard_path_entries(path))
+                    .unwrap_or_default();
                 entries.push(ClipboardEntry::Image(gpui_kit::Image::from_bytes(
                     gpui_kit::ImageFormat::Png,
                     png,
@@ -52,7 +56,7 @@ impl MainWindow {
             return;
         };
         let mut external_paths = Vec::new();
-        let mut image_paths = Vec::new();
+        let mut images: Vec<(String, Vec<u8>)> = Vec::new();
         let mut text_paths = Vec::new();
         let mut urls = Vec::new();
 
@@ -62,13 +66,10 @@ impl MainWindow {
                     external_paths.extend(external.paths().iter().cloned());
                 }
                 ClipboardEntry::Image(image) => {
-                    if let Ok(path) = crate::temp_file::write_image(
-                        crate::temp_file::CLIPBOARD_PREFIX,
-                        image.format.extension(),
-                        &image.bytes,
-                    ) {
-                        image_paths.push(path);
-                    }
+                    images.push((
+                        format!("clipboard.{}", image.format.extension()),
+                        image.bytes,
+                    ));
                 }
                 ClipboardEntry::String(text) => {
                     let text = text.text.trim().to_string();
@@ -89,15 +90,19 @@ impl MainWindow {
 
         // A copied image normally carries both the original path and pixels.
         // Prefer the path so we do not open the same image twice.
-        let paths = if !external_paths.is_empty() {
-            external_paths
-        } else if !image_paths.is_empty() {
-            image_paths
-        } else {
-            text_paths
-        };
-        if !paths.is_empty() {
-            self.open_dropped_files(paths, cx);
+        if !external_paths.is_empty() {
+            self.open_dropped_files(external_paths, cx);
+        } else if !images.is_empty() {
+            if images.len() > 1 {
+                crate::log_warn!(
+                    "clipboard contained {} images; opening the first one",
+                    images.len()
+                );
+            }
+            let (name, bytes) = images.remove(0);
+            self.open_memory(name, bytes, cx);
+        } else if !text_paths.is_empty() {
+            self.open_dropped_files(text_paths, cx);
         }
         for url in urls {
             crate::windows::open_url(cx, url);

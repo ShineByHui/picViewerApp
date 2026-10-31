@@ -36,6 +36,7 @@ fn open_with_action(index: usize, name: &str) -> MenuItem {
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
     let has_image = state.commands.has_image;
+    let has_file = state.commands.has_file;
     let has_folder = state.commands.has_folder;
     let has_animation = state.commands.has_animation;
     let platform = platform::current();
@@ -59,7 +60,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     if !open_with_items.is_empty() {
         open_with_items.push(MenuItem::separator());
     }
-    open_with_items.push(menu_action("Other...", OpenWithOther).disabled(!has_image));
+    open_with_items.push(menu_action("Other...", OpenWithOther).disabled(!has_file));
     let open_with = menu("Open With").items(open_with_items);
 
     let mut file_items = Vec::new();
@@ -74,7 +75,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         file_items.push(MenuItem::submenu(recents));
     }
     file_items.extend([
-        menu_action("Reload File", ReloadFile).disabled(!has_image),
+        menu_action("Reload File", ReloadFile).disabled(!has_file),
         menu_action("Save Image As...", SaveImageAs).disabled(!has_image),
         MenuItem::separator(),
     ]);
@@ -86,7 +87,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     file_items.extend([
         MenuItem::submenu(open_with),
         menu_action(platform.show_in_file_manager_label(), OpenContainingFolder)
-            .disabled(!has_image),
+            .disabled(!has_file),
         menu_action("Show File Info", ShowFileInfo).disabled(!has_image),
     ]);
     if !macos {
@@ -101,10 +102,10 @@ pub fn build(cx: &App) -> Vec<Menu> {
         MenuItem::separator(),
         menu_action("Copy", Copy).disabled(!has_image),
         menu_action("Paste", Paste),
-        menu_action("Rename...", Rename).disabled(!has_image),
+        menu_action("Rename...", Rename).disabled(!has_file),
         MenuItem::separator(),
-        menu_action(platform.move_to_trash_label(), MoveToTrash).disabled(!has_image),
-        menu_action("Delete Permanently", DeletePermanently).disabled(!has_image),
+        menu_action(platform.move_to_trash_label(), MoveToTrash).disabled(!has_file),
+        menu_action("Delete Permanently", DeletePermanently).disabled(!has_file),
     ]);
 
     let mut view_items = vec![
@@ -169,7 +170,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
             },
             ToggleSlideshow,
         )
-        .disabled(!has_image),
+        .disabled(!has_folder),
     ];
     if !macos {
         tools_items.push(menu_action("Settings...", Settings));

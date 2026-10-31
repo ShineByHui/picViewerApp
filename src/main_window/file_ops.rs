@@ -1,4 +1,4 @@
-//! Deleting, restoring, renaming and temporary-file cleanup.
+//! Deleting, restoring and renaming files.
 
 use super::*;
 
@@ -9,7 +9,7 @@ impl MainWindow {
     }
 
     pub(super) fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
-        let Some(path) = self.session.image_path.clone() else {
+        let Some(path) = self.session.file_path_owned() else {
             return;
         };
         if let Err(error) = crate::platform::current().check_deletable(&path) {
@@ -25,7 +25,7 @@ impl MainWindow {
     }
 
     pub fn perform_delete(&mut self, path: PathBuf, permanent: bool, cx: &mut Context<Self>) {
-        if self.session.image_path.as_ref() != Some(&path) {
+        if self.session.file_path() != Some(path.as_path()) {
             return;
         }
         let platform = crate::platform::current();
@@ -94,7 +94,7 @@ impl MainWindow {
     }
 
     pub fn perform_rename(&mut self, old_path: PathBuf, new_path: PathBuf, cx: &mut Context<Self>) {
-        if self.session.image_path.as_ref() != Some(&old_path) {
+        if self.session.file_path() != Some(old_path.as_path()) {
             return;
         }
         self.stop_slideshow(cx);
@@ -124,7 +124,7 @@ impl MainWindow {
         self.resample.resampled = None;
         self.resample.generation = self.resample.generation.wrapping_add(1);
         self.session.pending_path = None;
-        self.session.image_path = None;
+        self.session.origin = None;
         self.session.document = None;
         self.stop_animation();
         if self.playback.active {
@@ -147,24 +147,5 @@ impl MainWindow {
     pub(super) fn refresh_undo_state(&mut self, cx: &mut Context<Self>) {
         self.publish_menu_state(cx);
         cx.notify();
-    }
-
-    pub(super) fn cleanup_temporary_files(&mut self, keep: &std::path::Path) {
-        let stale: Vec<PathBuf> = self
-            .session
-            .temporary_files
-            .iter()
-            .filter(|path| path.as_path() != keep)
-            .cloned()
-            .collect();
-        for path in stale {
-            self.session.temporary_files.remove(&path);
-            let _ = std::fs::remove_file(path);
-        }
-    }
-
-    pub fn open_temporary_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.stop_slideshow(cx);
-        self.open_path(path, true, cx);
     }
 }

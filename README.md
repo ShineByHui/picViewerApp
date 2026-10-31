@@ -47,7 +47,7 @@
 - Save Image As：导出对话框可选 PNG / JPEG / WebP、JPEG 质量与缩放百分比；
   动画导出当前帧；后台编码不阻塞界面；同名覆盖由系统保存面板确认。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows/Linux 用 GPUI 对话框，选完按扩展名筛选并提示。
-- Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型。
+- Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
 - 更新检查：手动 + 启动 4h 节流；默认读取 Gitee Releases 最新发布，`PICVIEWER_UPDATE_URL`
   可覆盖；发现新版本时弹窗带 Download 按钮，直接打开下载页。
@@ -114,7 +114,7 @@
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图不计入，超大图不自动降采样 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
 | 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
-| 安全 | 临时文件权限可再收紧；新解码格式缺超大图前置限制/模糊测试 |
+| 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
 
 按性价比排序的下一步：
 
@@ -214,6 +214,7 @@ src/
   viewport.rs        适配/缩放/平移数学
   folder.rs          目录扫描、排序、前后导航
   platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框
+  temp_file.rs       旧版临时图片文件名的识别（仅启动清理使用）
   main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
                      session/service/document_controller/viewport/resample/playback/chrome 控制器；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
@@ -221,6 +222,7 @@ src/
   ui/                窗口 facade、自绘菜单、表单控件
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
 examples/snapshot.rs 全界面截图
+fuzz/                解码器模糊测试（独立 crate，cargo-fuzz + nightly）
 assets/              字体、i18n、图标
 docs/demo.jpg        示例图片
 ```
@@ -269,6 +271,12 @@ Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、�
 Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质量与缩放百分比，
 再走平台保存面板（macOS 为 `NSSavePanel`，按所选扩展名过滤）。编码与缩放由
 `exporter.rs` 完成并放到后台 executor；写入前统一扩展名，同名覆盖由系统保存面板确认。
+
+### 内存图片
+
+剪贴板和 Open URL 的图片用 `ImageDocument::load_from_bytes` 直接解码，不再写临时文件。
+`DocumentOrigin::Memory` 记录来源：这类图片没有文件路径，删除/重命名/Show in Finder/
+Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、Save Image As 与 File Info 仍可用。
 
 ### 状态与设置
 
@@ -327,7 +335,7 @@ Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质�
 
 ```bash
 cargo build
-cargo test --lib          # 111 passed + 4 ignored
+cargo test --lib          # 120 passed + 4 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```

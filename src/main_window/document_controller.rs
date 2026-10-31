@@ -30,7 +30,7 @@ impl MainWindow {
         // viewer when it has nothing to show in the first place.
         self.session.pending_path = Some(path.clone());
         if self.session.document.is_none() {
-            self.session.image_path = Some(path.clone());
+            self.session.origin = Some(DocumentOrigin::File(path.clone()));
             self.session.title_text = path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -77,7 +77,9 @@ impl MainWindow {
         if self.color_mode != color_mode(cx) {
             self.color_mode = color_mode(cx);
             self.service.clear_cache();
-            if let Some(path) = self.session.image_path.clone() {
+            // Memory images do not keep their compressed bytes, so a color
+            // mode change only refreshes file-backed documents.
+            if let Some(path) = self.session.file_path_owned() {
                 self.open_path(path, false, cx);
             }
         }
@@ -101,7 +103,7 @@ impl MainWindow {
                 || key.skip_hidden != settings.skip_hidden
                 || key.mime_detection != settings.allow_mime_content_detection
         });
-        if folder_settings_changed && let Some(path) = self.session.image_path.clone() {
+        if folder_settings_changed && let Some(path) = self.session.file_path_owned() {
             self.request_folder_scan(&path, true, cx);
         }
     }
@@ -171,8 +173,8 @@ impl MainWindow {
                         if let Some(current) = this
                             .session
                             .pending_path
-                            .as_ref()
-                            .or(this.session.image_path.as_ref())
+                            .as_deref()
+                            .or(this.session.file_path())
                         {
                             folder.select(current);
                         }
@@ -228,10 +230,49 @@ impl MainWindow {
         self.start_load(path, token, rotation, cx);
     }
 
+    /// Decode an image that has no file backing (clipboard or downloaded
+    /// bytes) and show it. `name` is only a display name and format hint.
+    pub fn open_memory(&mut self, name: String, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        self.session.pending_path = None;
+        self.session.origin = Some(DocumentOrigin::Memory { name: name.clone() });
+        if self.session.document.is_none() {
+            self.session.title_text = name.clone().into();
+            self.session.image_width = 0;
+            self.session.image_height = 0;
+            self.session.image_size_bytes = 0;
+            self.viewport.view = ViewState::default();
+        }
+        self.session.loading = true;
+        self.session.image_error = None;
+        self.stop_animation();
+        self.session.load_token = self.session.load_token.wrapping_add(1);
+        let token = self.session.load_token;
+        let mode = color_mode(cx);
+        let path_hint = PathBuf::from(&name);
+        let task = cx
+            .background_executor()
+            .spawn(async move { ImageDocument::load_from_bytes(&path_hint, &bytes, mode) });
+        self.session.load_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.session.load_token != token {
+                    return;
+                }
+                match result {
+                    Ok(document) => this.install_document(document, cx),
+                    Err(error) => this.install_error(error, cx),
+                }
+            })
+            .ok();
+        }));
+        self.publish_menu_state(cx);
+        cx.notify();
+    }
+
     /// Start a foreground decode and install it when the token is still current.
     fn start_load(&mut self, path: PathBuf, token: u64, rotation: u16, cx: &mut Context<Self>) {
         let mode = color_mode(cx);
-        let current = self.session.image_path.clone();
+        let current = self.session.file_path_owned();
         let Some(receiver) = self.service.start_load_job(
             path.clone(),
             rotation,
@@ -297,15 +338,12 @@ impl MainWindow {
         // (see `open_path` / `set_image`), so no pixel work happens here.
         let settings = app_state::state(cx).settings().clone();
         let path = document.path.clone();
+        let origin = document.origin.clone();
         self.session.pending_path = None;
         self.service.cache_budget = preload_budget(settings.preloading_mode);
         self.service.preload_mode = settings.preloading_mode;
         self.service.remove_cached(&path);
-        self.session.image_path = Some(path.clone());
-        if is_temporary_image(&path) {
-            self.session.temporary_files.insert(path.clone());
-            self.cleanup_temporary_files(&path);
-        }
+        self.session.origin = Some(origin.clone());
         self.session.title_text = document.name.clone().into();
         self.session.image_width = document.meta.width;
         self.session.image_height = document.meta.height;
@@ -323,11 +361,23 @@ impl MainWindow {
         self.session.loading = false;
         self.trim_cache();
 
-        if self.session.record_recents {
+        if origin.file_path().is_none() {
+            // Memory images have no folder to navigate and any scan for the
+            // previous file must not select them later.
+            self.session.folder = None;
+            self.session.folder_scan_key = None;
+            self.session.folder_scan_inflight = false;
+            self.session.folder_scan_generation =
+                self.session.folder_scan_generation.wrapping_add(1);
+        }
+
+        if self.session.record_recents
+            && let Some(path) = origin.file_path()
+        {
             cx.global_mut::<AppState>()
                 .prefs
                 .add_recent(&path.display().to_string());
-            crate::platform::current().note_recent_document(&path);
+            crate::platform::current().note_recent_document(path);
             self.schedule_recents_save(cx);
         }
 
@@ -349,7 +399,7 @@ impl MainWindow {
             .unwrap_or(crate::theme::APP_NAME)
             .to_string()
             .into();
-        self.session.image_path = Some(path);
+        self.session.origin = Some(DocumentOrigin::File(path));
     }
 
     fn install_error(&mut self, error: ImageError, cx: &mut Context<Self>) {
@@ -366,8 +416,8 @@ impl MainWindow {
             .session
             .pending_path
             .as_deref()
-            .or(self.session.image_path.as_deref())
             .map(|path| path.display().to_string())
+            .or_else(|| self.session.display_name().map(str::to_string))
             .unwrap_or_default();
         crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();

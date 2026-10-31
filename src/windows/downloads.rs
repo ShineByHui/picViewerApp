@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Download an image URL to a temporary file and open it.
+/// Download an image URL into memory and open it.
 ///
 /// Mirrors qView's Open URL flow: a cancellable progress window, a size cap, and
 /// validation of the downloaded bytes before they reach the viewer.
@@ -23,7 +23,7 @@ pub fn open_url(cx: &mut App, url: String) {
     cx.spawn(async move |cx| {
         use futures::AsyncReadExt;
 
-        let outcome: Result<Option<PathBuf>, PlatformError> = async {
+        let outcome: Result<Option<(String, Vec<u8>)>, PlatformError> = async {
             let mut response = request.await.map_err(|error| {
                 PlatformError::new(
                     crate::errors::PlatformErrorKind::Http,
@@ -95,19 +95,11 @@ pub fn open_url(cx: &mut App, url: String) {
             let mime = crate::image_document::sniff_image(&bytes)
                 .ok_or_else(|| "Downloaded data is not a supported image.".to_string())?;
             let extension = image_extension_from(mime, &content_type, &url);
-            let path =
-                crate::temp_file::write_image(crate::temp_file::URL_PREFIX, &extension, &bytes)
-                    .map_err(|error| {
-                        crate::i18n::tf(
-                            "Could not save downloaded image: {}",
-                            &[&error.to_string()],
-                        )
-                    })?;
+            let name = download_name(&url, &extension);
             if cancelled.load(Ordering::SeqCst) {
-                let _ = std::fs::remove_file(&path);
                 return Ok(None);
             }
-            Ok(Some(path))
+            Ok(Some((name, bytes)))
         }
         .await;
 
@@ -125,14 +117,13 @@ pub fn open_url(cx: &mut App, url: String) {
             }
         }
         match outcome {
-            Ok(Some(path)) => {
+            Ok(Some((name, bytes))) => {
                 cx.update(move |cx| {
-                    if let Some(view) = aim_main_view(cx) {
-                        let path = path.clone();
-                        view.update(cx, |main, cx| main.open_temporary_path(path, cx));
-                    } else {
-                        open_main_window(cx, Some(path));
-                    }
+                    let target = match aim_main_view(cx) {
+                        Some(view) => view,
+                        None => open_main_window(cx, None),
+                    };
+                    target.update(cx, |main, cx| main.open_memory(name, bytes, cx));
                 });
             }
             Ok(None) => {}
@@ -207,6 +198,34 @@ fn open_download_progress(
         Err(_) => (None, None, cancelled, generation),
     }
 }
+/// Display name for a downloaded image, derived from the URL's last segment.
+fn download_name(url: &str, extension: &str) -> String {
+    let candidate = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    let stem = std::path::Path::new(candidate)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("download");
+    let stem: String = stem
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '/' | '\\' | ':') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .take(80)
+        .collect();
+    format!("{stem}.{extension}")
+}
+
 fn image_extension_from(mime: &str, content_type: &str, url: &str) -> String {
     if let Some(extension) = extension_for_mime(mime) {
         return extension.to_string();

@@ -32,7 +32,7 @@ impl MainWindow {
             self.stop_slideshow(cx);
             return;
         }
-        if self.session.image_path.is_none() {
+        if self.session.file_path().is_none() {
             return;
         }
         self.playback.active = true;

@@ -1,8 +1,10 @@
 use super::*;
+use crate::image_document::DocumentOrigin;
 
 /// Per-window document, folder and file-operation state.
 pub(super) struct DocumentSession {
-    pub(super) image_path: Option<PathBuf>,
+    /// File or memory origin of the current image.
+    pub(super) origin: Option<DocumentOrigin>,
     /// File currently being decoded. The viewer keeps drawing the previous
     /// document until this one is ready, like qView's `waitingOnLoad`.
     pub(super) pending_path: Option<PathBuf>,
@@ -25,7 +27,6 @@ pub(super) struct DocumentSession {
     pub(super) load_task: Option<Task<()>>,
     pub(super) record_recents: bool,
     pub(super) deleted_files: Vec<DeletedFile>,
-    pub(super) temporary_files: HashSet<PathBuf>,
     pub(super) recents_dirty: bool,
     pub(super) recents_save_task: Option<Task<()>>,
     /// Bumped on every copy so a slow background PNG encode cannot overwrite a
@@ -36,7 +37,7 @@ pub(super) struct DocumentSession {
 impl Default for DocumentSession {
     fn default() -> Self {
         Self {
-            image_path: None,
+            origin: None,
             pending_path: None,
             title_text: crate::theme::APP_NAME.into(),
             image_width: 0,
@@ -54,11 +55,24 @@ impl Default for DocumentSession {
             load_task: None,
             record_recents: true,
             deleted_files: Vec::new(),
-            temporary_files: HashSet::new(),
             recents_dirty: false,
             recents_save_task: None,
             clipboard_generation: 0,
         }
+    }
+}
+
+impl DocumentSession {
+    pub(super) fn file_path(&self) -> Option<&Path> {
+        self.origin.as_ref().and_then(DocumentOrigin::file_path)
+    }
+
+    pub(super) fn file_path_owned(&self) -> Option<PathBuf> {
+        self.file_path().map(Path::to_path_buf)
+    }
+
+    pub(super) fn display_name(&self) -> Option<&str> {
+        self.origin.as_ref().map(DocumentOrigin::name)
     }
 }
 
@@ -73,6 +87,22 @@ mod tests {
         assert!(session.recording_recents());
         assert!(!session.loading);
         assert!(session.document.is_none());
+    }
+
+    #[test]
+    fn origin_accessors_distinguish_files_and_memory() {
+        let mut session = DocumentSession {
+            origin: Some(DocumentOrigin::File(PathBuf::from("/tmp/photo.png"))),
+            ..Default::default()
+        };
+        assert_eq!(session.file_path(), Some(Path::new("/tmp/photo.png")));
+        assert_eq!(session.display_name(), Some("photo.png"));
+
+        session.origin = Some(DocumentOrigin::Memory {
+            name: "clipboard.png".to_string(),
+        });
+        assert_eq!(session.file_path(), None);
+        assert_eq!(session.display_name(), Some("clipboard.png"));
     }
 
     impl DocumentSession {

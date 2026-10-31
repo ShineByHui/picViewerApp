@@ -50,6 +50,7 @@ cargo build --release --offline
 | `src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
 | `src/viewport.rs` / `src/folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
 | `src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
+| `src/temp_file.rs` | 旧版临时图片文件名的识别（仅启动清理使用） |
 | `src/settings.rs` / `src/shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
 | `src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
 | `src/ui/` | `window.rs` 平台窗口 facade；`menu.rs` 浮动菜单/下拉；`widgets.rs` 表单控件 |

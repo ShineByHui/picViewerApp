@@ -91,6 +91,24 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
         cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from) == Some(b.clone()))
     });
 
+    // Memory images have no path and disable file-only actions, but are still
+    // normal decoded documents.
+    let bytes = {
+        let image = ImageBuffer::from_pixel(4, 3, Rgba([10u8, 20, 30, 255]));
+        let mut output = std::io::Cursor::new(Vec::new());
+        image
+            .write_to(&mut output, image::ImageFormat::Png)
+            .unwrap();
+        output.into_inner()
+    };
+    view.update(cx, |main, cx| {
+        main.open_memory("clipboard.png".to_string(), bytes, cx);
+    });
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    assert!(cx.update(|cx| view.read(cx).has_image()));
+    assert!(!cx.update(|cx| view.read(cx).has_file()));
+    assert!(cx.update(|cx| view.read(cx).image_path_ref().is_none()));
+
     let _ = std::fs::remove_dir_all(dir);
 }
 

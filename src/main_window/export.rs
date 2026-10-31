@@ -14,7 +14,7 @@ impl MainWindow {
         } else {
             0
         };
-        crate::windows::open_export_window(cx, document, self.session.image_path.clone(), frame);
+        crate::windows::open_export_window(cx, document, self.session.file_path_owned(), frame);
     }
 
     pub(super) fn save_frame_as(&mut self, cx: &mut Context<Self>) {
@@ -25,12 +25,11 @@ impl MainWindow {
             return;
         }
         let frame = self.playback.animation_frame % document.meta.frames.max(1) as usize;
-        let directory = crate::windows::dialog_directory(cx, self.session.image_path.as_deref());
+        let directory = crate::windows::dialog_directory(cx, self.session.file_path());
         let stem = self
             .session
-            .image_path
-            .as_ref()
-            .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
+            .display_name()
+            .and_then(|name| Path::new(name).file_stem().and_then(|stem| stem.to_str()))
             .unwrap_or("frame");
         let suggested = format!("{stem}-{frame}.png");
         if let Some(receiver) =

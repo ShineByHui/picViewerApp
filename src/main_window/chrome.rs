@@ -70,17 +70,15 @@ impl MainWindow {
             crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
             self.chrome.applied_hide_titlebar = Some(settings.hide_titlebar);
         }
-        let represented_matches = match (
-            &self.chrome.applied_represented,
-            self.session.image_path.as_deref(),
-        ) {
-            (Some(Some(applied)), Some(current)) => applied.as_path() == current,
+        let current_file = self.session.file_path().map(Path::to_path_buf);
+        let represented_matches = match (&self.chrome.applied_represented, &current_file) {
+            (Some(Some(applied)), Some(current)) => applied == current,
             (Some(None), None) => true,
             _ => false,
         };
         if window.is_window_active() && !represented_matches {
-            crate::platform::current().set_represented_file(self.session.image_path.as_deref());
-            self.chrome.applied_represented = Some(self.session.image_path.clone());
+            crate::platform::current().set_represented_file(current_file.as_deref());
+            self.chrome.applied_represented = Some(current_file);
         }
         let bounds = window.bounds();
         let key = (
@@ -164,7 +162,7 @@ impl MainWindow {
             .map(|folder| (folder.index() + 1, folder.len()))
             .unwrap_or((1, 1));
         let title_key = WindowTitleKey {
-            has_image: self.session.image_path.is_some(),
+            has_image: self.session.origin.is_some(),
             titlebar_mode: settings.titlebar_mode,
             name: self.session.title_text.clone(),
             position,

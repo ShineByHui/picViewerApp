@@ -77,6 +77,11 @@ impl ExportDialog {
         let stem = source
             .as_ref()
             .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
+            .or_else(|| {
+                std::path::Path::new(&document.name)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+            })
             .unwrap_or("image");
         let extension = exporter::format_extension(format);
         let suggested = format!("{stem}.{extension}");

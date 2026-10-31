@@ -73,10 +73,40 @@ enum ImageSource<'a> {
     Bytes { path: &'a Path, bytes: &'a [u8] },
 }
 
+/// Where a document came from. Memory documents (clipboard/downloads) have no
+/// filesystem path, so path-based actions must be disabled for them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentOrigin {
+    File(PathBuf),
+    Memory { name: String },
+}
+
+impl DocumentOrigin {
+    pub fn file_path(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Memory { .. } => None,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::File(path) => path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default(),
+            Self::Memory { name } => name,
+        }
+    }
+}
+
 /// A fully decoded image. `render` is ready for GPUI's `img()` element.
 #[derive(Clone)]
 pub struct ImageDocument {
+    /// Display path (the format hint for memory images).
     pub path: PathBuf,
+    /// Whether the pixels came from a file or from memory.
+    pub origin: DocumentOrigin,
     pub name: String,
     pub meta: ImageMeta,
     /// One `RenderImage` per frame (or a lazily decoded store for big
@@ -123,6 +153,7 @@ impl ImageDocument {
         color_mode: ColorSpaceMode,
     ) -> Self {
         Self {
+            origin: DocumentOrigin::File(path.clone()),
             path,
             name,
             meta,
@@ -130,6 +161,11 @@ impl ImageDocument {
             delays,
             color_mode,
         }
+    }
+
+    fn with_origin(mut self, origin: DocumentOrigin) -> Self {
+        self.origin = origin;
+        self
     }
 
     /// Decode an image with color conversion disabled.
@@ -181,6 +217,10 @@ impl ImageDocument {
             None,
         )
         .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+        .map(|document| {
+            let name = document.name.clone();
+            document.with_origin(DocumentOrigin::Memory { name })
+        })
     }
 
     fn load_with_inner(
@@ -550,6 +590,7 @@ impl ImageDocument {
         meta.is_svg = false;
         Ok(Self {
             path: self.path.clone(),
+            origin: self.origin.clone(),
             name: self.name.clone(),
             meta,
             frames,
@@ -658,8 +699,28 @@ mod tests {
         let document =
             ImageDocument::load_from_bytes(&path, &bytes, ColorSpaceMode::Disabled).unwrap();
         assert_eq!((document.meta.width, document.meta.height), (2, 1));
+        assert!(matches!(document.origin, DocumentOrigin::Memory { .. }));
+        assert_eq!(document.origin.file_path(), None);
         let rgba = document.frame_rgba(0).unwrap();
         assert_eq!(rgba.get_pixel(0, 0), &Rgba([200, 100, 50, 255]));
+
+        let rotated = document.transformed(ImageTransform::Rotate90).unwrap();
+        assert!(matches!(rotated.origin, DocumentOrigin::Memory { .. }));
+    }
+
+    #[test]
+    fn file_documents_report_a_real_path() {
+        let path = temp_path("png");
+        ImageBuffer::from_pixel(2, 2, Rgba([1u8, 2, 3, 255]))
+            .save(&path)
+            .unwrap();
+        let document = ImageDocument::load(&path).unwrap();
+        assert_eq!(document.origin.file_path(), Some(path.as_path()));
+        assert_eq!(
+            document.origin.name(),
+            path.file_name().unwrap().to_str().unwrap()
+        );
+        let _ = fs::remove_file(path);
     }
 
     #[test]

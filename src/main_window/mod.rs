@@ -54,7 +54,7 @@ use crate::{
     dialogs::info::FileInfo,
     errors::{FileOpErrorKind, ImageError, ImageErrorKind},
     folder::Folder,
-    image_document::{ColorSpaceMode, ImageDocument, ImageMeta, ImageTransform},
+    image_document::{ColorSpaceMode, DocumentOrigin, ImageDocument, ImageMeta, ImageTransform},
     settings::Settings,
     shortcuts,
     theme::{Palette, icons},
@@ -307,7 +307,7 @@ impl MainWindow {
             &settings,
             self.session.rotation,
             mode,
-            self.session.image_path.clone(),
+            self.session.file_path_owned(),
             cx,
         );
     }
@@ -353,7 +353,7 @@ impl MainWindow {
     }
 
     fn reload_file(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.image_path.clone() else {
+        let Some(path) = self.session.file_path_owned() else {
             return;
         };
         self.service.remove_cached(&path);
@@ -361,7 +361,7 @@ impl MainWindow {
     }
 
     fn reveal_in_finder(&self) {
-        let Some(path) = self.session.image_path.as_ref() else {
+        let Some(path) = self.session.file_path() else {
             return;
         };
         if let Err(error) = crate::platform::current().reveal_in_file_manager(path) {
@@ -513,25 +513,26 @@ impl MainWindow {
     }
 
     fn file_name(&self) -> String {
-        self.session
-            .image_path
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .and_then(|name| name.to_str())
-            .unwrap_or("")
-            .to_string()
+        self.session.display_name().unwrap_or("").to_string()
     }
 
     fn show_file_info(&mut self, cx: &mut Context<Self>) {
-        let mut info = self
-            .session
-            .image_path
-            .as_deref()
-            .map(FileInfo::from_path)
-            .unwrap_or_default();
+        let mut info = match self.session.file_path() {
+            Some(path) => FileInfo::from_path(path),
+            None => self
+                .session
+                .document
+                .as_ref()
+                .map(|document| FileInfo {
+                    name: document.name.clone(),
+                    size_bytes: document.meta.file_size,
+                    ..Default::default()
+                })
+                .unwrap_or_default(),
+        };
         if let Some(document) = &self.session.document {
             info.apply_document(document);
-        } else if let Some(path) = &self.session.image_path
+        } else if let Some(path) = self.session.file_path()
             && let Ok(meta) = crate::image_document::ImageMeta::read(path)
         {
             // Decode failed, but the header still tells us the dimensions. This
@@ -542,21 +543,21 @@ impl MainWindow {
     }
 
     fn rename_file(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.image_path.clone() else {
+        let Some(path) = self.session.file_path_owned() else {
             return;
         };
         crate::windows::open_rename_window(cx, path, self.file_name());
     }
 
     fn open_with(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.image_path.clone() else {
+        let Some(path) = self.session.file_path_owned() else {
             return;
         };
         crate::windows::open_open_with_window(cx, path);
     }
 
     fn open_with_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(path) = self.session.image_path.clone() else {
+        let Some(path) = self.session.file_path_owned() else {
             return;
         };
         let apps = crate::platform::current().list_open_with_apps(&path, None);
@@ -573,7 +574,8 @@ impl MainWindow {
 
     fn command_state(&self) -> CommandState {
         CommandState {
-            has_image: self.session.image_path.is_some(),
+            has_image: self.session.origin.is_some(),
+            has_file: self.session.file_path().is_some(),
             has_folder: self
                 .session
                 .folder
@@ -590,7 +592,7 @@ impl MainWindow {
             has_undo: !self.session.deleted_files.is_empty(),
             fullscreen: self.commands.fullscreen,
             active_slideshow: self.playback.active,
-            active_image_path: self.session.image_path.clone(),
+            active_image_path: self.session.file_path_owned(),
         }
     }
 
@@ -658,12 +660,19 @@ impl MainWindow {
         if !visible {
             return;
         }
-        let mut info = self
-            .session
-            .image_path
-            .as_deref()
-            .map(FileInfo::from_path)
-            .unwrap_or_default();
+        let mut info = match self.session.file_path() {
+            Some(path) => FileInfo::from_path(path),
+            None => self
+                .session
+                .document
+                .as_ref()
+                .map(|document| FileInfo {
+                    name: document.name.clone(),
+                    size_bytes: document.meta.file_size,
+                    ..Default::default()
+                })
+                .unwrap_or_default(),
+        };
         if let Some(document) = &self.session.document {
             info.apply_document(document);
         }
@@ -949,11 +958,16 @@ impl MainWindow {
     }
 
     pub fn image_path_ref(&self) -> Option<&std::path::Path> {
-        self.session.image_path.as_deref()
+        self.session.file_path()
     }
 
     pub fn has_image(&self) -> bool {
-        self.session.image_path.is_some()
+        self.session.origin.is_some()
+    }
+
+    /// Whether the current image is backed by a real file (path actions work).
+    pub fn has_file(&self) -> bool {
+        self.session.file_path().is_some()
     }
 
     /// Whether the background folder scan has finished. Used by UI tests that
@@ -961,6 +975,12 @@ impl MainWindow {
     #[doc(hidden)]
     pub fn folder_ready(&self) -> bool {
         !self.session.folder_scan_inflight && self.session.folder.is_some()
+    }
+
+    /// Whether a decoded document is installed and no load is in flight.
+    #[doc(hidden)]
+    pub fn image_ready(&self) -> bool {
+        self.session.document.is_some() && !self.session.loading
     }
 
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -972,7 +992,7 @@ impl MainWindow {
     }
 
     fn window_title(&self, settings: &RenderSettings) -> SharedString {
-        if self.session.image_path.is_some() {
+        if self.session.origin.is_some() {
             let name = self.session.title_text.clone();
             let (position, count) = self
                 .session
@@ -1049,19 +1069,4 @@ fn perceived_brightness(color: u32) -> f32 {
     let g = ((color >> 8) & 0xFF) as f32;
     let b = (color & 0xFF) as f32;
     (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
-}
-
-impl Drop for MainWindow {
-    fn drop(&mut self) {
-        for path in self.session.temporary_files.drain() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-fn is_temporary_image(path: &std::path::Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .map(crate::temp_file::is_app_temp_file)
-        .unwrap_or(false)
 }

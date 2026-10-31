@@ -127,16 +127,10 @@ impl MainWindow {
     /// `buildOpenWithMenu`.
     pub(super) fn open_with_menu_entries(&self) -> Vec<MenuEntry> {
         let platform = crate::platform::current();
-        let has_image = self.has_image();
+        let has_file = self.has_file();
         let mut entries = Vec::new();
-        if has_image {
-            let apps = platform.list_open_with_apps(
-                self.session
-                    .image_path
-                    .as_deref()
-                    .unwrap_or(std::path::Path::new("")),
-                Some(8),
-            );
+        if let Some(path) = self.session.file_path() {
+            let apps = platform.list_open_with_apps(path, Some(8));
             for (index, app) in apps.iter().take(8).enumerate() {
                 let icon = platform
                     .app_icon_rgba(&app.path)
@@ -152,7 +146,7 @@ impl MainWindow {
         entries.push(
             MenuEntry::action("Other...", OpenWithOther)
                 .icon(icons::OPEN_IN_NEW)
-                .enabled(has_image),
+                .enabled(has_file),
         );
         entries
     }
@@ -161,6 +155,7 @@ impl MainWindow {
     pub(super) fn file_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let state = app_state::state(cx);
         let has_image = self.has_image();
+        let has_file = self.has_file();
         let platform = crate::platform::current();
         let sc = |key: &str| shortcut_hint(cx, key);
 
@@ -181,14 +176,14 @@ impl MainWindow {
         entries.extend([
             MenuEntry::action("Reload File", ReloadFile)
                 .shortcut(sc("reloadfile").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::separator(),
             MenuEntry::submenu("Open With", self.open_with_menu_entries())
                 .icon(icons::OPEN_IN_NEW)
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
                 .icon(icons::FOLDER_OPEN)
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::action("Show File Info", ShowFileInfo)
                 .icon(icons::INFO)
                 .shortcut(sc("showfileinfo").unwrap_or_default())
@@ -203,6 +198,7 @@ impl MainWindow {
     /// file mutations.
     pub(super) fn edit_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let has_image = self.has_image();
+        let has_file = self.has_file();
         let platform = crate::platform::current();
         let sc = |key: &str| shortcut_hint(cx, key);
 
@@ -222,15 +218,15 @@ impl MainWindow {
             MenuEntry::action("Rename...", Rename)
                 .icon(icons::EDIT)
                 .shortcut(sc("rename").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::separator(),
             MenuEntry::action(platform.move_to_trash_label(), MoveToTrash)
                 .icon(icons::DELETE)
                 .shortcut(sc("delete").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::action("Delete Permanently", DeletePermanently)
                 .shortcut(sc("deletepermanent").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_file),
         ]
     }
 
@@ -324,6 +320,7 @@ impl MainWindow {
     /// qView's Tools menu: animation playback, slideshow and Settings.
     pub(super) fn tools_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let has_image = self.has_image();
+        let has_folder = self.has_folder();
         let has_animation = self
             .session
             .document
@@ -374,7 +371,7 @@ impl MainWindow {
                 ToggleSlideshow,
             )
             .icon(icons::PLAY)
-            .enabled(has_image),
+            .enabled(has_folder),
             MenuEntry::action("Settings...", Settings)
                 .icon(icons::SETTINGS)
                 .shortcut(sc("options").unwrap_or_default()),
@@ -396,6 +393,7 @@ impl MainWindow {
     pub(super) fn context_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let state = app_state::state(cx);
         let has_image = self.has_image();
+        let has_file = self.has_file();
         let platform = crate::platform::current();
         let sc = |key: &str| shortcut_hint(cx, key);
 
@@ -416,10 +414,10 @@ impl MainWindow {
         entries.extend([
             MenuEntry::submenu("Open With", self.open_with_menu_entries())
                 .icon(icons::OPEN_IN_NEW)
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
                 .icon(icons::FOLDER_OPEN)
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::action("Show File Info", ShowFileInfo)
                 .icon(icons::INFO)
                 .shortcut(sc("showfileinfo").unwrap_or_default())
@@ -428,11 +426,11 @@ impl MainWindow {
             MenuEntry::action("Rename...", Rename)
                 .icon(icons::EDIT)
                 .shortcut(sc("rename").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::action(platform.move_to_trash_label(), MoveToTrash)
                 .icon(icons::DELETE)
                 .shortcut(sc("delete").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(has_file),
             MenuEntry::separator(),
             MenuEntry::action("Next File", NextFile)
                 .icon(icons::NEXT)

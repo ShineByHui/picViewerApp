@@ -45,6 +45,8 @@ pub struct ProgressDialogs {
 #[derive(Clone, Debug, Default)]
 pub struct CommandState {
     pub has_image: bool,
+    /// Whether the image is backed by a real file (not clipboard/download).
+    pub has_file: bool,
     pub has_folder: bool,
     pub has_animation: bool,
     pub animation_paused: bool,
@@ -59,6 +61,7 @@ impl CommandState {
     /// current image. Used to keep slideshow ticks from rebuilding the menu.
     pub fn stable_menu_eq(&self, other: &Self) -> bool {
         self.has_image == other.has_image
+            && self.has_file == other.has_file
             && self.has_folder == other.has_folder
             && self.has_undo == other.has_undo
             && self.fullscreen == other.fullscreen
@@ -177,6 +180,7 @@ mod tests {
     fn command_state_defaults_to_disabled() {
         let state = CommandState::default();
         assert!(!state.has_image);
+        assert!(!state.has_file);
         assert!(!state.has_folder);
         assert!(!state.has_animation);
         assert!(!state.animation_paused);
