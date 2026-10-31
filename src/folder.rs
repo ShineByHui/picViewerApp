@@ -296,9 +296,9 @@ struct ScanEntry {
     metadata: Option<fs::Metadata>,
 }
 
-fn sort_entries(entries: &mut [ScanEntry], settings: &Settings) {
+fn sort_entries(entries: &mut Vec<ScanEntry>, settings: &Settings) {
     let platform = platform::current();
-    let mut records: Vec<Record> = entries
+    let records: Vec<Record> = entries
         .iter()
         .map(|entry| {
             Record::new(
@@ -310,6 +310,7 @@ fn sort_entries(entries: &mut [ScanEntry], settings: &Settings) {
             )
         })
         .collect();
+    let mut order: Vec<usize> = (0..entries.len()).collect();
 
     let reverse = match settings.sort_mode {
         // qView sorts date and size in descending order unless "descending"
@@ -319,8 +320,13 @@ fn sort_entries(entries: &mut [ScanEntry], settings: &Settings) {
         _ => settings.sort_descending,
     };
 
-    records.sort_by(|left, right| {
-        let ordering = compare_records(left, right, settings.sort_mode, platform);
+    order.sort_by(|&left, &right| {
+        let ordering = compare_records(
+            &records[left],
+            &records[right],
+            settings.sort_mode,
+            platform,
+        );
         if reverse {
             ordering.reverse()
         } else {
@@ -328,14 +334,20 @@ fn sort_entries(entries: &mut [ScanEntry], settings: &Settings) {
         }
     });
 
-    for (target, record) in entries.iter_mut().zip(records) {
-        target.path = record.path;
+    // Reorder the entries by moving them through a permutation instead of
+    // cloning every path into `Record` and copying it back.
+    let mut slots: Vec<Option<ScanEntry>> = std::mem::take(entries).into_iter().map(Some).collect();
+    let mut ordered = Vec::with_capacity(slots.len());
+    for index in order {
+        if let Some(entry) = slots[index].take() {
+            ordered.push(entry);
+        }
     }
+    *entries = ordered;
 }
 
 #[derive(Debug)]
 struct Record {
-    path: PathBuf,
     name: SortName,
     mime: String,
     modified: Option<SystemTime>,
@@ -375,7 +387,6 @@ impl Record {
         };
         let random_key = if sort_mode == 5 { random_key(path) } else { 0 };
         Self {
-            path: path.to_path_buf(),
             name,
             mime,
             modified: metadata.and_then(|meta| meta.modified().ok()),
