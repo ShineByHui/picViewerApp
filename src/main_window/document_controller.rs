@@ -24,7 +24,6 @@ impl MainWindow {
         // folder navigation must stay in the link's directory (like qView).
         let path = std::path::absolute(&path).unwrap_or(path);
         let settings = app_state::state(cx).settings().clone();
-        cx.global_mut::<AppState>().prefs.audit_recents();
         // qView keeps the loaded pixmap on screen while the next file decodes
         // (`waitingOnLoad`); the title, dimensions and view state only change
         // once the new document is installed. Do the same here: only clear the

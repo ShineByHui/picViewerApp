@@ -24,7 +24,7 @@ impl MainWindow {
     }
 
     pub fn open_context_menu_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        cx.global_mut::<AppState>().prefs.audit_recents();
+        cx.global_mut::<AppState>().prefs.audit_recents_if_due();
         // A menu bar dropdown and the right-click menu never share the screen.
         self.chrome.menu_bar = None;
         self.context_menu = Some(ContextMenuState {

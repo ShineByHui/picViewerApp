@@ -12,7 +12,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{OnceLock, mpsc},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use crate::shortcuts;
@@ -312,6 +312,9 @@ pub struct Preferences {
     /// startup code shows it once and clears it.
     #[serde(skip)]
     pub config_warning: Option<String>,
+    /// Last time the recents list was checked against the filesystem.
+    #[serde(skip)]
+    last_recents_audit: Option<Instant>,
 }
 
 impl Default for Preferences {
@@ -327,6 +330,7 @@ impl Default for Preferences {
             last_file_dialog_dir: None,
             last_update_check: None,
             config_warning: None,
+            last_recents_audit: None,
         }
     }
 }
@@ -469,6 +473,22 @@ impl Preferences {
         let entry = RecentFile::new(path);
         self.recents.retain(|recent| recent.path != entry.path);
         self.recents.insert(0, entry);
+        self.recents.truncate(10);
+        self.audit_recents_if_due();
+    }
+
+    /// Audit at most once per interval. Menu rebuilds and image navigation are
+    /// frequent, and each audit stats up to ten paths.
+    pub fn audit_recents_if_due(&mut self) {
+        const INTERVAL: Duration = Duration::from_secs(2);
+        let now = Instant::now();
+        if self
+            .last_recents_audit
+            .is_some_and(|last| now.duration_since(last) < INTERVAL)
+        {
+            return;
+        }
+        self.last_recents_audit = Some(now);
         self.audit_recents();
     }
 
@@ -674,6 +694,38 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recents_audit_is_throttled() {
+        let path = std::env::temp_dir().join(format!(
+            "picviewer-recents-throttle-{}.png",
+            std::process::id()
+        ));
+        fs::write(&path, b"x").unwrap();
+
+        let mut prefs = Preferences {
+            recents: vec![RecentFile::new(path.display().to_string())],
+            ..Default::default()
+        };
+        prefs.audit_recents_if_due();
+        assert_eq!(prefs.recents.len(), 1);
+
+        prefs.recents.push(RecentFile::new(
+            "/definitely/missing/picviewer-throttle.png",
+        ));
+        prefs.audit_recents_if_due();
+        assert_eq!(
+            prefs.recents.len(),
+            2,
+            "the second audit within the interval is skipped"
+        );
+
+        prefs.last_recents_audit = None;
+        prefs.audit_recents_if_due();
+        assert_eq!(prefs.recents.len(), 1);
+
+        let _ = fs::remove_file(path);
     }
 
     #[test]

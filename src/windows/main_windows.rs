@@ -178,7 +178,7 @@ pub fn save_active_window_geometry(cx: &mut App) {
 }
 pub fn refresh_menus(cx: &mut App) {
     prune_main_windows(cx);
-    cx.global_mut::<AppState>().prefs.audit_recents();
+    cx.global_mut::<AppState>().prefs.audit_recents_if_due();
     cx.set_menus(app_menu::build(cx));
 }
 /// Let every other main window release cache entries when the process-wide
