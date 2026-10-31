@@ -39,6 +39,49 @@ pub struct OpenWithApp {
     pub subtitle: String,
 }
 
+/// A file name prepared for repeated comparisons while sorting.
+///
+/// macOS keeps a `CFString` per name so the O(n log n) sort does not create and
+/// release two strings per comparison. Other platforms keep the name as-is.
+#[derive(Debug)]
+pub struct SortName {
+    pub(crate) text: String,
+    #[cfg(target_os = "macos")]
+    pub(crate) cf: Option<core_foundation_sys::string::CFStringRef>,
+}
+
+impl SortName {
+    pub(crate) fn text(name: &str) -> Self {
+        Self {
+            text: name.to_string(),
+            #[cfg(target_os = "macos")]
+            cf: None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_cf_string(name: &str, cf: core_foundation_sys::string::CFStringRef) -> Self {
+        Self {
+            text: name.to_string(),
+            cf: Some(cf),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn cf_string(&self) -> Option<core_foundation_sys::string::CFStringRef> {
+        self.cf
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for SortName {
+    fn drop(&mut self) {
+        if let Some(cf) = self.cf {
+            unsafe { core_foundation_sys::base::CFRelease(cf as _) };
+        }
+    }
+}
+
 /// File inspection and mutation.
 pub trait FileManager: Send + Sync {
     /// Move a file to the system trash and return its resulting path, which is
@@ -178,6 +221,16 @@ pub trait Locale: Send + Sync {
     /// Locale-aware natural name ordering used by the folder model.
     fn compare_names(&self, left: &str, right: &str) -> Ordering {
         fallback_natural_cmp(left, right)
+    }
+
+    /// Prepare a name for the repeated comparisons a folder sort performs.
+    fn sort_name(&self, name: &str) -> SortName {
+        SortName::text(name)
+    }
+
+    /// Compare names created by [`Locale::sort_name`].
+    fn compare_sort_names(&self, left: &SortName, right: &SortName) -> Ordering {
+        fallback_natural_cmp(&left.text, &right.text)
     }
 }
 
@@ -320,6 +373,15 @@ mod tests {
             fallback_natural_cmp("img10.png", "img2.png"),
             Ordering::Greater
         );
+    }
+
+    #[test]
+    fn prepared_names_sort_naturally() {
+        let platform = current();
+        let two = platform.sort_name("img2.png");
+        let ten = platform.sort_name("img10.png");
+        assert_eq!(platform.compare_sort_names(&two, &ten), Ordering::Less);
+        assert_eq!(platform.compare_sort_names(&ten, &two), Ordering::Greater);
     }
 
     #[test]

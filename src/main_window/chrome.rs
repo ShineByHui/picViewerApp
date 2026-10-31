@@ -41,19 +41,6 @@ impl Default for WindowChrome {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn chrome_starts_on_first_frame() {
-        let chrome = WindowChrome::default();
-        assert!(chrome.first_frame);
-        assert!(!chrome.launched_with_image);
-        assert!(chrome.menu_bar_bounds.borrow().is_empty());
-    }
-}
-
 impl MainWindow {
     /// Apply the window-level side effects for this frame (chrome, geometry,
     /// title, viewport fit) and return the settings snapshot and fullscreen
@@ -194,5 +181,18 @@ impl MainWindow {
         let fullscreen = window.is_fullscreen();
         self.commands.fullscreen = fullscreen;
         (settings, fullscreen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chrome_starts_on_first_frame() {
+        let chrome = WindowChrome::default();
+        assert!(chrome.first_frame);
+        assert!(!chrome.launched_with_image);
+        assert!(chrome.menu_bar_bounds.borrow().is_empty());
     }
 }

@@ -80,9 +80,8 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
         second, first,
         "macOS keeps the dialog window alive and reuses the same handle"
     );
-    assert_eq!(
+    assert!(
         cx.update(|cx| cx.global::<AppState>().dialogs.options.view.is_some()),
-        true,
         "the reopened dialog keeps a live view for Apply/OK"
     );
 

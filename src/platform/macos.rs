@@ -12,7 +12,7 @@ use std::{
 
 use super::{
     AppPaths, DesktopShell, FileDialogs, FileManager, Locale, OpenWithApp, OpenWithService,
-    PlatformLabels, SettingsVisibility, Shortcuts,
+    PlatformLabels, SettingsVisibility, Shortcuts, SortName,
 };
 use crate::errors::FileOpError;
 
@@ -317,52 +317,79 @@ impl Locale for MacPlatform {
     }
     fn compare_names(&self, left: &str, right: &str) -> Ordering {
         use core_foundation_sys::{
-            base::{CFRelease, kCFAllocatorDefault},
-            string::{
-                CFStringCompare, CFStringCreateWithBytes, kCFCompareLocalized,
-                kCFCompareNumerically, kCFStringEncodingUTF8,
-            },
+            base::CFRelease,
+            string::{CFStringCompare, kCFCompareLocalized, kCFCompareNumerically},
         };
 
         if left.is_empty() || right.is_empty() {
             return super::fallback_natural_cmp(left, right);
         }
+        let Some(left_string) = create_cf_string(left) else {
+            return super::fallback_natural_cmp(left, right);
+        };
+        let Some(right_string) = create_cf_string(right) else {
+            unsafe { CFRelease(left_string as _) };
+            return super::fallback_natural_cmp(left, right);
+        };
 
-        unsafe {
-            let left_string = CFStringCreateWithBytes(
-                kCFAllocatorDefault,
-                left.as_ptr(),
-                left.len() as isize,
-                kCFStringEncodingUTF8,
-                0,
-            );
-            let right_string = CFStringCreateWithBytes(
-                kCFAllocatorDefault,
-                right.as_ptr(),
-                right.len() as isize,
-                kCFStringEncodingUTF8,
-                0,
-            );
-            if left_string.is_null() || right_string.is_null() {
-                if !left_string.is_null() {
-                    CFRelease(left_string as _);
-                }
-                if !right_string.is_null() {
-                    CFRelease(right_string as _);
-                }
-                return super::fallback_natural_cmp(left, right);
-            }
-
-            let result = CFStringCompare(
+        let result = unsafe {
+            CFStringCompare(
                 left_string,
                 right_string,
                 kCFCompareLocalized | kCFCompareNumerically,
-            );
+            )
+        };
+        unsafe {
             CFRelease(left_string as _);
             CFRelease(right_string as _);
-            result.into()
+        }
+        result.into()
+    }
+
+    fn sort_name(&self, name: &str) -> SortName {
+        if name.is_empty() {
+            return SortName::text(name);
+        }
+        match create_cf_string(name) {
+            Some(cf) => SortName::with_cf_string(name, cf),
+            None => SortName::text(name),
         }
     }
+
+    fn compare_sort_names(&self, left: &SortName, right: &SortName) -> Ordering {
+        use core_foundation_sys::string::{
+            CFStringCompare, kCFCompareLocalized, kCFCompareNumerically,
+        };
+
+        match (left.cf_string(), right.cf_string()) {
+            (Some(left), Some(right)) => unsafe {
+                CFStringCompare(left, right, kCFCompareLocalized | kCFCompareNumerically).into()
+            },
+            _ => super::fallback_natural_cmp(&left.text, &right.text),
+        }
+    }
+}
+
+/// Create a retained CFString; the caller owns one reference.
+fn create_cf_string(name: &str) -> Option<core_foundation_sys::string::CFStringRef> {
+    use core_foundation_sys::{
+        base::kCFAllocatorDefault,
+        string::{CFStringCreateWithBytes, kCFStringEncodingUTF8},
+    };
+
+    if name.is_empty() {
+        return None;
+    }
+    let string = unsafe {
+        CFStringCreateWithBytes(
+            kCFAllocatorDefault,
+            name.as_ptr(),
+            name.len() as isize,
+            kCFStringEncodingUTF8,
+            0,
+        )
+    };
+    (!string.is_null()).then_some(string)
 }
 
 impl Shortcuts for MacPlatform {

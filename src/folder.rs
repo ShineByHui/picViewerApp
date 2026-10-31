@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     image_document::is_image_path,
-    platform::{self, Platform},
+    platform::{self, Platform, SortName},
     settings::Settings,
 };
 
@@ -306,6 +306,7 @@ fn sort_entries(entries: &mut [ScanEntry], settings: &Settings) {
                 entry.metadata.as_ref(),
                 settings.sort_mode,
                 settings.allow_mime_content_detection,
+                platform,
             )
         })
         .collect();
@@ -335,7 +336,7 @@ fn sort_entries(entries: &mut [ScanEntry], settings: &Settings) {
 #[derive(Debug)]
 struct Record {
     path: PathBuf,
-    name: String,
+    name: SortName,
     mime: String,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
@@ -351,13 +352,16 @@ impl Record {
         metadata: Option<&fs::Metadata>,
         sort_mode: i32,
         detect_content: bool,
+        platform: &dyn Platform,
     ) -> Self {
         let name = if sort_mode == 5 {
-            String::new()
+            SortName::text("")
         } else {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            platform.sort_name(&name)
         };
         let mime = if sort_mode == 4 {
             mime_for_path(path, detect_content)
@@ -388,7 +392,7 @@ fn compare_records(
     sort_mode: i32,
     platform: &dyn Platform,
 ) -> Ordering {
-    let name = || platform.compare_names(&left.name, &right.name);
+    let name = || platform.compare_sort_names(&left.name, &right.name);
     match sort_mode {
         1 => left.modified.cmp(&right.modified).then_with(name),
         2 => left.created.cmp(&right.created).then_with(name),

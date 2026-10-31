@@ -324,8 +324,7 @@ impl Preferences {
                     prefs
                 }
                 Err(error) => {
-                    let mut prefs = Self::default();
-                    prefs.config_warning = Some(match backup_corrupt_config(&path) {
+                    let warning = match backup_corrupt_config(&path) {
                         Ok(backup) => {
                             crate::log_warn!(
                                 "could not parse {}: {error}; moved it to {}",
@@ -346,8 +345,11 @@ impl Preferences {
                                 "The settings file could not be read ({error}) or backed up ({backup_error}). Default settings were restored."
                             )
                         }
-                    });
-                    prefs
+                    };
+                    Self {
+                        config_warning: Some(warning),
+                        ..Self::default()
+                    }
                 }
             },
             Err(error) => {
