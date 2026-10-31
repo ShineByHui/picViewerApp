@@ -153,6 +153,7 @@ cargo run --offline -- --about
 ```
 
 `PICVIEWER_CONFIG_DIR=/some/dir` 可覆盖；删除配置目录可重新体验首次启动 Welcome。
+配置文件无法解析时会先重命名为 `settings.json.corrupt-<时间戳>` 再恢复默认设置，并在启动后提示备份位置。
 
 ### 无头 UI 截图
 
@@ -213,7 +214,8 @@ src/
   viewport.rs        适配/缩放/平移数学
   folder.rs          目录扫描、排序、前后导航
   platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框
-  main_window/       编排与窗口副作用（mod.rs）、元素树（view.rs）；session/service/viewport/resample/playback/chrome 控制器；
+  main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
+                     session/service/document_controller/viewport/resample/playback/chrome 控制器；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件
@@ -325,7 +327,7 @@ Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质�
 
 ```bash
 cargo build
-cargo test --lib          # 105 passed + 4 ignored
+cargo test --lib          # 111 passed + 4 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```

@@ -46,7 +46,7 @@ cargo build --release --offline
 | `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
 | `src/exporter.rs` | Save Image As 的编码/缩放（PNG/JPEG/WebP） |
 | `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
-| `src/main_window/` | `mod.rs` 编排与 `sync_window_state`；`view.rs` 元素树；`session` / `document_service` / `viewport_controller` / `resample_controller` / `playback` / `chrome` 控制器；`file_ops` / `clipboard` / `export`；`animation` / `context_menu` / `menu_bar` |
+| `src/main_window/` | `mod.rs` 编排；`view.rs` 元素树；`actions.rs` 动作注册；`session` / `document_service` / `document_controller` / `viewport_controller` / `resample_controller` / `playback` / `chrome`（含 `sync_window_state`）控制器；`file_ops` / `clipboard` / `export`；`animation` / `context_menu` / `menu_bar` |
 | `src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
 | `src/viewport.rs` / `src/folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
 | `src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
