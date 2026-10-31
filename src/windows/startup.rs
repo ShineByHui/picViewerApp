@@ -84,6 +84,13 @@ pub fn run() {
             open_about_window(cx);
         }
 
+        // A corrupt settings file was moved aside during `Preferences::load`;
+        // tell the user where the backup went instead of silently resetting.
+        let config_warning = cx.global_mut::<AppState>().prefs.config_warning.take();
+        if let Some(warning) = config_warning {
+            open_alert(cx, warning);
+        }
+
         cx.activate(true);
     });
 }

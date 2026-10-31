@@ -12,6 +12,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{OnceLock, mpsc},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::shortcuts;
@@ -288,6 +289,10 @@ pub struct Preferences {
     pub last_file_dialog_dir: Option<String>,
     /// Unix seconds of the last automatic update check.
     pub last_update_check: Option<i64>,
+    /// Set when the settings file could not be parsed. Not persisted; the
+    /// startup code shows it once and clears it.
+    #[serde(skip)]
+    pub config_warning: Option<String>,
 }
 
 impl Default for Preferences {
@@ -301,6 +306,7 @@ impl Default for Preferences {
             window_geometry: None,
             last_file_dialog_dir: None,
             last_update_check: None,
+            config_warning: None,
         }
     }
 }
@@ -318,8 +324,30 @@ impl Preferences {
                     prefs
                 }
                 Err(error) => {
-                    crate::log_warn!("could not parse {}: {error}", path.display());
-                    Self::default()
+                    let mut prefs = Self::default();
+                    prefs.config_warning = Some(match backup_corrupt_config(&path) {
+                        Ok(backup) => {
+                            crate::log_warn!(
+                                "could not parse {}: {error}; moved it to {}",
+                                path.display(),
+                                backup.display()
+                            );
+                            format!(
+                                "The settings file could not be read. A backup was saved as {} and default settings were restored.",
+                                backup.display()
+                            )
+                        }
+                        Err(backup_error) => {
+                            crate::log_error!(
+                                "could not parse {} ({error}) or back it up ({backup_error})",
+                                path.display()
+                            );
+                            format!(
+                                "The settings file could not be read ({error}) or backed up ({backup_error}). Default settings were restored."
+                            )
+                        }
+                    });
+                    prefs
                 }
             },
             Err(error) => {
@@ -423,6 +451,18 @@ impl Preferences {
             .retain(|recent| Path::new(&recent.path).is_file() && seen.insert(recent.path.clone()));
         self.recents.truncate(10);
     }
+}
+
+/// Move an unreadable settings file out of the way so the next save does not
+/// destroy whatever the user had. Returns the backup path.
+fn backup_corrupt_config(path: &Path) -> std::io::Result<PathBuf> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let backup = path.with_extension(format!("json.corrupt-{stamp}"));
+    fs::rename(path, &backup)?;
+    Ok(backup)
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -552,6 +592,33 @@ mod tests {
             None => unsafe { std::env::remove_var("PICVIEWER_CONFIG_DIR") },
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_config_is_moved_aside() {
+        let dir = std::env::temp_dir().join(format!(
+            "picviewer-corrupt-settings-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(CONFIG_FILE_NAME);
+        fs::write(&path, b"not json").unwrap();
+
+        let backup = backup_corrupt_config(&path).expect("backup");
+        assert!(!path.exists());
+        assert!(backup.exists());
+        assert!(
+            backup
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("settings.json.corrupt-"))
+        );
+
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
