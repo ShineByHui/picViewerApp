@@ -77,6 +77,11 @@ impl DocumentService {
             .any(|(job_path, _, _)| job_path == path)
     }
 
+    /// Take a cached document if rotation and color mode still match.
+    ///
+    /// The caller must verify the file has not changed; `open_path` checks its
+    /// size on the background executor so a slow or sleeping volume cannot
+    /// stall the UI thread.
     pub(super) fn take_cached(
         &mut self,
         path: &PathBuf,
@@ -84,20 +89,11 @@ impl DocumentService {
         mode: ColorSpaceMode,
     ) -> Option<ImageDocument> {
         let cached = self.cache.get(path)?;
-        if cached.rotation != rotation {
+        if cached.rotation != rotation || cached.document.color_mode != mode {
             self.remove_cached(path);
             return None;
         }
         let document = cached.document.clone();
-        let current_size = std::fs::metadata(path).ok().map(|metadata| metadata.len());
-        if current_size != Some(document.meta.file_size) {
-            self.remove_cached(path);
-            return None;
-        }
-        if document.color_mode != mode {
-            self.remove_cached(path);
-            return None;
-        }
         self.remove_cached(path);
         Some(document)
     }

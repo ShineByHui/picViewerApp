@@ -197,10 +197,40 @@ impl MainWindow {
         let rotation = self.session.rotation;
         let mode = color_mode(cx);
         if let Some(document) = self.service.take_cached(&path, rotation, mode) {
-            self.finish_load(path, token, rotation, Ok(document), cx);
+            let expected_size = document.meta.file_size;
+            let background_path = path.clone();
+            // The cache is keyed by path, so a file could have been replaced
+            // since it was decoded. Check it off the UI thread before using it.
+            cx.spawn(async move |this, cx| {
+                let actual_size = cx
+                    .background_executor()
+                    .spawn(async move {
+                        std::fs::metadata(&background_path)
+                            .ok()
+                            .map(|metadata| metadata.len())
+                    })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if this.session.load_token != token {
+                        return;
+                    }
+                    if actual_size == Some(expected_size) {
+                        this.finish_load(path, token, rotation, Ok(document), cx);
+                    } else {
+                        this.start_load(path, token, rotation, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
 
+        self.start_load(path, token, rotation, cx);
+    }
+
+    /// Start a foreground decode and install it when the token is still current.
+    fn start_load(&mut self, path: PathBuf, token: u64, rotation: u16, cx: &mut Context<Self>) {
         let mode = color_mode(cx);
         let current = self.session.image_path.clone();
         let Some(receiver) = self.service.start_load_job(
