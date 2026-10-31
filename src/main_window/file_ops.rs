@@ -3,13 +3,18 @@
 use super::*;
 
 impl MainWindow {
+    fn report_file_error(cx: &mut Context<Self>, error: crate::errors::FileOpError) {
+        crate::log_warn!("file operation failed ({:?}): {error}", error.kind());
+        crate::windows::open_alert(cx, error);
+    }
+
     pub(super) fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
         let Some(path) = self.session.image_path.clone() else {
             return;
         };
         if let Err(error) = crate::platform::current().check_deletable(&path) {
             let error = error.or_kind(FileOpErrorKind::DeleteBlocked);
-            crate::windows::open_alert(cx, error);
+            Self::report_file_error(cx, error);
             return;
         }
         if !permanent && !app_state::state(cx).settings().ask_delete {
@@ -26,14 +31,14 @@ impl MainWindow {
         let platform = crate::platform::current();
         if let Err(error) = platform.check_deletable(&path) {
             let error = error.or_kind(FileOpErrorKind::DeleteBlocked);
-            crate::windows::open_alert(cx, error);
+            Self::report_file_error(cx, error);
             return;
         }
 
         let trash_path = if permanent {
             if let Err(error) = platform.delete_permanently(&path) {
                 let error = error.or_kind(FileOpErrorKind::Io);
-                crate::windows::open_alert(cx, error);
+                Self::report_file_error(cx, error);
                 self.refresh_after_failed_delete(&path, cx);
                 return;
             }
@@ -43,7 +48,7 @@ impl MainWindow {
                 Ok(trash_path) => Some(trash_path),
                 Err(error) => {
                     let error = error.or_kind(FileOpErrorKind::Trash);
-                    crate::windows::open_alert(cx, error);
+                    Self::report_file_error(cx, error);
                     self.refresh_after_failed_delete(&path, cx);
                     return;
                 }
@@ -107,7 +112,7 @@ impl MainWindow {
         {
             let error = error.or_kind(FileOpErrorKind::Restore);
             self.session.deleted_files.push(entry);
-            crate::windows::open_alert(cx, error);
+            Self::report_file_error(cx, error);
             self.refresh_undo_state(cx);
             return;
         }

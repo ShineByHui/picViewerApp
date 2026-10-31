@@ -354,6 +354,23 @@ impl MainWindow {
     }
 
     fn install_error(&mut self, error: ImageError, cx: &mut Context<Self>) {
+        // A superseded or aborted load must not replace the image on screen
+        // with an error screen; that path is only used when the job vanished.
+        if error.kind() == ImageErrorKind::Cancelled {
+            self.session.loading = false;
+            self.session.pending_path = None;
+            self.publish_menu_state(cx);
+            cx.notify();
+            return;
+        }
+        let failed_path = self
+            .session
+            .pending_path
+            .as_deref()
+            .or(self.session.image_path.as_deref())
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();
         self.session.loading = false;
         self.session.document = None;

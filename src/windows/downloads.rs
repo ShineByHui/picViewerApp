@@ -136,8 +136,9 @@ pub fn open_url(cx: &mut App, url: String) {
                 });
             }
             Ok(None) => {}
-            Err(message) => {
-                cx.update(|cx| open_alert(cx, message));
+            Err(error) => {
+                crate::log_warn!("download failed ({:?}): {error}", error.kind());
+                cx.update(|cx| open_alert(cx, error));
             }
         }
     })

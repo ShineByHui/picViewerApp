@@ -122,6 +122,7 @@ pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
     }
     if let Err(error) = crate::platform::current().rename(&path, &target) {
         let error = error.or_kind(crate::errors::FileOpErrorKind::Rename);
+        crate::log_warn!("rename failed ({:?}): {error}", error.kind());
         open_alert(cx, error);
         return;
     }
