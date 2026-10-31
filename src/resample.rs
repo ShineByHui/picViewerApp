@@ -106,8 +106,9 @@ pub fn resize_render_image(
         }
         // `RenderImage` stores BGRA. Resampling treats the four channels
         // uniformly, so the result is still BGRA and must not be swapped again.
-        let rgba = RgbaImage::from_raw(source_width, source_height, bytes.to_vec())?;
-        let resized = resize_rgba(&rgba, width, height, resample)?;
+        // Pass the bytes straight to the resizer: the SIMD path only needs a
+        // borrowed view, so the frame is not copied just to wrap it.
+        let resized = resize_bytes(source_width, source_height, bytes, width, height, resample)?;
         frames.push(Frame::new(resized));
     }
     Some(Arc::new(RenderImage::new(frames)))
@@ -121,8 +122,29 @@ fn resize_rgba(
     height: u32,
     resample: Resample,
 ) -> Option<RgbaImage> {
-    if source.width() == width && source.height() == height {
-        return Some(source.clone());
+    resize_bytes(
+        source.width(),
+        source.height(),
+        source.as_raw(),
+        width,
+        height,
+        resample,
+    )
+}
+
+/// Resize raw four-channel pixels without materialising an `RgbaImage` for the
+/// source. The SIMD backend accepts a borrowed byte slice, which avoids a full
+/// frame copy on every animation resample.
+fn resize_bytes(
+    source_width: u32,
+    source_height: u32,
+    source: &[u8],
+    width: u32,
+    height: u32,
+    resample: Resample,
+) -> Option<RgbaImage> {
+    if source_width == width && source_height == height {
+        return RgbaImage::from_raw(source_width, source_height, source.to_vec());
     }
 
     #[cfg(feature = "fast-resize")]
@@ -132,13 +154,8 @@ fn resize_rgba(
             images::{Image, ImageRef},
         };
 
-        let source_view = ImageRef::new(
-            source.width(),
-            source.height(),
-            source.as_raw(),
-            PixelType::U8x4,
-        )
-        .ok()?;
+        let source_view =
+            ImageRef::new(source_width, source_height, source, PixelType::U8x4).ok()?;
         let mut destination = Image::new(width, height, PixelType::U8x4);
         let algorithm = match resample {
             Resample::Smooth => ResizeAlg::Convolution(FilterType::Lanczos3),
@@ -153,11 +170,12 @@ fn resize_rgba(
 
     #[cfg(not(feature = "fast-resize"))]
     {
+        let source = RgbaImage::from_raw(source_width, source_height, source.to_vec())?;
         let filter = match resample {
             Resample::Smooth => image::imageops::FilterType::Lanczos3,
             Resample::Nearest => image::imageops::FilterType::Nearest,
         };
-        let resized = image::imageops::resize(source, width, height, filter);
+        let resized = image::imageops::resize(&source, width, height, filter);
         Some(resized)
     }
 }
