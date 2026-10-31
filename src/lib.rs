@@ -17,6 +17,7 @@ pub mod settings;
 pub mod shortcuts;
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
+mod temp_file;
 pub mod theme;
 pub mod ui;
 pub mod viewport;

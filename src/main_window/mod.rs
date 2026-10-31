@@ -1061,6 +1061,6 @@ impl Drop for MainWindow {
 fn is_temporary_image(path: &std::path::Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
-        .map(|name| name.starts_with("picviewer-url-") || name.starts_with("picviewer-clipboard-"))
+        .map(crate::temp_file::is_app_temp_file)
         .unwrap_or(false)
 }

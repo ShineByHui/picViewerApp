@@ -130,8 +130,9 @@ fn install_dock_menu(cx: &mut App) {
         MenuItem::action(crate::i18n::t("Open..."), actions::Open),
     ]);
 }
-/// Remove `picviewer-url-*` files left behind by a crash. Only files older than
-/// a day are removed, so a concurrently running instance is not disturbed.
+/// Remove `picviewer-url-*` / `picviewer-clipboard-*` files left behind by a
+/// crash. Only files older than a day are removed, so a concurrently running
+/// instance is not disturbed.
 fn cleanup_stale_temp_files() {
     const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
@@ -143,7 +144,7 @@ fn cleanup_stale_temp_files() {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !name.starts_with("picviewer-url-") {
+        if !crate::temp_file::is_app_temp_file(name) {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {

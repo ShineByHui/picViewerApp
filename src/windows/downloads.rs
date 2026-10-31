@@ -95,23 +95,14 @@ pub fn open_url(cx: &mut App, url: String) {
             let mime = crate::image_document::sniff_image(&bytes)
                 .ok_or_else(|| "Downloaded data is not a supported image.".to_string())?;
             let extension = image_extension_from(mime, &content_type, &url);
-            let path = std::env::temp_dir().join(format!(
-                "picviewer-url-{}.{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|duration| duration.as_nanos())
-                    .unwrap_or(0),
-                extension
-            ));
-            std::fs::write(&path, &bytes).map_err(|error| {
-                crate::i18n::tf("Could not save downloaded image: {}", &[&error.to_string()])
-            })?;
-            // Keep downloaded images private to the current user.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            }
+            let path =
+                crate::temp_file::write_image(crate::temp_file::URL_PREFIX, &extension, &bytes)
+                    .map_err(|error| {
+                        crate::i18n::tf(
+                            "Could not save downloaded image: {}",
+                            &[&error.to_string()],
+                        )
+                    })?;
             if cancelled.load(Ordering::SeqCst) {
                 let _ = std::fs::remove_file(&path);
                 return Ok(None);

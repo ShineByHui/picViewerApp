@@ -62,16 +62,11 @@ impl MainWindow {
                     external_paths.extend(external.paths().iter().cloned());
                 }
                 ClipboardEntry::Image(image) => {
-                    let extension = image.format.extension();
-                    let path = std::env::temp_dir().join(format!(
-                        "picviewer-clipboard-{}.{}",
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|duration| duration.as_nanos())
-                            .unwrap_or(0),
-                        extension
-                    ));
-                    if std::fs::write(&path, &image.bytes).is_ok() {
+                    if let Ok(path) = crate::temp_file::write_image(
+                        crate::temp_file::CLIPBOARD_PREFIX,
+                        image.format.extension(),
+                        &image.bytes,
+                    ) {
                         image_paths.push(path);
                     }
                 }
