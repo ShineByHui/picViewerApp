@@ -121,8 +121,6 @@ impl DocumentOrigin {
 /// A fully decoded image. `render` is ready for GPUI's `img()` element.
 #[derive(Clone)]
 pub struct ImageDocument {
-    /// Display path (the format hint for memory images).
-    pub path: PathBuf,
     /// Whether the pixels came from a file or from memory.
     pub origin: DocumentOrigin,
     pub name: String,
@@ -171,8 +169,7 @@ impl ImageDocument {
         color_mode: ColorSpaceMode,
     ) -> Self {
         Self {
-            origin: DocumentOrigin::File(path.clone()),
-            path,
+            origin: DocumentOrigin::File(path),
             name,
             meta,
             frames,
@@ -617,7 +614,6 @@ impl ImageDocument {
         }
         meta.is_svg = false;
         Ok(Self {
-            path: self.path.clone(),
             origin: self.origin.clone(),
             name: self.name.clone(),
             meta,

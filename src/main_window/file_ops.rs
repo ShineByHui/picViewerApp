@@ -84,7 +84,7 @@ impl MainWindow {
         path: &std::path::Path,
         cx: &mut Context<Self>,
     ) {
-        self.service.remove_cached(&path.to_path_buf());
+        self.service.remove_cached(path);
         self.open_path(path.to_path_buf(), true, cx);
     }
 

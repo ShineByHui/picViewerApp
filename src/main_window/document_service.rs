@@ -84,7 +84,7 @@ impl DocumentService {
     /// stall the UI thread.
     pub(super) fn take_cached(
         &mut self,
-        path: &PathBuf,
+        path: &Path,
         rotation: u16,
         mode: ColorSpaceMode,
     ) -> Option<ImageDocument> {
@@ -98,13 +98,13 @@ impl DocumentService {
         Some(document)
     }
 
-    pub(super) fn remove_cached(&mut self, path: &PathBuf) {
+    pub(super) fn remove_cached(&mut self, path: &Path) {
         if let Some(cached) = self.cache.remove(path) {
             let bytes = cached.document.memory_estimate();
             self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
             subtract_global_cache(bytes);
         }
-        self.cache_order.retain(|entry| entry != path);
+        self.cache_order.retain(|entry| entry.as_path() != path);
     }
 
     pub(super) fn clear_cache(&mut self) {
@@ -121,7 +121,10 @@ impl DocumentService {
         current_path: Option<&Path>,
         cx: &mut Context<MainWindow>,
     ) {
-        if self.cache_budget == 0 || current_path == Some(document.path.as_path()) {
+        let Some(path) = document.origin.file_path().map(Path::to_path_buf) else {
+            return;
+        };
+        if self.cache_budget == 0 || current_path == Some(path.as_path()) {
             return;
         }
         let bytes = document.memory_estimate();
@@ -134,8 +137,7 @@ impl DocumentService {
         if document.is_animated() && bytes > MAX_PRELOADED_ANIMATION_BYTES {
             return;
         }
-        self.remove_cached(&document.path);
-        let path = document.path.clone();
+        self.remove_cached(&path);
         self.cache_bytes = self.cache_bytes.saturating_add(bytes);
         GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
         self.cache

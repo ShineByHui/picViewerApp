@@ -346,12 +346,13 @@ impl MainWindow {
         // Loaders apply the persisted rotation before handing the document over
         // (see `open_path` / `set_image`), so no pixel work happens here.
         let settings = app_state::state(cx).settings().clone();
-        let path = document.path.clone();
         let origin = document.origin.clone();
         self.session.pending_path = None;
         self.service.cache_budget = preload_budget(settings.preloading_mode);
         self.service.preload_mode = settings.preloading_mode;
-        self.service.remove_cached(&path);
+        if let Some(path) = origin.file_path() {
+            self.service.remove_cached(path);
+        }
         self.session.origin = Some(origin.clone());
         self.session.title_text = document.name.clone().into();
         self.session.image_width = document.meta.width;
