@@ -41,7 +41,7 @@ fn main() {
     // `--check` renders every screen and fails on a blank/missing frame. This is
     // the mode CI runs; without it the PNGs are written for manual inspection.
     let check = std::env::args().any(|arg| arg == "--check");
-    let save = |cx: &mut snapshot::HeadlessContext, handle, name: &str| {
+    let save = |cx: &mut snapshot::HeadlessContext, handle, name: &str, logical: (f32, f32)| {
         if !check {
             snapshot::capture(cx, handle, &shots.join(name).to_string_lossy());
             return;
@@ -54,6 +54,25 @@ fn main() {
             .len();
         assert!(image.width() > 0 && image.height() > 0, "{name} is empty");
         assert!(colors > 8, "{name} rendered blank ({colors} colours)");
+
+        // A layout regression usually changes the capture size first. Compare
+        // against the window's logical size and its actual scale factor instead
+        // of hard-coding Retina pixels.
+        let scale = cx
+            .update_window(handle, |_, window, _| window.scale_factor())
+            .expect("window scale factor");
+        let expected_width = logical.0 * scale;
+        let expected_height = logical.1 * scale;
+        assert!(
+            (image.width() as f32 - expected_width).abs() <= 1.0,
+            "{name} width {} != {expected_width}",
+            image.width()
+        );
+        assert!(
+            (image.height() as f32 - expected_height).abs() <= 1.0,
+            "{name} height {} != {expected_height}",
+            image.height()
+        );
         println!(
             "ok {name} ({}x{}, {colors} colours)",
             image.width(),
@@ -72,7 +91,7 @@ fn main() {
             this.open_context_menu_at(point(px(560.), px(90.)), cx);
         },
     );
-    save(&mut cx, main_handle, "main-context-menu.png");
+    save(&mut cx, main_handle, "main-context-menu.png", (953., 685.));
 
     let (photo_handle, photo_view) = snapshot::open(&mut cx, 953., 685., {
         let demo = demo.clone();
@@ -96,7 +115,12 @@ fn main() {
             this.preview_context_submenu(13, cx);
         },
     );
-    save(&mut cx, photo_handle, "main-context-submenu.png");
+    save(
+        &mut cx,
+        photo_handle,
+        "main-context-submenu.png",
+        (953., 685.),
+    );
 
     snapshot::update(
         &mut cx,
@@ -106,7 +130,7 @@ fn main() {
             this.preview_zoom(2.0, window, cx);
         },
     );
-    save(&mut cx, photo_handle, "main-zoomed.png");
+    save(&mut cx, photo_handle, "main-zoomed.png", (953., 685.));
 
     // Settings, one capture per category plus both sheets.
     let (options_handle, options_view) =
@@ -127,7 +151,7 @@ fn main() {
                 this.preview_tab(tab, cx);
             },
         );
-        save(&mut cx, options_handle, name);
+        save(&mut cx, options_handle, name, (640., 530.));
     }
     snapshot::update(
         &mut cx,
@@ -137,7 +161,12 @@ fn main() {
             this.preview_shortcut_editor(window, cx);
         },
     );
-    save(&mut cx, options_handle, "settings-shortcut-editor.png");
+    save(
+        &mut cx,
+        options_handle,
+        "settings-shortcut-editor.png",
+        (640., 530.),
+    );
 
     snapshot::update(
         &mut cx,
@@ -147,7 +176,7 @@ fn main() {
             this.preview_color_editor(cx);
         },
     );
-    save(&mut cx, options_handle, "settings-color.png");
+    save(&mut cx, options_handle, "settings-color.png", (640., 530.));
 
     // Export options dialog.
     let document = ImageDocument::load(&demo).expect("demo image");
@@ -162,15 +191,15 @@ fn main() {
             this.reset(document, Some(export_source.clone()), 0, cx);
         },
     );
-    save(&mut cx, export_handle, "export.png");
+    save(&mut cx, export_handle, "export.png", (400., 260.));
 
     // Dark welcome/about screens.
     let (welcome_handle, _) =
         snapshot::open(&mut cx, 432., 392., |_, cx| cx.new(WelcomeDialog::new));
-    save(&mut cx, welcome_handle, "welcome.png");
+    save(&mut cx, welcome_handle, "welcome.png", (432., 392.));
 
     let (about_handle, _) = snapshot::open(&mut cx, 380., 370., |_, cx| cx.new(AboutDialog::new));
-    save(&mut cx, about_handle, "about.png");
+    save(&mut cx, about_handle, "about.png", (380., 370.));
 
     // Download progress window (Open URL).
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -185,7 +214,7 @@ fn main() {
             this.set_progress(0, 1_500_000, Some(4_000_000), cx);
         },
     );
-    save(&mut cx, progress_handle, "open-url.png");
+    save(&mut cx, progress_handle, "open-url.png", (440., 168.));
 
     // File info for the demo image. The real window fills dimensions and the
     // decoded MIME from the loaded document; do the same here.
@@ -199,7 +228,7 @@ fn main() {
     let (info_handle, _) = snapshot::open(&mut cx, 420., 252., |_, cx| {
         cx.new(|cx| InfoDialog::new(info, cx))
     });
-    save(&mut cx, info_handle, "file-info.png");
+    save(&mut cx, info_handle, "file-info.png", (420., 252.));
 
     // Input and confirmation sheets.
     let (rename_handle, _) = snapshot::open(&mut cx, 380., 140., |_, cx| {
@@ -211,7 +240,7 @@ fn main() {
             )
         })
     });
-    save(&mut cx, rename_handle, "rename.png");
+    save(&mut cx, rename_handle, "rename.png", (380., 140.));
 
     let (delete_handle, _) = snapshot::open(&mut cx, 430., 162., |_, cx| {
         cx.new(|cx| {
@@ -229,7 +258,7 @@ fn main() {
             )
         })
     });
-    save(&mut cx, delete_handle, "delete.png");
+    save(&mut cx, delete_handle, "delete.png", (430., 162.));
 
     let apps = vec![
         OpenWithApp {
@@ -246,5 +275,5 @@ fn main() {
     let (open_with_handle, _) = snapshot::open(&mut cx, 460., 380., |_, cx| {
         cx.new(|cx| OpenWithDialog::new(apps.clone(), PathBuf::from("/tmp/sunset.jpg"), cx))
     });
-    save(&mut cx, open_with_handle, "open-with.png");
+    save(&mut cx, open_with_handle, "open-with.png", (460., 380.));
 }

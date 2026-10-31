@@ -16,6 +16,12 @@ fn shortcut_hint(cx: &Context<MainWindow>, key: &str) -> Option<SharedString> {
 }
 
 impl MainWindow {
+    /// Used by UI tests to assert menu labels and enablement without rendering.
+    #[doc(hidden)]
+    pub fn preview_context_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        self.context_menu_entries(cx)
+    }
+
     pub fn preview_context_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(menu) = &mut self.context_menu {
             menu.open_submenu = Some(index);

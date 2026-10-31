@@ -9,7 +9,26 @@ use gpui_kit::{
     size,
 };
 use image::{ImageBuffer, Rgba};
-use picviewer::main_window::MainWindow;
+use picviewer::{main_window::MainWindow, ui::menu::MenuEntry};
+
+fn flatten_menu(entries: &[MenuEntry], out: &mut Vec<(String, bool)>) {
+    for entry in entries {
+        if entry.separator {
+            continue;
+        }
+        out.push((entry.label.to_string(), entry.enabled));
+        if let Some(submenu) = &entry.submenu {
+            flatten_menu(submenu, out);
+        }
+    }
+}
+
+fn menu_state(entries: &[(String, bool)], label: &str) -> Option<bool> {
+    entries
+        .iter()
+        .find(|(candidate, _)| candidate == label)
+        .map(|(_, enabled)| *enabled)
+}
 
 fn temp_dir(tag: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -91,6 +110,17 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
         cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from) == Some(b.clone()))
     });
 
+    let file_menu = cx.update(|cx| {
+        view.update(cx, |main, cx| {
+            let mut entries = Vec::new();
+            flatten_menu(&main.preview_context_menu_entries(cx), &mut entries);
+            entries
+        })
+    });
+    assert_eq!(menu_state(&file_menu, "Rename..."), Some(true));
+    assert_eq!(menu_state(&file_menu, "Open With"), Some(true));
+    assert_eq!(menu_state(&file_menu, "Show File Info"), Some(true));
+
     // Memory images have no path and disable file-only actions, but are still
     // normal decoded documents.
     let bytes = {
@@ -113,6 +143,18 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| view.read(cx).has_image()));
     assert!(!cx.update(|cx| view.read(cx).has_file()));
     assert!(cx.update(|cx| view.read(cx).image_path_ref().is_none()));
+
+    let memory_menu = cx.update(|cx| {
+        view.update(cx, |main, cx| {
+            let mut entries = Vec::new();
+            flatten_menu(&main.preview_context_menu_entries(cx), &mut entries);
+            entries
+        })
+    });
+    assert_eq!(menu_state(&memory_menu, "Rename..."), Some(false));
+    assert_eq!(menu_state(&memory_menu, "Open With"), Some(false));
+    assert_eq!(menu_state(&memory_menu, "Show File Info"), Some(true));
+    assert_eq!(menu_state(&memory_menu, "Save Image As..."), Some(true));
 
     let _ = std::fs::remove_dir_all(dir);
 }

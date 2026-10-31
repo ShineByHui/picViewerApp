@@ -164,8 +164,9 @@ cargo run --offline --example snapshot --features snapshot
 用 GPUI 的无头渲染器（macOS 走 Metal）把每个界面输出到 `target/screenshots/`（已 gitignore）。
 `snapshot` feature 不进入正式二进制；截图不含原生标题栏，改 UI 后需重跑并肉眼检查。
 
-加 `-- --check` 时不写文件，改为逐屏断言"非空、不是纯色"（空窗口/布局失败会直接失败），
-CI 的 macOS job 会跑这一项；像素基线与机器字体渲染相关，因此不做逐像素比对。
+加 `-- --check` 时不写文件，改为逐屏断言"非空、不是纯色、截图尺寸等于窗口逻辑尺寸 × 缩放因子"
+（空窗口/布局尺寸回归会直接失败），CI 的 macOS job 会跑这一项；像素基线与机器字体渲染相关，
+因此不做逐像素比对。`tests/ui.rs` 还会断言文件图片与内存图片的右键菜单项及其启用状态。
 
 ## 打包
 
