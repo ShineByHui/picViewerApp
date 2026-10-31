@@ -180,6 +180,10 @@ CI 的 macOS job 会跑这一项；像素基线与机器字体渲染相关，因
 `./scripts/bundle.sh` 按系统自动分派；`PROFILE=debug` 可打调试包，`SIGN=0` 跳过 macOS
 ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
 
+release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symbols"`、
+`panic = "abort"`：产物更小，但 release 编译更慢；release 崩溃没有 Rust backtrace，
+排查问题请用 debug 构建。
+
 - macOS：生成 `Info.plist`（图标、单实例、图片 UTI 关联）与 hardened runtime 的 ad-hoc 签名；
   正式分发才需要 `CODESIGN_IDENTITY` / `NOTARIZE=1`。
 - Linux：包含 `bin/`、desktop entry、hicolor 图标；WSL2 建议 Ubuntu 22.04 基线。
@@ -315,6 +319,7 @@ Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质�
 8. 受限沙箱才会出现 `~/Library` 写入告警，正常 IDE/终端不会出现。
 9. 原生文件面板必须用 `beginWithCompletionHandler:` 异步打开；在 action 回调里 `runModal`
    会嵌套 AppKit 事件循环并重入 GPUI 的 `App` RefCell（`RefCell already borrowed` → abort）。
+10. release 构建 strip 符号且 `panic = "abort"`：崩溃没有 Rust backtrace；排查问题用 debug 构建。
 
 ## 测试与 CI
 

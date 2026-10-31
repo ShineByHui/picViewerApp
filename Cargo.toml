@@ -1,6 +1,6 @@
 [package]
 name = "picViewerApp"
-version = "7.0.41"
+version = "7.0.42"
 edition = "2024"
 rust-version = "1.99"
 description = "A qView-style image viewer UI built with Rust and GPUI"
@@ -74,6 +74,13 @@ debug = false
 
 [profile.release]
 lto = "thin"
+# One codegen unit gives LLVM the whole crate to inline across modules; release
+# builds get slower, the binary gets smaller. Strip symbols because release
+# diagnostics come from the debug build, and abort on panic so the binary does
+# not carry the unwinding tables.
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
 
 [[example]]
 name = "snapshot"
