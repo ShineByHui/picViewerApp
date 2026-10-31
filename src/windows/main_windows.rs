@@ -178,8 +178,34 @@ pub fn save_active_window_geometry(cx: &mut App) {
 }
 pub fn refresh_menus(cx: &mut App) {
     prune_main_windows(cx);
-    cx.global_mut::<AppState>().prefs.audit_recents_if_due();
+    let audit = cx.global_mut::<AppState>().prefs.begin_recents_audit();
     cx.set_menus(app_menu::build(cx));
+    if let Some(paths) = audit {
+        spawn_recents_audit(cx, paths);
+    }
+}
+/// Prune missing recents on a background thread, then rebuild the menus only
+/// if the list actually changed.
+fn spawn_recents_audit(cx: &mut App, paths: Vec<String>) {
+    let task = cx.background_executor().spawn(async move {
+        paths
+            .into_iter()
+            .filter(|path| std::path::Path::new(path).is_file())
+            .collect::<std::collections::HashSet<_>>()
+    });
+    cx.spawn(async move |cx| {
+        let existing = task.await;
+        cx.update(|cx| {
+            let changed = {
+                let state = cx.global_mut::<AppState>();
+                state.prefs.finish_recents_audit(&existing)
+            };
+            if changed {
+                cx.set_menus(app_menu::build(cx));
+            }
+        });
+    })
+    .detach();
 }
 /// Let every other main window release cache entries when the process-wide
 /// budget is exceeded. The caller has already trimmed its own cache.

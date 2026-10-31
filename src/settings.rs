@@ -20,6 +20,9 @@ use crate::shortcuts;
 pub const CONFIG_DIR_NAME: &str = "picViewerApp";
 pub const CONFIG_FILE_NAME: &str = "settings.json";
 
+/// Minimum spacing between recents filesystem audits.
+const RECENTS_AUDIT_INTERVAL: Duration = Duration::from_secs(2);
+
 /// Ordered schema migrations. `config_schema` is an index into this table;
 /// older files without the field are treated as schema 0.
 type Migration = fn(&mut Preferences);
@@ -315,6 +318,9 @@ pub struct Preferences {
     /// Last time the recents list was checked against the filesystem.
     #[serde(skip)]
     last_recents_audit: Option<Instant>,
+    /// True while a background recents audit is running.
+    #[serde(skip)]
+    recents_audit_inflight: bool,
 }
 
 impl Default for Preferences {
@@ -331,6 +337,7 @@ impl Default for Preferences {
             last_update_check: None,
             config_warning: None,
             last_recents_audit: None,
+            recents_audit_inflight: false,
         }
     }
 }
@@ -474,22 +481,64 @@ impl Preferences {
         self.recents.retain(|recent| recent.path != entry.path);
         self.recents.insert(0, entry);
         self.recents.truncate(10);
-        self.audit_recents_if_due();
     }
 
-    /// Audit at most once per interval. Menu rebuilds and image navigation are
-    /// frequent, and each audit stats up to ten paths.
+    /// Audit at most once per interval. Used by the context menu, which needs
+    /// a current list immediately; regular menu refreshes use the background
+    /// [`Preferences::begin_recents_audit`] path instead.
     pub fn audit_recents_if_due(&mut self) {
-        const INTERVAL: Duration = Duration::from_secs(2);
         let now = Instant::now();
         if self
             .last_recents_audit
-            .is_some_and(|last| now.duration_since(last) < INTERVAL)
+            .is_some_and(|last| now.duration_since(last) < RECENTS_AUDIT_INTERVAL)
         {
             return;
         }
         self.last_recents_audit = Some(now);
         self.audit_recents();
+    }
+
+    /// Snapshot the recents paths for a background audit, or return `None`
+    /// when one is already running / not due. If recents are disabled the list
+    /// is cleared here so the caller's menu build sees the change.
+    pub(crate) fn begin_recents_audit(&mut self) -> Option<Vec<String>> {
+        if !self.options.save_recents {
+            self.recents.clear();
+            return None;
+        }
+        if self.recents_audit_inflight {
+            return None;
+        }
+        let now = Instant::now();
+        if self
+            .last_recents_audit
+            .is_some_and(|last| now.duration_since(last) < RECENTS_AUDIT_INTERVAL)
+        {
+            return None;
+        }
+        self.recents_audit_inflight = true;
+        Some(
+            self.recents
+                .iter()
+                .map(|recent| recent.path.clone())
+                .collect(),
+        )
+    }
+
+    /// Apply a background audit's result. Returns whether the menu contents
+    /// changed and therefore need to be rebuilt.
+    pub(crate) fn finish_recents_audit(
+        &mut self,
+        existing: &std::collections::HashSet<String>,
+    ) -> bool {
+        self.recents_audit_inflight = false;
+        self.last_recents_audit = Some(Instant::now());
+        let before = self.recents.len();
+        let mut seen = std::collections::HashSet::new();
+        self.recents
+            .retain(|recent| existing.contains(&recent.path) && seen.insert(recent.path.clone()));
+        self.recents.truncate(10);
+        before != self.recents.len()
     }
 
     /// Match qView's recents audit: remove missing files and duplicates, then
@@ -694,6 +743,36 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn background_recents_audit_prunes_missing_entries() {
+        let path = std::env::temp_dir().join(format!(
+            "picviewer-recents-background-{}.png",
+            std::process::id()
+        ));
+        fs::write(&path, b"x").unwrap();
+
+        let mut prefs = Preferences {
+            recents: vec![
+                RecentFile::new(path.display().to_string()),
+                RecentFile::new("/definitely/missing/picviewer-background.png"),
+            ],
+            ..Default::default()
+        };
+        let paths = prefs.begin_recents_audit().expect("audit should be due");
+        assert!(prefs.recents_audit_inflight);
+        assert!(prefs.begin_recents_audit().is_none(), "only one at a time");
+
+        let existing: std::collections::HashSet<String> = paths
+            .into_iter()
+            .filter(|path| Path::new(path).is_file())
+            .collect();
+        assert!(prefs.finish_recents_audit(&existing));
+        assert_eq!(prefs.recents.len(), 1);
+        assert!(!prefs.recents_audit_inflight);
+
+        let _ = fs::remove_file(path);
     }
 
     #[test]
