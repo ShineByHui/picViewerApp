@@ -11,11 +11,7 @@ use std::fmt;
 pub enum ImageErrorKind {
     Io,
     Metadata,
-    Unsupported,
     Decode,
-    TooLarge,
-    Animation,
-    Svg,
     Color,
     Transform,
     Cancelled,
@@ -86,11 +82,7 @@ pub enum FileOpErrorKind {
     Trash,
     Restore,
     Rename,
-    Reveal,
-    Save,
     OpenWith,
-    InvalidName,
-    AlreadyExists,
     Io,
     Other,
 }
@@ -148,10 +140,7 @@ impl From<&str> for FileOpError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlatformErrorKind {
-    Dialog,
     Http,
-    UpdateFeed,
-    Io,
     Other,
 }
 
@@ -220,6 +209,12 @@ mod tests {
             error.with_kind(ImageErrorKind::Io).kind(),
             ImageErrorKind::Io
         );
+    }
+
+    #[test]
+    fn specific_error_kinds_survive_coarse_classification() {
+        let error = ImageError::new(ImageErrorKind::Io, "missing").or_kind(ImageErrorKind::Decode);
+        assert_eq!(error.kind(), ImageErrorKind::Io);
     }
 
     #[test]

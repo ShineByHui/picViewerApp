@@ -204,14 +204,19 @@ impl ImageDocument {
         let fallback;
         let (path, bytes, in_memory) = match source {
             ImageSource::File { path } => {
-                let file =
-                    fs::File::open(path).map_err(|err| format!("could not read file: {err}"))?;
+                let file = fs::File::open(path).map_err(|err| {
+                    ImageError::new(ImageErrorKind::Io, format!("could not read file: {err}"))
+                })?;
                 mapping = unsafe { memmap2::Mmap::map(&file).ok() };
                 match &mapping {
                     Some(mapping) => (path, &mapping[..], false),
                     None => {
-                        fallback =
-                            fs::read(path).map_err(|err| format!("could not read file: {err}"))?;
+                        fallback = fs::read(path).map_err(|err| {
+                            ImageError::new(
+                                ImageErrorKind::Io,
+                                format!("could not read file: {err}"),
+                            )
+                        })?;
                         (path, &fallback[..], false)
                     }
                 }
