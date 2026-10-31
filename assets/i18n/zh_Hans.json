@@ -355,5 +355,8 @@
 "shortcut/Flip": "垂直翻转",
 "shortcut/Close All": "关闭所有",
 "Clipboard": "剪贴板",
-"Memory": "内存"
+"Memory": "内存",
+"Reload": "重新加载",
+"The file may have been moved or deleted.": "文件可能已被移动或删除。",
+"The image header could not be read.": "无法读取图片头部信息。"
 }

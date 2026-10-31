@@ -220,34 +220,61 @@ impl MainWindow {
                     ),
             );
         } else if let Some(error) = &self.session.image_error {
-            viewport = viewport.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .text_color(rgb(foreground))
-                            .child(crate::i18n::t("Unable to open image")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(0x9A9A9F))
-                            .child(self.session.title_text.clone()),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(460.))
-                            .text_size(px(11.5))
-                            .text_color(rgb(0x8A8A8F))
-                            .child(error.to_string()),
-                    ),
-            );
+            let error_kind = error.kind();
+            let can_reload = self.session.file_path().is_some();
+            let mut error_view = div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .text_color(rgb(foreground))
+                        .child(crate::i18n::t("Unable to open image")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(0x9A9A9F))
+                        .child(self.session.title_text.clone()),
+                )
+                .child(
+                    div()
+                        .max_w(px(460.))
+                        .text_size(px(11.5))
+                        .text_color(rgb(0x8A8A8F))
+                        .child(error.to_string()),
+                );
+            if error_kind == ImageErrorKind::Io {
+                error_view = error_view.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(rgb(0x8A8A8F))
+                        .child(crate::i18n::t("The file may have been moved or deleted.")),
+                );
+                if can_reload {
+                    error_view = error_view.child(crate::ui::widgets::button(
+                        cx,
+                        "reload-error",
+                        "Reload",
+                        false,
+                        true,
+                        palette,
+                        |this, _window, cx| this.reload_file(cx),
+                    ));
+                }
+            } else if error_kind == ImageErrorKind::Metadata {
+                error_view = error_view.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(rgb(0x8A8A8F))
+                        .child(crate::i18n::t("The image header could not be read.")),
+                );
+            }
+            viewport = viewport.child(error_view);
         } else if self.session.loading {
             viewport = viewport.child(
                 div()
