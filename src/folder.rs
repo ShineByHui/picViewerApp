@@ -55,7 +55,7 @@ impl Folder {
             platform.is_network_path(&dir),
         );
         let mut read_error: Option<String> = None;
-        let mut entries: Vec<ScanEntry> = Vec::new();
+        let mut candidates: Vec<ScanCandidate> = Vec::new();
         match fs::read_dir(&dir) {
             Ok(read_dir) => {
                 for entry in read_dir {
@@ -89,28 +89,35 @@ impl Folder {
                     if !extension_match && !settings.allow_mime_content_detection {
                         continue;
                     }
-                    let metadata = if needs_metadata {
-                        match &file_type {
-                            Some(file_type) if !file_type.is_symlink() => entry.metadata().ok(),
-                            _ => fs::metadata(&path).ok(),
-                        }
-                    } else {
-                        None
-                    };
-                    if settings.skip_hidden
-                        && platform.is_hidden_with_metadata(&path, metadata.as_ref())
-                    {
-                        continue;
-                    }
-                    let matched = extension_match
-                        || (settings.allow_mime_content_detection && detect_decodable_image(&path));
-                    if !matched {
-                        continue;
-                    }
-                    entries.push(ScanEntry { path, metadata });
+                    candidates.push(ScanCandidate {
+                        path,
+                        extension_match,
+                        metadata: None,
+                    });
                 }
             }
             Err(error) => read_error = Some(error.to_string()),
+        }
+        if needs_metadata {
+            read_metadata_parallel(&mut candidates);
+        }
+        let mut entries: Vec<ScanEntry> = Vec::with_capacity(candidates.len() + 1);
+        for candidate in candidates {
+            if settings.skip_hidden
+                && platform.is_hidden_with_metadata(&candidate.path, candidate.metadata.as_ref())
+            {
+                continue;
+            }
+            let matched = candidate.extension_match
+                || (settings.allow_mime_content_detection
+                    && detect_decodable_image(&candidate.path));
+            if !matched {
+                continue;
+            }
+            entries.push(ScanEntry {
+                path: candidate.path,
+                metadata: candidate.metadata,
+            });
         }
 
         if !entries.iter().any(|entry| entry.path == current) {
@@ -329,6 +336,46 @@ impl Folder {
 fn scan_needs_metadata(settings: &Settings, hidden_uses_metadata: bool, network: bool) -> bool {
     matches!(settings.sort_mode, 1..=3)
         || (settings.skip_hidden && hidden_uses_metadata && !network)
+}
+
+/// An entry that passed the cheap checks and may need metadata.
+struct ScanCandidate {
+    path: PathBuf,
+    /// Matched by extension; no content probe is needed for these.
+    extension_match: bool,
+    metadata: Option<fs::Metadata>,
+}
+
+/// Read metadata for scan candidates, using a few threads for large folders.
+///
+/// Date/size sorting and the hidden flag can both need one `stat` per image.
+/// A serial pass over a large network folder takes seconds, while SMB/NFS
+/// handle several outstanding lookups well; small folders stay on one thread
+/// to avoid the overhead.
+fn read_metadata_parallel(candidates: &mut [ScanCandidate]) {
+    const PARALLEL_THRESHOLD: usize = 32;
+    const MAX_THREADS: usize = 8;
+
+    let threads = std::thread::available_parallelism()
+        .map(|threads| threads.get())
+        .unwrap_or(1)
+        .min(MAX_THREADS);
+    if threads <= 1 || candidates.len() < PARALLEL_THRESHOLD {
+        for candidate in candidates {
+            candidate.metadata = fs::metadata(&candidate.path).ok();
+        }
+        return;
+    }
+    let chunk_size = candidates.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        for chunk in candidates.chunks_mut(chunk_size) {
+            scope.spawn(move || {
+                for candidate in chunk {
+                    candidate.metadata = fs::metadata(&candidate.path).ok();
+                }
+            });
+        }
+    });
 }
 
 /// A directory entry together with the metadata the scan already read.
@@ -762,6 +809,25 @@ mod tests {
             folder.current().cloned(),
             Some(std::path::absolute(&current).unwrap())
         );
+    }
+
+    #[test]
+    fn parallel_metadata_keeps_hidden_filtering_and_size_order() {
+        let dir = TempDir::new();
+        dir.touch(".hidden.png", b"x");
+        for index in 0..40 {
+            dir.touch(&format!("img{index:02}.png"), &vec![0u8; index + 1]);
+        }
+        let current = dir.path().join("img00.png");
+        let settings = Settings {
+            sort_mode: 3,
+            ..Default::default()
+        };
+        let folder = Folder::scan(&current, &settings).unwrap();
+
+        // The hidden file is filtered after the parallel metadata pass.
+        assert_eq!(folder.len(), 40);
+        assert_eq!(folder.entries()[0], dir.path().join("img39.png"));
     }
 
     #[test]
