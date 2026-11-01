@@ -50,6 +50,12 @@ fn write_png(path: &PathBuf, color: [u8; 4]) {
         .unwrap();
 }
 
+fn write_jpeg(path: &PathBuf, width: u32, height: u32) {
+    image::RgbImage::from_pixel(width, height, image::Rgb([20, 40, 60]))
+        .save(path)
+        .unwrap();
+}
+
 fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, Entity<MainWindow>) {
     let (handle, view) = cx.update(|cx| {
         gpui_kit::open_window(
@@ -66,6 +72,54 @@ fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, E
         .expect("open test window")
     });
     (handle.downcast::<Root>().expect("Root window"), view)
+}
+
+#[gpui::test]
+async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
+    let dir = temp_dir("proxy");
+    let path = dir.join("huge.jpg");
+    // Just over the 24MP proxy trigger.
+    write_jpeg(&path, 6000, 4200);
+
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, path);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
+    assert!(
+        cx.update(|cx| view.read(cx).is_proxy()),
+        "a 25MP JPEG should load as a proxy"
+    );
+
+    // Zoom to 1:1; sync_window_state starts the full-resolution reload.
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.zoom_for_test(1.0, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| !cx.update(|cx| view.read(cx).is_proxy()));
+
+    // Zoom back out; the saved proxy should be restored.
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.zoom_for_test(0.1, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).is_proxy()));
 }
 
 #[gpui::test]

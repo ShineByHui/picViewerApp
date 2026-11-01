@@ -884,6 +884,22 @@ impl MainWindow {
         self.session.document.is_some() && !self.session.loading
     }
 
+    /// Whether the installed document is a downscaled proxy. Used by UI tests.
+    #[doc(hidden)]
+    pub fn is_proxy(&self) -> bool {
+        self.session
+            .document
+            .as_ref()
+            .is_some_and(ImageDocument::is_proxy)
+    }
+
+    /// Test-only zoom entry point so integration tests can drive the proxy
+    /// upgrade/downgrade without synthesising scroll events.
+    #[doc(hidden)]
+    pub fn zoom_for_test(&mut self, target: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_to_scale(target, None, window, cx);
+    }
+
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let fullscreen = !window.is_fullscreen();
         window.toggle_fullscreen();
