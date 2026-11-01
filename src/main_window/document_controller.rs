@@ -1,6 +1,13 @@
 use super::*;
 use crate::folder::FolderReadError;
 
+/// Result of a folder-scan task. Reusing the installed folder skips the walk
+/// when the directory mtime has not changed since the previous scan.
+enum ScanWork {
+    Reuse,
+    Scanned(Option<Folder>),
+}
+
 impl MainWindow {
     /// Synchronously load an image. Used when opening a window so the first
     /// frame already has its image; navigation reloads in the background.
@@ -128,6 +135,24 @@ impl MainWindow {
             return;
         }
 
+        // Opening another file in the same directory should not re-walk a large
+        // folder when nothing changed. Revalidation only needs one stat; a
+        // folder that failed to read is never reused, so granting permission
+        // and reopening retries the scan.
+        let reuse = if rescan && same_key {
+            self.session.folder.as_ref().and_then(|folder| {
+                if folder.read_error().is_some()
+                    || folder.dir.as_path() != key.dir.as_path()
+                    || !folder.contains(path)
+                {
+                    return None;
+                }
+                folder.dir_modified()
+            })
+        } else {
+            None
+        };
+
         // Keep the old folder only while rescanning the same directory; it is
         // still valid for navigation until the new entries arrive.
         if self
@@ -147,29 +172,60 @@ impl MainWindow {
         self.publish_menu_state(cx);
 
         let scan_path = path.to_path_buf();
+        let scan_dir = self
+            .session
+            .folder_scan_key
+            .as_ref()
+            .map(|key| key.dir.clone());
         // Directory walks can be long on network folders; keep them below the
         // foreground decode/resample work that the user is waiting on.
         let task = cx
             .background_executor()
             .spawn_with_priority(Priority::Low, async move {
                 let started = Instant::now();
-                let scanned = Folder::scan(&scan_path, &settings);
+                let work = match reuse {
+                    Some(previous) => {
+                        let unchanged = scan_dir
+                            .and_then(|dir| std::fs::metadata(dir).ok())
+                            .and_then(|meta| meta.modified().ok())
+                            == Some(previous);
+                        if unchanged {
+                            ScanWork::Reuse
+                        } else {
+                            ScanWork::Scanned(Folder::scan(&scan_path, &settings))
+                        }
+                    }
+                    None => ScanWork::Scanned(Folder::scan(&scan_path, &settings)),
+                };
                 crate::log_debug!(
-                    "folder scan {} took {:?}",
+                    "folder scan {} took {:?} (reuse={})",
                     scan_path.display(),
-                    started.elapsed()
+                    started.elapsed(),
+                    matches!(work, ScanWork::Reuse)
                 );
-                scanned
+                work
             });
         cx.spawn(async move |this, cx| {
-            let scanned = task.await;
+            let work = task.await;
             this.update(cx, |this, cx| {
                 if this.session.folder_scan_generation != generation {
                     return;
                 }
                 this.session.folder_scan_inflight = false;
-                match scanned {
-                    Some(mut folder) => {
+                match work {
+                    ScanWork::Reuse => {
+                        let current = this
+                            .session
+                            .pending_path
+                            .clone()
+                            .or_else(|| this.session.file_path_owned());
+                        if let Some(current) = current
+                            && let Some(folder) = this.session.folder.as_mut()
+                        {
+                            folder.select(&current);
+                        }
+                    }
+                    ScanWork::Scanned(Some(mut folder)) => {
                         // The user may have navigated while the scan ran.
                         if let Some(current) = this
                             .session
@@ -193,7 +249,7 @@ impl MainWindow {
                             None => this.session.folder_read_error_dir = None,
                         }
                     }
-                    None => this.session.folder = None,
+                    ScanWork::Scanned(None) => this.session.folder = None,
                 }
                 this.publish_menu_state(cx);
                 this.schedule_preload(cx);

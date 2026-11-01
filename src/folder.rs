@@ -20,6 +20,9 @@ pub struct Folder {
     pub dir: PathBuf,
     entries: Vec<PathBuf>,
     index: usize,
+    /// Directory mtime captured after the scan; used to skip a rescan when the
+    /// same folder is opened again and nothing changed.
+    dir_modified: Option<SystemTime>,
     /// Set when the directory itself could not be read; the folder then only
     /// contains the file that was opened.
     read_error: Option<FolderReadError>,
@@ -155,10 +158,15 @@ impl Folder {
             .position(|entry| entry.path == current)
             .unwrap_or(0);
 
+        // Capture the directory signature after reading it, so a later
+        // revalidation compares against the listing that was actually scanned.
+        let dir_modified = fs::metadata(&dir).and_then(|meta| meta.modified()).ok();
+
         Some(Self {
             dir,
             entries: entries.into_iter().map(|entry| entry.path).collect(),
             index,
+            dir_modified,
             read_error,
         })
     }
@@ -190,6 +198,11 @@ impl Folder {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Directory mtime captured by the scan, when the platform exposes it.
+    pub fn dir_modified(&self) -> Option<SystemTime> {
+        self.dir_modified
     }
 
     /// The directory read error, when the scan could only keep the opened
@@ -816,6 +829,14 @@ mod tests {
             FolderReadError::from_io(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         assert_eq!(error.kind, std::io::ErrorKind::PermissionDenied);
         assert!(!error.message.is_empty());
+    }
+
+    #[test]
+    fn scan_captures_the_directory_signature() {
+        let dir = TempDir::new();
+        let current = dir.touch("photo.png", b"x");
+        let folder = Folder::scan(&current, &Settings::default()).unwrap();
+        assert!(folder.dir_modified().is_some());
     }
 
     #[test]
