@@ -13,7 +13,7 @@ pub fn open_url(cx: &mut App, url: String) {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         open_alert(
             cx,
-            "Only http:// and https:// URLs are supported.".to_string(),
+            crate::i18n::t("Only http:// and https:// URLs are supported.").to_string(),
         );
         return;
     }
@@ -136,7 +136,7 @@ pub fn open_url(cx: &mut App, url: String) {
             Ok(None) => {}
             Err(error) => {
                 crate::log_warn!("download failed ({:?}): {error}", error.kind());
-                cx.update(|cx| open_alert(cx, error));
+                cx.update(|cx| open_alert(cx, crate::ui::error_text::platform_message(&error)));
             }
         }
     })

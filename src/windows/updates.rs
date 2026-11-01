@@ -89,7 +89,12 @@ pub fn check_updates(cx: &mut App, startup: bool) {
             }
         };
         let Some((latest, download)) = parse_release(&parsed) else {
-            cx.update(|cx| open_alert(cx, "Update feed did not contain a version.".to_string()));
+            cx.update(|cx| {
+                open_alert(
+                    cx,
+                    crate::i18n::t("Update feed did not contain a version.").to_string(),
+                )
+            });
             return;
         };
         let now = unix_now();

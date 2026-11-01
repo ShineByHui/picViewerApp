@@ -158,9 +158,12 @@ pub(crate) fn format_and_dimensions<R: BufRead + Seek>(
     let reader = reader
         .with_guessed_format()
         .map_err(|err| format!("could not detect image format: {err}"))?;
-    let format = reader
-        .format()
-        .ok_or_else(|| "unsupported or unknown image format".to_string())?;
+    let format = reader.format().ok_or_else(|| {
+        ImageError::new(
+            ImageErrorKind::Unsupported,
+            "unsupported or unknown image format",
+        )
+    })?;
     let mut decoder = reader
         .into_decoder()
         .map_err(|err| format!("could not create decoder: {err}"))?;

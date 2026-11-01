@@ -5,7 +5,7 @@ use super::*;
 impl MainWindow {
     fn report_file_error(cx: &mut Context<Self>, error: crate::errors::FileOpError) {
         crate::log_warn!("file operation failed ({:?}): {error}", error.kind());
-        crate::windows::open_alert(cx, error);
+        crate::windows::open_alert(cx, crate::ui::error_text::file_op_message(&error));
     }
 
     pub(super) fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {

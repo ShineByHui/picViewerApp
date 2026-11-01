@@ -241,5 +241,18 @@
 "shortcut/Show in Explorer": "在檔案總管裡顯示",
 "Scanning...": "正在掃描…",
 "Could not read the folder {}: {}": "無法讀取資料夾 {}：{}",
-"If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.": "如果這是網路卷或外接卷，請在「系統設定 → 隱私權與安全性 → 檔案與資料夾」中允許 picViewerApp 存取。"
+"If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.": "如果這是網路卷或外接卷，請在「系統設定 → 隱私權與安全性 → 檔案與資料夾」中允許 picViewerApp 存取。",
+"This image format is not supported.": "不支援此圖片格式。",
+"The image data could not be decoded.": "無法解碼圖片資料。",
+"The image's color profile could not be applied.": "無法套用圖片的色彩設定。",
+"The image could not be transformed.": "無法轉換圖片。",
+"The image could not be opened.": "無法開啟圖片。",
+"The file cannot be deleted.": "無法刪除該檔案。",
+"The file could not be moved to the {}.": "無法將檔案移至{}。",
+"The file could not be restored.": "無法還原該檔案。",
+"The file could not be renamed.": "無法重新命名該檔案。",
+"The file could not be opened with the selected app.": "無法用所選應用程式開啟該檔案。",
+"The file operation failed.": "檔案操作失敗。",
+"The download failed.": "下載失敗。",
+"(Error {})": "(錯誤代碼 {})"
 }

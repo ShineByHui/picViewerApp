@@ -574,7 +574,7 @@ impl MainWindow {
         if let Err(error) = crate::platform::current().open_with(&path, &app.path) {
             let error = error.or_kind(FileOpErrorKind::OpenWith);
             crate::log_warn!("could not open with app ({:?}): {error}", error.kind());
-            crate::windows::open_alert(cx, error);
+            crate::windows::open_alert(cx, crate::ui::error_text::file_op_message(&error));
         }
     }
 
@@ -723,7 +723,9 @@ impl MainWindow {
                 self.refresh_file_info(cx);
                 cx.notify();
             }
-            Err(error) => crate::windows::open_alert(cx, error.to_string()),
+            Err(error) => {
+                crate::windows::open_alert(cx, crate::ui::error_text::image_message(&error))
+            }
         }
     }
 

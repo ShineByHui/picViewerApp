@@ -84,6 +84,8 @@ cargo build --release --offline
 2. **窗口内菜单栏只存在于 Windows/Linux**：`main_window/menu_bar.rs` 由 `menu_bar_enabled`
    （Settings → Show menubar，默认关）控制；macOS 用系统菜单栏，所以该选项在 macOS 隐藏。
    新增菜单项时改 `context_menu.rs` 的 `*_menu_entries()`，右键菜单与菜单栏会同时生效。
+3. **macOS TCC 授权会随重建变化**：ad-hoc 签名重新打包后，桌面/网络卷权限可能重新询问；
+   读目录失败时应用会弹出提示并附带系统设置路径。遇到「只能看到一张图」先检查这里。
 
 ## 6. 测试与验证
 

@@ -57,7 +57,7 @@ impl OpenWithDialog {
             return;
         };
         if let Err(error) = crate::platform::current().open_with(&target, &app.path) {
-            crate::windows::open_alert(cx, error);
+            crate::windows::open_alert(cx, crate::ui::error_text::file_op_message(&error));
         } else {
             crate::ui::window::hide_window(window);
         }

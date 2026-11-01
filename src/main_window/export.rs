@@ -72,7 +72,7 @@ impl MainWindow {
 fn save_frame_to(document: ImageDocument, frame: usize, path: PathBuf, cx: &mut gpui_kit::App) {
     let task = cx.background_executor().spawn(async move {
         let Some(png) = document.frame_png_bytes(frame) else {
-            return Err("Could not encode the current frame.".to_string());
+            return Err(crate::i18n::t("Could not encode the current frame.").to_string());
         };
         std::fs::write(&path, png)
             .map_err(|error| crate::i18n::tf("Could not save frame: {}", &[&error.to_string()]))

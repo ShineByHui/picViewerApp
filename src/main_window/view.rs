@@ -246,33 +246,31 @@ impl MainWindow {
                         .max_w(px(460.))
                         .text_size(px(11.5))
                         .text_color(rgb(0x8A8A8F))
-                        .child(error.to_string()),
-                );
-            if error_kind == ImageErrorKind::Io {
-                error_view = error_view.child(
+                        .child(crate::ui::error_text::image_summary(error_kind)),
+                )
+                .child(
                     div()
+                        .max_w(px(460.))
                         .text_size(px(11.5))
                         .text_color(rgb(0x8A8A8F))
-                        .child(crate::i18n::t("The file may have been moved or deleted.")),
-                );
-                if can_reload {
-                    error_view = error_view.child(crate::ui::widgets::button(
-                        cx,
-                        "reload-error",
-                        "Reload",
-                        false,
-                        true,
-                        palette,
-                        |this, _window, cx| this.reload_file(cx),
-                    ));
-                }
-            } else if error_kind == ImageErrorKind::Metadata {
-                error_view = error_view.child(
+                        .child(error.message().to_string()),
+                )
+                .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(11.))
                         .text_color(rgb(0x8A8A8F))
-                        .child(crate::i18n::t("The image header could not be read.")),
+                        .child(crate::ui::error_text::image_error_code(error)),
                 );
+            if error_kind == ImageErrorKind::Io && can_reload {
+                error_view = error_view.child(crate::ui::widgets::button(
+                    cx,
+                    "reload-error",
+                    crate::i18n::t("Reload"),
+                    false,
+                    true,
+                    palette,
+                    |this, _window, cx| this.reload_file(cx),
+                ));
             }
             viewport = viewport.child(error_view);
         } else if self.session.loading {

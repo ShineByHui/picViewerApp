@@ -361,5 +361,18 @@
 "The image header could not be read.": "无法读取图片头部信息。",
 "Scanning...": "正在扫描…",
 "Could not read the folder {}: {}": "无法读取文件夹 {}：{}",
-"If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.": "如果这是网络卷或外置卷，请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 picViewerApp 访问。"
+"If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.": "如果这是网络卷或外置卷，请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 picViewerApp 访问。",
+"This image format is not supported.": "不支持此图片格式。",
+"The image data could not be decoded.": "无法解码图片数据。",
+"The image's color profile could not be applied.": "无法应用图片的色彩配置。",
+"The image could not be transformed.": "无法变换图片。",
+"The image could not be opened.": "无法打开图片。",
+"The file cannot be deleted.": "无法删除该文件。",
+"The file could not be moved to the {}.": "无法将文件移至{}。",
+"The file could not be restored.": "无法恢复该文件。",
+"The file could not be renamed.": "无法重命名该文件。",
+"The file could not be opened with the selected app.": "无法用所选应用打开该文件。",
+"The file operation failed.": "文件操作失败。",
+"The download failed.": "下载失败。",
+"(Error {})": "(错误代码 {})"
 }

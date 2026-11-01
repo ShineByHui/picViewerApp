@@ -34,6 +34,8 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 
 - macOS：生成 `Info.plist`（图标、单实例、图片 UTI 关联）与 hardened runtime 的 ad-hoc 签名；
   正式分发才需要 `CODESIGN_IDENTITY` / `NOTARIZE=1`。
+- 重新打包/重新 ad-hoc 签名后，macOS 可能把 App 当作新的客户端重新询问桌面/网络卷权限；
+  在「隐私与安全性 → 文件与文件夹」里重新允许即可（读目录失败时 App 也会提示该路径）。
 - Linux：包含 `bin/`、desktop entry、hicolor 图标；WSL2 建议 Ubuntu 22.04 基线。
 - Windows：`build.rs` 用 `assets/app.rc` 把 `assets/icon.ico` 编入 exe。
 - 图标源文件是 `assets/icon.svg`（生成脚本的输入）；`assets/icon-original.svg` 是原始 SVG
@@ -144,7 +146,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 
 | 项目 | 状态 |
 | --- | --- |
-| i18n 细节 | MIME、技术错误、部分应用名仍可能英文 |
+| i18n 细节 | MIME 类型与 Open With 应用名按 qView 保留原文；错误页/文件操作错误有本地化摘要，底层解码细节仍可能英文 |
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；超大图自动降采样需按缩放重新解码，暂未实现 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |

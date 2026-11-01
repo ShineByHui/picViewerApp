@@ -103,8 +103,10 @@ impl PromptDialog {
                 if !crate::platform::current().is_valid_file_name(&new_name) {
                     crate::windows::open_alert(
                         cx,
-                        "File names cannot be empty, be '.' or '..', or contain '/' or '\\'."
-                            .to_string(),
+                        crate::i18n::t(
+                            "File names cannot be empty, be '.' or '..', or contain '/' or '\\'.",
+                        )
+                        .to_string(),
                     );
                     return;
                 }
@@ -115,7 +117,7 @@ impl PromptDialog {
                 if !url.starts_with("http://") && !url.starts_with("https://") {
                     crate::windows::open_alert(
                         cx,
-                        "Only http:// and https:// URLs are supported.".to_string(),
+                        crate::i18n::t("Only http:// and https:// URLs are supported.").to_string(),
                     );
                     return;
                 }

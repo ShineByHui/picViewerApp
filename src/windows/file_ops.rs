@@ -66,7 +66,7 @@ pub fn choose_open_with_app(cx: &mut App, target: PathBuf) {
             let target = target.clone();
             cx.update(move |cx| {
                 if let Err(error) = crate::platform::current().open_with(&target, &app) {
-                    open_alert(cx, error);
+                    open_alert(cx, crate::ui::error_text::file_op_message(&error));
                 }
             });
         }
@@ -96,13 +96,16 @@ pub fn perform_delete(cx: &mut App, path: PathBuf, permanent: bool, remember: bo
 /// Rename the current file and update the viewer.
 pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
     let Some(parent) = path.parent() else {
-        open_alert(cx, "Could not determine the file's folder.".to_string());
+        open_alert(
+            cx,
+            crate::i18n::t("Could not determine the file's folder.").to_string(),
+        );
         return;
     };
     if !crate::platform::current().is_valid_file_name(&new_name) {
         open_alert(
             cx,
-            "The file name is not valid on this platform.".to_string(),
+            crate::i18n::t("The file name is not valid on this platform.").to_string(),
         );
         return;
     }
@@ -123,7 +126,7 @@ pub fn perform_rename(cx: &mut App, path: PathBuf, new_name: String) {
     if let Err(error) = crate::platform::current().rename(&path, &target) {
         let error = error.or_kind(crate::errors::FileOpErrorKind::Rename);
         crate::log_warn!("rename failed ({:?}): {error}", error.kind());
-        open_alert(cx, error);
+        open_alert(cx, crate::ui::error_text::file_op_message(&error));
         return;
     }
     if let Some(view) = view_for_image_path(cx, &path).or_else(|| active_main_view(cx)) {

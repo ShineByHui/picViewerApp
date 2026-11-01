@@ -11,11 +11,29 @@ use std::fmt;
 pub enum ImageErrorKind {
     Io,
     Metadata,
+    Unsupported,
     Decode,
     Color,
     Transform,
     Cancelled,
     Other,
+}
+
+impl ImageErrorKind {
+    /// Numeric code matching Qt's `QImageReader::ImageReaderError`, which is
+    /// what qView appends to its error message as `(Error N)`.
+    pub fn qview_error_code(self) -> u8 {
+        match self {
+            // FileNotFoundError
+            Self::Io => 1,
+            // UnsupportedFormatError
+            Self::Unsupported => 3,
+            // InvalidDataError
+            Self::Metadata | Self::Decode => 4,
+            // UnknownError
+            Self::Color | Self::Transform | Self::Cancelled | Self::Other => 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +216,15 @@ impl From<&str> for PlatformError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qview_error_codes_match_qt_image_reader() {
+        assert_eq!(ImageErrorKind::Io.qview_error_code(), 1);
+        assert_eq!(ImageErrorKind::Unsupported.qview_error_code(), 3);
+        assert_eq!(ImageErrorKind::Metadata.qview_error_code(), 4);
+        assert_eq!(ImageErrorKind::Decode.qview_error_code(), 4);
+        assert_eq!(ImageErrorKind::Color.qview_error_code(), 0);
+    }
 
     #[test]
     fn image_error_preserves_kind_and_message() {
