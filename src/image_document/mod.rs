@@ -71,6 +71,22 @@ fn decode_cap(total: Option<u64>) -> u64 {
     }
 }
 
+fn decode_limit_error(width: u32, height: u32, limit: u64) -> ImageError {
+    format!(
+        "image is too large to decode safely ({}x{}, limit {} MiB)",
+        width,
+        height,
+        limit / (1024 * 1024)
+    )
+    .into()
+}
+
+/// Whether the scaled JPEG proxy path may run before enforcing the full-decode
+/// limit. The fallback path re-checks the limit if scaling is unavailable.
+fn jpeg_proxy_skips_limit(allow_proxy: bool, format: ImageFormat) -> bool {
+    allow_proxy && format == ImageFormat::Jpeg
+}
+
 /// Static stills above this many pixels are downscaled to
 /// [`PROXY_PIXEL_BUDGET`] for display; the full resolution is reloaded when
 /// the user zooms in far enough to need it.
@@ -463,14 +479,12 @@ impl ImageDocument {
             None => ImageMeta::read_with_bytes(path, bytes)?,
         };
         let decode_limit = max_decoded_bytes();
-        if meta.width as u64 * meta.height as u64 * 4 > decode_limit {
-            return Err(format!(
-                "image is too large to decode safely ({}x{}, limit {} MiB)",
-                meta.width,
-                meta.height,
-                decode_limit / (1024 * 1024)
-            )
-            .into());
+        let exceeds_limit = meta.width as u64 * meta.height as u64 * 4 > decode_limit;
+        // JPEG proxies decode at a reduced DCT size, so they can safely handle a
+        // source larger than the full-decode limit; the fallback below re-checks
+        // when the scaled decode is not possible (CMYK/16-bit/corrupt).
+        if exceeds_limit && !jpeg_proxy_skips_limit(allow_proxy, meta.format) {
+            return Err(decode_limit_error(meta.width, meta.height, decode_limit));
         }
         let name = path
             .file_name()
@@ -542,6 +556,9 @@ impl ImageDocument {
             );
             document.is_proxy = (width, height) != full_dimensions;
             return Ok(document);
+        }
+        if exceeds_limit {
+            return Err(decode_limit_error(meta.width, meta.height, decode_limit));
         }
 
         // GIF and animated WebP are streamed here; APNG is handled by its own
@@ -1896,6 +1913,13 @@ mod tests {
             decode_cap(Some(128 * 1024 * 1024 * 1024)),
             4 * 1024 * 1024 * 1024
         );
+    }
+
+    #[test]
+    fn jpeg_proxy_path_can_skip_the_full_decode_limit() {
+        assert!(jpeg_proxy_skips_limit(true, ImageFormat::Jpeg));
+        assert!(!jpeg_proxy_skips_limit(false, ImageFormat::Jpeg));
+        assert!(!jpeg_proxy_skips_limit(true, ImageFormat::Png));
     }
 
     #[test]
