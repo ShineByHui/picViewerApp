@@ -56,6 +56,20 @@ pub(super) fn preload_budget(mode: i32) -> u64 {
     }
 }
 
+/// Offsets to preload around the folder cursor.
+///
+/// Network shares only look at the next image: one decode at a time keeps the
+/// shared link free for the image the user is actually opening.
+fn preload_offsets(network: bool, distance: isize) -> Vec<isize> {
+    if network {
+        vec![1]
+    } else {
+        (-distance..=distance)
+            .filter(|offset| *offset != 0)
+            .collect()
+    }
+}
+
 /// Decoded-image cache, in-flight decodes and preload bookkeeping for one
 /// window. It owns the byte accounting; the window only decides what to load.
 #[derive(Default)]
@@ -67,10 +81,17 @@ pub(super) struct DocumentService {
     pub(super) cache_budget: u64,
     /// Paths currently probing metadata before a preload decode starts.
     pub(super) preload_inflight: HashSet<PathBuf>,
+    /// Paths whose preload decode is now running.
+    pub(super) preload_decoding: HashSet<PathBuf>,
     pub(super) preload_mode: i32,
 }
 
 impl DocumentService {
+    /// Metadata probes plus preload decodes currently in flight.
+    pub(super) fn preloads_in_flight(&self) -> usize {
+        self.preload_inflight.len() + self.preload_decoding.len()
+    }
+
     pub(super) fn has_load_job(&self, path: &Path) -> bool {
         self.load_jobs
             .keys()
@@ -246,6 +267,7 @@ impl DocumentService {
                 let Some(job) = this.service.load_jobs.remove(&key) else {
                     return;
                 };
+                this.service.preload_decoding.remove(&key.0);
                 if job.cache_result
                     && mode == color_mode(cx)
                     && let Ok(document) = &result
@@ -332,6 +354,7 @@ impl DocumentService {
                 if this.service.cache_budget == 0 || this.service.cache.contains_key(&path) {
                     return;
                 }
+                this.service.preload_decoding.insert(path.clone());
                 this.service.start_load_job(
                     path,
                     rotation,
@@ -364,11 +387,16 @@ impl DocumentService {
             return;
         };
         let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
-        let paths: Vec<PathBuf> = (-distance..=distance)
-            .filter(|offset| *offset != 0)
-            .filter_map(|offset| folder.peek(offset, settings.loop_folders_enabled).cloned())
-            .collect();
-        for path in paths {
+        let network = crate::platform::current().is_network_path(&folder.dir);
+        for offset in preload_offsets(network, distance) {
+            // A network share is a single link; keep at most one preload
+            // (probe or decode) so it cannot compete with the foreground load.
+            if network && self.preloads_in_flight() > 0 {
+                break;
+            }
+            let Some(path) = folder.peek(offset, settings.loop_folders_enabled).cloned() else {
+                continue;
+            };
             self.spawn_preload(path, rotation, mode, current_path.clone(), cx);
         }
     }
@@ -438,5 +466,17 @@ mod tests {
         };
         assert!(service.take_cached(&path, 0, other_mode).is_none());
         assert!(service.cache.is_empty());
+    }
+
+    #[test]
+    fn network_preload_only_looks_one_image_ahead() {
+        assert_eq!(preload_offsets(true, 1), vec![1]);
+        assert_eq!(preload_offsets(true, 4), vec![1]);
+    }
+
+    #[test]
+    fn local_preload_checks_both_directions() {
+        assert_eq!(preload_offsets(false, 1), vec![-1, 1]);
+        assert_eq!(preload_offsets(false, 4), vec![-4, -3, -2, -1, 1, 2, 3, 4]);
     }
 }
