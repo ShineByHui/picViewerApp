@@ -1,4 +1,5 @@
 use super::*;
+use crate::folder::FolderReadError;
 
 impl MainWindow {
     /// Synchronously load an image. Used when opening a window so the first
@@ -184,7 +185,7 @@ impl MainWindow {
                             folder.len(),
                             folder.read_error()
                         );
-                        let read_error = folder.read_error().map(str::to_string);
+                        let read_error = folder.read_error().cloned();
                         let dir = folder.dir.clone();
                         this.session.folder = Some(folder);
                         match read_error {
@@ -205,16 +206,27 @@ impl MainWindow {
 
     /// Tell the user why the folder only contains the opened file. Repeated
     /// scans of the same directory (every Finder open) report the error once.
-    fn report_folder_read_error(&mut self, dir: &Path, error: &str, cx: &mut Context<Self>) {
-        crate::log_warn!("could not read folder {}: {error}", dir.display());
+    fn report_folder_read_error(
+        &mut self,
+        dir: &Path,
+        error: &FolderReadError,
+        cx: &mut Context<Self>,
+    ) {
+        crate::log_warn!("could not read folder {}: {}", dir.display(), error.message);
         if self.session.folder_read_error_dir.as_deref() == Some(dir) {
             return;
         }
         self.session.folder_read_error_dir = Some(dir.to_path_buf());
-        let message = crate::i18n::tf(
+        let mut message = crate::i18n::tf(
             "Could not read the folder {}: {}",
-            &[&dir.display().to_string(), error],
+            &[&dir.display().to_string(), &error.message],
         );
+        if error.kind == std::io::ErrorKind::PermissionDenied
+            && let Some(hint) = crate::platform::current().folder_access_hint()
+        {
+            message.push_str("\n\n");
+            message.push_str(&crate::i18n::t(hint));
+        }
         crate::windows::open_alert(cx, message);
     }
 

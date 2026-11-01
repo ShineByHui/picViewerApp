@@ -360,5 +360,6 @@
 "The file may have been moved or deleted.": "文件可能已被移动或删除。",
 "The image header could not be read.": "无法读取图片头部信息。",
 "Scanning...": "正在扫描…",
-"Could not read the folder {}: {}": "无法读取文件夹 {}：{}"
+"Could not read the folder {}: {}": "无法读取文件夹 {}：{}",
+"If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.": "如果这是网络卷或外置卷，请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 picViewerApp 访问。"
 }

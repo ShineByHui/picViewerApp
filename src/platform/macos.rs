@@ -79,6 +79,11 @@ impl FileManager for MacPlatform {
     fn hidden_needs_metadata(&self) -> bool {
         true
     }
+    fn folder_access_hint(&self) -> Option<&'static str> {
+        Some(
+            "If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.",
+        )
+    }
     fn is_network_path(&self, path: &Path) -> bool {
         use objc2::rc::{Retained, autoreleasepool};
         use objc2::runtime::AnyObject;

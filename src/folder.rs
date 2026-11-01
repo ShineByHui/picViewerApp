@@ -22,7 +22,24 @@ pub struct Folder {
     index: usize,
     /// Set when the directory itself could not be read; the folder then only
     /// contains the file that was opened.
-    read_error: Option<String>,
+    read_error: Option<FolderReadError>,
+}
+
+/// A directory read failure, keeping the OS error kind so the UI can offer
+/// platform-specific guidance (for example macOS network-volume permissions).
+#[derive(Debug, Clone)]
+pub struct FolderReadError {
+    pub message: String,
+    pub kind: std::io::ErrorKind,
+}
+
+impl FolderReadError {
+    fn from_io(error: std::io::Error) -> Self {
+        Self {
+            message: error.to_string(),
+            kind: error.kind(),
+        }
+    }
 }
 
 impl Folder {
@@ -54,7 +71,7 @@ impl Folder {
             platform.hidden_needs_metadata(),
             platform.is_network_path(&dir),
         );
-        let mut read_error: Option<String> = None;
+        let mut read_error: Option<FolderReadError> = None;
         let mut candidates: Vec<ScanCandidate> = Vec::new();
         match fs::read_dir(&dir) {
             Ok(read_dir) => {
@@ -62,7 +79,7 @@ impl Folder {
                     let entry = match entry {
                         Ok(entry) => entry,
                         Err(error) => {
-                            read_error.get_or_insert_with(|| error.to_string());
+                            read_error.get_or_insert_with(|| FolderReadError::from_io(error));
                             continue;
                         }
                     };
@@ -96,7 +113,7 @@ impl Folder {
                     });
                 }
             }
-            Err(error) => read_error = Some(error.to_string()),
+            Err(error) => read_error = Some(FolderReadError::from_io(error)),
         }
         if needs_metadata {
             read_metadata_parallel(&mut candidates);
@@ -177,8 +194,8 @@ impl Folder {
 
     /// The directory read error, when the scan could only keep the opened
     /// file (typically a permission/TCC denial or a vanished network share).
-    pub fn read_error(&self) -> Option<&str> {
-        self.read_error.as_deref()
+    pub fn read_error(&self) -> Option<&FolderReadError> {
+        self.read_error.as_ref()
     }
 
     pub fn current(&self) -> Option<&PathBuf> {
@@ -791,6 +808,14 @@ mod tests {
         let path = folder.random().unwrap();
         assert_ne!(folder.index(), before);
         assert!(folder.entries().contains(&path));
+    }
+
+    #[test]
+    fn read_error_keeps_the_os_error_kind() {
+        let error =
+            FolderReadError::from_io(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(error.kind, std::io::ErrorKind::PermissionDenied);
+        assert!(!error.message.is_empty());
     }
 
     #[test]

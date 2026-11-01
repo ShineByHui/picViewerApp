@@ -70,6 +70,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
   <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>LSMultipleInstancesProhibited</key><true/>
+  <key>NSDesktopFolderUsageDescription</key><string>picViewerApp needs access to your Desktop folder to open images stored there.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>picViewerApp needs access to your Documents folder to open images stored there.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>picViewerApp needs access to your Downloads folder to open images stored there.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>picViewerApp needs access to network volumes to open images stored on SMB, AFP, and NFS shares.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>picViewerApp needs access to removable volumes to open images stored there.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>

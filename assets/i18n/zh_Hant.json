@@ -240,5 +240,6 @@
 "shortcut/Show in File Manager": "開啟所在資料夾",
 "shortcut/Show in Explorer": "在檔案總管裡顯示",
 "Scanning...": "正在掃描…",
-"Could not read the folder {}: {}": "無法讀取資料夾 {}：{}"
+"Could not read the folder {}: {}": "無法讀取資料夾 {}：{}",
+"If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.": "如果這是網路卷或外接卷，請在「系統設定 → 隱私權與安全性 → 檔案與資料夾」中允許 picViewerApp 存取。"
 }

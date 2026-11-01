@@ -142,6 +142,12 @@ pub trait FileManager: Send + Sync {
         false
     }
 
+    /// Extra guidance when a folder cannot be read because of a permission
+    /// denial, or `None` when the platform has nothing specific to suggest.
+    fn folder_access_hint(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether a plain file name is valid on this platform.
     fn is_valid_file_name(&self, name: &str) -> bool {
         common::is_valid_file_name(name)
@@ -464,6 +470,12 @@ mod tests {
     #[test]
     fn local_root_is_not_a_network_path() {
         assert!(!current().is_network_path(Path::new("/")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_suggests_privacy_settings_for_folder_access() {
+        assert!(current().folder_access_hint().is_some());
     }
 
     #[cfg(windows)]
