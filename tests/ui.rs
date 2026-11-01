@@ -229,6 +229,70 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Reload must bypass the directory-mtime reuse fast path: adding an image
+/// while the directory timestamp is unchanged still has to refresh the
+/// listing. std cannot open a directory on Windows, so the mtime restore is
+/// Unix-only; the Windows path is covered by the platform-gated menu tests and
+/// manual verification.
+#[cfg(unix)]
+#[gpui::test]
+async fn reload_forces_a_folder_rescan(cx: &mut TestAppContext) {
+    let dir = temp_dir("reload");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+    // The config directory lives inside the scanned folder in these tests;
+    // create it up front so a later settings write cannot bump the parent's
+    // mtime after it has been captured.
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+
+    // SAFETY: set before this app's state is initialised, matching the other
+    // UI tests; the test binary owns the environment for its own app.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, a.clone());
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
+    assert_eq!(cx.update(|cx| view.read(cx).folder_len_for_test()), Some(1));
+
+    // Add a second image but keep the timestamp the scan recorded, so a
+    // regular open would reuse the stale one-entry listing.
+    let scanned_at = std::fs::metadata(&dir).unwrap().modified().unwrap();
+    write_png(&dir.join("b.png"), [0, 0, 255, 255]);
+    let directory = std::fs::File::open(&dir).unwrap();
+    directory
+        .set_times(std::fs::FileTimes::new().set_modified(scanned_at))
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(&dir).unwrap().modified().unwrap(),
+        scanned_at,
+        "the directory must look unchanged for the reuse path to be exercised"
+    );
+
+    cx.dispatch_action(handle.into(), picviewer::actions::ReloadFile);
+
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).folder_ready() && view.read(cx).folder_len_for_test() == Some(2)
+        })
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..200 {
         cx.run_until_parked();

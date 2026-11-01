@@ -369,7 +369,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 
 ```bash
 cargo build
-cargo test --lib          # 121 passed + 4 ignored
+cargo test --lib          # 153 passed + 6 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```
@@ -378,6 +378,9 @@ cargo clippy --all-targets
   `visible()` 恒为 false，所以文件顶部加了 `#![cfg(not(target_os = "macos"))]`，macOS 上是 0 例。
 - `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 断言隐藏窗口被复用，
   其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
+- `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级、键盘导航和
+  Reload 强制重扫（目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
+  上无法打开目录句柄设置时间戳。
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
   Windows/Linux 尚未实机运行。
 - 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；

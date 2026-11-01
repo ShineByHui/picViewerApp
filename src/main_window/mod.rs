@@ -886,6 +886,13 @@ impl MainWindow {
         !self.session.folder_scan_inflight && self.session.folder.is_some()
     }
 
+    /// Number of entries in the installed folder. Used by UI tests that check
+    /// whether Reload re-walked the directory.
+    #[doc(hidden)]
+    pub fn folder_len_for_test(&self) -> Option<usize> {
+        self.session.folder.as_ref().map(Folder::len)
+    }
+
     /// Whether a decoded document is installed and no load is in flight.
     #[doc(hidden)]
     pub fn image_ready(&self) -> bool {
