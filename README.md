@@ -145,19 +145,19 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 项目 | 状态 |
 | --- | --- |
 | i18n 细节 | MIME、技术错误、部分应用名仍可能英文 |
-| CI 首跑 | workflow 已提交，未在真实 runner 验证 |
+| CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；超大图自动降采样需按缩放重新解码，暂未实现 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
 | 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
+| 自动发布 | 暂缓：安装包、签名/公证与发布流程尚未排期 |
 
-按性价比排序的下一步：
+当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
-1. **CI 首跑**：三平台 workflow 真跑一次，修依赖。
-2. **跨平台实机**：Windows/Linux 跑一遍回收站、窗口内菜单栏、Settings 平台可见项。
-3. **收尾体验**：最近文件系统图标（原生菜单受 GPUI `MenuItem` 无图标字段限制，自绘菜单已有）。
-4. **性能**：用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample，再决定超大图降采样/分段加载。
-5. **分发**：deb/rpm/msi；正式签名/公证只在公开发布前做。
+1. **功能与体验收尾**：最近文件系统图标、右键菜单辅助功能等。
+2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样先做设计。
+3. **跨平台实机**：有 Windows/Linux 机器时再验证回收站、窗口内菜单栏、Settings 可见项。
+4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、deb/rpm/msi、签名/公证与自动发布。
 
 ## 运行
 
