@@ -56,13 +56,17 @@ pub(super) fn preload_budget(mode: i32) -> u64 {
     }
 }
 
+/// A metadata probe faster than this suggests the share can handle an extra
+/// preload without competing with the foreground image.
+const FAST_NETWORK_PROBE_MS: f64 = 200.0;
+
 /// Offsets to preload around the folder cursor.
 ///
-/// Network shares only look at the next image: one decode at a time keeps the
-/// shared link free for the image the user is actually opening.
-fn preload_offsets(network: bool, distance: isize) -> Vec<isize> {
+/// Network shares start with one image ahead; a fast probe then allows the
+/// previous neighbour too. Local folders always use the configured distance.
+fn preload_offsets(network: bool, distance: isize, fast: bool) -> Vec<isize> {
     if network {
-        vec![1]
+        if fast { vec![1, -1] } else { vec![1] }
     } else {
         (-distance..=distance)
             .filter(|offset| *offset != 0)
@@ -85,6 +89,10 @@ pub(super) struct DocumentService {
     pub(super) preload_inflight: HashSet<PathBuf>,
     /// Paths whose preload decode is now running.
     pub(super) preload_decoding: HashSet<PathBuf>,
+    /// EWMA of metadata-probe duration; `None` until one has been measured.
+    pub(super) preload_probe_ms: Option<f64>,
+    /// Whether the last preload schedule targeted a network share.
+    pub(super) preload_network: bool,
     pub(super) preload_mode: i32,
 }
 
@@ -92,6 +100,16 @@ impl DocumentService {
     /// Metadata probes plus preload decodes currently in flight.
     pub(super) fn preloads_in_flight(&self) -> usize {
         self.preload_inflight.len() + self.preload_decoding.len()
+    }
+
+    /// Feed one probe duration into the EWMA used to throttle network
+    /// preloads.
+    pub(super) fn record_preload_probe(&mut self, elapsed: std::time::Duration) {
+        let millis = elapsed.as_secs_f64() * 1000.0;
+        self.preload_probe_ms = Some(match self.preload_probe_ms {
+            Some(previous) => previous * 0.7 + millis * 0.3,
+            None => millis,
+        });
     }
 
     pub(super) fn has_load_job(&self, path: &Path) -> bool {
@@ -332,39 +350,43 @@ impl DocumentService {
             .spawn_with_priority(Priority::Low, async move {
                 let started = Instant::now();
                 let probe = crate::image_document::ImageMeta::read(&background_path);
+                let elapsed = started.elapsed();
                 crate::log_debug!(
-                    "preload probe {} took {:?}",
-                    background_path.display(),
-                    started.elapsed()
+                    "preload probe {} took {elapsed:?}",
+                    background_path.display()
                 );
-                match probe {
+                let outcome = match probe {
                     Ok(meta) => {
                         if meta.file_size > budget / 2
                             || meta.width as u64 * meta.height as u64 * 4 > budget
                         {
-                            return PreloadProbe::Skip;
+                            PreloadProbe::Skip
+                        } else {
+                            const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
+                            let extension = background_path
+                                .extension()
+                                .and_then(|extension| extension.to_str())
+                                .map(|extension| extension.to_ascii_lowercase());
+                            let animated = matches!(
+                                meta.format,
+                                image::ImageFormat::Gif | image::ImageFormat::WebP
+                            ) || matches!(extension.as_deref(), Some("apng"));
+                            if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
+                                PreloadProbe::Skip
+                            } else {
+                                PreloadProbe::Decode(Some(meta))
+                            }
                         }
-                        const MAX_PRELOADED_ANIMATION_FILE: u64 = 16 * 1024 * 1024;
-                        let extension = background_path
-                            .extension()
-                            .and_then(|extension| extension.to_str())
-                            .map(|extension| extension.to_ascii_lowercase());
-                        let animated = matches!(
-                            meta.format,
-                            image::ImageFormat::Gif | image::ImageFormat::WebP
-                        ) || matches!(extension.as_deref(), Some("apng"));
-                        if animated && meta.file_size > MAX_PRELOADED_ANIMATION_FILE {
-                            return PreloadProbe::Skip;
-                        }
-                        PreloadProbe::Decode(Some(meta))
                     }
                     Err(_) => PreloadProbe::Decode(None),
-                }
+                };
+                (outcome, elapsed)
             });
 
         cx.spawn(async move |this, cx| {
-            let probe = task.await;
+            let (probe, elapsed) = task.await;
             this.update(cx, |this, cx| {
+                this.service.record_preload_probe(elapsed);
                 this.service.preload_inflight.remove(&path);
                 let PreloadProbe::Decode(meta) = probe else {
                     return;
@@ -406,10 +428,24 @@ impl DocumentService {
         };
         let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
         let network = crate::platform::current().is_network_path(&folder.dir);
-        for offset in preload_offsets(network, distance) {
-            // A network share is a single link; keep at most one preload
-            // (probe or decode) so it cannot compete with the foreground load.
-            if network && self.preloads_in_flight() > 0 {
+        if network && !self.preload_network {
+            // Measurements from a local folder say nothing about this share.
+            self.preload_probe_ms = None;
+        }
+        self.preload_network = network;
+        let fast = network
+            && self
+                .preload_probe_ms
+                .is_some_and(|millis| millis < FAST_NETWORK_PROBE_MS);
+        let max_in_flight = if network {
+            if fast { 2 } else { 1 }
+        } else {
+            usize::MAX
+        };
+        for offset in preload_offsets(network, distance, fast) {
+            // A network share is a single link; keep the in-flight preload
+            // count low so it cannot compete with the foreground load.
+            if self.preloads_in_flight() >= max_in_flight {
                 break;
             }
             let Some(path) = folder.peek(offset, settings.loop_folders_enabled).cloned() else {
@@ -498,14 +534,29 @@ mod tests {
     }
 
     #[test]
-    fn network_preload_only_looks_one_image_ahead() {
-        assert_eq!(preload_offsets(true, 1), vec![1]);
-        assert_eq!(preload_offsets(true, 4), vec![1]);
+    fn network_preload_starts_with_one_image_and_widens_when_fast() {
+        assert_eq!(preload_offsets(true, 1, false), vec![1]);
+        assert_eq!(preload_offsets(true, 4, false), vec![1]);
+        assert_eq!(preload_offsets(true, 4, true), vec![1, -1]);
     }
 
     #[test]
     fn local_preload_checks_both_directions() {
-        assert_eq!(preload_offsets(false, 1), vec![-1, 1]);
-        assert_eq!(preload_offsets(false, 4), vec![-4, -3, -2, -1, 1, 2, 3, 4]);
+        assert_eq!(preload_offsets(false, 1, false), vec![-1, 1]);
+        assert_eq!(preload_offsets(false, 1, true), vec![-1, 1]);
+        assert_eq!(
+            preload_offsets(false, 4, false),
+            vec![-4, -3, -2, -1, 1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn preload_probe_ewma_smooths_the_measurement() {
+        let mut service = DocumentService::default();
+        service.record_preload_probe(std::time::Duration::from_millis(100));
+        assert_eq!(service.preload_probe_ms, Some(100.0));
+        service.record_preload_probe(std::time::Duration::from_millis(200));
+        let value = service.preload_probe_ms.unwrap();
+        assert!((value - 130.0).abs() < 0.001);
     }
 }
