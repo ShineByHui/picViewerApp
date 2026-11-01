@@ -552,33 +552,71 @@ fn cached_file_icon(path: &Path) -> Option<AppIcon> {
 
 /// Render a file/bundle icon into 32x32 RGBA.
 ///
-/// NSImage's TIFF preview can use 16-bit float samples that the `image` TIFF
-/// decoder rejects, so AppKit re-encodes it as PNG first.
+/// The icon is drawn straight into a small device-RGB bitmap instead of going
+/// through `TIFFRepresentation` → NSBitmapImageRep → re-encoded PNG → `image`
+/// decode: that round trip cost hundreds of milliseconds per application icon
+/// and made the first right-click ("Open With" submenu) freeze for seconds.
 fn load_file_icon(app: &Path) -> Option<AppIcon> {
-    use objc2::rc::autoreleasepool;
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
-    use objc2_foundation::{NSDictionary, NSString};
+    use objc2::{AnyThread, rc::autoreleasepool};
+    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSWorkspace};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
+    const SIZE: isize = 32;
     let path = app.to_str()?;
-    let png = autoreleasepool(|_pool| {
+    autoreleasepool(|_pool| {
         let workspace = NSWorkspace::sharedWorkspace();
         let ns_path = NSString::from_str(path);
         let image = workspace.iconForFile(&ns_path);
-        let tiff = image.TIFFRepresentation()?;
-        let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
-        let properties = NSDictionary::new();
-        // SAFETY: `properties` is an empty, correctly typed dictionary.
-        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties) }
-            .map(|data| data.to_vec())
-    })?;
-    let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok()?;
-    let resized = image::imageops::resize(
-        &decoded.to_rgba8(),
-        32,
-        32,
-        image::imageops::FilterType::Lanczos3,
-    );
-    Some((resized.width(), resized.height(), resized.into_raw()))
+
+        // SAFETY: the plane pointer is null, which asks AppKit to allocate the
+        // bitmap; the remaining parameters describe the 32x32 RGBA layout.
+        // The plain initializer uses premultiplied alpha (the bitmap-format
+        // variant with straight alpha cannot back an NSGraphicsContext), so
+        // the pixels are unpremultiplied before they are returned.
+        let rep = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(),
+                std::ptr::null_mut(),
+                SIZE,
+                SIZE,
+                8,
+                4,
+                true,
+                false,
+                NSDeviceRGBColorSpace,
+                SIZE * 4,
+                32,
+            )
+        }?;
+        let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&context));
+        image.drawInRect(NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(SIZE as f64, SIZE as f64),
+        ));
+        NSGraphicsContext::restoreGraphicsState_class();
+
+        let data = rep.bitmapData();
+        if data.is_null() {
+            return None;
+        }
+        // The bitmap uses NSDeviceRGBColorSpace, so an sRGB source color is
+        // written unchanged; callers convert it to the window space later.
+        let mut bytes =
+            unsafe { std::slice::from_raw_parts(data, (SIZE * SIZE * 4) as usize) }.to_vec();
+        for pixel in bytes.chunks_exact_mut(4) {
+            let alpha = pixel[3] as u32;
+            if alpha == 0 {
+                pixel[..3].fill(0);
+            } else if alpha < 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = ((*channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
+        Some((SIZE as u32, SIZE as u32, bytes))
+    })
 }
 
 fn url_to_path(url: &objc2_foundation::NSURL) -> Option<PathBuf> {

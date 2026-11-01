@@ -1,4 +1,36 @@
+use std::{cell::RefCell, path::Path};
+
 use super::*;
+
+/// Rendered file/app icon images, keyed by path.
+///
+/// Menu entries are rebuilt on every frame while the menu is open; without this
+/// cache each frame would create a fresh `RenderImage`, run the ICC conversion
+/// again and upload another atlas tile. The map is bounded because recents
+/// change over time.
+fn cached_icon_image(
+    path: &Path,
+    load: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
+) -> Option<Arc<RenderImage>> {
+    thread_local! {
+        static ICONS: RefCell<HashMap<PathBuf, Option<Arc<RenderImage>>>> =
+            RefCell::new(HashMap::new());
+    }
+    ICONS.with(|cache| {
+        if let Some(icon) = cache.borrow().get(path) {
+            return icon.clone();
+        }
+        let icon = load().and_then(|(width, height, rgba)| {
+            crate::image_document::render_image_from_rgba(width, height, rgba)
+        });
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), icon.clone());
+        icon
+    })
+}
 
 /// Shortcut hint for `key`, spelled the way this platform writes it.
 ///
@@ -30,7 +62,9 @@ impl MainWindow {
     }
 
     pub fn open_context_menu_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        cx.global_mut::<AppState>().prefs.audit_recents_if_due();
+        // Recents are pruned by the background audit started with the native
+        // menus; doing it here stat()ed every recent path (often SMB) before
+        // the menu could appear.
         // A menu bar dropdown and the right-click menu never share the screen.
         self.chrome.menu_bar = None;
         self.context_menu = Some(ContextMenuState {
@@ -108,11 +142,9 @@ impl MainWindow {
                 8 => Box::new(Recent9),
                 _ => Box::new(Recent10),
             };
-            let icon = platform
-                .file_icon_rgba(std::path::Path::new(&recent.path))
-                .and_then(|(width, height, rgba)| {
-                    crate::image_document::render_image_from_rgba(width, height, rgba)
-                });
+            let icon = cached_icon_image(Path::new(&recent.path), || {
+                platform.file_icon_rgba(Path::new(&recent.path))
+            });
             entries.push(MenuEntry {
                 label: recent.name.clone().into(),
                 icon: icon.is_none().then_some(icons::IMAGE),
@@ -138,11 +170,7 @@ impl MainWindow {
         if let Some(path) = self.session.file_path() {
             let apps = platform.list_open_with_apps(path, Some(8));
             for (index, app) in apps.iter().take(8).enumerate() {
-                let icon = platform
-                    .app_icon_rgba(&app.path)
-                    .and_then(|(width, height, rgba)| {
-                        crate::image_document::render_image_from_rgba(width, height, rgba)
-                    });
+                let icon = cached_icon_image(&app.path, || platform.app_icon_rgba(&app.path));
                 entries.push(Self::open_with_entry(index, &app.name, icon));
             }
             if !entries.is_empty() {

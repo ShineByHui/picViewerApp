@@ -96,7 +96,8 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 - **原生 macOS 菜单栏**：picViewerApp / File / Edit / View / Go / Tools / Window / Help，
   菜单项、分隔线、enablement 与 qView `ActionManager` 对齐。
 - **右键菜单**：自绘（GPUI 无原生 context menu API），带 Material 图标、快捷键提示、
-  子菜单、悬停高亮、边缘翻转。
+  子菜单、悬停高亮、边缘翻转。Open Recent / Open With 的系统图标直接画进 32×32 位图，
+  渲染后的 `RenderImage` 按路径缓存；菜单每帧重建条目时不会重复转色或上传纹理。
 - **Settings**：顶部标签页 Window / Image / Miscellaneous / Shortcuts，选项、顺序、
   默认值、控件联动对齐 qView；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
   36 条快捷键表（双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。
