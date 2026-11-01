@@ -289,6 +289,22 @@ impl MainWindow {
             );
         }
 
+        if self.session.proxy_upgrade.is_some() {
+            viewport = viewport.child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .left(px(8.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .bg(gpui_kit::rgba(0x000000AA))
+                    .text_size(px(11.))
+                    .text_color(rgb(0xFFFFFF))
+                    .child(crate::i18n::t("Loading full resolution…")),
+            );
+        }
+
         let mut content = div().flex().flex_col().size_full();
         if menu_bar_visible {
             content = content.child(self.render_menu_bar(cx, palette));

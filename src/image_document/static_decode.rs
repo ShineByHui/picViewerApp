@@ -43,7 +43,7 @@ pub(crate) fn finish_single_frame(
         .saturating_mul(height as u64)
         .saturating_mul(4)
         .saturating_mul(frames.len() as u64);
-    if decoded_bytes > MAX_DECODED_BYTES {
+    if decoded_bytes > super::max_decoded_bytes() {
         return Err("image is too large to decode safely".to_string().into());
     }
     let frame_count = frames.len();

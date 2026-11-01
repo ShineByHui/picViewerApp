@@ -148,6 +148,12 @@ pub trait FileManager: Send + Sync {
         None
     }
 
+    /// Total physical memory in bytes, when the platform exposes it. Used to
+    /// bound a single image decode so a huge file cannot exhaust RAM.
+    fn total_memory(&self) -> Option<u64> {
+        None
+    }
+
     /// Whether a plain file name is valid on this platform.
     fn is_valid_file_name(&self, name: &str) -> bool {
         common::is_valid_file_name(name)
@@ -476,6 +482,12 @@ mod tests {
     #[test]
     fn macos_suggests_privacy_settings_for_folder_access() {
         assert!(current().folder_access_hint().is_some());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn total_memory_is_reported() {
+        assert!(current().total_memory().unwrap_or(0) > 0);
     }
 
     #[cfg(windows)]

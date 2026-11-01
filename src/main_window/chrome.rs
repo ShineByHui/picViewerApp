@@ -153,6 +153,7 @@ impl MainWindow {
             {
                 self.start_proxy_upgrade(cx);
             }
+            self.maybe_downgrade_proxy(zoom, scale_factor, cx);
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
             if self.resample.last_zoom != Some(zoom_key) {
                 self.resample.last_zoom = Some(zoom_key);

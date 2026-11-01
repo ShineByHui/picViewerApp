@@ -713,6 +713,9 @@ impl MainWindow {
                 self.session.document = Some(transformed.clone());
                 self.service
                     .set_current_document_bytes(transformed.memory_estimate());
+                if let Some(backup) = self.session.proxy_backup.take() {
+                    self.session.proxy_backup = backup.transformed(transform).ok();
+                }
                 self.session.image_width = transformed.meta.width;
                 self.session.image_height = transformed.meta.height;
                 self.reset_animation(cx);

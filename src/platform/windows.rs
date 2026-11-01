@@ -24,6 +24,7 @@ const DRIVE_REMOTE: u32 = 4;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetDriveTypeW(lp_root_path_name: *const u16) -> u32;
+    fn GetPhysicallyInstalledSystemMemory(total_memory_in_kilobytes: *mut u64) -> i32;
 }
 
 impl FileManager for WindowsPlatform {
@@ -122,6 +123,12 @@ impl FileManager for WindowsPlatform {
     }
     fn hidden_needs_metadata(&self) -> bool {
         true
+    }
+    fn total_memory(&self) -> Option<u64> {
+        let mut kilobytes = 0u64;
+        // SAFETY: the pointer is valid for one `u64` write.
+        let ok = unsafe { GetPhysicallyInstalledSystemMemory(&mut kilobytes) } != 0;
+        ok.then(|| kilobytes.saturating_mul(1024))
     }
     fn is_network_path(&self, path: &Path) -> bool {
         use std::path::{Component, Prefix};

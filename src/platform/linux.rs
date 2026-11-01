@@ -49,6 +49,12 @@ impl FileManager for LinuxPlatform {
             .map(|_| ())
             .map_err(|error| FileOpError::from(format!("could not open folder: {error}")))
     }
+    fn total_memory(&self) -> Option<u64> {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = text.lines().find(|line| line.starts_with("MemTotal:"))?;
+        let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kilobytes.saturating_mul(1024))
+    }
     fn is_hidden(&self, path: &Path) -> bool {
         path.file_name()
             .map(|name| name.to_string_lossy().starts_with('.'))

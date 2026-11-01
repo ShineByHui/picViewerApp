@@ -79,6 +79,10 @@ impl FileManager for MacPlatform {
     fn hidden_needs_metadata(&self) -> bool {
         true
     }
+    fn total_memory(&self) -> Option<u64> {
+        use objc2_foundation::NSProcessInfo;
+        Some(NSProcessInfo::processInfo().physicalMemory())
+    }
     fn folder_access_hint(&self) -> Option<&'static str> {
         Some(
             "If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.",

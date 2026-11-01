@@ -254,5 +254,6 @@
 "The file could not be opened with the selected app.": "無法用所選應用程式開啟該檔案。",
 "The file operation failed.": "檔案操作失敗。",
 "The download failed.": "下載失敗。",
-"(Error {})": "(錯誤代碼 {})"
+"(Error {})": "(錯誤代碼 {})",
+"Loading full resolution…": "正在載入完整解析度…"
 }

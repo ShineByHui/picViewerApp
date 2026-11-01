@@ -31,6 +31,9 @@ pub(super) struct DocumentSession {
     pub(super) proxy_upgrade: Option<(u64, u16)>,
     /// Set after a failed upgrade so the next frame does not retry forever.
     pub(super) proxy_upgrade_failed: bool,
+    /// Proxy document kept while the full-resolution version is displayed, so
+    /// zooming back out can release the full pixels without another decode.
+    pub(super) proxy_backup: Option<ImageDocument>,
     /// Last directory whose scan failed, so the error dialog is shown once.
     pub(super) folder_read_error_dir: Option<PathBuf>,
     pub(super) loading: bool,
@@ -65,6 +68,7 @@ impl Default for DocumentSession {
             folder_scan_progress: None,
             proxy_upgrade: None,
             proxy_upgrade_failed: false,
+            proxy_backup: None,
             folder_read_error_dir: None,
             loading: false,
             load_token: 0,

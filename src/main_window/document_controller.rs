@@ -39,6 +39,7 @@ impl MainWindow {
         self.session.pending_path = Some(path.clone());
         self.session.proxy_upgrade = None;
         self.session.proxy_upgrade_failed = false;
+        self.session.proxy_backup = None;
         if self.session.document.is_none() {
             self.session.origin = Some(DocumentOrigin::File(path.clone()));
             self.session.title_text = path
@@ -378,6 +379,8 @@ impl MainWindow {
                             // with the current state.
                             return;
                         }
+                        // Keep the proxy for an inexpensive zoom-out.
+                        this.session.proxy_backup = this.session.document.take();
                         this.session.document = Some(document.clone());
                         this.service
                             .set_current_document_bytes(document.memory_estimate());
@@ -404,6 +407,40 @@ impl MainWindow {
             .ok();
         })
         .detach();
+    }
+
+    /// Release the full-resolution pixels when the zoom falls back below the
+    /// proxy density, restoring the saved proxy without another decode.
+    pub(super) fn maybe_downgrade_proxy(
+        &mut self,
+        scale: f32,
+        pixel_ratio: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backup) = self.session.proxy_backup.as_ref() else {
+            return;
+        };
+        let Some(document) = self.session.document.as_ref() else {
+            return;
+        };
+        if document.is_proxy()
+            || backup.origin.file_path() != document.origin.file_path()
+            || scale * pixel_ratio >= backup.proxy_scale() * 0.8
+        {
+            return;
+        }
+        let Some(backup) = self.session.proxy_backup.take() else {
+            return;
+        };
+        let bytes = backup.memory_estimate();
+        self.session.document = Some(backup);
+        self.service.set_current_document_bytes(bytes);
+        self.resample.target = None;
+        self.resample.resampled = None;
+        self.resample.last_zoom = None;
+        self.resample.clear_animation_resamples();
+        crate::log_debug!("released full-resolution pixels; back to proxy");
+        cx.notify();
     }
 
     /// Tell the user why the folder only contains the opened file. Repeated
@@ -676,6 +713,7 @@ impl MainWindow {
         self.adopt_pending_path();
         self.session.loading = false;
         self.session.document = None;
+        self.session.proxy_backup = None;
         self.service.set_current_document_bytes(0);
         self.stop_animation();
         self.playback.animation_buffering = false;

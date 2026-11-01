@@ -55,7 +55,21 @@ pub(crate) use svg::*;
 
 /// qView sets Qt's allocation limit to 8192 MiB. Use the same ceiling for a
 /// single decoded frame; animated frames are checked after decoding as well.
-const MAX_DECODED_BYTES: u64 = 8192 * 1024 * 1024;
+/// A single decode may use at most a quarter of physical memory, bounded on
+/// both ends. Platforms that do not expose their memory fall back to 2 GiB.
+fn max_decoded_bytes() -> u64 {
+    decode_cap(crate::platform::current().total_memory())
+}
+
+fn decode_cap(total: Option<u64>) -> u64 {
+    const FLOOR: u64 = 512 * 1024 * 1024;
+    const CEILING: u64 = 4 * 1024 * 1024 * 1024;
+    const DEFAULT: u64 = 2 * 1024 * 1024 * 1024;
+    match total {
+        Some(total) => (total / 4).clamp(FLOOR, CEILING),
+        None => DEFAULT,
+    }
+}
 
 /// Static stills above this many pixels are downscaled to
 /// [`PROXY_PIXEL_BUDGET`] for display; the full resolution is reloaded when
@@ -368,12 +382,13 @@ impl ImageDocument {
             None if in_memory => ImageMeta::read_bytes(path, bytes)?,
             None => ImageMeta::read_with_bytes(path, bytes)?,
         };
-        if meta.width as u64 * meta.height as u64 * 4 > MAX_DECODED_BYTES {
+        let decode_limit = max_decoded_bytes();
+        if meta.width as u64 * meta.height as u64 * 4 > decode_limit {
             return Err(format!(
                 "image is too large to decode safely ({}x{}, limit {} MiB)",
                 meta.width,
                 meta.height,
-                MAX_DECODED_BYTES / (1024 * 1024)
+                decode_limit / (1024 * 1024)
             )
             .into());
         }
@@ -606,12 +621,13 @@ impl ImageDocument {
             .saturating_mul(height as u64)
             .saturating_mul(4)
             .saturating_mul(frames.len() as u64);
-        if decoded_bytes > MAX_DECODED_BYTES {
+        let decode_limit = max_decoded_bytes();
+        if decoded_bytes > decode_limit {
             return Err(format!(
                 "image is too large to decode safely ({}x{}, limit {} MiB)",
                 width,
                 height,
-                MAX_DECODED_BYTES / (1024 * 1024)
+                decode_limit / (1024 * 1024)
             )
             .into());
         }
@@ -1766,6 +1782,17 @@ mod tests {
     }
 
     #[test]
+    fn decode_cap_scales_with_memory_and_stays_bounded() {
+        assert_eq!(decode_cap(None), 2 * 1024 * 1024 * 1024);
+        assert_eq!(decode_cap(Some(4 * 1024 * 1024 * 1024)), 1024 * 1024 * 1024);
+        assert_eq!(decode_cap(Some(1024 * 1024 * 1024)), 512 * 1024 * 1024);
+        assert_eq!(
+            decode_cap(Some(128 * 1024 * 1024 * 1024)),
+            4 * 1024 * 1024 * 1024
+        );
+    }
+
+    #[test]
     fn proxy_dimensions_bound_the_pixel_budget() {
         assert_eq!(proxy_dimensions(4000, 3000), None);
         assert_eq!(proxy_dimensions(5000, 5000), None);
@@ -1805,6 +1832,27 @@ mod tests {
         let full = document.full_resolution(0).unwrap();
         assert!(!full.is_proxy());
         assert_eq!((full.meta.width, full.meta.height), (4, 3));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    #[ignore = "allocates a ~30MP fixture"]
+    fn huge_stills_are_downscaled_to_a_proxy() {
+        let path = temp_path("png");
+        let image = ImageBuffer::from_pixel(6000, 5000, Rgba([1u8, 2, 3, 255]));
+        image.save(&path).unwrap();
+
+        let document = ImageDocument::load(&path).unwrap();
+        assert!(document.is_proxy());
+        assert_eq!((document.meta.width, document.meta.height), (6000, 5000));
+        assert!(
+            document.decoded_width as u64 * document.decoded_height as u64
+                <= PROXY_PIXEL_BUDGET + 2 * 6000
+        );
+
+        let full = document.full_resolution(0).unwrap();
+        assert!(!full.is_proxy());
+        assert_eq!((full.meta.width, full.meta.height), (6000, 5000));
         let _ = fs::remove_file(path);
     }
 
