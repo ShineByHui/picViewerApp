@@ -4335,7 +4335,7 @@ dependencies = [
 
 [[package]]
 name = "picViewerApp"
-version = "7.0.78"
+version = "7.0.79"
 dependencies = [
  "avif-rust",
  "block2 0.6.2",

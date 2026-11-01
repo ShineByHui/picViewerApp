@@ -22,6 +22,10 @@ pub(super) struct DocumentSession {
     pub(super) folder_scan_key: Option<FolderScanKey>,
     pub(super) folder_scan_generation: u64,
     pub(super) folder_scan_inflight: bool,
+    /// Cancellation flag of the scan currently running.
+    pub(super) folder_scan_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// `(done, total)` candidates reported by the running scan.
+    pub(super) folder_scan_progress: Option<(usize, usize)>,
     /// Last directory whose scan failed, so the error dialog is shown once.
     pub(super) folder_read_error_dir: Option<PathBuf>,
     pub(super) loading: bool,
@@ -52,6 +56,8 @@ impl Default for DocumentSession {
             folder_scan_key: None,
             folder_scan_generation: 0,
             folder_scan_inflight: false,
+            folder_scan_cancel: None,
+            folder_scan_progress: None,
             folder_read_error_dir: None,
             loading: false,
             load_token: 0,

@@ -135,6 +135,11 @@ impl MainWindow {
             return;
         }
 
+        // A new scan supersedes the previous one; let it stop early.
+        if let Some(previous) = self.session.folder_scan_cancel.take() {
+            previous.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+
         // Opening another file in the same directory should not re-walk a large
         // folder when nothing changed. Revalidation only needs one stat; a
         // folder that failed to read is never reused, so granting permission
@@ -167,10 +172,13 @@ impl MainWindow {
 
         self.session.folder_scan_key = Some(key);
         self.session.folder_scan_inflight = true;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.session.folder_scan_cancel = Some(cancel.clone());
+        self.session.folder_scan_progress = None;
         self.session.folder_scan_generation = self.session.folder_scan_generation.wrapping_add(1);
         let generation = self.session.folder_scan_generation;
         self.publish_menu_state(cx);
-
+        let (progress_tx, mut progress_rx) = futures::channel::mpsc::unbounded::<(usize, usize)>();
         let scan_path = path.to_path_buf();
         let scan_dir = self
             .session
@@ -183,6 +191,9 @@ impl MainWindow {
             .background_executor()
             .spawn_with_priority(Priority::Low, async move {
                 let started = Instant::now();
+                let mut report = |done: usize, total: usize| {
+                    let _ = progress_tx.unbounded_send((done, total));
+                };
                 let work = match reuse {
                     Some(previous) => {
                         let unchanged = scan_dir
@@ -192,10 +203,20 @@ impl MainWindow {
                         if unchanged {
                             ScanWork::Reuse
                         } else {
-                            ScanWork::Scanned(Folder::scan(&scan_path, &settings))
+                            ScanWork::Scanned(Folder::scan_with_progress(
+                                &scan_path,
+                                &settings,
+                                cancel.as_ref(),
+                                &mut report,
+                            ))
                         }
                     }
-                    None => ScanWork::Scanned(Folder::scan(&scan_path, &settings)),
+                    None => ScanWork::Scanned(Folder::scan_with_progress(
+                        &scan_path,
+                        &settings,
+                        cancel.as_ref(),
+                        &mut report,
+                    )),
                 };
                 crate::log_debug!(
                     "folder scan {} took {:?} (reuse={})",
@@ -205,6 +226,30 @@ impl MainWindow {
                 );
                 work
             });
+
+        // The scan reports coarse progress from its thread; mirror it into the
+        // title while this generation is still current.
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some((done, total)) = progress_rx.next().await {
+                let current = this
+                    .update(cx, |this, cx| {
+                        if this.session.folder_scan_generation != generation
+                            || !this.session.folder_scan_inflight
+                        {
+                            return false;
+                        }
+                        this.session.folder_scan_progress = Some((done, total));
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !current {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let work = task.await;
             this.update(cx, |this, cx| {
@@ -212,6 +257,8 @@ impl MainWindow {
                     return;
                 }
                 this.session.folder_scan_inflight = false;
+                this.session.folder_scan_cancel = None;
+                this.session.folder_scan_progress = None;
                 match work {
                     ScanWork::Reuse => {
                         let current = this
@@ -258,6 +305,24 @@ impl MainWindow {
             .ok();
         })
         .detach();
+    }
+
+    /// Stop the folder scan in flight. Superseding scans cancel their
+    /// predecessor automatically; Esc lets the user do it while the title
+    /// shows "Scanning…".
+    pub(super) fn cancel_folder_scan(&mut self, cx: &mut Context<Self>) {
+        if !self.session.folder_scan_inflight {
+            return;
+        }
+        crate::log_debug!("folder scan cancelled");
+        if let Some(cancel) = self.session.folder_scan_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.session.folder_scan_generation = self.session.folder_scan_generation.wrapping_add(1);
+        self.session.folder_scan_inflight = false;
+        self.session.folder_scan_progress = None;
+        self.publish_menu_state(cx);
+        cx.notify();
     }
 
     /// Tell the user why the folder only contains the opened file. Repeated

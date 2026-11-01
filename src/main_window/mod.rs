@@ -166,6 +166,7 @@ struct WindowTitleKey {
     position: usize,
     count: usize,
     scanning: bool,
+    scan_progress: Option<(usize, usize)>,
     width: u32,
     height: u32,
     size_bytes: u64,
@@ -1015,7 +1016,11 @@ impl MainWindow {
             // "1/1" would look like the folder has a single image.
             let position_label =
                 if self.session.folder.is_none() && self.session.folder_scan_inflight {
-                    crate::i18n::t("Scanning...").to_string()
+                    let label = crate::i18n::t("Scanning...").to_string();
+                    match self.session.folder_scan_progress {
+                        Some((done, total)) if total > 0 => format!("{label} {done}/{total}"),
+                        _ => label,
+                    }
                 } else {
                     format!("{position}/{count}")
                 };

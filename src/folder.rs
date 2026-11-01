@@ -6,6 +6,7 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering as AtomicOrdering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -61,6 +62,22 @@ impl Folder {
 
     /// Scan the folder containing `current` and place the cursor on it.
     pub fn scan(current: &Path, settings: &Settings) -> Option<Self> {
+        Self::scan_with_progress(current, settings, &AtomicBool::new(false), &mut |_, _| {})
+    }
+
+    /// Scan with cooperative cancellation and coarse progress.
+    ///
+    /// `progress` receives `(done, total)` candidate counts and is called from
+    /// the scan thread. Returns `None` when `cancelled` is set.
+    pub fn scan_with_progress(
+        current: &Path,
+        settings: &Settings,
+        cancelled: &AtomicBool,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Option<Self> {
+        if cancelled.load(AtomicOrdering::Relaxed) {
+            return None;
+        }
         let dir = Self::directory_for(current);
         let current = std::path::absolute(current).unwrap_or_else(|_| current.to_path_buf());
 
@@ -78,7 +95,10 @@ impl Folder {
         let mut candidates: Vec<ScanCandidate> = Vec::new();
         match fs::read_dir(&dir) {
             Ok(read_dir) => {
-                for entry in read_dir {
+                for (index, entry) in read_dir.enumerate() {
+                    if index % 256 == 0 && cancelled.load(AtomicOrdering::Relaxed) {
+                        return None;
+                    }
                     let entry = match entry {
                         Ok(entry) => entry,
                         Err(error) => {
@@ -118,11 +138,26 @@ impl Folder {
             }
             Err(error) => read_error = Some(FolderReadError::from_io(error)),
         }
+        if cancelled.load(AtomicOrdering::Relaxed) {
+            return None;
+        }
+        let total = candidates.len();
+        if total > 0 {
+            progress(0, total);
+        }
         if needs_metadata {
-            read_metadata_parallel(&mut candidates);
+            if !read_metadata_parallel(&mut candidates, cancelled, progress) {
+                return None;
+            }
         }
         let mut entries: Vec<ScanEntry> = Vec::with_capacity(candidates.len() + 1);
-        for candidate in candidates {
+        for (index, candidate) in candidates.into_iter().enumerate() {
+            if index % 256 == 0 && cancelled.load(AtomicOrdering::Relaxed) {
+                return None;
+            }
+            if (index + 1) % 256 == 0 {
+                progress(index + 1, total);
+            }
             if settings.skip_hidden
                 && platform.is_hidden_with_metadata(&candidate.path, candidate.metadata.as_ref())
             {
@@ -138,6 +173,12 @@ impl Folder {
                 path: candidate.path,
                 metadata: candidate.metadata,
             });
+        }
+        if cancelled.load(AtomicOrdering::Relaxed) {
+            return None;
+        }
+        if total > 0 {
+            progress(total, total);
         }
 
         if !entries.iter().any(|entry| entry.path == current) {
@@ -157,6 +198,10 @@ impl Folder {
             .iter()
             .position(|entry| entry.path == current)
             .unwrap_or(0);
+
+        if cancelled.load(AtomicOrdering::Relaxed) {
+            return None;
+        }
 
         // Capture the directory signature after reading it, so a later
         // revalidation compares against the listing that was actually scanned.
@@ -382,30 +427,61 @@ struct ScanCandidate {
 /// A serial pass over a large network folder takes seconds, while SMB/NFS
 /// handle several outstanding lookups well; small folders stay on one thread
 /// to avoid the overhead.
-fn read_metadata_parallel(candidates: &mut [ScanCandidate]) {
+fn read_metadata_parallel(
+    candidates: &mut [ScanCandidate],
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> bool {
     const PARALLEL_THRESHOLD: usize = 32;
     const MAX_THREADS: usize = 8;
+    const PROGRESS_STEP: usize = 64;
 
+    let total = candidates.len();
     let threads = std::thread::available_parallelism()
         .map(|threads| threads.get())
         .unwrap_or(1)
         .min(MAX_THREADS);
-    if threads <= 1 || candidates.len() < PARALLEL_THRESHOLD {
-        for candidate in candidates {
+    if threads <= 1 || total < PARALLEL_THRESHOLD {
+        for (index, candidate) in candidates.iter_mut().enumerate() {
+            if index % PROGRESS_STEP == 0 && cancelled.load(AtomicOrdering::Relaxed) {
+                return false;
+            }
             candidate.metadata = fs::metadata(&candidate.path).ok();
+            if (index + 1) % PROGRESS_STEP == 0 || index + 1 == total {
+                progress(index + 1, total);
+            }
         }
-        return;
+        return true;
     }
-    let chunk_size = candidates.len().div_ceil(threads);
+    let chunk_size = total.div_ceil(threads);
     std::thread::scope(|scope| {
+        let mut handles = Vec::new();
         for chunk in candidates.chunks_mut(chunk_size) {
-            scope.spawn(move || {
+            let length = chunk.len();
+            let handle = scope.spawn(move || {
                 for candidate in chunk {
+                    if cancelled.load(AtomicOrdering::Relaxed) {
+                        break;
+                    }
                     candidate.metadata = fs::metadata(&candidate.path).ok();
                 }
             });
+            handles.push((handle, length));
         }
-    });
+        let mut done = 0;
+        let mut complete = true;
+        for (handle, length) in handles {
+            if handle.join().is_err() {
+                complete = false;
+            }
+            done += length;
+            progress(done.min(total), total);
+            if cancelled.load(AtomicOrdering::Relaxed) {
+                complete = false;
+            }
+        }
+        complete
+    })
 }
 
 /// A directory entry together with the metadata the scan already read.
@@ -829,6 +905,33 @@ mod tests {
             FolderReadError::from_io(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         assert_eq!(error.kind, std::io::ErrorKind::PermissionDenied);
         assert!(!error.message.is_empty());
+    }
+
+    #[test]
+    fn scan_reports_progress_and_honours_cancellation() {
+        let dir = TempDir::new();
+        for index in 0..40 {
+            dir.touch(&format!("img{index:02}.png"), b"x");
+        }
+        let current = dir.path().join("img00.png");
+
+        let cancelled = AtomicBool::new(false);
+        let mut last = None;
+        let folder = Folder::scan_with_progress(
+            &current,
+            &Settings::default(),
+            &cancelled,
+            &mut |done, total| last = Some((done, total)),
+        )
+        .unwrap();
+        assert_eq!(folder.len(), 40);
+        assert_eq!(last, Some((40, 40)));
+
+        let cancelled = AtomicBool::new(true);
+        assert!(
+            Folder::scan_with_progress(&current, &Settings::default(), &cancelled, &mut |_, _| {})
+                .is_none()
+        );
     }
 
     #[test]
