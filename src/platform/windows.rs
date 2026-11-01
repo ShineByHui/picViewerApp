@@ -9,6 +9,8 @@ use std::{
     process::Command,
 };
 
+use futures::channel::oneshot;
+
 use super::{
     AppPaths, DesktopShell, FileManager, Locale, OpenWithService, PlatformLabels,
     SettingsVisibility, Shortcuts,
@@ -157,7 +159,48 @@ impl DesktopShell for WindowsPlatform {}
 impl Locale for WindowsPlatform {}
 impl Shortcuts for WindowsPlatform {}
 impl SettingsVisibility for WindowsPlatform {}
-impl super::FileDialogs for WindowsPlatform {}
+
+impl super::FileDialogs for WindowsPlatform {
+    fn pick_image_files(
+        &self,
+        multiple: bool,
+        directory: Option<&Path>,
+    ) -> Option<oneshot::Receiver<Option<Vec<PathBuf>>>> {
+        let directory = directory.map(Path::to_path_buf);
+        let (sender, receiver) = oneshot::channel();
+        std::thread::spawn(move || {
+            let result = super::windows_dialogs::open_files(
+                super::IMAGE_EXTENSIONS,
+                multiple,
+                directory.as_deref(),
+            );
+            let _ = sender.send(result);
+        });
+        Some(receiver)
+    }
+
+    fn pick_save_path(
+        &self,
+        directory: &Path,
+        suggested_name: &str,
+        extensions: &[&str],
+    ) -> Option<oneshot::Receiver<Option<PathBuf>>> {
+        let directory = directory.to_path_buf();
+        let suggested_name = suggested_name.to_string();
+        let extensions: Vec<String> = extensions
+            .iter()
+            .map(|extension| extension.to_string())
+            .collect();
+        let (sender, receiver) = oneshot::channel();
+        std::thread::spawn(move || {
+            let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
+            let result =
+                super::windows_dialogs::save_file(&directory, &suggested_name, &extensions);
+            let _ = sender.send(result);
+        });
+        Some(receiver)
+    }
+}
 
 impl PlatformLabels for WindowsPlatform {
     fn file_manager_name(&self) -> &'static str {

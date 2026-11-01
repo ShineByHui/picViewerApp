@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::{
-    AppPaths, DesktopShell, FileDialogs, FileManager, Locale, OpenWithApp, OpenWithService,
-    PlatformLabels, SettingsVisibility, Shortcuts, SortName,
+    AppPaths, DesktopShell, FileDialogs, FileManager, IMAGE_EXTENSIONS, Locale, OpenWithApp,
+    OpenWithService, PlatformLabels, SettingsVisibility, Shortcuts, SortName,
 };
 use crate::errors::FileOpError;
 
@@ -155,13 +155,6 @@ impl OpenWithService for MacPlatform {
             })
     }
 }
-
-/// Extensions accepted by the Open panel. Keep in sync with
-/// `image_document::is_image_path`.
-const IMAGE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "ico", "heic", "heif", "jp2", "j2k",
-    "jxl", "avif", "svg", "svgz",
-];
 
 fn extension_array(
     extensions: &[&str],

@@ -9,10 +9,14 @@ mod common;
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod linux;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod linux_dialogs;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+mod windows_dialogs;
 
 #[cfg(target_os = "windows")]
 pub(crate) use windows::message_box;
@@ -20,6 +24,13 @@ pub(crate) use windows::message_box;
 use crate::errors::FileOpError;
 
 use futures::channel::oneshot;
+
+/// Extensions accepted by the native open dialogs. Keep in sync with
+/// `image_document::is_image_path`.
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "ico", "heic", "heif", "jp2", "j2k",
+    "jxl", "avif", "svg", "svgz",
+];
 
 use std::{
     cmp::Ordering,

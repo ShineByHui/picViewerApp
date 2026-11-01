@@ -76,7 +76,8 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
 - Save Image As：导出对话框可选 PNG / JPEG / WebP、JPEG 质量与缩放百分比；
   动画导出当前帧；后台编码不阻塞界面；同名覆盖由系统保存面板确认。
-- Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows/Linux 用 GPUI 对话框，选完按扩展名筛选并提示。
+- Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
+  `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
 - 更新检查：手动 + 启动 4h 节流；默认读取 Gitee Releases 最新发布，`PICVIEWER_UPDATE_URL`
@@ -127,7 +128,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
 | Open Recent 图标 | 原生菜单无图标（右键菜单与窗口内菜单栏有系统图标） | 全部用 `QFileIconProvider` |
-| 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel` 按扩展名过滤；Windows/Linux 仍用 GPUI 对话框，选完再筛选 | 全部平台原生过滤 |
+| 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
 
 补充：
 
