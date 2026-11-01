@@ -14,7 +14,13 @@ impl MainWindow {
         } else {
             0
         };
-        crate::windows::open_export_window(cx, document, self.session.file_path_owned(), frame);
+        crate::windows::open_export_window(
+            cx,
+            document,
+            self.session.file_path_owned(),
+            frame,
+            self.session.rotation,
+        );
     }
 
     pub(super) fn save_frame_as(&mut self, cx: &mut Context<Self>) {
@@ -25,6 +31,7 @@ impl MainWindow {
             return;
         }
         let frame = self.playback.animation_frame % document.meta.frames.max(1) as usize;
+        let rotation = self.session.rotation;
         let directory = crate::windows::dialog_directory(cx, self.session.file_path());
         let stem = self
             .session
@@ -39,7 +46,7 @@ impl MainWindow {
                 if let Ok(Some(path)) = receiver.await {
                     cx.update(|cx| {
                         crate::windows::remember_dialog_directory(cx, &path);
-                        save_frame_to(document, frame, path, cx);
+                        save_frame_to(document, frame, path, rotation, cx);
                     });
                 }
             })
@@ -51,7 +58,7 @@ impl MainWindow {
             Ok(Ok(Some(path))) => {
                 cx.update(|cx| {
                     crate::windows::remember_dialog_directory(cx, &path);
-                    save_frame_to(document, frame, path, cx);
+                    save_frame_to(document, frame, path, rotation, cx);
                 });
             }
             Ok(Err(error)) => {
@@ -69,8 +76,17 @@ impl MainWindow {
 }
 
 /// Encode and write one animation frame without blocking the UI thread.
-fn save_frame_to(document: ImageDocument, frame: usize, path: PathBuf, cx: &mut gpui_kit::App) {
+fn save_frame_to(
+    document: ImageDocument,
+    frame: usize,
+    path: PathBuf,
+    rotation: u16,
+    cx: &mut gpui_kit::App,
+) {
     let task = cx.background_executor().spawn(async move {
+        let document = document
+            .full_resolution(rotation)
+            .map_err(|error| error.to_string())?;
         let Some(png) = document.frame_png_bytes(frame) else {
             return Err(crate::i18n::t("Could not encode the current frame.").to_string());
         };

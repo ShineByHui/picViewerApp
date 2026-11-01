@@ -69,9 +69,12 @@ pub fn open_export_window(
     document: crate::image_document::ImageDocument,
     source: Option<PathBuf>,
     frame: usize,
+    rotation: u16,
 ) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.export) {
-        view.update(cx, |this, cx| this.reset(document, source, frame, cx));
+        view.update(cx, |this, cx| {
+            this.reset(document, source, frame, rotation, cx)
+        });
         defer_show(window, cx);
         return;
     }
@@ -80,7 +83,7 @@ pub fn open_export_window(
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| {
             let mut dialog = ExportDialog::new(cx);
-            dialog.reset(document, source, frame, cx);
+            dialog.reset(document, source, frame, rotation, cx);
             dialog
         })
     });

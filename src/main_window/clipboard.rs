@@ -13,6 +13,7 @@ impl MainWindow {
         } else {
             0
         };
+        let rotation = self.session.rotation;
         // Put the path on the clipboard immediately so paste-as-file works
         // before the PNG finishes encoding; the bitmap is added afterwards.
         // Memory images have no file path, so only the bitmap is written.
@@ -25,9 +26,12 @@ impl MainWindow {
         // The generation counter keeps a late bitmap from clobbering a newer copy.
         self.session.clipboard_generation = self.session.clipboard_generation.wrapping_add(1);
         let generation = self.session.clipboard_generation;
-        let task = cx
-            .background_executor()
-            .spawn(async move { document.frame_png_bytes(frame) });
+        let task = cx.background_executor().spawn(async move {
+            document
+                .full_resolution(rotation)
+                .ok()
+                .and_then(|document| document.frame_png_bytes(frame))
+        });
         cx.spawn(async move |this, cx| {
             let png = task.await;
             let _ = this.update(cx, |this, cx| {

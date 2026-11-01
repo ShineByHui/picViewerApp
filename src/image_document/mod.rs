@@ -57,6 +57,46 @@ pub(crate) use svg::*;
 /// single decoded frame; animated frames are checked after decoding as well.
 const MAX_DECODED_BYTES: u64 = 8192 * 1024 * 1024;
 
+/// Static stills above this many pixels are downscaled to
+/// [`PROXY_PIXEL_BUDGET`] for display; the full resolution is reloaded when
+/// the user zooms in far enough to need it.
+const PROXY_TRIGGER_PIXELS: u64 = 24 * 1024 * 1024;
+const PROXY_PIXEL_BUDGET: u64 = 16 * 1024 * 1024;
+
+/// Downscale a single still frame to the display proxy budget.
+fn apply_proxy(frames: &mut [DecodedFrame], width: u32, height: u32, allow: bool) -> bool {
+    if !allow || frames.len() != 1 {
+        return false;
+    }
+    let Some((proxy_width, proxy_height)) = proxy_dimensions(width, height) else {
+        return false;
+    };
+    let Some(resized) = frames[0].resized(proxy_width, proxy_height) else {
+        return false;
+    };
+    frames[0] = resized;
+    crate::log_debug!(
+        "using {}x{} proxy for {}x{} image",
+        proxy_width,
+        proxy_height,
+        width,
+        height
+    );
+    true
+}
+
+/// Proxy dimensions for a still image, or `None` when it is small enough.
+fn proxy_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
+    let pixels = width as u64 * height as u64;
+    if pixels <= PROXY_TRIGGER_PIXELS {
+        return None;
+    }
+    let scale = (PROXY_PIXEL_BUDGET as f64 / pixels as f64).sqrt();
+    let proxy_width = ((width as f64 * scale).round() as u32).max(1);
+    let proxy_height = ((height as f64 * scale).round() as u32).max(1);
+    (proxy_width != width || proxy_height != height).then_some((proxy_width, proxy_height))
+}
+
 /// Animated images are kept fully decoded in memory, so their budget has to be
 /// enforced *while* decoding. qView plays them lazily through `QMovie`, which
 /// is why it needs no equivalent limit.
@@ -128,6 +168,11 @@ pub struct ImageDocument {
     /// One `RenderImage` per frame (or a lazily decoded store for big
     /// animations). Frame lookups hand out `Arc` clones, never pixel copies.
     frames: FrameStore,
+    /// Dimensions actually stored in `frames`; smaller than `meta` for a proxy.
+    decoded_width: u32,
+    decoded_height: u32,
+    /// True when `frames` is a downscaled stand-in for a larger file.
+    is_proxy: bool,
     /// Frame delays in milliseconds, used by the viewer's animation controls.
     pub delays: Vec<u32>,
     /// Color conversion mode the pixels were decoded with. Cached documents
@@ -168,11 +213,24 @@ impl ImageDocument {
         delays: Vec<u32>,
         color_mode: ColorSpaceMode,
     ) -> Self {
+        let (decoded_width, decoded_height) = frames
+            .first()
+            .and_then(|image| {
+                let size = image.size(0);
+                Some((
+                    u32::try_from(size.width.0).ok()?,
+                    u32::try_from(size.height.0).ok()?,
+                ))
+            })
+            .unwrap_or((meta.width, meta.height));
         Self {
             origin: DocumentOrigin::File(path),
             name,
             meta,
             frames,
+            decoded_width,
+            decoded_height,
+            is_proxy: false,
             delays,
             color_mode,
         }
@@ -191,7 +249,7 @@ impl ImageDocument {
     /// Decode an image, converting into `mode`'s target color space when the
     /// decoder exposes an ICC profile.
     pub fn load_with(path: &Path, mode: ColorSpaceMode) -> Result<Self, ImageError> {
-        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, None)
+        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, None, true)
             .map_err(|error| error.or_kind(ImageErrorKind::Decode))
     }
 
@@ -202,7 +260,14 @@ impl ImageDocument {
         mode: ColorSpaceMode,
         meta: ImageMeta,
     ) -> Result<Self, ImageError> {
-        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, Some(meta))
+        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, Some(meta), true)
+            .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
+    /// Decode without the proxy path; used to restore full detail for export,
+    /// copy and the zoom-triggered upgrade.
+    pub fn load_full(path: &Path, mode: ColorSpaceMode) -> Result<Self, ImageError> {
+        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, None, false)
             .map_err(|error| error.or_kind(ImageErrorKind::Decode))
     }
 
@@ -215,7 +280,7 @@ impl ImageDocument {
         mode: ColorSpaceMode,
         lazy_threshold: u64,
     ) -> Result<Self, ImageError> {
-        Self::load_with_inner(path, mode, lazy_threshold, None)
+        Self::load_with_inner(path, mode, lazy_threshold, None, true)
     }
 
     /// Decode bytes that are already in memory. The file at `path` is never
@@ -241,6 +306,7 @@ impl ImageDocument {
             mode,
             DEFAULT_LAZY_THRESHOLD,
             None,
+            false,
         )
         .map_err(|error| error.or_kind(ImageErrorKind::Decode))
         .map(|document| {
@@ -254,8 +320,15 @@ impl ImageDocument {
         mode: ColorSpaceMode,
         lazy_threshold: u64,
         known_meta: Option<ImageMeta>,
+        allow_proxy: bool,
     ) -> Result<Self, ImageError> {
-        Self::load_from_source(ImageSource::File { path }, mode, lazy_threshold, known_meta)
+        Self::load_from_source(
+            ImageSource::File { path },
+            mode,
+            lazy_threshold,
+            known_meta,
+            allow_proxy,
+        )
     }
 
     fn load_from_source(
@@ -263,6 +336,7 @@ impl ImageDocument {
         mode: ColorSpaceMode,
         lazy_threshold: u64,
         known_meta: Option<ImageMeta>,
+        allow_proxy: bool,
     ) -> Result<Self, ImageError> {
         // Map the file instead of reading a second copy into the heap; lazy
         // animations copy the bytes into their worker only when needed.
@@ -315,18 +389,18 @@ impl ImageDocument {
             if let Some(target) = target_profile(mode) {
                 apply_color_conversion_decoded(&mut frames, icc.as_deref(), &target)?;
             }
-            return finish_single_frame(path, name, meta, frames, mode);
+            return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
         }
         if is_avif(path) {
             let mut frames = decode_avif(bytes)?;
             if let Some(target) = target_profile(mode) {
                 apply_color_conversion_decoded(&mut frames, None, &target)?;
             }
-            return finish_single_frame(path, name, meta, frames, mode);
+            return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
         }
         if is_jxl(path) || is_jp2(path) {
             let frames = decode_hooked(bytes)?;
-            return finish_single_frame(path, name, meta, frames, mode);
+            return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
         }
         if meta.is_svg {
             let frame = decode_svg(bytes)?;
@@ -551,14 +625,17 @@ impl ImageDocument {
         meta.frames = frame_count as u32;
         meta.mime_override = special_mime(path);
 
-        Ok(Self::from_parts(
+        let proxied = apply_proxy(&mut frames, width, height, allow_proxy);
+        let mut document = Self::from_parts(
             path.to_path_buf(),
             name,
             meta,
             render_decoded_frames(frames),
             delays,
             mode,
-        ))
+        );
+        document.is_proxy = proxied;
+        Ok(document)
     }
 
     /// Apply a persisted rotation (0/90/180/270) to every frame. Used by the
@@ -573,6 +650,37 @@ impl ImageDocument {
     /// Approximate decoded memory held by this document.
     pub fn memory_estimate(&self) -> u64 {
         self.frames.memory_estimate()
+    }
+
+    /// Whether the frames are a downscaled proxy of a larger file.
+    pub fn is_proxy(&self) -> bool {
+        self.is_proxy
+    }
+
+    /// Proxy samples per source pixel (1.0 for full-resolution documents).
+    pub fn proxy_scale(&self) -> f32 {
+        if self.meta.width == 0 {
+            return 1.0;
+        }
+        (self.decoded_width as f32 / self.meta.width as f32).min(1.0)
+    }
+
+    /// Whether the current zoom needs more detail than the proxy holds.
+    pub fn needs_full_resolution(&self, scale: f32, pixel_ratio: f32) -> bool {
+        self.is_proxy && self.meta.width > 0 && scale * pixel_ratio > self.proxy_scale() * 1.1
+    }
+
+    /// Reload the original file at full resolution. Used by export, copy and
+    /// the zoom-triggered upgrade; returns the document unchanged when it is
+    /// not a proxy.
+    pub fn full_resolution(&self, rotation: u16) -> Result<Self, ImageError> {
+        if !self.is_proxy {
+            return Ok(self.clone());
+        }
+        let Some(path) = self.origin.file_path() else {
+            return Ok(self.clone());
+        };
+        Self::load_full(path, self.color_mode)?.rotated(rotation)
     }
 
     /// The frame handed to `img()` for still images.
@@ -606,11 +714,13 @@ impl ImageDocument {
         })?;
 
         let mut meta = self.meta.clone();
+        let (mut decoded_width, mut decoded_height) = (self.decoded_width, self.decoded_height);
         if matches!(
             transform,
             ImageTransform::Rotate90 | ImageTransform::Rotate270
         ) {
             std::mem::swap(&mut meta.width, &mut meta.height);
+            std::mem::swap(&mut decoded_width, &mut decoded_height);
         }
         meta.is_svg = false;
         Ok(Self {
@@ -618,6 +728,9 @@ impl ImageDocument {
             name: self.name.clone(),
             meta,
             frames,
+            decoded_width,
+            decoded_height,
+            is_proxy: self.is_proxy,
             delays: self.delays.clone(),
             color_mode: self.color_mode,
         })
@@ -1650,5 +1763,55 @@ mod tests {
             (from_bytes.width, from_bytes.height)
         );
         assert_eq!(from_path.format, from_bytes.format);
+    }
+
+    #[test]
+    fn proxy_dimensions_bound_the_pixel_budget() {
+        assert_eq!(proxy_dimensions(4000, 3000), None);
+        assert_eq!(proxy_dimensions(5000, 5000), None);
+
+        let (width, height) = proxy_dimensions(8000, 6000).unwrap();
+        assert!(width < 8000 && height < 6000);
+        assert!((width as f32 / height as f32 - 4.0 / 3.0).abs() < 0.01);
+        assert!(width as u64 * height as u64 <= PROXY_PIXEL_BUDGET + 2 * 8000);
+    }
+
+    #[test]
+    fn proxy_documents_upgrade_and_transform() {
+        let path = temp_path("png");
+        let image = ImageBuffer::from_pixel(4, 3, Rgba([10u8, 20, 30, 255]));
+        image.save(&path).unwrap();
+        let mut document = ImageDocument::load(&path).unwrap();
+        // Simulate a 4000x3000 source stored as a 2000x1500 proxy.
+        document.meta.width = 4000;
+        document.meta.height = 3000;
+        document.decoded_width = 2000;
+        document.decoded_height = 1500;
+        document.is_proxy = true;
+
+        assert!(document.is_proxy());
+        assert!((document.proxy_scale() - 0.5).abs() < f32::EPSILON);
+        assert!(document.needs_full_resolution(1.0, 1.0));
+        assert!(!document.needs_full_resolution(0.4, 1.0));
+
+        let rotated = document.transformed(ImageTransform::Rotate90).unwrap();
+        assert!(rotated.is_proxy());
+        assert_eq!(
+            (rotated.decoded_width, rotated.decoded_height),
+            (1500, 2000)
+        );
+        assert_eq!((rotated.meta.width, rotated.meta.height), (3000, 4000));
+
+        let full = document.full_resolution(0).unwrap();
+        assert!(!full.is_proxy());
+        assert_eq!((full.meta.width, full.meta.height), (4, 3));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn decoded_frames_can_be_downscaled_for_proxies() {
+        let frame = DecodedFrame::from_rgba(4, 2, vec![0; 4 * 2 * 4]).unwrap();
+        let resized = frame.resized(2, 1).unwrap();
+        assert_eq!(resized.dimensions(), (2, 1));
     }
 }

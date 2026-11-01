@@ -52,6 +52,21 @@ impl DecodedFrame {
         self.buffer.dimensions()
     }
 
+    /// Downscale the frame with the viewer's smooth resampler. The buffer is
+    /// BGRA, which the four-channel resizer treats uniformly.
+    pub(crate) fn resized(&self, width: u32, height: u32) -> Option<Self> {
+        let (source_width, source_height) = self.buffer.dimensions();
+        let resized = crate::resample::resize_bytes(
+            source_width,
+            source_height,
+            self.buffer.as_raw(),
+            width,
+            height,
+            crate::resample::Resample::Smooth,
+        )?;
+        Self::from_bgra(width, height, resized.into_raw())
+    }
+
     pub(crate) fn bgra_mut(&mut self) -> &mut [u8] {
         self.buffer.as_mut()
     }

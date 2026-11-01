@@ -11,9 +11,13 @@ pub fn start_export(
     frame: usize,
     path: PathBuf,
     options: ExportOptions,
+    rotation: u16,
 ) {
     let path = crate::exporter::with_extension(&path, options.format);
     let task = cx.background_executor().spawn(async move {
+        let document = document
+            .full_resolution(rotation)
+            .map_err(|error| error.to_string())?;
         let rgba = document
             .frame_rgba(frame)
             .ok_or_else(|| crate::i18n::t("Could not read the current image.").to_string())?;

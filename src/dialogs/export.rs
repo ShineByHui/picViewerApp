@@ -18,6 +18,7 @@ pub struct ExportDialog {
     document: Option<ImageDocument>,
     source: Option<PathBuf>,
     frame: usize,
+    rotation: u16,
     format_index: usize,
     quality: i32,
     scale: i32,
@@ -32,6 +33,7 @@ impl ExportDialog {
             document: None,
             source: None,
             frame: 0,
+            rotation: 0,
             format_index: 0,
             quality: exporter::DEFAULT_JPEG_QUALITY as i32,
             scale: 100,
@@ -46,11 +48,13 @@ impl ExportDialog {
         document: ImageDocument,
         source: Option<PathBuf>,
         frame: usize,
+        rotation: u16,
         cx: &mut Context<Self>,
     ) {
         self.document = Some(document);
         self.source = source;
         self.frame = frame;
+        self.rotation = rotation;
         self.format_index = 0;
         self.quality = exporter::DEFAULT_JPEG_QUALITY as i32;
         self.scale = 100;
@@ -73,6 +77,7 @@ impl ExportDialog {
         };
         let source = self.source.clone();
         let frame = self.frame;
+        let rotation = self.rotation;
         let directory = crate::windows::dialog_directory(cx, source.as_deref());
         let stem = source
             .as_ref()
@@ -93,7 +98,7 @@ impl ExportDialog {
                 if let Ok(Some(path)) = receiver.await {
                     cx.update(|cx| {
                         crate::windows::remember_dialog_directory(cx, &path);
-                        crate::windows::start_export(cx, document, frame, path, options);
+                        crate::windows::start_export(cx, document, frame, path, options, rotation);
                     });
                 }
             })
@@ -107,7 +112,7 @@ impl ExportDialog {
                 if let Ok(Ok(Some(path))) = receiver.await {
                     cx.update(|cx| {
                         crate::windows::remember_dialog_directory(cx, &path);
-                        crate::windows::start_export(cx, document, frame, path, options);
+                        crate::windows::start_export(cx, document, frame, path, options, rotation);
                     });
                 }
             })

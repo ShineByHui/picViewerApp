@@ -31,8 +31,9 @@ pub(crate) fn finish_single_frame(
     path: &Path,
     name: String,
     mut meta: ImageMeta,
-    frames: Vec<DecodedFrame>,
+    mut frames: Vec<DecodedFrame>,
     color_mode: ColorSpaceMode,
+    allow_proxy: bool,
 ) -> Result<ImageDocument, ImageError> {
     let Some(first) = frames.first() else {
         return Err("image contained no frames".to_string().into());
@@ -50,14 +51,17 @@ pub(crate) fn finish_single_frame(
     meta.height = height;
     meta.frames = frame_count as u32;
     meta.mime_override = special_mime(path);
-    Ok(ImageDocument::from_parts(
+    let proxied = super::apply_proxy(&mut frames, width, height, allow_proxy);
+    let mut document = ImageDocument::from_parts(
         path.to_path_buf(),
         name,
         meta,
         render_decoded_frames(frames),
         vec![0; frame_count],
         color_mode,
-    ))
+    );
+    document.is_proxy = proxied;
+    Ok(document)
 }
 pub(crate) fn frame_delay_ms(frame: &Frame) -> u32 {
     // `numer_denom_ms` is already a fraction of milliseconds.

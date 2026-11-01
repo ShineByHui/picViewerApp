@@ -26,6 +26,11 @@ pub(super) struct DocumentSession {
     pub(super) folder_scan_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// `(done, total)` candidates reported by the running scan.
     pub(super) folder_scan_progress: Option<(usize, usize)>,
+    /// Pending full-resolution upgrade for a proxied document:
+    /// `(load_token, rotation)`.
+    pub(super) proxy_upgrade: Option<(u64, u16)>,
+    /// Set after a failed upgrade so the next frame does not retry forever.
+    pub(super) proxy_upgrade_failed: bool,
     /// Last directory whose scan failed, so the error dialog is shown once.
     pub(super) folder_read_error_dir: Option<PathBuf>,
     pub(super) loading: bool,
@@ -58,6 +63,8 @@ impl Default for DocumentSession {
             folder_scan_inflight: false,
             folder_scan_cancel: None,
             folder_scan_progress: None,
+            proxy_upgrade: None,
+            proxy_upgrade_failed: false,
             folder_read_error_dir: None,
             loading: false,
             load_token: 0,

@@ -135,7 +135,7 @@ fn resize_rgba(
 /// Resize raw four-channel pixels without materialising an `RgbaImage` for the
 /// source. The SIMD backend accepts a borrowed byte slice, which avoids a full
 /// frame copy on every animation resample.
-fn resize_bytes(
+pub(crate) fn resize_bytes(
     source_width: u32,
     source_height: u32,
     source: &[u8],

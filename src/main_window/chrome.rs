@@ -145,6 +145,14 @@ impl MainWindow {
             // debounce so dragging the window does not thrash the CPU.
             let zoom = self.viewport.view.scale;
             let scale_factor = window.scale_factor();
+            if self
+                .session
+                .document
+                .as_ref()
+                .is_some_and(|document| document.needs_full_resolution(zoom, scale_factor))
+            {
+                self.start_proxy_upgrade(cx);
+            }
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
             if self.resample.last_zoom != Some(zoom_key) {
                 self.resample.last_zoom = Some(zoom_key);

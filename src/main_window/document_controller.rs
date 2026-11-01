@@ -37,6 +37,8 @@ impl MainWindow {
         // once the new document is installed. Do the same here: only clear the
         // viewer when it has nothing to show in the first place.
         self.session.pending_path = Some(path.clone());
+        self.session.proxy_upgrade = None;
+        self.session.proxy_upgrade_failed = false;
         if self.session.document.is_none() {
             self.session.origin = Some(DocumentOrigin::File(path.clone()));
             self.session.title_text = path
@@ -323,6 +325,85 @@ impl MainWindow {
         self.session.folder_scan_progress = None;
         self.publish_menu_state(cx);
         cx.notify();
+    }
+
+    /// Reload a proxied document at full resolution when the current zoom
+    /// needs more detail. The proxy stays on screen until the swap.
+    pub(super) fn start_proxy_upgrade(&mut self, cx: &mut Context<Self>) {
+        if self.session.loading
+            || self.session.proxy_upgrade.is_some()
+            || self.session.proxy_upgrade_failed
+        {
+            return;
+        }
+        let Some(document) = &self.session.document else {
+            return;
+        };
+        if !document.is_proxy() {
+            return;
+        }
+        let Some(path) = document.origin.file_path().map(Path::to_path_buf) else {
+            return;
+        };
+        let mode = document.color_mode;
+        let rotation = self.session.rotation;
+        let token = self.session.load_token;
+        self.session.proxy_upgrade = Some((token, rotation));
+
+        let started = Instant::now();
+        let background_path = path.clone();
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::High, async move {
+                ImageDocument::load_full(&background_path, mode)
+                    .and_then(|document| document.rotated(rotation))
+            });
+        cx.spawn(async move |this, cx| {
+            let loaded = task.await;
+            this.update(cx, |this, cx| {
+                if this.session.proxy_upgrade != Some((token, rotation)) {
+                    return;
+                }
+                this.session.proxy_upgrade = None;
+                match loaded {
+                    Ok(document) => {
+                        if this.session.load_token != token
+                            || this.session.rotation != rotation
+                            || this.session.document.as_ref().is_none_or(|current| {
+                                !current.is_proxy()
+                                    || current.origin.file_path() != Some(path.as_path())
+                            })
+                        {
+                            // Superseded while decoding; the next frame retries
+                            // with the current state.
+                            return;
+                        }
+                        this.session.document = Some(document.clone());
+                        this.service
+                            .set_current_document_bytes(document.memory_estimate());
+                        this.resample.target = None;
+                        this.resample.resampled = None;
+                        this.resample.last_zoom = None;
+                        this.resample.clear_animation_resamples();
+                        crate::log_debug!(
+                            "full-resolution upgrade {} took {:?}",
+                            path.display(),
+                            started.elapsed()
+                        );
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        this.session.proxy_upgrade_failed = true;
+                        crate::log_warn!(
+                            "could not reload full resolution for {}: {error}",
+                            path.display()
+                        );
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Tell the user why the folder only contains the opened file. Repeated
