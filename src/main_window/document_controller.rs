@@ -399,6 +399,8 @@ impl MainWindow {
         self.session.image_size_bytes = document.meta.file_size;
         self.session.image_error = None;
         self.session.document = Some(document.clone());
+        self.service
+            .set_current_document_bytes(document.memory_estimate());
         // The display-sized texture and its target belonged to the previous
         // document, so rebuild them for this image on the next frame.
         self.resample.target = None;
@@ -472,6 +474,7 @@ impl MainWindow {
         self.adopt_pending_path();
         self.session.loading = false;
         self.session.document = None;
+        self.service.set_current_document_bytes(0);
         self.stop_animation();
         self.playback.animation_buffering = false;
         self.session.image_error = Some(error);

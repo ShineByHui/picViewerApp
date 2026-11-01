@@ -710,6 +710,8 @@ impl MainWindow {
                     self.service.clear_cache();
                 }
                 self.session.document = Some(transformed.clone());
+                self.service
+                    .set_current_document_bytes(transformed.memory_estimate());
                 self.session.image_width = transformed.meta.width;
                 self.session.image_height = transformed.meta.height;
                 self.reset_animation(cx);

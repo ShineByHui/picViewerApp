@@ -126,6 +126,7 @@ impl MainWindow {
         self.session.pending_path = None;
         self.session.origin = None;
         self.session.document = None;
+        self.service.set_current_document_bytes(0);
         self.stop_animation();
         if self.playback.active {
             self.stop_slideshow(cx);
