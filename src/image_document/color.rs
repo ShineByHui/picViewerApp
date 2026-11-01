@@ -40,13 +40,6 @@ impl ColorProfile {
             name: "sRGB".to_string(),
         }
     }
-
-    pub fn display_p3() -> Self {
-        Self {
-            icc: Vec::new(),
-            name: "Display P3".to_string(),
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -65,34 +58,21 @@ fn cfdata_to_vec(data: &objc2_core_foundation::CFData) -> Option<Vec<u8>> {
     Some(buffer)
 }
 
-/// The profile the current display renders in (Auto-detect).
-fn display_profile() -> Option<ColorProfile> {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_core_graphics::{CGDisplayCopyColorSpace, CGMainDisplayID};
-
-        let display = CGMainDisplayID();
-        let space = CGDisplayCopyColorSpace(display);
-        let data = objc2_core_graphics::CGColorSpace::icc_data(Some(&space))?;
-        let icc = cfdata_to_vec(&data)?;
-        Some(ColorProfile {
-            icc,
-            name: "Display".to_string(),
-        })
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
-    }
-}
-
 /// Translate the setting into a concrete target profile.
+///
+/// Every mode targets sRGB because GPUI renders into an sRGB window and leaves
+/// the layer's color space untagged: Core Animation maps the finished window
+/// from sRGB to the display profile. Converting pixels to the display profile
+/// here would be converted a second time by the compositor (which made photos
+/// look washed out and darker than qView on a Display P3 screen), so
+/// `AutoDetect` and `DisplayP3` both normalize to sRGB until GPUI can tag its
+/// layer with the display color space.
 pub fn target_profile(mode: ColorSpaceMode) -> Option<ColorProfile> {
     match mode {
         ColorSpaceMode::Disabled => None,
-        ColorSpaceMode::AutoDetect => display_profile().or_else(|| Some(ColorProfile::srgb())),
-        ColorSpaceMode::Srgb => Some(ColorProfile::srgb()),
-        ColorSpaceMode::DisplayP3 => Some(ColorProfile::display_p3()),
+        ColorSpaceMode::AutoDetect | ColorSpaceMode::Srgb | ColorSpaceMode::DisplayP3 => {
+            Some(ColorProfile::srgb())
+        }
     }
 }
 

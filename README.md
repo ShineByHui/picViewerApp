@@ -50,8 +50,9 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 
 - **格式**：JPEG/PNG/GIF/WebP/TIFF/BMP/ICO；纯 Rust 解码 HEIC/HEIF、JP2/J2K、JXL、AVIF；
   SVG/SVGZ（`usvg` + GPUI `SvgRenderer`）；EXIF 方向校正。
-- **色彩**：读取内嵌 ICC，按 `colorspaceconversion` 转换到显示器 profile / sRGB / Display P3；
-  未标记图片按 sRGB 处理。
+- **色彩**：读取内嵌 ICC，统一转换到 sRGB；未标记图片按 sRGB 处理。GPUI 的窗口是未标记的
+  sRGB 层，由系统合成器映射到显示器 profile，所以 `AutoDetect` / `Display P3` 目标都按 sRGB
+  处理，避免转换两次（否则在 P3 屏上照片会发灰、发暗）。
 - **动画**：GIF / 动态 WebP / APNG 逐帧控制（暂停、下一帧、速度 ±25%、重置）；
   APNG 支持 `dispose_op`/`blend_op`；超过 128 MiB 走按需解码（6 帧窗口 + 解码线程）。
 - **视口**：缩放 / 平移 / 原始尺寸 / 适应窗口；滚轮、拖拽、双指捏合、中键；
@@ -123,6 +124,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 项目 | 本项目 | qView |
 | --- | --- | --- |
 | 缩放实现 | CPU 重采样（`fast_image_resize`） | Qt `SmoothTransformation`；多一次内存拷贝 |
+| 色彩管理 | 统一转 sRGB，由系统映射到显示器；Display P3 目标暂按 sRGB 处理 | 转显示器 profile 并给 QImage 打标记，宽色域内容保留 |
 | 动画帧缩放 | 逐帧同步，单帧 4MP 预算，超出回退 GPU | 无预算 |
 | SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
 | 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
@@ -164,6 +166,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 解码线程竞争 | `jpeg-decoder` 默认走 rayon 全局池，与 GPUI executor 争核；`bench --large` 可测并发解码与重采样负载，暂未限制 rayon 线程数 |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
+| 宽色域 | GPUI 的 CAMetalLayer 没有色空间标记；图像统一转 sRGB，`Display P3` 目标暂按 sRGB 处理，P3/AdobeRGB 内容会被压到 sRGB。待 GPUI 支持层色空间后再接显示器 profile |
 | 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
 | 自动发布 | 暂缓：安装包、签名/公证与发布流程尚未排期 |
@@ -343,8 +346,10 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
   所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、共享窗口读帧；
   `Save Frame As`/Copy 走 `ensure()`。小动画仍整段解码；2 GiB / 10000 帧上限保留。
-- **ICC**：解码时取内嵌 profile，用 `qcms::Transform::new(src, dst, BGRA8, Perceptual)`
-  原地转换；目标 profile 用 CoreGraphics 取；源=目标时跳过。
+- **ICC**：解码时取内嵌 profile，用 `qcms::Transform::new(src, sRGB, BGRA8, Perceptual)`
+  原地转换；目标 sRGB profile 用 CoreGraphics 取；源=目标时跳过。**不要**转成显示器 profile：
+  GPUI 的 CAMetalLayer 没有色空间标记，系统会把窗口内容当作 sRGB 再映射一次，二次转换会让
+  照片发灰、发暗（qView 会给 QImage 打上 profile，所以它能直接走显示器 profile）。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。静态图后台任务 +
   generation 防竞态；动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
