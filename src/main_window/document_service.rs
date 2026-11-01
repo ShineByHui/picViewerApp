@@ -44,6 +44,16 @@ fn subtract_global_cache(bytes: u64) {
     });
 }
 
+fn adjust_global(previous: u64, next: u64) {
+    match next.cmp(&previous) {
+        std::cmp::Ordering::Greater => {
+            GLOBAL_CACHE_BYTES.fetch_add(next - previous, Ordering::Relaxed);
+        }
+        std::cmp::Ordering::Less => subtract_global_cache(previous - next),
+        std::cmp::Ordering::Equal => {}
+    }
+}
+
 pub(super) fn cache_over_global_budget() -> bool {
     global_cache_bytes() > GLOBAL_CACHE_BUDGET
 }
@@ -85,6 +95,8 @@ pub(super) struct DocumentService {
     pub(super) cache_budget: u64,
     /// Bytes held by the currently displayed document (not the preload cache).
     pub(super) current_bytes: u64,
+    /// Bytes held by the proxy kept for zoom-out (not the preload cache).
+    pub(super) backup_bytes: u64,
     /// Paths currently probing metadata before a preload decode starts.
     pub(super) preload_inflight: HashSet<PathBuf>,
     /// Paths whose preload decode is now running.
@@ -162,13 +174,13 @@ impl DocumentService {
     /// from exceeding the global budget unchecked.
     pub(super) fn set_current_document_bytes(&mut self, bytes: u64) {
         let previous = std::mem::replace(&mut self.current_bytes, bytes);
-        match bytes.cmp(&previous) {
-            std::cmp::Ordering::Greater => {
-                GLOBAL_CACHE_BYTES.fetch_add(bytes - previous, Ordering::Relaxed);
-            }
-            std::cmp::Ordering::Less => subtract_global_cache(previous - bytes),
-            std::cmp::Ordering::Equal => {}
-        }
+        adjust_global(previous, bytes);
+    }
+
+    /// Account the proxy kept for zoom-out in the process-wide budget.
+    pub(super) fn set_backup_document_bytes(&mut self, bytes: u64) {
+        let previous = std::mem::replace(&mut self.backup_bytes, bytes);
+        adjust_global(previous, bytes);
     }
 
     pub(super) fn insert_cache(
@@ -458,7 +470,11 @@ impl DocumentService {
 
 impl Drop for DocumentService {
     fn drop(&mut self) {
-        subtract_global_cache(self.cache_bytes.saturating_add(self.current_bytes));
+        subtract_global_cache(
+            self.cache_bytes
+                .saturating_add(self.current_bytes)
+                .saturating_add(self.backup_bytes),
+        );
     }
 }
 
@@ -520,6 +536,17 @@ mod tests {
         };
         assert!(service.take_cached(&path, 0, other_mode).is_none());
         assert!(service.cache.is_empty());
+    }
+
+    #[test]
+    fn backup_document_bytes_replace_instead_of_accumulating() {
+        let mut service = DocumentService::default();
+        service.set_backup_document_bytes(100);
+        assert_eq!(service.backup_bytes, 100);
+        service.set_backup_document_bytes(40);
+        assert_eq!(service.backup_bytes, 40);
+        service.set_backup_document_bytes(0);
+        assert_eq!(service.backup_bytes, 0);
     }
 
     #[test]

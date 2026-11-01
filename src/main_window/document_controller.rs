@@ -39,7 +39,7 @@ impl MainWindow {
         self.session.pending_path = Some(path.clone());
         self.session.proxy_upgrade = None;
         self.session.proxy_upgrade_failed = false;
-        self.session.proxy_backup = None;
+        self.set_proxy_backup(None);
         if self.session.document.is_none() {
             self.session.origin = Some(DocumentOrigin::File(path.clone()));
             self.session.title_text = path
@@ -328,6 +328,17 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Replace the proxy kept for zoom-out and keep global memory accounting
+    /// in sync.
+    pub(super) fn set_proxy_backup(&mut self, backup: Option<ImageDocument>) {
+        let bytes = backup
+            .as_ref()
+            .map(ImageDocument::memory_estimate)
+            .unwrap_or(0);
+        self.service.set_backup_document_bytes(bytes);
+        self.session.proxy_backup = backup;
+    }
+
     /// Reload a proxied document at full resolution when the current zoom
     /// needs more detail. The proxy stays on screen until the swap.
     pub(super) fn start_proxy_upgrade(&mut self, cx: &mut Context<Self>) {
@@ -380,7 +391,8 @@ impl MainWindow {
                             return;
                         }
                         // Keep the proxy for an inexpensive zoom-out.
-                        this.session.proxy_backup = this.session.document.take();
+                        let backup = this.session.document.take();
+                        this.set_proxy_backup(backup);
                         this.session.document = Some(document.clone());
                         this.service
                             .set_current_document_bytes(document.memory_estimate());
@@ -429,7 +441,9 @@ impl MainWindow {
         {
             return;
         }
-        let Some(backup) = self.session.proxy_backup.take() else {
+        let backup = self.session.proxy_backup.take();
+        self.service.set_backup_document_bytes(0);
+        let Some(backup) = backup else {
             return;
         };
         let bytes = backup.memory_estimate();
@@ -713,7 +727,7 @@ impl MainWindow {
         self.adopt_pending_path();
         self.session.loading = false;
         self.session.document = None;
-        self.session.proxy_backup = None;
+        self.set_proxy_backup(None);
         self.service.set_current_document_bytes(0);
         self.stop_animation();
         self.playback.animation_buffering = false;

@@ -35,6 +35,7 @@ mod document_service;
 mod export;
 mod file_ops;
 mod menu_bar;
+mod navigation;
 mod playback;
 mod resample_controller;
 mod session;
@@ -316,46 +317,6 @@ impl MainWindow {
         );
     }
 
-    /// Move the folder cursor and open the neighbouring file. Returns false when
-    /// there is nowhere to go (end of the folder without looping), which is how
-    /// the slideshow knows to stop.
-    fn step_file(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
-        let loop_enabled = app_state::state(cx).settings().loop_folders_enabled;
-        let path = self
-            .session
-            .folder
-            .as_mut()
-            .and_then(|folder| folder.step(delta, loop_enabled));
-        match path {
-            Some(path) => {
-                self.open_path(path, false, cx);
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn go_first(&mut self, cx: &mut Context<Self>) {
-        let path = self.session.folder.as_mut().and_then(Folder::first);
-        if let Some(path) = path {
-            self.open_path(path, false, cx);
-        }
-    }
-
-    fn go_last(&mut self, cx: &mut Context<Self>) {
-        let path = self.session.folder.as_mut().and_then(Folder::last);
-        if let Some(path) = path {
-            self.open_path(path, false, cx);
-        }
-    }
-
-    fn go_random(&mut self, cx: &mut Context<Self>) {
-        let path = self.session.folder.as_mut().and_then(Folder::random);
-        if let Some(path) = path {
-            self.open_path(path, false, cx);
-        }
-    }
-
     fn reload_file(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.session.file_path_owned() else {
             return;
@@ -371,81 +332,6 @@ impl MainWindow {
         if let Err(error) = crate::platform::current().reveal_in_file_manager(path) {
             crate::log_warn!("{error}");
         }
-    }
-
-    fn fit_scale(&self, settings: &Settings, window: &Window) -> Option<f32> {
-        let document = self.session.document.as_ref()?;
-        let viewport = viewer_size(settings.menu_bar_enabled, window);
-        Some(viewport::fit_scale(
-            viewport.width.as_f32(),
-            viewport.height.as_f32(),
-            document.meta.width as f32,
-            document.meta.height as f32,
-            settings.crop_mode,
-            settings.past_actual_size_enabled,
-            window.scale_factor(),
-        ))
-    }
-
-    fn zoom_to_scale(
-        &mut self,
-        target: f32,
-        anchor: Option<(f32, f32)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(document) = &self.session.document else {
-            return;
-        };
-        let width = document.meta.width as f32;
-        let height = document.meta.height as f32;
-        if width <= 0.0 || height <= 0.0 {
-            return;
-        }
-        let settings = app_state::state(cx).settings().clone();
-        let Some(fit) = self.fit_scale(&settings, window) else {
-            return;
-        };
-        let viewport = viewer_size(settings.menu_bar_enabled, window);
-        let ratio = window.scale_factor();
-        let min = viewport::min_scale(ratio);
-        let max = viewport::max_scale(ratio, fit, settings.scaling_two_enabled);
-        self.viewport.view.zoom_to(
-            target,
-            anchor,
-            viewport.width.as_f32(),
-            viewport.height.as_f32(),
-            width,
-            height,
-            min,
-            max,
-        );
-        cx.notify();
-    }
-
-    fn zoom_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
-        let target = self.viewport.view.scale * (1.0 + step);
-        self.zoom_to_scale(target, None, window, cx);
-    }
-
-    fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
-        let target = self.viewport.view.scale / (1.0 + step);
-        self.zoom_to_scale(target, None, window, cx);
-    }
-
-    fn reset_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = app_state::state(cx).settings().clone();
-        if let Some(fit) = self.fit_scale(&settings, window) {
-            self.viewport.view.reset_fit(fit);
-            cx.notify();
-        }
-    }
-
-    fn original_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.viewport.view.set_original(window.scale_factor());
-        cx.notify();
     }
 
     fn handle_scroll(
@@ -714,7 +600,7 @@ impl MainWindow {
                 self.service
                     .set_current_document_bytes(transformed.memory_estimate());
                 if let Some(backup) = self.session.proxy_backup.take() {
-                    self.session.proxy_backup = backup.transformed(transform).ok();
+                    self.set_proxy_backup(backup.transformed(transform).ok());
                 }
                 self.session.image_width = transformed.meta.width;
                 self.session.image_height = transformed.meta.height;
@@ -1004,46 +890,6 @@ impl MainWindow {
         self.commands.fullscreen = fullscreen;
         self.publish_menu_state(cx);
         cx.notify();
-    }
-
-    fn window_title(&self, settings: &RenderSettings) -> SharedString {
-        if self.session.origin.is_some() {
-            let name = self.session.title_text.clone();
-            let (position, count) = self
-                .session
-                .folder
-                .as_ref()
-                .map(|folder| (folder.index() + 1, folder.len()))
-                .unwrap_or((1, 1));
-            // While a new folder is being scanned there is no position yet;
-            // "1/1" would look like the folder has a single image.
-            let position_label =
-                if self.session.folder.is_none() && self.session.folder_scan_inflight {
-                    let label = crate::i18n::t("Scanning...").to_string();
-                    match self.session.folder_scan_progress {
-                        Some((done, total)) if total > 0 => format!("{label} {done}/{total}"),
-                        _ => label,
-                    }
-                } else {
-                    format!("{position}/{count}")
-                };
-            match settings.titlebar_mode {
-                0 => crate::theme::APP_NAME.into(),
-                1 => name,
-                2 => format!("{position_label} - {name}").into(),
-                3 => format!(
-                    "{position_label} - {name} - {}x{} - {} - {}",
-                    self.session.image_width,
-                    self.session.image_height,
-                    crate::dialogs::info::format_bytes(self.session.image_size_bytes),
-                    crate::theme::APP_NAME
-                )
-                .into(),
-                _ => crate::theme::APP_NAME.into(),
-            }
-        } else {
-            crate::theme::APP_NAME.into()
-        }
     }
 }
 

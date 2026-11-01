@@ -195,6 +195,48 @@ impl MainWindow {
     }
 }
 
+impl MainWindow {
+    pub(super) fn window_title(&self, settings: &RenderSettings) -> SharedString {
+        if self.session.origin.is_some() {
+            let name = self.session.title_text.clone();
+            let (position, count) = self
+                .session
+                .folder
+                .as_ref()
+                .map(|folder| (folder.index() + 1, folder.len()))
+                .unwrap_or((1, 1));
+            // While a new folder is being scanned there is no position yet;
+            // "1/1" would look like the folder has a single image.
+            let position_label =
+                if self.session.folder.is_none() && self.session.folder_scan_inflight {
+                    let label = crate::i18n::t("Scanning...").to_string();
+                    match self.session.folder_scan_progress {
+                        Some((done, total)) if total > 0 => format!("{label} {done}/{total}"),
+                        _ => label,
+                    }
+                } else {
+                    format!("{position}/{count}")
+                };
+            match settings.titlebar_mode {
+                0 => crate::theme::APP_NAME.into(),
+                1 => name,
+                2 => format!("{position_label} - {name}").into(),
+                3 => format!(
+                    "{position_label} - {name} - {}x{} - {} - {}",
+                    self.session.image_width,
+                    self.session.image_height,
+                    crate::dialogs::info::format_bytes(self.session.image_size_bytes),
+                    crate::theme::APP_NAME
+                )
+                .into(),
+                _ => crate::theme::APP_NAME.into(),
+            }
+        } else {
+            crate::theme::APP_NAME.into()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
