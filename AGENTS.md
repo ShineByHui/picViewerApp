@@ -18,9 +18,11 @@
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
 - **图形/界面语言**：界面源字符串用英文，运行时走 `i18n::t()` 查 qView 翻译表；默认简体中文。
 
-> **当前阶段（2026-11）**：只做功能与体验，**不排期 CI、自动发布、安装包与签名/公证**。
+> **当前阶段（2026-11）**：只做功能与体验，**不排期 CI、自动发布与签名/公证**。
 > `.github/workflows/` 仅保留为将来参考，不要求首跑；不要主动新增 Gitee Go / GitHub Actions /
 > self-hosted runner 配置，除非用户明确要求。
+> 例外：Windows 的 Inno Setup 安装器脚本（`scripts/picViewerApp.iss`）已落地，只在本机手动跑，
+> 不进 CI、不做代码签名。
 
 ## 2. 常用命令
 
@@ -34,6 +36,7 @@ cargo test --offline                         # 全部（Windows/Linux 才含 men
 cargo clippy --offline --all-targets         # 用户要求时再跑
 cargo build --release --offline
 ./scripts/bundle.sh                          # 三平台打包，不需要证书
+.\scripts\bundle-windows-installer.ps1       # Windows 安装包（需本机装 Inno Setup 6/7）
 ```
 
 - 依赖走本地镜像，**一律带 `--offline`**，否则可能长时间卡在索引更新。
@@ -86,6 +89,10 @@ cargo build --release --offline
    新增菜单项时改 `context_menu.rs` 的 `*_menu_entries()`，右键菜单与菜单栏会同时生效。
 3. **macOS TCC 授权会随重建变化**：ad-hoc 签名重新打包后，桌面/网络卷权限可能重新询问；
    读目录失败时应用会弹出提示并附带系统设置路径。遇到「只能看到一张图」先检查这里。
+4. **Windows 安装包的三个不可动项**（`scripts/picViewerApp.iss`）：`AppId` 是升级标识，改了会并排安装；
+   装进 `{app}` 的 exe 必须是**不带版本号**的 `picViewerApp.exe`（快捷方式和 ProgID 指向它，
+   跨版本要能复用）；文件关联只写 `OpenWithProgids`/`Capabilities`，扩展名清单必须与
+   `src/image_document/detect.rs::is_image_path()` 同步，不要顺手把默认程序抢过来。
 
 ## 6. 测试与验证
 

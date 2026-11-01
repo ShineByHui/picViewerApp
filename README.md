@@ -24,9 +24,40 @@
 | macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app`、`picViewerApp-<版本>-macos.zip` |
 | Linux | `./scripts/bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/`、`.tar.gz` |
 | Windows | `.\scripts\bundle-windows.ps1`（PowerShell） | `dist\picViewerApp-<版本>-windows-<arch>\picViewerApp-<版本>.exe`、`.zip` |
+| Windows（安装包） | `.\scripts\bundle-windows-installer.ps1` | `dist\picViewerApp-<版本>-win64.exe` |
 
 `./scripts/bundle.sh` 按系统自动分派；`PROFILE=debug` 可打调试包，`SIGN=0` 跳过 macOS
 ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
+
+### Windows 安装包
+
+与上游 qView 一样用 **Inno Setup**（`scripts/picViewerApp.iss`），不是 MSI/MSIX；
+安装包是**独立命令**，不影响 `bundle-windows.ps1` 的便携包流程。
+本机需要装一次 Inno Setup（编译脚本本身不联网）：
+
+```powershell
+winget install --id JRSoftware.InnoSetup -e -s winget   # 或 https://jrsoftware.org/isdl.php
+.\scripts\bundle-windows-installer.ps1                  # 默认先 cargo build --release，再出安装包
+.\scripts\bundle-windows-installer.ps1 -SkipBuild       # 复用 target\release\picViewerApp.exe
+```
+
+找不到 `ISCC.exe` 时会直接报错并给出安装提示（不会静默降级）。
+脚本会先在 `dist\installer-stage\` 备好打包内容，再交给 ISCC 编译。
+
+- 默认**仅当前用户**安装：`%LOCALAPPDATA%\Programs\picViewerApp`，不弹 UAC，卸载项写在 HKCU；
+  向导里仍可切「为所有用户安装」（会提权，装到 `Program Files`），静默部署用 `/ALLUSERS`。
+  这里故意和 qView 的 all-users 默认不同：Windows 10/11 的默认打开方式（`UserChoice`）和
+  本项目的 `settings.json` 本来就是每用户的，提权安装换不到任何额外效果；
+- 装 `picViewerApp.exe`（**不带版本号**，快捷方式与注册表 ProgID 才能跨版本保持有效）、
+  `LICENSE`、`THIRD_PARTY_NOTICES.md`；
+- 开始菜单 / 桌面快捷方式，默认写入桌面图标为**不勾选**；
+- 文件关联只写 `OpenWithProgids` 与 `Capabilities`（出现在「默认应用」和「打开方式」里），
+  **不改用户的现有默认程序**；扩展名清单与 `src/image_document/detect.rs` 的
+  `is_image_path()` 保持一致，新增可解码格式时两处一起改；
+- 卸载时询问是否删除 `%APPDATA%\picViewerApp\settings.json`；
+- `AppId` 是升级标识（`518E3881-…`），**不要改**，否则会变成并排安装。
+- 未做数字签名：SmartScreen 会提示「未知发布者」，需要用户点「更多信息 → 仍要运行」。
+  要做签名得买代码签名证书，再给 ISCC 加 `SignTool` 配置。
 
 release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symbols"`、
 `panic = "abort"`：产物更小，但 release 编译更慢；release 崩溃没有 Rust backtrace，
@@ -119,7 +150,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
-| 系统级安装器 | — | 只有 tar.gz / zip，无 deb/rpm/msi |
+| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows.ps1 -Installer`）；macOS/Linux 仍只出 zip/tar.gz | macOS 出 dmg、Linux 出 deb/rpm |
 
 ### 行为不完全一致
 
