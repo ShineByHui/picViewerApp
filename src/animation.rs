@@ -92,6 +92,23 @@ impl FrameStore {
         }
     }
 
+    /// Every texture this store currently owns, for releasing sprite-atlas
+    /// entries when the document is replaced.
+    pub fn images(&self) -> Vec<Arc<RenderImage>> {
+        match self {
+            Self::All(frames) => frames.clone(),
+            Self::Lazy(lazy) => lazy.images(),
+        }
+    }
+
+    /// Frames evicted by a lazy decoder since the last call.
+    pub fn take_evicted(&self) -> Vec<Arc<RenderImage>> {
+        match self {
+            Self::All(_) => Vec::new(),
+            Self::Lazy(lazy) => lazy.take_evicted(),
+        }
+    }
+
     pub fn transformed(&self, transform: ImageTransform) -> Option<FrameStore> {
         match self {
             Self::All(frames) => {
@@ -208,6 +225,10 @@ fn rgba_to_render(mut rgba: RgbaImage) -> Arc<RenderImage> {
 struct FrameWindow {
     frames: BTreeMap<usize, Arc<RenderImage>>,
     capacity: usize,
+    /// Frames evicted by the decoder worker. The UI drains these to release
+    /// their sprite-atlas entries; dropping the `Arc` alone would leave the
+    /// GPU textures resident.
+    evicted: Vec<Arc<RenderImage>>,
 }
 
 impl FrameWindow {
@@ -215,6 +236,7 @@ impl FrameWindow {
         Self {
             frames: BTreeMap::new(),
             capacity,
+            evicted: Vec::new(),
         }
     }
 
@@ -235,7 +257,9 @@ impl FrameWindow {
             let Some(farthest) = farthest else {
                 break;
             };
-            self.frames.remove(&farthest);
+            if let Some(frame) = self.frames.remove(&farthest) {
+                self.evicted.push(frame);
+            }
         }
     }
 
@@ -256,6 +280,18 @@ impl FrameWindow {
 
     fn bytes(&self) -> u64 {
         self.frames.values().map(render_bytes).sum()
+    }
+
+    fn images(&self) -> Vec<Arc<RenderImage>> {
+        self.frames
+            .values()
+            .chain(self.evicted.iter())
+            .cloned()
+            .collect()
+    }
+
+    fn take_evicted(&mut self) -> Vec<Arc<RenderImage>> {
+        std::mem::take(&mut self.evicted)
     }
 }
 
@@ -325,6 +361,23 @@ impl LazyAnimation {
             .lock()
             .map(|window| window.get(index).is_some())
             .unwrap_or(false)
+    }
+
+    /// Resident frames plus any that were evicted but not released yet.
+    pub(crate) fn images(&self) -> Vec<Arc<RenderImage>> {
+        self.window
+            .lock()
+            .map(|window| window.images())
+            .unwrap_or_default()
+    }
+
+    /// Frames the worker evicted since the last call. The window releases
+    /// their sprite-atlas entries on its next render.
+    pub(crate) fn take_evicted(&self) -> Vec<Arc<RenderImage>> {
+        self.window
+            .lock()
+            .map(|mut window| window.take_evicted())
+            .unwrap_or_default()
     }
 
     pub fn request(&self, target: usize) {
@@ -658,5 +711,18 @@ mod tests {
         assert!(window.get(2).is_some());
         let nearest = window.nearest(1).expect("nearest frame");
         assert_eq!(nearest.size(0).width.0, 3);
+    }
+
+    #[test]
+    fn evicted_frames_are_reported_for_atlas_cleanup() {
+        let mut window = FrameWindow::new(1);
+        window.insert(0, rgba_to_render(probe()));
+        window.insert(1, rgba_to_render(probe()));
+        // The resident frame and the evicted one are both still owned until
+        // the UI drains the eviction queue.
+        assert_eq!(window.images().len(), 2);
+        assert_eq!(window.take_evicted().len(), 1);
+        assert!(window.take_evicted().is_empty());
+        assert_eq!(window.images().len(), 1);
     }
 }

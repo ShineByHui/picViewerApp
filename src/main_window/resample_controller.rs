@@ -42,12 +42,32 @@ pub(super) struct ResampleController {
 }
 
 impl ResampleController {
+    /// Replace the display-sized texture and release the atlas entry of the
+    /// one it replaces.
+    pub(super) fn set_resampled(
+        &mut self,
+        value: Option<(ResampleKey, Arc<RenderImage>)>,
+        cx: &mut Context<MainWindow>,
+    ) {
+        if let Some((_, previous)) = std::mem::replace(&mut self.resampled, value) {
+            release_images(vec![previous], cx);
+        }
+    }
+
     pub(super) fn current_render(
         &mut self,
         document: Option<&ImageDocument>,
         playback: &mut SlideshowController,
         cx: &mut Context<MainWindow>,
     ) -> Option<Arc<RenderImage>> {
+        // Lazy animations evict decoded frames on their worker thread; hand
+        // those textures back before they accumulate one atlas entry each.
+        if let Some(document) = document {
+            let evicted = document.take_evicted_images();
+            if !evicted.is_empty() {
+                release_images(evicted, cx);
+            }
+        }
         let (frame, animated, frame_index) = {
             let document = document?;
             // Frames are stored individually, so picking the current one is an
@@ -241,42 +261,54 @@ impl ResampleController {
                 }
                 if let Some(image) = result {
                     let current = key.frame == this.playback.animation_frame;
-                    this.resample.insert_animation_resample(key, image);
+                    let evicted = this.resample.insert_animation_resample(key, image);
                     // Next-frame results are picked up by the next animation
                     // tick; only a resample of the visible frame needs a redraw.
                     if current {
                         cx.notify();
                     }
+                    release_images(evicted, cx);
                 }
             });
         })
         .detach();
     }
 
-    pub(super) fn insert_animation_resample(&mut self, key: ResampleKey, image: Arc<RenderImage>) {
+    /// Cache a resampled frame, returning the textures evicted to make room.
+    pub(super) fn insert_animation_resample(
+        &mut self,
+        key: ResampleKey,
+        image: Arc<RenderImage>,
+    ) -> Vec<Arc<RenderImage>> {
         if self.animation.insert(key, image).is_some() {
-            return;
+            return Vec::new();
         }
         self.animation_order.push_back(key);
         let limit = self
             .animation_cache_limit
             .clamp(ANIMATION_RESAMPLE_CACHE_MIN, ANIMATION_RESAMPLE_CACHE_MAX);
+        let mut evicted = Vec::new();
         while self.animation_order.len() > limit {
-            if let Some(oldest) = self.animation_order.pop_front() {
-                self.animation.remove(&oldest);
+            let Some(oldest) = self.animation_order.pop_front() else {
+                break;
+            };
+            if let Some(image) = self.animation.remove(&oldest) {
+                evicted.push(image);
             }
         }
+        evicted
     }
 
     /// Drop every cached frame; call when the document or target size changes.
-    pub(super) fn clear_animation_resamples(&mut self) {
-        self.animation.clear();
+    pub(super) fn clear_animation_resamples(&mut self, cx: &mut Context<MainWindow>) {
+        let images: Vec<_> = self.animation.drain().map(|(_, image)| image).collect();
         self.animation_order.clear();
         self.animation_pending.clear();
         self.animation_generation = self.animation_generation.wrapping_add(1);
         // Resample cost depends on the document and display size, so a
         // measurement from the previous one says nothing about the next.
         self.animation_resample_ms = None;
+        release_images(images, cx);
     }
 }
 

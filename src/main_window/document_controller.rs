@@ -39,7 +39,7 @@ impl MainWindow {
         self.session.pending_path = Some(path.clone());
         self.session.proxy_upgrade = None;
         self.session.proxy_upgrade_failed = false;
-        self.set_proxy_backup(None);
+        self.set_proxy_backup(None, cx);
         if self.session.document.is_none() {
             self.session.origin = Some(DocumentOrigin::File(path.clone()));
             self.session.title_text = path
@@ -54,7 +54,7 @@ impl MainWindow {
             self.viewport.view = ViewState::default();
         }
         self.session.image_error = None;
-        self.stop_animation();
+        self.stop_animation(cx);
         self.session.loading = true;
         self.viewport.drag = None;
         self.chrome.pending_window_resize = false;
@@ -330,8 +330,15 @@ impl MainWindow {
     }
 
     /// Replace the proxy kept for zoom-out and keep global memory accounting
-    /// in sync.
-    pub(super) fn set_proxy_backup(&mut self, backup: Option<ImageDocument>) {
+    /// in sync. The previous backup's atlas entries are released here.
+    pub(super) fn set_proxy_backup(
+        &mut self,
+        backup: Option<ImageDocument>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(previous) = self.session.proxy_backup.take() {
+            release_images(previous.render_images(), cx);
+        }
         let bytes = backup
             .as_ref()
             .map(ImageDocument::memory_estimate)
@@ -391,16 +398,18 @@ impl MainWindow {
                             // with the current state.
                             return;
                         }
-                        // Keep the proxy for an inexpensive zoom-out.
+                        // Keep the proxy for an inexpensive zoom-out. The
+                        // full-resolution document this replaces was never
+                        // displayed, so it has no atlas entries yet.
                         let backup = this.session.document.take();
-                        this.set_proxy_backup(backup);
+                        this.set_proxy_backup(backup, cx);
                         this.session.document = Some(document.clone());
                         this.service
                             .set_current_document_bytes(document.memory_estimate());
                         this.resample.target = None;
-                        this.resample.resampled = None;
+                        this.resample.set_resampled(None, cx);
                         this.resample.last_zoom = None;
-                        this.resample.clear_animation_resamples();
+                        this.resample.clear_animation_resamples(cx);
                         crate::log_debug!(
                             "full-resolution upgrade {} took {:?}",
                             path.display(),
@@ -448,12 +457,15 @@ impl MainWindow {
             return;
         };
         let bytes = backup.memory_estimate();
-        self.session.document = Some(backup);
+        if let Some(previous) = self.session.document.replace(backup) {
+            // The full-resolution texture goes back to the GPU atlas.
+            release_images(previous.render_images(), cx);
+        }
         self.service.set_current_document_bytes(bytes);
         self.resample.target = None;
-        self.resample.resampled = None;
+        self.resample.set_resampled(None, cx);
         self.resample.last_zoom = None;
-        self.resample.clear_animation_resamples();
+        self.resample.clear_animation_resamples(cx);
         crate::log_debug!("released full-resolution pixels; back to proxy");
         cx.notify();
     }
@@ -546,7 +558,7 @@ impl MainWindow {
         }
         self.session.loading = true;
         self.session.image_error = None;
-        self.stop_animation();
+        self.stop_animation(cx);
         self.session.load_token = self.session.load_token.wrapping_add(1);
         let token = self.session.load_token;
         let mode = color_mode(cx);
@@ -652,7 +664,11 @@ impl MainWindow {
         self.session.image_height = document.meta.height;
         self.session.image_size_bytes = document.meta.file_size;
         self.session.image_error = None;
-        self.session.document = Some(document.clone());
+        if let Some(previous) = self.session.document.replace(document.clone()) {
+            // Release the previous image's GPU texture; the next frame draws
+            // the document installed here.
+            release_images(previous.render_images(), cx);
+        }
         self.service
             .set_current_document_bytes(document.memory_estimate());
         // The display-sized texture and its target belonged to the previous
@@ -727,10 +743,12 @@ impl MainWindow {
         crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();
         self.session.loading = false;
-        self.session.document = None;
-        self.set_proxy_backup(None);
+        if let Some(previous) = self.session.document.take() {
+            release_images(previous.render_images(), cx);
+        }
+        self.set_proxy_backup(None, cx);
         self.service.set_current_document_bytes(0);
-        self.stop_animation();
+        self.stop_animation(cx);
         self.playback.animation_buffering = false;
         self.session.image_error = Some(error);
         self.session.image_width = 0;

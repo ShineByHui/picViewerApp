@@ -1,9 +1,9 @@
 use super::*;
 
 impl MainWindow {
-    pub(super) fn stop_animation(&mut self) {
+    pub(super) fn stop_animation(&mut self, cx: &mut Context<Self>) {
         self.playback.animation_task = None;
-        self.resample.clear_animation_resamples();
+        self.resample.clear_animation_resamples(cx);
         self.playback.animation_frame = 0;
         self.playback.animation_paused = false;
         self.playback.animation_buffering = false;
@@ -12,9 +12,9 @@ impl MainWindow {
     }
 
     pub(super) fn reset_animation(&mut self, cx: &mut Context<Self>) {
-        self.resample.resampled = None;
+        self.resample.set_resampled(None, cx);
         self.resample.generation = self.resample.generation.wrapping_add(1);
-        self.stop_animation();
+        self.stop_animation(cx);
         self.refresh_animation_task(cx);
     }
 

@@ -121,14 +121,16 @@ impl MainWindow {
     }
 
     pub(super) fn clear_current_image(&mut self, cx: &mut Context<Self>) {
-        self.resample.resampled = None;
+        self.resample.set_resampled(None, cx);
         self.resample.generation = self.resample.generation.wrapping_add(1);
         self.session.pending_path = None;
         self.session.origin = None;
-        self.session.document = None;
-        self.set_proxy_backup(None);
+        if let Some(previous) = self.session.document.take() {
+            release_images(previous.render_images(), cx);
+        }
+        self.set_proxy_backup(None, cx);
         self.service.set_current_document_bytes(0);
-        self.stop_animation();
+        self.stop_animation(cx);
         if self.playback.active {
             self.stop_slideshow(cx);
         }

@@ -300,7 +300,10 @@ impl DocumentService {
             return;
         }
         let bytes = document.memory_estimate();
-        if bytes == 0 || bytes > self.cache_budget / 2 {
+        // One document may use the whole budget: film-size photos decode to
+        // more than half of Adjacent's 256 MiB, and rejecting them meant every
+        // preload was decoded and thrown away again.
+        if bytes == 0 || bytes > self.cache_budget {
             return;
         }
         // Preloading a long animation would pin hundreds of megabytes for a

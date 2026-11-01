@@ -310,6 +310,13 @@ impl MainWindow {
     }
 
     fn schedule_preload(&mut self, cx: &mut Context<Self>) {
+        // Never preload while the user is waiting for an image: both decoded
+        // bitmaps would be resident at once, and on a slow share the next
+        // file's transfer competes with the one being opened. `install_document`
+        // schedules the preload as soon as the foreground load finishes.
+        if self.session.loading {
+            return;
+        }
         let settings = app_state::state(cx).settings().clone();
         let mode = color_mode(cx);
         self.service.schedule_preload(
@@ -604,11 +611,18 @@ impl MainWindow {
                     // Cached neighbours were decoded with the old orientation.
                     self.service.clear_cache();
                 }
-                self.session.document = Some(transformed.clone());
+                if let Some(previous) = self.session.document.replace(transformed.clone()) {
+                    release_images(previous.render_images(), cx);
+                }
                 self.service
                     .set_current_document_bytes(transformed.memory_estimate());
                 if let Some(backup) = self.session.proxy_backup.take() {
-                    self.set_proxy_backup(backup.transformed(transform).ok());
+                    // Rotating rebuilds every pixel, so the old backup's
+                    // textures can go as soon as the new one is ready.
+                    let images = backup.render_images();
+                    let transformed_backup = backup.transformed(transform).ok();
+                    release_images(images, cx);
+                    self.set_proxy_backup(transformed_backup, cx);
                 }
                 self.session.image_width = transformed.meta.width;
                 self.session.image_height = transformed.meta.height;
@@ -742,8 +756,8 @@ impl MainWindow {
             settings.scaling_two_enabled,
             zoom,
         ) else {
-            self.resample.resampled = None;
-            self.resample.clear_animation_resamples();
+            self.resample.set_resampled(None, cx);
+            self.resample.clear_animation_resamples(cx);
             self.resample.target = None;
             return;
         };
@@ -753,16 +767,16 @@ impl MainWindow {
         // already interpolates, so leave those to the GPU. Nearest resampling is
         // still worth it: it is what makes pixel art crisp past 100%.
         if width > image_width && height > image_height && smooth {
-            self.resample.resampled = None;
-            self.resample.clear_animation_resamples();
+            self.resample.set_resampled(None, cx);
+            self.resample.clear_animation_resamples(cx);
             self.resample.target = None;
             return;
         }
         self.resample.target = Some((width, height, smooth));
-        self.resample.clear_animation_resamples();
+        self.resample.clear_animation_resamples(cx);
         if frame_count > 1 {
             // Animations pre-resample current + lookahead in the background.
-            self.resample.resampled = None;
+            self.resample.set_resampled(None, cx);
             self.resample.prefetch_animation_resamples(
                 self.session.document.as_ref(),
                 &mut self.playback,
@@ -781,7 +795,7 @@ impl MainWindow {
         }
         // Drop the stale texture so the viewer keeps drawing the original while
         // the new one is being produced.
-        self.resample.resampled = None;
+        self.resample.set_resampled(None, cx);
         let Some(source) =
             self.resample
                 .current_render(self.session.document.as_ref(), &mut self.playback, cx)
@@ -819,7 +833,13 @@ impl MainWindow {
                 }
                 this.resample.task = None;
                 if let Some(image) = result {
-                    this.resample.resampled = Some((key, image));
+                    this.resample.set_resampled(Some((key, image)), cx);
+                    // The display-sized texture is what `img()` paints from
+                    // now on; the document's full-resolution texture can leave
+                    // the sprite atlas until a zoom falls back to it.
+                    if let Some(document) = this.session.document.as_ref() {
+                        release_images(document.render_images(), cx);
+                    }
                     cx.notify();
                 }
             });
@@ -966,6 +986,32 @@ fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
 
 fn animation_target_within_budget(width: u32, height: u32) -> bool {
     (width as u64).saturating_mul(height as u64) <= ANIMATION_RESAMPLE_BUDGET
+}
+
+/// Release GPUI sprite-atlas entries for textures this window no longer draws.
+///
+/// `img()` uploads every `RenderImage` into the window's sprite atlas and
+/// keeps it there until `drop_image` is called; dropping the `Arc` only frees
+/// the CPU buffer. Without this, the GPU footprint grew by roughly one full
+/// image for every file the user navigated away from, and by one display-sized
+/// texture for every zoom step or animation frame.
+///
+/// The drop is deferred: callers run during render or an entity update, when
+/// the current window is leased out of `App::windows`, and the deferred effect
+/// runs after that with every window back in place.
+pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<MainWindow>) {
+    if images.is_empty() {
+        return;
+    }
+    crate::log_debug!(
+        "releasing {} texture(s) back to the sprite atlas",
+        images.len()
+    );
+    cx.defer(move |cx| {
+        for image in images {
+            cx.drop_image(image, None);
+        }
+    });
 }
 
 fn perceived_brightness(color: u32) -> f32 {

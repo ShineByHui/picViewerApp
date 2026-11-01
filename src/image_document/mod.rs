@@ -139,9 +139,23 @@ fn apply_proxy(frames: &mut [DecodedFrame], width: u32, height: u32, allow: bool
     true
 }
 
-/// Proxy dimensions for a still image, or `None` when it fits the budget.
+/// Proxy dimensions for a still image, or `None` when it fits the budget or
+/// the proxy would not meaningfully shrink it.
 fn proxy_dimensions(width: u32, height: u32, budget: u64) -> Option<(u32, u32)> {
-    budget_dimensions(width, height, budget)
+    let target = budget_dimensions(width, height, budget)?;
+    proxy_is_worthwhile(width, height, target).then_some(target)
+}
+
+/// Whether a proxy target is worth the second allocation.
+///
+/// Proxying always means holding the decoded pixels and the resized copy at
+/// the same time. When the budget is close to the source (a 39.8 MP photo on a
+/// machine whose budget is 33.5 MP), that extra copy raises the peak more than
+/// the smaller steady-state texture saves, and `jpeg-decoder` cannot use a
+/// reduced DCT scale for such a target anyway. Only proxy when the result at
+/// least halves the pixel count.
+fn proxy_is_worthwhile(width: u32, height: u32, target: (u32, u32)) -> bool {
+    target.0 as u64 * target.1 as u64 * 2 <= width as u64 * height as u64
 }
 
 /// Dimensions that fit `pixels` into `budget`, preserving the aspect ratio.
@@ -170,6 +184,11 @@ fn decode_jpeg_scaled(bytes: &[u8], budget: u64) -> Option<Vec<DecodedFrame>> {
     let full_width = info.width as u32;
     let full_height = info.height as u32;
     let (target_width, target_height) = budget_dimensions(full_width, full_height, budget)?;
+    // Same rule as `proxy_dimensions`: below a 2x reduction the extra resize
+    // costs more than the smaller texture is worth.
+    if !proxy_is_worthwhile(full_width, full_height, (target_width, target_height)) {
+        return None;
+    }
     let requested_width = u16::try_from(target_width).ok()?;
     let requested_height = u16::try_from(target_height).ok()?;
     let (scaled_width, scaled_height) = decoder.scale(requested_width, requested_height).ok()?;
@@ -810,6 +829,20 @@ impl ImageDocument {
     /// Approximate decoded memory held by this document.
     pub fn memory_estimate(&self) -> u64 {
         self.frames.memory_estimate()
+    }
+
+    /// Every texture this document currently owns.
+    ///
+    /// GPUI keeps a painted image in the window's sprite atlas until
+    /// `drop_image` is called; releasing the document must hand these back so
+    /// the GPU memory goes with them.
+    pub(crate) fn render_images(&self) -> Vec<Arc<RenderImage>> {
+        self.frames.images()
+    }
+
+    /// Frames a lazy decoder evicted since the last call.
+    pub(crate) fn take_evicted_images(&self) -> Vec<Arc<RenderImage>> {
+        self.frames.take_evicted()
     }
 
     /// Whether the frames are a downscaled proxy of a larger file.
@@ -2011,6 +2044,15 @@ mod tests {
         assert!(width < 8000 && height < 6000);
         assert!((width as f32 / height as f32 - 4.0 / 3.0).abs() < 0.01);
         assert!(width as u64 * height as u64 <= budget + 2 * 8000);
+    }
+
+    #[test]
+    fn proxy_is_skipped_when_the_budget_barely_shrinks_the_image() {
+        // A 39.8 MP camera JPEG against a ~33.5 MP budget is only 16% smaller:
+        // the resized copy would raise the decode peak, so decode in full.
+        assert_eq!(proxy_dimensions(7728, 5152, 33_550_000), None);
+        // Clearly halving the pixel count is where the proxy pays off.
+        assert!(proxy_dimensions(8000, 6000, 20_000_000).is_some());
     }
 
     #[test]
