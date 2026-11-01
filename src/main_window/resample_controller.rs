@@ -1,5 +1,22 @@
 use super::*;
 
+/// Adaptive prefetch window for animation frames.
+///
+/// `delay_ms` is the frame's base delay and `speed` the playback percentage.
+/// Without a measurement, or when resampling is faster than the frame delay,
+/// the default window is enough; a slow resample looks multiply further ahead.
+fn lookahead_for(resample_ms: Option<f64>, delay_ms: f64, speed: i32) -> usize {
+    let Some(resample_ms) = resample_ms else {
+        return ANIMATION_RESAMPLE_LOOKAHEAD;
+    };
+    let effective_delay = (delay_ms * 100.0 / speed.max(1) as f64).max(10.0);
+    let ahead = (resample_ms / effective_delay).ceil() as usize + 1;
+    ahead.clamp(
+        ANIMATION_RESAMPLE_LOOKAHEAD,
+        ANIMATION_RESAMPLE_LOOKAHEAD_MAX,
+    )
+}
+
 /// Display-sized texture cache, still and animated, for one window.
 #[derive(Default)]
 pub(super) struct ResampleController {
@@ -12,6 +29,12 @@ pub(super) struct ResampleController {
     pub(super) animation_order: VecDeque<ResampleKey>,
     pub(super) animation_pending: HashSet<(ResampleKey, u64)>,
     pub(super) animation_generation: u64,
+    /// EWMA of one background frame resample. Drives the lookahead; `None`
+    /// until the first frame has been measured.
+    pub(super) animation_resample_ms: Option<f64>,
+    /// Slots allowed in `animation` at the current lookahead. `0` means "use
+    /// the default", so `Default` needs no custom constructor.
+    pub(super) animation_cache_limit: usize,
     pub(super) task: Option<Task<()>>,
     pub(super) debounce: Option<Task<()>>,
     pub(super) generation: u64,
@@ -84,6 +107,18 @@ impl ResampleController {
         if !animation_target_within_budget(width, height) {
             return;
         }
+        // A paused animation only needs the visible frame; prefetching
+        // lookahead frames would burn CPU and cache for nothing.
+        let lookahead = match document {
+            Some(document) if !playback.animation_paused && document.is_animated() => {
+                self.animation_lookahead(playback, document)
+            }
+            _ => 0,
+        };
+        // One slot for the visible frame and one for the frame being inserted,
+        // so a measured slow resample never evicts the frame on screen.
+        self.animation_cache_limit =
+            (lookahead + 2).clamp(ANIMATION_RESAMPLE_CACHE_MIN, ANIMATION_RESAMPLE_CACHE_MAX);
         let jobs = {
             let Some(document) = document else {
                 return;
@@ -95,13 +130,6 @@ impl ResampleController {
             let current = playback.animation_frame % count;
             let mut jobs = Vec::new();
             let generation = self.animation_generation;
-            // A paused animation only needs the visible frame; prefetching
-            // lookahead frames would burn CPU and cache for nothing.
-            let lookahead = if playback.animation_paused {
-                0
-            } else {
-                ANIMATION_RESAMPLE_LOOKAHEAD
-            };
             for offset in 0..=lookahead {
                 let index = (current + offset) % count;
                 let key = ResampleKey {
@@ -137,6 +165,39 @@ impl ResampleController {
         }
     }
 
+    /// Frames to resample ahead of the playhead.
+    ///
+    /// With a measured resample cost, the window covers as many frame delays
+    /// as one resample takes (plus the next frame), clamped between the
+    /// default and the maximum. A long-delay animation therefore keeps the
+    /// old two-frame window, while a 60 fps animation whose frame takes 40 ms
+    /// to resample looks three or four frames ahead.
+    fn animation_lookahead(
+        &self,
+        playback: &SlideshowController,
+        document: &ImageDocument,
+    ) -> usize {
+        let delay_ms = document
+            .delays
+            .get(playback.animation_frame)
+            .copied()
+            .unwrap_or(100) as f64;
+        lookahead_for(
+            self.animation_resample_ms,
+            delay_ms,
+            playback.animation_speed,
+        )
+    }
+
+    /// Feed one frame-resample duration into the lookahead EWMA.
+    pub(super) fn record_animation_resample(&mut self, elapsed: Duration) {
+        let millis = elapsed.as_secs_f64() * 1000.0;
+        self.animation_resample_ms = Some(match self.animation_resample_ms {
+            Some(previous) => previous * 0.7 + millis * 0.3,
+            None => millis,
+        });
+    }
+
     pub(super) fn spawn_animation_resample(
         &mut self,
         key: ResampleKey,
@@ -160,18 +221,20 @@ impl ResampleController {
                 let result = crate::resample::resize_render_image(
                     &image, key.width, key.height, resample, 1,
                 );
+                let elapsed = started.elapsed();
                 crate::log_debug!(
                     "resample frame {} to {}x{} took {:?}",
                     key.frame,
                     key.width,
                     key.height,
-                    started.elapsed()
+                    elapsed
                 );
-                result
+                (result, elapsed)
             });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (result, elapsed) = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.resample.record_animation_resample(elapsed);
                 this.resample.animation_pending.remove(&(key, generation));
                 if this.resample.animation_generation != generation {
                     return;
@@ -195,7 +258,10 @@ impl ResampleController {
             return;
         }
         self.animation_order.push_back(key);
-        while self.animation_order.len() > ANIMATION_RESAMPLE_CACHE {
+        let limit = self
+            .animation_cache_limit
+            .clamp(ANIMATION_RESAMPLE_CACHE_MIN, ANIMATION_RESAMPLE_CACHE_MAX);
+        while self.animation_order.len() > limit {
             if let Some(oldest) = self.animation_order.pop_front() {
                 self.animation.remove(&oldest);
             }
@@ -208,11 +274,19 @@ impl ResampleController {
         self.animation_order.clear();
         self.animation_pending.clear();
         self.animation_generation = self.animation_generation.wrapping_add(1);
+        // Resample cost depends on the document and display size, so a
+        // measurement from the previous one says nothing about the next.
+        self.animation_resample_ms = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::RenderImage;
+    use image::{Frame, Rgba, RgbaImage};
+
     use super::*;
 
     #[test]
@@ -222,5 +296,59 @@ mod tests {
         assert!(resample.target.is_none());
         assert!(resample.animation.is_empty());
         assert_eq!(resample.generation, 0);
+    }
+
+    #[test]
+    fn animation_lookahead_grows_with_resample_cost() {
+        // No measurement yet, or a resample much faster than the frame delay.
+        assert_eq!(lookahead_for(None, 100.0, 100), 2);
+        assert_eq!(lookahead_for(Some(5.0), 100.0, 100), 2);
+        // One and a half frame delays per resample: three frames ahead.
+        assert_eq!(lookahead_for(Some(150.0), 100.0, 100), 3);
+        // Slow resamples cap at the maximum instead of growing without bound.
+        assert_eq!(lookahead_for(Some(2_000.0), 100.0, 100), 4);
+    }
+
+    #[test]
+    fn animation_lookahead_follows_speed_and_short_delays() {
+        // 200% playback halves the effective delay, so the same cost needs a
+        // wider window.
+        assert_eq!(lookahead_for(Some(120.0), 100.0, 200), 4);
+        // Very short frames still use a 10 ms floor.
+        assert_eq!(lookahead_for(Some(25.0), 10.0, 1_000), 4);
+        // A long-delay animation needs no extra lookahead.
+        assert_eq!(lookahead_for(Some(40.0), 500.0, 100), 2);
+    }
+
+    #[test]
+    fn animation_cache_limit_defaults_and_trims() {
+        fn key(frame: usize) -> ResampleKey {
+            ResampleKey {
+                frame,
+                width: 2,
+                height: 2,
+                smooth: false,
+            }
+        }
+        fn image() -> Arc<RenderImage> {
+            Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::from_pixel(
+                2,
+                2,
+                Rgba([0, 0, 0, 0]),
+            ))]))
+        }
+
+        let mut resample = ResampleController::default();
+        for frame in 0..10 {
+            resample.insert_animation_resample(key(frame), image());
+        }
+        assert_eq!(resample.animation.len(), ANIMATION_RESAMPLE_CACHE_MIN);
+
+        resample.animation_cache_limit = ANIMATION_RESAMPLE_CACHE_MAX;
+        for frame in 10..16 {
+            resample.insert_animation_resample(key(frame), image());
+        }
+        assert_eq!(resample.animation.len(), ANIMATION_RESAMPLE_CACHE_MAX);
+        assert!(resample.animation_order.len() <= ANIMATION_RESAMPLE_CACHE_MAX);
     }
 }

@@ -70,10 +70,15 @@ use crate::{
 const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
 
 /// Keep a few resampled frames around (current + lookahead) without pinning
-/// hundreds of megabytes: at the 4MP budget each frame is ~16 MiB.
-const ANIMATION_RESAMPLE_CACHE: usize = 4;
-/// How many frames ahead of the playhead to pre-resample.
+/// hundreds of megabytes: at the 4MP budget each frame is ~16 MiB. The cache
+/// grows with the adaptive lookahead, capped so it cannot pin more than ~96 MiB.
+const ANIMATION_RESAMPLE_CACHE_MIN: usize = 4;
+const ANIMATION_RESAMPLE_CACHE_MAX: usize = 6;
+/// How many frames ahead of the playhead to pre-resample. This is the floor;
+/// `animation_lookahead` grows it when a frame takes longer to resample than
+/// the frame delay, so slow frames are ready before the timer fires.
 const ANIMATION_RESAMPLE_LOOKAHEAD: usize = 2;
+const ANIMATION_RESAMPLE_LOOKAHEAD_MAX: usize = 4;
 
 /// A slideshow interval only starts once the current image is on screen, so a
 /// slow decode never advances the folder twice. This caps the wait so one

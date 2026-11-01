@@ -140,9 +140,10 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   扫描期间标题显示「Scanning...（已完成/总数）」，Esc 可取消；同目录再次打开且目录 mtime
   未变时复用现有列表；Reload 强制重扫；文件名定位在精确匹配失败时按大小写不敏感回退；
   读目录失败会弹一次提示，不再静默退化成 1/1。
-- 网络卷预加载：默认只预取下一张且最多 1 个在途；探测耗时低于约 200ms 且预加载解码低于
-  约 800ms 时自动放宽为前后各一张、最多 2 个在途。动画暂停时只重采样当前帧，预读帧使用
-  低优先级。本地卷仍按设置预取。
+- 网络卷预加载：按实测延迟自适应。没有测量时只预取下一张、最多 1 个在途；探测+解码
+  ≤500ms 时放宽为 Extended 模式前后各两张、最多 3 个在途；≤1500ms 时前后各一张、最多
+  2 个在途；更慢则退回 1 个在途。Adjacent 模式始终最多前后各一张。动画暂停时只重采样当前帧，
+  预读帧使用低优先级。本地卷仍按设置预取。
 - 超大静态图（超过自适应代理预算，约 12–48MP，按物理内存变化）：JPEG 用 DCT 缩放直接
   解码到代理预算，其他格式解码后缩到预算；放大到接近原始像素时后台重载全图（左上角显示
   「正在加载完整分辨率…」），缩回适配视图会释放全图恢复代理；导出/复制始终使用全分辨率。
@@ -159,6 +160,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；超过自适应预算（约 12–48MP）的静态图使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图） |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 使用 `jpeg-decoder` 的 DCT 缩放避免全图峰值；JXL/HEIC/AVIF 没有缩放解码 API |
+| 解码线程竞争 | `jpeg-decoder` 默认走 rayon 全局池，与 GPUI executor 争核；`bench --large` 可测并发解码与重采样负载，暂未限制 rayon 线程数 |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
 | 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
@@ -195,6 +197,10 @@ cargo run --offline -- --about
 需要观察性能时设置 `PICVIEWER_LOG=debug`，会打印目录扫描、preload probe、解码和重采样的耗时。
 
 性能冒烟：`cargo run --release --offline --example bench`（目录扫描、6MP 解码、重采样耗时）。
+加 `-- --large` 会额外生成 48MP JPEG，测 DCT 代理解码、全图重载/代理升级，以及并发解码与
+重采样抢核时的解码耗时（`jpeg-decoder` 内部用 rayon）。macOS 8 核实测：代理约 315ms /
+30.5MiB，全图约 273ms / 183.1MiB；两张并行解码约 1.8×，7 个重采样线程同时跑时单张解码
+约慢 1.6×。**代理主要省内存而不是解码时间**。
 
 配置：
 
@@ -335,7 +341,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   原地转换；目标 profile 用 CoreGraphics 取；源=目标时跳过。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。静态图后台任务 +
-  generation 防竞态；动画帧在后台预缩放（4MP/帧预算、4 帧缓存）；50ms debounce。
+  generation 防竞态；动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
+  按实测重采样耗时与当前帧延迟/播放速度自适应）；50ms debounce。
 - **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
   i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`；查找走 `AtomicPtr` 快照，不加锁。
 - **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、

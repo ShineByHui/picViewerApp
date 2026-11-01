@@ -66,29 +66,114 @@ pub(super) fn preload_budget(mode: i32) -> u64 {
     }
 }
 
-/// A metadata probe faster than this suggests the share can handle an extra
-/// preload without competing with the foreground image.
+/// A metadata probe faster than this suggests the share answers quickly.
 const FAST_NETWORK_PROBE_MS: f64 = 200.0;
-/// Preloaded decodes slower than this keep the conservative one-ahead plan.
-const FAST_NETWORK_DECODE_MS: f64 = 800.0;
+/// Probe plus decode below this lets a network preload widen to two images
+/// on each side and overlap three jobs.
+const FAST_NETWORK_PRELOAD_MS: f64 = 500.0;
+/// Above this a preload is too expensive to overlap at all.
+const SLOW_NETWORK_PRELOAD_MS: f64 = 1_500.0;
 
-fn preload_is_fast(probe_ms: Option<f64>, decode_ms: Option<f64>) -> bool {
-    probe_ms.is_some_and(|millis| millis < FAST_NETWORK_PROBE_MS)
-        && decode_ms.is_none_or(|millis| millis < FAST_NETWORK_DECODE_MS)
+/// How deep and how parallel the current preload window may be. Local folders
+/// use the configured distance with no artificial limit; network shares derive
+/// both from the measured cost of recent preloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PreloadPlan {
+    /// Neighbours to preload after the folder cursor.
+    ahead: usize,
+    /// Neighbours to preload before the folder cursor.
+    behind: usize,
+    /// Probes plus decodes allowed to overlap.
+    in_flight: usize,
 }
 
-/// Offsets to preload around the folder cursor.
-///
-/// Network shares start with one image ahead; a fast probe then allows the
-/// previous neighbour too. Local folders always use the configured distance.
-fn preload_offsets(network: bool, distance: isize, fast: bool) -> Vec<isize> {
-    if network {
-        if fast { vec![1, -1] } else { vec![1] }
-    } else {
-        (-distance..=distance)
-            .filter(|offset| *offset != 0)
-            .collect()
+impl PreloadPlan {
+    fn local(distance: isize) -> Self {
+        let depth = distance.max(0) as usize;
+        Self {
+            ahead: depth,
+            behind: depth,
+            in_flight: usize::MAX,
+        }
     }
+
+    /// Measured latency picks a window:
+    ///
+    /// | probe + decode | ahead | behind | in flight |
+    /// | -------------- | ----- | ------ | --------- |
+    /// | none yet       | 1     | 0      | 1         |
+    /// | probe only     | 1     | 1 if fast | 2 if fast |
+    /// | <= 500 ms      | 2     | 2      | 3         |
+    /// | <= 1500 ms     | 1     | 1      | 2         |
+    /// | slower         | 1     | 0      | 1         |
+    ///
+    /// The depths are capped by the configured preload distance in
+    /// [`preload_offsets`], so Adjacent mode still only looks one away.
+    fn network(probe_ms: Option<f64>, decode_ms: Option<f64>) -> Self {
+        let Some(probe_ms) = probe_ms else {
+            return Self {
+                ahead: 1,
+                behind: 0,
+                in_flight: 1,
+            };
+        };
+        let Some(decode_ms) = decode_ms else {
+            // A quick probe proves the share is reachable, but until one
+            // decode has been measured keep the one-each-side window.
+            let quick = probe_ms < FAST_NETWORK_PROBE_MS;
+            return Self {
+                ahead: 1,
+                behind: usize::from(quick),
+                in_flight: if quick { 2 } else { 1 },
+            };
+        };
+        let cost = probe_ms + decode_ms;
+        if cost <= FAST_NETWORK_PRELOAD_MS {
+            Self {
+                ahead: 2,
+                behind: 2,
+                in_flight: 3,
+            }
+        } else if cost <= SLOW_NETWORK_PRELOAD_MS {
+            Self {
+                ahead: 1,
+                behind: 1,
+                in_flight: 2,
+            }
+        } else {
+            Self {
+                ahead: 1,
+                behind: 0,
+                in_flight: 1,
+            }
+        }
+    }
+}
+
+/// Offsets to preload around the folder cursor, nearest-first and forward
+/// before backward.
+///
+/// Local folders use the configured distance on both sides. Network shares
+/// use the measured window, never wider than the configured distance.
+fn preload_offsets(network: bool, distance: isize, plan: PreloadPlan) -> Vec<isize> {
+    if !network {
+        return (-distance..=distance)
+            .filter(|offset| *offset != 0)
+            .collect();
+    }
+    let limit = distance.max(0) as usize;
+    let ahead = plan.ahead.min(limit);
+    let behind = plan.behind.min(limit);
+    let mut offsets = Vec::with_capacity(ahead + behind);
+    for step in 1..=ahead.max(behind) as isize {
+        if step <= ahead as isize {
+            offsets.push(step);
+        }
+        if step <= behind as isize {
+            offsets.push(-step);
+        }
+    }
+    offsets
 }
 
 /// Decoded-image cache, in-flight decodes and preload bookkeeping for one
@@ -466,16 +551,16 @@ impl DocumentService {
             self.preload_decode_ms = None;
         }
         self.preload_network = network;
-        let fast = network && preload_is_fast(self.preload_probe_ms, self.preload_decode_ms);
-        let max_in_flight = if network {
-            if fast { 2 } else { 1 }
+        let plan = if network {
+            PreloadPlan::network(self.preload_probe_ms, self.preload_decode_ms)
         } else {
-            usize::MAX
+            PreloadPlan::local(distance)
         };
-        for offset in preload_offsets(network, distance, fast) {
+        for offset in preload_offsets(network, distance, plan) {
             // A network share is a single link; keep the in-flight preload
-            // count low so it cannot compete with the foreground load.
-            if self.preloads_in_flight() >= max_in_flight {
+            // count within the measured plan so it cannot compete with the
+            // foreground load.
+            if self.preloads_in_flight() >= plan.in_flight {
                 break;
             }
             let Some(path) = folder.peek(offset, settings.loop_folders_enabled).cloned() else {
@@ -578,30 +663,62 @@ mod tests {
         assert_eq!(service.current_bytes, 0);
     }
 
-    #[test]
-    fn network_preload_starts_with_one_image_and_widens_when_fast() {
-        assert_eq!(preload_offsets(true, 1, false), vec![1]);
-        assert_eq!(preload_offsets(true, 4, false), vec![1]);
-        assert_eq!(preload_offsets(true, 4, true), vec![1, -1]);
+    fn preload_plan(ahead: usize, behind: usize, in_flight: usize) -> PreloadPlan {
+        PreloadPlan {
+            ahead,
+            behind,
+            in_flight,
+        }
     }
 
     #[test]
-    fn local_preload_checks_both_directions() {
-        assert_eq!(preload_offsets(false, 1, false), vec![-1, 1]);
-        assert_eq!(preload_offsets(false, 1, true), vec![-1, 1]);
+    fn network_plan_starts_conservative() {
+        let plan = PreloadPlan::network(None, None);
+        assert_eq!(plan, preload_plan(1, 0, 1));
+        assert_eq!(preload_offsets(true, 1, plan), vec![1]);
+        assert_eq!(preload_offsets(true, 4, plan), vec![1]);
+    }
+
+    #[test]
+    fn network_plan_keeps_one_each_side_until_a_decode_is_measured() {
         assert_eq!(
-            preload_offsets(false, 4, false),
-            vec![-4, -3, -2, -1, 1, 2, 3, 4]
+            PreloadPlan::network(Some(100.0), None),
+            preload_plan(1, 1, 2)
+        );
+        assert_eq!(
+            PreloadPlan::network(Some(300.0), None),
+            preload_plan(1, 0, 1)
         );
     }
 
     #[test]
-    fn preload_is_fast_requires_probe_and_decode() {
-        assert!(!preload_is_fast(None, None));
-        assert!(preload_is_fast(Some(100.0), None));
-        assert!(preload_is_fast(Some(100.0), Some(500.0)));
-        assert!(!preload_is_fast(Some(300.0), Some(100.0)));
-        assert!(!preload_is_fast(Some(100.0), Some(1200.0)));
+    fn network_plan_widens_and_narrows_with_measured_cost() {
+        let fast = PreloadPlan::network(Some(100.0), Some(300.0));
+        assert_eq!(fast, preload_plan(2, 2, 3));
+        // Extended mode looks two ahead each way, forward before backward.
+        assert_eq!(preload_offsets(true, 4, fast), vec![1, -1, 2, -2]);
+        // Adjacent mode still only looks one image away.
+        assert_eq!(preload_offsets(true, 1, fast), vec![1, -1]);
+
+        let moderate = PreloadPlan::network(Some(150.0), Some(600.0));
+        assert_eq!(moderate, preload_plan(1, 1, 2));
+        assert_eq!(preload_offsets(true, 4, moderate), vec![1, -1]);
+
+        let slow = PreloadPlan::network(Some(300.0), Some(2_000.0));
+        assert_eq!(slow, preload_plan(1, 0, 1));
+        assert_eq!(preload_offsets(true, 4, slow), vec![1]);
+    }
+
+    #[test]
+    fn local_preload_checks_both_directions() {
+        assert_eq!(
+            preload_offsets(false, 1, PreloadPlan::local(1)),
+            vec![-1, 1]
+        );
+        assert_eq!(
+            preload_offsets(false, 4, PreloadPlan::local(4)),
+            vec![-4, -3, -2, -1, 1, 2, 3, 4]
+        );
     }
 
     #[test]
