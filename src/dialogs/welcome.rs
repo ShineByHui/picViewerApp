@@ -38,7 +38,7 @@ impl gpui_kit::Render for WelcomeDialog {
             crate::ui::window::configure_dialog_window(window);
             window.focus(&self.focus_handle, cx);
         }
-        let palette = Palette::dark();
+        let palette = Palette::dark_for_window(window);
         let update_notifications = app_state::state(cx).settings().update_notifications;
 
         let bullets = [

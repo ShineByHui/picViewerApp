@@ -8,6 +8,7 @@ impl super::OptionsDialog {
     }
     pub(super) fn render_overlay(
         &mut self,
+        window: &Window,
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
@@ -78,7 +79,7 @@ impl super::OptionsDialog {
                     content = content.child(
                         div()
                             .text_size(px(12.))
-                            .text_color(rgb(0xE5484D))
+                            .text_color(rgb(crate::theme::display_color(window, 0xE5484D)))
                             .child(error),
                     );
                 }

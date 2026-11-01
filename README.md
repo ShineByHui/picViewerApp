@@ -50,9 +50,10 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 
 - **格式**：JPEG/PNG/GIF/WebP/TIFF/BMP/ICO；纯 Rust 解码 HEIC/HEIF、JP2/J2K、JXL、AVIF；
   SVG/SVGZ（`usvg` + GPUI `SvgRenderer`）；EXIF 方向校正。
-- **色彩**：读取内嵌 ICC，统一转换到 sRGB；未标记图片按 sRGB 处理。GPUI 的窗口是未标记的
-  sRGB 层，由系统合成器映射到显示器 profile，所以 `AutoDetect` / `Display P3` 目标都按 sRGB
-  处理，避免转换两次（否则在 P3 屏上照片会发灰、发暗）。
+- **色彩**：读取内嵌 ICC。macOS 把窗口的 CAMetalLayer 标记为 Display P3 工作色域，图片像素
+  和 UI 颜色都转到 P3（`AutoDetect`/`Disabled` 直接转，`Srgb` 先裁剪到 sRGB 再转），再由
+  Core Animation 映射到实际显示器 profile；未标记图片按 sRGB 处理。Windows/Linux 仍是
+  未标记的 sRGB 层。
 - **动画**：GIF / 动态 WebP / APNG 逐帧控制（暂停、下一帧、速度 ±25%、重置）；
   APNG 支持 `dispose_op`/`blend_op`；超过 128 MiB 走按需解码（6 帧窗口 + 解码线程）。
 - **视口**：缩放 / 平移 / 原始尺寸 / 适应窗口；滚轮、拖拽、双指捏合、中键；
@@ -124,7 +125,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 项目 | 本项目 | qView |
 | --- | --- | --- |
 | 缩放实现 | CPU 重采样（`fast_image_resize`） | Qt `SmoothTransformation`；多一次内存拷贝 |
-| 色彩管理 | 统一转 sRGB，由系统映射到显示器；Display P3 目标暂按 sRGB 处理 | 转显示器 profile 并给 QImage 打标记，宽色域内容保留 |
+| 色彩管理 | macOS 以 Display P3 为固定工作色域（窗口层打 P3 标记，图片与 UI 颜色都转 P3，再交给系统映射到显示器）；Windows/Linux 用 sRGB | 每张图片按显示器 profile 转换并给 QImage 打标记，宽色域内容原样保留 |
 | 动画帧缩放 | 逐帧同步，单帧 4MP 预算，超出回退 GPU | 无预算 |
 | SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
 | 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
@@ -166,7 +167,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 解码线程竞争 | `jpeg-decoder` 默认走 rayon 全局池，与 GPUI executor 争核；`bench --large` 可测并发解码与重采样负载，暂未限制 rayon 线程数 |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
-| 宽色域 | GPUI 的 CAMetalLayer 没有色空间标记；图像统一转 sRGB，`Display P3` 目标暂按 sRGB 处理，P3/AdobeRGB 内容会被压到 sRGB。待 GPUI 支持层色空间后再接显示器 profile |
+| 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
 | 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
 | 自动发布 | 暂缓：安装包、签名/公证与发布流程尚未排期 |
@@ -244,7 +245,7 @@ src/
   theme.rs           配色、尺寸、Material 图标码位
   image_document/    门面、加载编排、元数据/探测/静态/动画/特殊格式解码
     apng.rs          APNG 分块解析/合成/按需解码
-    color.rs         ICC 解析、显示配置、qcms 变换
+    color.rs         ICC 解析、Display P3 工作色域、qcms 变换链
   animation.rs       大动画按需解码（帧窗口 + 解码线程）
   resample.rs        缩放重采样双后端
   i18n.rs            翻译表加载与查找（assets/i18n/*.json）
@@ -346,10 +347,12 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
   所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、共享窗口读帧；
   `Save Frame As`/Copy 走 `ensure()`。小动画仍整段解码；2 GiB / 10000 帧上限保留。
-- **ICC**：解码时取内嵌 profile，用 `qcms::Transform::new(src, sRGB, BGRA8, Perceptual)`
-  原地转换；目标 sRGB profile 用 CoreGraphics 取；源=目标时跳过。**不要**转成显示器 profile：
-  GPUI 的 CAMetalLayer 没有色空间标记，系统会把窗口内容当作 sRGB 再映射一次，二次转换会让
-  照片发灰、发暗（qView 会给 QImage 打上 profile，所以它能直接走显示器 profile）。
+- **ICC / 工作色域**：macOS 的 `ui::window::ensure_working_color_space` 给每个窗口的
+  CAMetalLayer 设 `displayP3ColorSpace`；解码时按「内嵌 profile →（`Srgb` 模式下先裁剪到
+  sRGB）→ Display P3」组成 qcms 变换链，大图按 4 字节对齐分块并行执行。UI 调色板
+  （`theme::working_palette`）、查看器背景色、系统文件/应用图标也统一转 P3；无头渲染
+  （snapshot 与像素测试）调用 `use_srgb_working_space()` 退回 sRGB。**不要**只给 CAMetalLayer
+  标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。静态图后台任务 +
   generation 防竞态；动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
@@ -375,12 +378,15 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 9. 原生文件面板必须用 `beginWithCompletionHandler:` 异步打开；在 action 回调里 `runModal`
    会嵌套 AppKit 事件循环并重入 GPUI 的 `App` RefCell（`RefCell already borrowed` → abort）。
 10. release 构建 strip 符号且 `panic = "abort"`：崩溃没有 Rust backtrace；排查问题用 debug 构建。
+11. 宽色域依赖 GPUI 把 `CAMetalLayer` 作为窗口 backing layer（`view.layer`）。升级
+    `gpui-kit` / `gpui-pre` 后要确认 `ensure_working_color_space` 仍能取到该 layer，并用 sRGB
+    与 P3 两张色块图重新对比 qView。
 
 ## 测试与 CI
 
 ```bash
 cargo build
-cargo test --lib          # 153 passed + 6 ignored
+cargo test --lib          # 155 passed + 6 ignored
 cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```
@@ -396,6 +402,9 @@ cargo clippy --all-targets
   Windows/Linux 尚未实机运行。
 - 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
   GPUI 交互仍需真机验证。
+- 色彩：用 sRGB 色块图与 Display P3 色块图分别对比 qView 截图，P3 层标记后同一张图的
+  八个色块逐通道一致（误差 ≤1）；宽色域 P3 原色也一致。无头渲染走
+  `use_srgb_working_space()`，不做 P3 转换。
 - `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
   `check-cross.yml` 额外验证 `src/platform` 的三目标编译。
   Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、

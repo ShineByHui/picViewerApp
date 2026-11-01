@@ -459,7 +459,7 @@ impl gpui_kit::Render for OptionsDialog {
         let bottom = self.render_bottom_bar(cx, palette);
         let has_overlay = self.overlay.is_some();
         let overlay = if has_overlay {
-            Some(self.render_overlay(cx, palette))
+            Some(self.render_overlay(window, cx, palette))
         } else {
             None
         };

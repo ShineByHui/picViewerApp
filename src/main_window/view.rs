@@ -26,12 +26,13 @@ impl MainWindow {
         } else {
             0xFFFFFF
         };
+        let painted_background = crate::theme::display_color(window, background);
         let viewport_size = viewer_size(settings.menu_bar_enabled, window);
         let mut root = div()
             .id("main-window")
             .relative()
             .size_full()
-            .bg(rgb(background))
+            .bg(rgb(painted_background))
             .text_color(rgb(foreground))
             .track_focus(&self.focus_handle)
             .on_mouse_down(

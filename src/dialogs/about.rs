@@ -57,6 +57,7 @@ impl gpui_kit::Render for AboutDialog {
             crate::ui::window::configure_dialog_window(window);
             window.focus(&self.focus_handle, cx);
         }
+        let _ = crate::ui::window::ensure_working_color_space(window);
 
         div()
             .id("about-window")

@@ -29,6 +29,9 @@ use picviewer::{
 
 fn main() {
     picviewer::i18n::init("zh_Hans");
+    // Headless captures have no tagged CAMetalLayer; keep the decoded colors in
+    // sRGB so the PNGs match what the untagged renderer writes.
+    picviewer::image_document::use_srgb_working_space();
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // Screenshots are throwaway visual checks; keep them inside `target/`
     // instead of committing binary documentation into the repository.

@@ -81,6 +81,9 @@ pub(crate) fn render_decoded_frames(frames: Vec<DecodedFrame>) -> FrameStore {
 }
 
 /// Wrap raw RGBA pixels (e.g. an application icon) in a `RenderImage`.
+///
+/// The bytes are sRGB; they are converted into the window's working color
+/// space so file icons keep their intended saturation on a tagged layer.
 pub fn render_image_from_rgba(
     width: u32,
     height: u32,
@@ -93,6 +96,7 @@ pub fn render_image_from_rgba(
     {
         return None;
     }
+    crate::image_document::convert_ui_rgba(&mut rgba);
     swap_rgba_to_bgra_bytes(&mut rgba);
     let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
     Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))

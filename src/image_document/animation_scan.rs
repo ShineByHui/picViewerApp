@@ -170,18 +170,15 @@ pub(crate) fn decode_animation_prefix(
     bytes: &[u8],
     format: ImageFormat,
     limit: usize,
-    icc: Option<&(Vec<u8>, Vec<u8>)>,
+    pipeline: &[(Vec<u8>, Vec<u8>)],
 ) -> Result<Vec<Frame>, ImageError> {
-    let transform = icc.and_then(|(source, target)| icc_transform(source, target));
     let mut frames = Vec::with_capacity(limit.min(crate::animation::WINDOW));
     for frame in animation_iterator(bytes, format)?.take(limit) {
         let Ok(mut frame) = frame else {
             break;
         };
         swap_rgba_to_bgra(frame.buffer_mut());
-        if let Some(transform) = &transform {
-            transform.apply(frame.buffer_mut().as_mut());
-        }
+        apply_pipeline_to_buffer(pipeline, frame.buffer_mut().as_mut());
         frames.push(frame);
     }
     if frames.is_empty() {
@@ -205,9 +202,8 @@ pub(crate) fn scan_image_animation(
     bytes: &[u8],
     format: ImageFormat,
     threshold: u64,
-    icc: Option<&(Vec<u8>, Vec<u8>)>,
+    pipeline: &[(Vec<u8>, Vec<u8>)],
 ) -> Result<AnimationScan, ImageError> {
-    let transform = icc.and_then(|(source, target)| icc_transform(source, target));
     let mut frames: Vec<Frame> = Vec::new();
     let mut delays: Vec<u32> = Vec::new();
     let mut total: u64 = 0;
@@ -250,9 +246,7 @@ pub(crate) fn scan_image_animation(
         delays.push(frame_delay_ms(&frame));
         // qcms `BGRA8` expects GPUI's byte order, so convert before filtering.
         swap_rgba_to_bgra(frame.buffer_mut());
-        if let Some(transform) = &transform {
-            transform.apply(frame.buffer_mut().as_mut());
-        }
+        apply_pipeline_to_buffer(pipeline, frame.buffer_mut().as_mut());
         if !lazy && total > threshold {
             lazy = true;
             frames.truncate(crate::animation::WINDOW);

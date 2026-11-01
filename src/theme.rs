@@ -3,6 +3,8 @@
 //! The main viewer always paints qView's dark canvas (`#212121`); dialogs
 //! follow the window's light/dark appearance like Qt's native dialogs do.
 
+use std::cell::RefCell;
+
 use gpui_kit::{Window, WindowAppearance, rgb, rgba};
 
 pub const APP_NAME: &str = "picViewerApp";
@@ -103,10 +105,17 @@ impl Palette {
     }
 
     pub fn for_window(window: &Window) -> Self {
-        match window.appearance() {
+        let base = match window.appearance() {
             WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
             _ => Self::light(),
-        }
+        };
+        working_palette(window, base)
+    }
+
+    /// Welcome/About stay dark regardless of the system appearance, but their
+    /// colors still have to match the window's working color space.
+    pub fn dark_for_window(window: &Window) -> Self {
+        working_palette(window, Self::dark())
     }
 
     pub fn bg(self, color: u32) -> gpui_kit::Hsla {
@@ -118,6 +127,93 @@ impl Palette {
         let g = (color >> 8) as u8;
         let b = color as u8;
         rgba(((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | alpha as u32).into()
+    }
+}
+
+/// Convert a palette into the window's working color space (Display P3 on
+/// macOS) before it is painted. The converted light/dark palettes are cached
+/// per thread; every render asks for one.
+fn working_palette(window: &Window, base: Palette) -> Palette {
+    if !crate::ui::window::ensure_working_color_space(window) {
+        return base;
+    }
+    thread_local! {
+        static CONVERTED: RefCell<Option<(Palette, Palette)>> = const { RefCell::new(None) };
+    }
+    CONVERTED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let (light, dark) = cache.get_or_insert_with(|| {
+            (
+                palette_in_working_space(Palette::light()),
+                palette_in_working_space(Palette::dark()),
+            )
+        });
+        if base.dark { *dark } else { *light }
+    })
+}
+
+fn palette_in_working_space(mut palette: Palette) -> Palette {
+    let mut colors = [
+        palette.window_bg,
+        palette.content_bg,
+        palette.sidebar_bg,
+        palette.text,
+        palette.secondary_text,
+        palette.disabled_text,
+        palette.separator,
+        palette.control_bg,
+        palette.control_border,
+        palette.control_border_focus,
+        palette.button_bg,
+        palette.button_border,
+        palette.button_hover,
+        palette.accent,
+        palette.on_accent,
+        palette.selection,
+        palette.menu_bg,
+        palette.menu_border,
+        palette.menu_separator,
+        palette.hover,
+        palette.table_header,
+        palette.table_border,
+        palette.field_text,
+        palette.caret,
+    ];
+    crate::image_document::convert_ui_colors(&mut colors);
+    palette.window_bg = colors[0];
+    palette.content_bg = colors[1];
+    palette.sidebar_bg = colors[2];
+    palette.text = colors[3];
+    palette.secondary_text = colors[4];
+    palette.disabled_text = colors[5];
+    palette.separator = colors[6];
+    palette.control_bg = colors[7];
+    palette.control_border = colors[8];
+    palette.control_border_focus = colors[9];
+    palette.button_bg = colors[10];
+    palette.button_border = colors[11];
+    palette.button_hover = colors[12];
+    palette.accent = colors[13];
+    palette.on_accent = colors[14];
+    palette.selection = colors[15];
+    palette.menu_bg = colors[16];
+    palette.menu_border = colors[17];
+    palette.menu_separator = colors[18];
+    palette.hover = colors[19];
+    palette.table_header = colors[20];
+    palette.table_border = colors[21];
+    palette.field_text = colors[22];
+    palette.caret = colors[23];
+    palette
+}
+
+/// Convert an opaque sRGB color (e.g. the viewer background setting) into the
+/// window's working color space.
+pub fn display_color(window: &Window, color: u32) -> u32 {
+    if crate::ui::window::ensure_working_color_space(window) {
+        crate::image_document::convert_ui_color(color)
+    } else {
+        color
     }
 }
 

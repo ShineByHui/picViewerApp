@@ -72,6 +72,46 @@ mod platform {
             }
         }
     }
+
+    /// Tag the window's CAMetalLayer as Display P3 and report whether it
+    /// succeeded. GPUI uploads every image and UI color as raw BGRA values and
+    /// leaves the layer untagged; tagging it is what makes the compositor treat
+    /// those values as wide-gamut instead of assuming sRGB and converting them
+    /// a second time.
+    pub fn ensure_working_color_space(window: &Window) -> bool {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return false;
+        };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return false;
+        };
+        let ns_view = appkit.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
+        if ns_view.is_null() {
+            return false;
+        }
+        unsafe {
+            let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_view, layer];
+            if layer.is_null() {
+                return false;
+            }
+            let ns_space: *mut objc2::runtime::AnyObject =
+                objc2::msg_send![objc2::class!(NSColorSpace), displayP3ColorSpace];
+            if ns_space.is_null() {
+                return false;
+            }
+            let space: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_space, CGColorSpace];
+            if space.is_null() {
+                return false;
+            }
+            let current: *mut objc2::runtime::AnyObject = objc2::msg_send![layer, colorspace];
+            if current != space {
+                let _: () = objc2::msg_send![layer, setColorspace: space];
+            }
+            true
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -87,11 +127,16 @@ mod platform {
     pub fn configure_dialog(_window: &Window) {}
 
     pub fn set_dark_appearance(_window: &Window, _dark: bool) {}
+
+    /// GPUI's non-macOS surfaces are untagged sRGB, so there is nothing to tag.
+    pub fn ensure_working_color_space(_window: &Window) -> bool {
+        false
+    }
 }
 
 pub use platform::{
-    configure_dialog as configure_dialog_window, hide as hide_window, set_dark_appearance,
-    show as show_window,
+    configure_dialog as configure_dialog_window, ensure_working_color_space, hide as hide_window,
+    set_dark_appearance, show as show_window,
 };
 
 /// Make the native close button hide the window instead of destroying it.

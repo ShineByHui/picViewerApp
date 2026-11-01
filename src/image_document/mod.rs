@@ -28,11 +28,12 @@ pub(crate) use apng::ApngFrames;
 use apng::{PNG_SIGNATURE, compose_apng_frame, is_apng, parse_apng};
 #[cfg(test)]
 use apng::{png_chunks, push_png_chunk};
-pub use color::{ColorProfile, ColorSpaceMode, apply_color_conversion, target_profile};
+pub use color::{ColorProfile, ColorSpaceMode, apply_color_conversion, use_srgb_working_space};
 use color::{
-    apply_color_conversion_decoded, embedded_icc, icc_transform, make_frame_processor,
-    resolve_icc_pair,
+    apply_color_pipeline_decoded, apply_pipeline_to_buffer, embedded_icc, make_frame_processor,
+    resolve_color_pipeline,
 };
+pub(crate) use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
 
 use crate::animation::{DEFAULT_LAZY_THRESHOLD, FrameProcessorFactory, FrameStore, LazyAnimation};
 use crate::errors::{ImageError, ImageErrorKind};
@@ -535,16 +536,14 @@ impl ImageDocument {
         register_decoder_hooks();
         if is_heic(path) {
             let (mut frames, icc) = decode_heic(bytes)?;
-            if let Some(target) = target_profile(mode) {
-                apply_color_conversion_decoded(&mut frames, icc.as_deref(), &target)?;
-            }
+            let steps = resolve_color_pipeline(icc.as_deref(), mode);
+            apply_color_pipeline_decoded(&mut frames, &steps)?;
             return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
         }
         if is_avif(path) {
             let mut frames = decode_avif(bytes)?;
-            if let Some(target) = target_profile(mode) {
-                apply_color_conversion_decoded(&mut frames, None, &target)?;
-            }
+            let steps = resolve_color_pipeline(None, mode);
+            apply_color_pipeline_decoded(&mut frames, &steps)?;
             return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
         }
         if is_jxl(path) || is_jp2(path) {
@@ -567,10 +566,7 @@ impl ImageDocument {
         let format =
             image::guess_format(bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
         let icc = embedded_icc(bytes, format);
-        let target = target_profile(mode);
-        let icc_pair = target
-            .as_ref()
-            .and_then(|target| resolve_icc_pair(icc.as_deref(), target));
+        let pipeline = resolve_color_pipeline(icc.as_deref(), mode);
 
         // Large JPEGs can decode at a reduced DCT size; this avoids the peak
         // allocation of decoding the full image before downscaling.
@@ -578,9 +574,7 @@ impl ImageDocument {
             && format == ImageFormat::Jpeg
             && let Some(mut frames) = decode_jpeg_scaled(bytes, proxy_pixel_budget())
         {
-            if let Some(target) = &target {
-                apply_color_conversion_decoded(&mut frames, icc.as_deref(), target)?;
-            }
+            apply_color_pipeline_decoded(&mut frames, &pipeline)?;
             let (width, height) = frames[0].dimensions();
             let full_dimensions = (meta.width, meta.height);
             meta.format = format;
@@ -628,7 +622,7 @@ impl ImageDocument {
                         bytes,
                         format,
                         crate::animation::WINDOW.min(frame_count),
-                        icc_pair.as_ref(),
+                        &pipeline,
                     )?;
                     meta.format = format;
                     meta.width = info.width;
@@ -638,7 +632,7 @@ impl ImageDocument {
                     let lazy = LazyAnimation::new(
                         Arc::<[u8]>::from(bytes),
                         format,
-                        make_frame_processor(icc_pair),
+                        make_frame_processor(pipeline.clone()),
                         frame_count as u32,
                         seed,
                     );
@@ -653,7 +647,7 @@ impl ImageDocument {
                 }
             }
 
-            let scan = scan_image_animation(bytes, format, lazy_threshold, icc_pair.as_ref())?;
+            let scan = scan_image_animation(bytes, format, lazy_threshold, &pipeline)?;
             let (width, height) = (scan.width, scan.height);
             let frame_count = scan.frame_count;
             let decoded_bytes = (width as u64)
@@ -680,7 +674,7 @@ impl ImageDocument {
                 let lazy = LazyAnimation::new(
                     Arc::<[u8]>::from(bytes),
                     format,
-                    make_frame_processor(icc_pair),
+                    make_frame_processor(pipeline.clone()),
                     frame_count as u32,
                     scan.frames,
                 );
@@ -717,9 +711,6 @@ impl ImageDocument {
                 .saturating_mul(4);
             let lazy = canvas_bytes.saturating_mul(frame_count as u64) > lazy_threshold;
             let delays: Vec<u32> = source.frames.iter().map(|frame| frame.delay_ms).collect();
-            let transform = icc_pair
-                .as_ref()
-                .and_then(|(source, target)| icc_transform(source, target));
 
             let decode_count = if lazy {
                 crate::animation::WINDOW.min(frame_count)
@@ -733,9 +724,7 @@ impl ImageDocument {
                 let mut frame = compose_apng_frame(bytes, &source, &control, &mut canvas)?;
                 // Composed frames are RGBA; qcms expects BGRA.
                 swap_rgba_to_bgra(frame.buffer_mut());
-                if let Some(transform) = &transform {
-                    transform.apply(frame.buffer_mut().as_mut());
-                }
+                apply_pipeline_to_buffer(&pipeline, frame.buffer_mut().as_mut());
                 frames.push(frame);
             }
 
@@ -749,7 +738,7 @@ impl ImageDocument {
                 let lazy = LazyAnimation::new(
                     Arc::<[u8]>::from(bytes),
                     format,
-                    make_frame_processor(icc_pair),
+                    make_frame_processor(pipeline.clone()),
                     frame_count as u32,
                     frames,
                 );
@@ -773,9 +762,7 @@ impl ImageDocument {
         }
 
         let mut frames = decode_static(bytes, format)?;
-        if let Some(target) = target {
-            apply_color_conversion_decoded(&mut frames, icc.as_deref(), &target)?;
-        }
+        apply_color_pipeline_decoded(&mut frames, &pipeline)?;
         let Some(first) = frames.first() else {
             return Err("image contained no frames".to_string().into());
         };
@@ -1036,6 +1023,8 @@ mod tests {
 
     #[test]
     fn loads_from_memory_and_preserves_channel_order() {
+        // Headless tests have no tagged window; compare raw sRGB pixels.
+        use_srgb_working_space();
         let bytes = {
             let image = ImageBuffer::from_pixel(2, 1, Rgba([200u8, 100, 50, 255]));
             let mut output = std::io::Cursor::new(Vec::new());
@@ -1246,6 +1235,7 @@ mod tests {
 
     #[test]
     fn decodes_animated_apng_with_delays() {
+        use_srgb_working_space();
         // (pixels, width, height, x, y, delay_ms, dispose, blend)
         let apng = apng_bytes(
             (4, 3),
@@ -1297,6 +1287,7 @@ mod tests {
 
     #[test]
     fn composites_apng_subframes_with_over_blend() {
+        use_srgb_working_space();
         // A full red canvas, then a half-transparent green 2x2 patch at (1,1).
         let apng = apng_bytes(
             (4, 4),
@@ -1521,6 +1512,8 @@ mod tests {
 
     #[test]
     fn large_animations_are_decoded_lazily() {
+        // Headless tests have no tagged window; compare raw sRGB pixels.
+        use_srgb_working_space();
         let bytes = animated_gif_bytes(8);
         let path = temp_path("gif");
         fs::write(&path, &bytes).unwrap();
@@ -1773,6 +1766,7 @@ mod tests {
 
     #[test]
     fn accepts_idat_split_into_multiple_chunks() {
+        use_srgb_working_space();
         let idat = png_idat(4, 3, [10, 20, 30, 255]);
         let (first, second) = idat.split_at(idat.len() / 2);
         let mut apng = apng_header(4, 3);
