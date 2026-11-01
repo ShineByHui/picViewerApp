@@ -101,14 +101,94 @@ fn apply_proxy(frames: &mut [DecodedFrame], width: u32, height: u32, allow: bool
 
 /// Proxy dimensions for a still image, or `None` when it is small enough.
 fn proxy_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
-    let pixels = width as u64 * height as u64;
-    if pixels <= PROXY_TRIGGER_PIXELS {
+    if width as u64 * height as u64 <= PROXY_TRIGGER_PIXELS {
         return None;
     }
-    let scale = (PROXY_PIXEL_BUDGET as f64 / pixels as f64).sqrt();
-    let proxy_width = ((width as f64 * scale).round() as u32).max(1);
-    let proxy_height = ((height as f64 * scale).round() as u32).max(1);
-    (proxy_width != width || proxy_height != height).then_some((proxy_width, proxy_height))
+    budget_dimensions(width, height, PROXY_PIXEL_BUDGET)
+}
+
+/// Dimensions that fit `pixels` into `budget`, preserving the aspect ratio.
+fn budget_dimensions(width: u32, height: u32, budget: u64) -> Option<(u32, u32)> {
+    let pixels = width as u64 * height as u64;
+    if pixels <= budget {
+        return None;
+    }
+    let scale = (budget as f64 / pixels as f64).sqrt();
+    let width = ((width as f64 * scale).round() as u32).max(1);
+    let height = ((height as f64 * scale).round() as u32).max(1);
+    Some((width, height))
+}
+
+/// Decode a JPEG at a reduced DCT size for the proxy path.
+///
+/// `jpeg-decoder` can skip IDCT work and output 1/8, 1/4 or 1/2 scale instead
+/// of the full image, which avoids the peak allocation of decoding first and
+/// resizing afterwards. CMYK and 16-bit JPEGs fall back to the normal path.
+fn decode_jpeg_scaled(bytes: &[u8], budget: u64) -> Option<Vec<DecodedFrame>> {
+    use jpeg_decoder::PixelFormat;
+
+    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
+    decoder.read_info().ok()?;
+    let info = decoder.info()?;
+    let full_width = info.width as u32;
+    let full_height = info.height as u32;
+    let (target_width, target_height) = budget_dimensions(full_width, full_height, budget)?;
+    let requested_width = u16::try_from(target_width).ok()?;
+    let requested_height = u16::try_from(target_height).ok()?;
+    let (scaled_width, scaled_height) = decoder.scale(requested_width, requested_height).ok()?;
+    let data = decoder.decode().ok()?;
+
+    let mut rgba = match info.pixel_format {
+        PixelFormat::L8 => {
+            let mut rgba = Vec::with_capacity(data.len() * 4);
+            for value in data {
+                rgba.extend_from_slice(&[value, value, value, 255]);
+            }
+            image::RgbaImage::from_raw(scaled_width.into(), scaled_height.into(), rgba)?
+        }
+        PixelFormat::RGB24 => {
+            let mut rgba = Vec::with_capacity((data.len() / 3) * 4);
+            for pixel in data.chunks_exact(3) {
+                rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+            }
+            image::RgbaImage::from_raw(scaled_width.into(), scaled_height.into(), rgba)?
+        }
+        _ => return None,
+    };
+
+    // `jpeg-decoder` returns unoriented pixels; apply EXIF orientation like the
+    // normal decode path does.
+    let orientation = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_decoder().ok())
+        .and_then(|mut decoder| decoder.orientation().ok())
+        .unwrap_or(Orientation::NoTransforms);
+    let mut oriented = DynamicImage::ImageRgba8(rgba);
+    oriented.apply_orientation(orientation);
+    rgba = oriented.to_rgba8();
+
+    let (width, height) = rgba.dimensions();
+    if let Some((budget_width, budget_height)) = budget_dimensions(width, height, budget) {
+        rgba = crate::resample::resize_bytes(
+            width,
+            height,
+            rgba.as_raw(),
+            budget_width,
+            budget_height,
+            crate::resample::Resample::Smooth,
+        )?;
+    }
+    let (width, height) = rgba.dimensions();
+    crate::log_debug!(
+        "jpeg proxy {}x{} for {}x{}",
+        width,
+        height,
+        full_width,
+        full_height
+    );
+    let frame = DecodedFrame::from_rgba(width, height, rgba.into_raw())?;
+    Some(vec![frame])
 }
 
 /// Animated images are kept fully decoded in memory, so their budget has to be
@@ -437,6 +517,32 @@ impl ImageDocument {
         let icc_pair = target
             .as_ref()
             .and_then(|target| resolve_icc_pair(icc.as_deref(), target));
+
+        // Large JPEGs can decode at a reduced DCT size; this avoids the peak
+        // allocation of decoding the full image before downscaling.
+        if allow_proxy
+            && format == ImageFormat::Jpeg
+            && let Some(mut frames) = decode_jpeg_scaled(bytes, PROXY_PIXEL_BUDGET)
+        {
+            if let Some(target) = &target {
+                apply_color_conversion_decoded(&mut frames, icc.as_deref(), target)?;
+            }
+            let (width, height) = frames[0].dimensions();
+            let full_dimensions = (meta.width, meta.height);
+            meta.format = format;
+            meta.frames = 1;
+            meta.mime_override = special_mime(path);
+            let mut document = Self::from_parts(
+                path.to_path_buf(),
+                name,
+                meta,
+                render_decoded_frames(frames),
+                vec![0],
+                mode,
+            );
+            document.is_proxy = (width, height) != full_dimensions;
+            return Ok(document);
+        }
 
         // GIF and animated WebP are streamed here; APNG is handled by its own
         // lazy path further down because its frames must be composited first.
@@ -1790,6 +1896,47 @@ mod tests {
             decode_cap(Some(128 * 1024 * 1024 * 1024)),
             4 * 1024 * 1024 * 1024
         );
+    }
+
+    #[test]
+    fn budget_dimensions_fit_the_pixel_budget() {
+        assert_eq!(budget_dimensions(100, 100, 10_000), None);
+        let (width, height) = budget_dimensions(1000, 500, 10_000).unwrap();
+        assert!(width as u64 * height as u64 <= 10_000 + 2 * 1000);
+        assert!((width as f32 / height as f32 - 2.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn jpeg_scaled_decode_respects_the_budget() {
+        let path = temp_path("jpg");
+        image::RgbImage::from_pixel(200, 100, image::Rgb([10, 20, 30]))
+            .save(&path)
+            .unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let frames = decode_jpeg_scaled(&bytes, 2_000).expect("scaled JPEG decode");
+        let (width, height) = frames[0].dimensions();
+        assert!(width < 200);
+        assert!(width as u64 * height as u64 <= 2_000 + 2 * 200);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    #[ignore = "allocates a ~30MP JPEG"]
+    fn huge_jpegs_use_scaled_decoding() {
+        let path = temp_path("jpg");
+        image::RgbImage::from_pixel(6000, 5000, image::Rgb([1, 2, 3]))
+            .save(&path)
+            .unwrap();
+        let document = ImageDocument::load(&path).unwrap();
+        assert!(document.is_proxy());
+        assert_eq!((document.meta.width, document.meta.height), (6000, 5000));
+        assert!(
+            document.decoded_width as u64 * document.decoded_height as u64
+                <= PROXY_PIXEL_BUDGET + 2 * 7000
+        );
+        let full = document.full_resolution(0).unwrap();
+        assert!(!full.is_proxy());
+        let _ = fs::remove_file(path);
     }
 
     #[test]

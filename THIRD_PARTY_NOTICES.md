@@ -46,6 +46,8 @@ Notable additions:
 - `qcms` (MIT): ICC color management transforms
 - `fast_image_resize` (MIT OR Apache-2.0): SIMD image resampling for the
   filtering/scaling settings (optional `fast-resize` feature)
+- `jpeg-decoder` (MIT/Apache-2.0): DCT-scaled JPEG decoding for the large-still
+  proxy path
 - `trash` (MIT): Recycle Bin / freedesktop Trash on Windows and Linux
 
 ## qView translation catalogs
