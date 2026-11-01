@@ -161,12 +161,14 @@ impl MainWindow {
             .as_ref()
             .map(|folder| (folder.index() + 1, folder.len()))
             .unwrap_or((1, 1));
+        let scanning = self.session.folder.is_none() && self.session.folder_scan_inflight;
         let title_key = WindowTitleKey {
             has_image: self.session.origin.is_some(),
             titlebar_mode: settings.titlebar_mode,
             name: self.session.title_text.clone(),
             position,
             count,
+            scanning,
             width: self.session.image_width,
             height: self.session.image_height,
             size_bytes: self.session.image_size_bytes,

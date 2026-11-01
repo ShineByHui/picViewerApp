@@ -79,6 +79,27 @@ impl FileManager for MacPlatform {
     fn hidden_needs_metadata(&self) -> bool {
         true
     }
+    fn is_network_path(&self, path: &Path) -> bool {
+        use objc2::rc::{Retained, autoreleasepool};
+        use objc2::runtime::AnyObject;
+        use objc2_foundation::{NSNumber, NSString, NSURL, NSURLVolumeIsLocalKey};
+
+        let ns_path = NSString::from_str(&path.to_string_lossy());
+        let url = NSURL::fileURLWithPath(&ns_path);
+        autoreleasepool(|_| {
+            let mut value: Option<Retained<AnyObject>> = None;
+            // SAFETY: `volumeIsLocal` is documented as an NSNumber value.
+            let key = unsafe { NSURLVolumeIsLocalKey };
+            let ok = unsafe { url.getResourceValue_forKey_error(&mut value, key) }.is_ok();
+            if !ok {
+                return false;
+            }
+            value
+                .and_then(|value| value.downcast::<NSNumber>().ok())
+                .map(|number| !number.boolValue())
+                .unwrap_or(false)
+        })
+    }
 }
 
 impl OpenWithService for MacPlatform {

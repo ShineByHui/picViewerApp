@@ -22,6 +22,8 @@ pub(super) struct DocumentSession {
     pub(super) folder_scan_key: Option<FolderScanKey>,
     pub(super) folder_scan_generation: u64,
     pub(super) folder_scan_inflight: bool,
+    /// Last directory whose scan failed, so the error dialog is shown once.
+    pub(super) folder_read_error_dir: Option<PathBuf>,
     pub(super) loading: bool,
     pub(super) load_token: u64,
     pub(super) load_task: Option<Task<()>>,
@@ -50,6 +52,7 @@ impl Default for DocumentSession {
             folder_scan_key: None,
             folder_scan_generation: 0,
             folder_scan_inflight: false,
+            folder_read_error_dir: None,
             loading: false,
             load_token: 0,
             load_task: None,

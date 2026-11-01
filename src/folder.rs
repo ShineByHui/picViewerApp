@@ -20,6 +20,9 @@ pub struct Folder {
     pub dir: PathBuf,
     entries: Vec<PathBuf>,
     index: usize,
+    /// Set when the directory itself could not be read; the folder then only
+    /// contains the file that was opened.
+    read_error: Option<String>,
 }
 
 impl Folder {
@@ -42,50 +45,72 @@ impl Folder {
         let current = std::path::absolute(current).unwrap_or_else(|_| current.to_path_buf());
 
         let platform = platform::current();
-        // Date/size sorting and the macOS/Windows hidden flag both live in the
-        // same `stat`; read it once per entry when either needs it.
-        let needs_metadata = matches!(settings.sort_mode, 1..=3)
-            || (settings.skip_hidden && platform.hidden_needs_metadata());
+        // Date/size sorting needs `stat` for its key. Hidden detection needs it
+        // too, but on a network share one round-trip per entry costs
+        // milliseconds and large folders take seconds, so there the platform
+        // flag check falls back to the file name.
+        let needs_metadata = scan_needs_metadata(
+            settings,
+            platform.hidden_needs_metadata(),
+            platform.is_network_path(&dir),
+        );
+        let mut read_error: Option<String> = None;
         let mut entries: Vec<ScanEntry> = Vec::new();
-        if let Ok(read_dir) = fs::read_dir(&dir) {
-            for entry in read_dir.flatten() {
-                let path = entry.path();
-                let name = entry.file_name();
-                // `OsStr::as_encoded_bytes` avoids a lossy String per entry
-                // just to skip macOS resource forks.
-                if name.as_encoded_bytes().starts_with(b"._") {
-                    continue;
-                }
-                let file_type = entry.file_type().ok();
-                // Follow symlinks, like `Path::is_file` did, so linked images
-                // stay in the folder listing.
-                let is_file = match &file_type {
-                    Some(file_type) if !file_type.is_symlink() => file_type.is_file(),
-                    _ => path.is_file(),
-                };
-                if !is_file {
-                    continue;
-                }
-                let metadata = if needs_metadata {
-                    match &file_type {
-                        Some(file_type) if !file_type.is_symlink() => entry.metadata().ok(),
-                        _ => fs::metadata(&path).ok(),
+        match fs::read_dir(&dir) {
+            Ok(read_dir) => {
+                for entry in read_dir {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            read_error.get_or_insert_with(|| error.to_string());
+                            continue;
+                        }
+                    };
+                    let path = entry.path();
+                    let name = entry.file_name();
+                    // `OsStr::as_encoded_bytes` avoids a lossy String per entry
+                    // just to skip macOS resource forks.
+                    if name.as_encoded_bytes().starts_with(b"._") {
+                        continue;
                     }
-                } else {
-                    None
-                };
-                if settings.skip_hidden
-                    && platform.is_hidden_with_metadata(&path, metadata.as_ref())
-                {
-                    continue;
+                    let file_type = entry.file_type().ok();
+                    // Follow symlinks, like `Path::is_file` did, so linked images
+                    // stay in the folder listing.
+                    let is_file = match &file_type {
+                        Some(file_type) if !file_type.is_symlink() => file_type.is_file(),
+                        _ => path.is_file(),
+                    };
+                    if !is_file {
+                        continue;
+                    }
+                    // Extension filtering is free; do it before `stat` so
+                    // non-image files in a photo folder never pay for metadata.
+                    let extension_match = is_image_path(&path);
+                    if !extension_match && !settings.allow_mime_content_detection {
+                        continue;
+                    }
+                    let metadata = if needs_metadata {
+                        match &file_type {
+                            Some(file_type) if !file_type.is_symlink() => entry.metadata().ok(),
+                            _ => fs::metadata(&path).ok(),
+                        }
+                    } else {
+                        None
+                    };
+                    if settings.skip_hidden
+                        && platform.is_hidden_with_metadata(&path, metadata.as_ref())
+                    {
+                        continue;
+                    }
+                    let matched = extension_match
+                        || (settings.allow_mime_content_detection && detect_decodable_image(&path));
+                    if !matched {
+                        continue;
+                    }
+                    entries.push(ScanEntry { path, metadata });
                 }
-                let matched = is_image_path(&path)
-                    || (settings.allow_mime_content_detection && detect_decodable_image(&path));
-                if !matched {
-                    continue;
-                }
-                entries.push(ScanEntry { path, metadata });
             }
+            Err(error) => read_error = Some(error.to_string()),
         }
 
         if !entries.iter().any(|entry| entry.path == current) {
@@ -110,6 +135,7 @@ impl Folder {
             dir,
             entries: entries.into_iter().map(|entry| entry.path).collect(),
             index,
+            read_error,
         })
     }
 
@@ -140,6 +166,12 @@ impl Folder {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// The directory read error, when the scan could only keep the opened
+    /// file (typically a permission/TCC denial or a vanished network share).
+    pub fn read_error(&self) -> Option<&str> {
+        self.read_error.as_deref()
     }
 
     pub fn current(&self) -> Option<&PathBuf> {
@@ -288,6 +320,15 @@ impl Folder {
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| entry == path)
     }
+}
+
+/// Whether a scan has to `stat` every candidate entry.
+///
+/// Name sorting only needs metadata for the platform hidden flag; on network
+/// shares that round-trip is skipped and hiding falls back to the file name.
+fn scan_needs_metadata(settings: &Settings, hidden_uses_metadata: bool, network: bool) -> bool {
+    matches!(settings.sort_mode, 1..=3)
+        || (settings.skip_hidden && hidden_uses_metadata && !network)
 }
 
 /// A directory entry together with the metadata the scan already read.
@@ -703,5 +744,45 @@ mod tests {
         let path = folder.random().unwrap();
         assert_ne!(folder.index(), before);
         assert!(folder.entries().contains(&path));
+    }
+
+    #[test]
+    fn scan_reports_a_directory_it_cannot_read() {
+        let missing = std::env::temp_dir().join(format!(
+            "picviewer-folder-missing-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, AtomicOrdering::Relaxed)
+        ));
+        let current = missing.join("photo.png");
+        let folder = Folder::scan(&current, &Settings::default()).unwrap();
+
+        assert!(folder.read_error().is_some());
+        assert_eq!(folder.len(), 1);
+        assert_eq!(
+            folder.current().cloned(),
+            Some(std::path::absolute(&current).unwrap())
+        );
+    }
+
+    #[test]
+    fn name_sorts_skip_hidden_metadata_on_network_shares() {
+        let settings = Settings {
+            skip_hidden: true,
+            ..Default::default()
+        };
+        // Local volume: the hidden flag needs a stat.
+        assert!(scan_needs_metadata(&settings, true, false));
+        // Network share: fall back to the file name instead.
+        assert!(!scan_needs_metadata(&settings, true, true));
+        // Platforms whose hidden check is name-only never stat for it.
+        assert!(!scan_needs_metadata(&settings, false, false));
+
+        // Date/size sorts need the metadata for their key regardless.
+        let by_size = Settings {
+            sort_mode: 3,
+            skip_hidden: true,
+            ..Default::default()
+        };
+        assert!(scan_needs_metadata(&by_size, true, true));
     }
 }

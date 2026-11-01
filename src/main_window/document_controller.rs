@@ -178,7 +178,19 @@ impl MainWindow {
                         {
                             folder.select(current);
                         }
+                        crate::log_debug!(
+                            "folder scan {}: {} entries (read error: {:?})",
+                            folder.dir.display(),
+                            folder.len(),
+                            folder.read_error()
+                        );
+                        let read_error = folder.read_error().map(str::to_string);
+                        let dir = folder.dir.clone();
                         this.session.folder = Some(folder);
+                        match read_error {
+                            Some(error) => this.report_folder_read_error(&dir, &error, cx),
+                            None => this.session.folder_read_error_dir = None,
+                        }
                     }
                     None => this.session.folder = None,
                 }
@@ -189,6 +201,21 @@ impl MainWindow {
             .ok();
         })
         .detach();
+    }
+
+    /// Tell the user why the folder only contains the opened file. Repeated
+    /// scans of the same directory (every Finder open) report the error once.
+    fn report_folder_read_error(&mut self, dir: &Path, error: &str, cx: &mut Context<Self>) {
+        crate::log_warn!("could not read folder {}: {error}", dir.display());
+        if self.session.folder_read_error_dir.as_deref() == Some(dir) {
+            return;
+        }
+        self.session.folder_read_error_dir = Some(dir.to_path_buf());
+        let message = crate::i18n::tf(
+            "Could not read the folder {}: {}",
+            &[&dir.display().to_string(), error],
+        );
+        crate::windows::open_alert(cx, message);
     }
 
     pub(super) fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {

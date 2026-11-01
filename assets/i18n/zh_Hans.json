@@ -358,5 +358,7 @@
 "Memory": "内存",
 "Reload": "重新加载",
 "The file may have been moved or deleted.": "文件可能已被移动或删除。",
-"The image header could not be read.": "无法读取图片头部信息。"
+"The image header could not be read.": "无法读取图片头部信息。",
+"Scanning...": "正在扫描…",
+"Could not read the folder {}: {}": "无法读取文件夹 {}：{}"
 }

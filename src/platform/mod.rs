@@ -133,6 +133,15 @@ pub trait FileManager: Send + Sync {
         false
     }
 
+    /// True when `path` lives on a network share (SMB/CIFS, AFP, NFS, ...).
+    ///
+    /// Folder scanning skips the per-entry `stat` that hidden-file detection
+    /// otherwise needs: on a cold network share each round-trip costs
+    /// milliseconds, adding up to seconds for a large photo folder.
+    fn is_network_path(&self, _path: &Path) -> bool {
+        false
+    }
+
     /// Whether a plain file name is valid on this platform.
     fn is_valid_file_name(&self, name: &str) -> bool {
         common::is_valid_file_name(name)
@@ -449,5 +458,19 @@ mod tests {
         let platform = current();
         assert!(platform.is_hidden(Path::new("/tmp/.hidden.png")));
         assert!(!platform.is_hidden(Path::new("/tmp/visible.png")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn local_root_is_not_a_network_path() {
+        assert!(!current().is_network_path(Path::new("/")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unc_paths_are_network_paths() {
+        let platform = current();
+        assert!(platform.is_network_path(Path::new(r"\\server\share\photo.png")));
+        assert!(!platform.is_network_path(Path::new(r"C:\photo.png")));
     }
 }

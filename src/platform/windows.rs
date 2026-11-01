@@ -19,6 +19,13 @@ pub(crate) static PLATFORM: WindowsPlatform = WindowsPlatform;
 
 pub(crate) struct WindowsPlatform;
 
+const DRIVE_REMOTE: u32 = 4;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetDriveTypeW(lp_root_path_name: *const u16) -> u32;
+}
+
 impl FileManager for WindowsPlatform {
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, FileOpError> {
         // The undo stack needs a handle on the recycled item. `trash` resolves
@@ -115,6 +122,23 @@ impl FileManager for WindowsPlatform {
     }
     fn hidden_needs_metadata(&self) -> bool {
         true
+    }
+    fn is_network_path(&self, path: &Path) -> bool {
+        use std::path::{Component, Prefix};
+
+        // UNC shares are always remote; mapped drives need the shell query.
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return false;
+        };
+        match prefix.kind() {
+            Prefix::UNC(..) | Prefix::VerbatimUNC(..) => true,
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                let root = [u16::from(letter), b'\\' as u16, 0];
+                // SAFETY: `root` is a NUL-terminated drive-root path.
+                unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+            }
+            _ => false,
+        }
     }
 }
 

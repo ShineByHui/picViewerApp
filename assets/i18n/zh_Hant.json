@@ -238,5 +238,7 @@
 "Update notifications on startup have been disabled.\nYou can reenable them in the options dialog.": "啟動時的更新通知已被停用。\n你可在選項中將其重新啟用。",
 "shortcut/Open Containing Folder": "開啟所在資料夾",
 "shortcut/Show in File Manager": "開啟所在資料夾",
-"shortcut/Show in Explorer": "在檔案總管裡顯示"
+"shortcut/Show in Explorer": "在檔案總管裡顯示",
+"Scanning...": "正在掃描…",
+"Could not read the folder {}: {}": "無法讀取資料夾 {}：{}"
 }

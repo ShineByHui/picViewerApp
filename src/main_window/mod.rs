@@ -165,6 +165,7 @@ struct WindowTitleKey {
     name: SharedString,
     position: usize,
     count: usize,
+    scanning: bool,
     width: u32,
     height: u32,
     size_bytes: u64,
@@ -1006,12 +1007,20 @@ impl MainWindow {
                 .as_ref()
                 .map(|folder| (folder.index() + 1, folder.len()))
                 .unwrap_or((1, 1));
+            // While a new folder is being scanned there is no position yet;
+            // "1/1" would look like the folder has a single image.
+            let position_label =
+                if self.session.folder.is_none() && self.session.folder_scan_inflight {
+                    crate::i18n::t("Scanning...").to_string()
+                } else {
+                    format!("{position}/{count}")
+                };
             match settings.titlebar_mode {
                 0 => crate::theme::APP_NAME.into(),
                 1 => name,
-                2 => format!("{position}/{count} - {name}").into(),
+                2 => format!("{position_label} - {name}").into(),
                 3 => format!(
-                    "{position}/{count} - {name} - {}x{} - {} - {}",
+                    "{position_label} - {name} - {}x{} - {} - {}",
                     self.session.image_width,
                     self.session.image_height,
                     crate::dialogs::info::format_bytes(self.session.image_size_bytes),
