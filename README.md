@@ -44,8 +44,17 @@ winget install --id JRSoftware.InnoSetup -e -s winget   # 或 https://jrsoftware
 找不到 `ISCC.exe` 时会直接报错并给出安装提示（不会静默降级）。
 脚本会先在 `dist\installer-stage\` 备好打包内容，再交给 ISCC 编译。
 
-- 默认**仅当前用户**安装：`%LOCALAPPDATA%\Programs\picViewerApp`，不弹 UAC，卸载项写在 HKCU；
-  向导里仍可切「为所有用户安装」（会提权，装到 `Program Files`），静默部署用 `/ALLUSERS`。
+- **界面语言**：中文优先。`[Languages]` 里简体中文排第一、英文第二，Inno 默认按 Windows
+  显示语言匹配，中文系统直接进中文向导，其他语言落到英文。中文语言包 vendor 在
+  `scripts/inno/ChineseSimplified.isl`（来自 Inno Setup 官方源码树，对应 6.5.0+；
+  编译器自带包**不含**中文，所以必须随仓库走。换用 Inno Setup 7 时若报缺少消息，
+  从 `issrc` 的 `main` 分支取同名的更新版本替换即可）。自定义文案走 `[CustomMessages]`，两语言各一份；
+- **默认安装路径**：有固定 D: 盘时装 `D:\picViewerApp`，否则回退到 `%LOCALAPPDATA%\Programs\picViewerApp`
+  （选「所有用户」时回退到 `Program Files\picViewerApp`）。判断依据是 `GetDriveType` 返回
+  `DRIVE_FIXED`，光驱/优盘/映射的网络盘不算。数据盘不是 D: 的机器用 `/DDataDrive=E:` 覆盖，
+  用户在目录页仍然可以自己改；
+- 默认**仅当前用户**安装：不弹 UAC，卸载项写在 HKCU；
+  向导里仍可切「为所有用户安装」（会提权），静默部署用 `/ALLUSERS`。
   这里故意和 qView 的 all-users 默认不同：Windows 10/11 的默认打开方式（`UserChoice`）和
   本项目的 `settings.json` 本来就是每用户的，提权安装换不到任何额外效果；
 - 装 `picViewerApp.exe`（**不带版本号**，快捷方式与注册表 ProgID 才能跨版本保持有效）、

@@ -32,6 +32,12 @@
 #ifndef MyArch
   #define MyArch "win64"
 #endif
+; Preferred install volume: "D:\picViewerApp" is used when this drive exists and
+; is a fixed disk, otherwise the standard per-mode location. Override for a
+; machine whose data volume is not D:, e.g. /DDataDrive=E:
+#ifndef DataDrive
+  #define DataDrive "D:"
+#endif
 
 [Setup]
 ; Never change AppId: it is the upgrade identity. A new GUID makes Windows
@@ -48,7 +54,10 @@ AppCopyright=Copyright (C) 2026, {#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
-DefaultDirName={autopf}\{#MyAppName}
+; Per project decision the default goes to D:\picViewerApp when a fixed D: volume
+; exists, otherwise to the standard location for the chosen install mode. See
+; GetDefaultDir in [Code]; the user can still change it on the directory page.
+DefaultDirName={code:GetDefaultDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
@@ -79,15 +88,34 @@ ArchitecturesInstallIn64BitMode=x64compatible
 #endif
 
 [Languages]
-; Only the bundled Default.isl: the Chinese Simplified translation is an
-; unofficial add-on that Inno Setup does not ship, so referencing it would make
-; the script fail to compile on a clean machine.
+; Order matters: when Windows' UI language matches none of these, the FIRST one
+; is used. Chinese first, English second — a Chinese Windows gets Chinese, any
+; other locale gets English (LanguageDetectionMethod defaults to uilanguage).
+; The .isl is vendored from Inno Setup's own source tree (unofficial translation,
+; keyed to 6.5.0+) under scripts/inno/ so the build needs no network and does not
+; depend on the compiler install shipping a Chinese file (it does not).
+Name: "chinesesimplified"; MessagesFile: "inno\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+; Everything user-visible that Inno does not already translate.
+chinesesimplified.CreateStartEntry=创建开始菜单快捷方式
+english.CreateStartEntry=Create a Start Menu shortcut
+chinesesimplified.CreateAssociations=将 {#MyAppName} 注册为图片文件的打开方式（不会更改当前的默认程序）
+english.CreateAssociations=Register {#MyAppName} as an option for image files (does not change current defaults)
+chinesesimplified.IntegrationGroup=系统集成：
+english.IntegrationGroup=Integration:
+chinesesimplified.ProgIdDescription=图片文件
+english.ProgIdDescription=Image file
+chinesesimplified.AppDescription=简洁实用的图片查看器
+english.AppDescription=Minimal and practical image viewer
+chinesesimplified.DeleteSettingsPrompt=是否同时删除已保存的设置？
+english.DeleteSettingsPrompt=Do you want to also delete saved settings?
+
 [Tasks]
-Name: "startentry"; Description: "Create a Start Menu shortcut"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "startentry"; Description: "{cm:CreateStartEntry}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "fileassociation"; Description: "Register {#MyAppName} as an option for image files (does not change current defaults)"; GroupDescription: "Integration:"
+Name: "fileassociation"; Description: "{cm:CreateAssociations}"; GroupDescription: "{cm:IntegrationGroup}"
 
 [Files]
 ; Staged by scripts/bundle-windows.ps1: unversioned picViewerApp.exe plus the
@@ -103,7 +131,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [Registry]
 ; --- ProgID: the open verb lives here ------------------------------------
-Root: HKA; Subkey: "SOFTWARE\Classes\{#MyAppProgId}"; ValueType: string; ValueName: ""; ValueData: "Image file"; Flags: uninsdeletekey; Tasks: fileassociation
+Root: HKA; Subkey: "SOFTWARE\Classes\{#MyAppProgId}"; ValueType: string; ValueName: ""; ValueData: "{cm:ProgIdDescription}"; Flags: uninsdeletekey; Tasks: fileassociation
 Root: HKA; Subkey: "SOFTWARE\Classes\{#MyAppProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: fileassociation
 Root: HKA; Subkey: "SOFTWARE\Classes\{#MyAppProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Tasks: fileassociation
 
@@ -149,7 +177,7 @@ Root: HKA; Subkey: "SOFTWARE\Classes\.avif\OpenWithProgids"; ValueType: string; 
 ; --- Capabilities: makes the app appear in "Default apps" / "Open with" ------
 Root: HKA; Subkey: "Software\{#MyAppName}"; Flags: uninsdeletekey; Tasks: fileassociation
 Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Tasks: fileassociation
-Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Minimal and practical image viewer"; Tasks: fileassociation
+Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{cm:AppDescription}"; Tasks: fileassociation
 Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "{#MyAppProgId}"; Tasks: fileassociation
 Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "{#MyAppProgId}"; Tasks: fileassociation
 Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "{#MyAppProgId}"; Tasks: fileassociation
@@ -190,6 +218,28 @@ Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; ValueT
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: "Software\{#MyAppName}\Capabilities"; Flags: uninsdeletevalue; Tasks: fileassociation
 
 [Code]
+const
+  // Win32 drive types (GetDriveType). Only a real fixed volume counts as "has a
+  // D: drive": a CD-ROM, USB stick or mapped network share letter left over on
+  // someone's machine should not become an install target.
+  DRIVE_FIXED = 3;
+
+function GetDriveType(lpRootPathName: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+
+// Default install directory: {#DataDrive}\picViewerApp (D: by default) when that
+// volume exists and is a fixed disk, otherwise the standard per-mode location
+// ({autopf} resolves to Program Files for an all-users install and
+// %LOCALAPPDATA%\Programs for a per-user one). The user can still type any path
+// on the directory page.
+function GetDefaultDir(Param: String): String;
+begin
+  if GetDriveType('{#DataDrive}\') = DRIVE_FIXED then
+    Result := '{#DataDrive}\{#MyAppName}'
+  else
+    Result := ExpandConstant('{autopf}\{#MyAppName}');
+end;
+
 // Mirrors qView: ask before throwing the user's settings away. The config lives
 // in %APPDATA%\picViewerApp\settings.json (src/settings.rs).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -202,7 +252,7 @@ begin
     if DirExists(ConfigDir) then
     begin
       if SuppressibleMsgBox(
-           'Do you want to also delete saved settings?' + #13#10 + ConfigDir,
+           CustomMessage('DeleteSettingsPrompt') + #13#10 + ConfigDir,
            mbConfirmation, MB_YESNO, IDNO) = IDYES then
         DelTree(ConfigDir, True, True, True);
     end;

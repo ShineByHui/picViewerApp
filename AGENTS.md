@@ -89,10 +89,12 @@ cargo build --release --offline
    新增菜单项时改 `context_menu.rs` 的 `*_menu_entries()`，右键菜单与菜单栏会同时生效。
 3. **macOS TCC 授权会随重建变化**：ad-hoc 签名重新打包后，桌面/网络卷权限可能重新询问；
    读目录失败时应用会弹出提示并附带系统设置路径。遇到「只能看到一张图」先检查这里。
-4. **Windows 安装包的三个不可动项**（`scripts/picViewerApp.iss`）：`AppId` 是升级标识，改了会并排安装；
+4. **Windows 安装包的四个不可动项**（`scripts/picViewerApp.iss`）：`AppId` 是升级标识，改了会并排安装；
    装进 `{app}` 的 exe 必须是**不带版本号**的 `picViewerApp.exe`（快捷方式和 ProgID 指向它，
    跨版本要能复用）；文件关联只写 `OpenWithProgids`/`Capabilities`，扩展名清单必须与
-   `src/image_document/detect.rs::is_image_path()` 同步，不要顺手把默认程序抢过来。
+   `src/image_document/detect.rs::is_image_path()` 同步，不要顺手把默认程序抢过来；
+   `scripts/inno/ChineseSimplified.isl` 不能删（Inno 编译器不自带中文），且 `[Languages]` 的顺序
+   就是默认语言顺序——中文放第一，英文第二，否则中文系统也会进英文向导。
 
 ## 6. 测试与验证
 
