@@ -69,6 +69,13 @@ pub(super) fn preload_budget(mode: i32) -> u64 {
 /// A metadata probe faster than this suggests the share can handle an extra
 /// preload without competing with the foreground image.
 const FAST_NETWORK_PROBE_MS: f64 = 200.0;
+/// Preloaded decodes slower than this keep the conservative one-ahead plan.
+const FAST_NETWORK_DECODE_MS: f64 = 800.0;
+
+fn preload_is_fast(probe_ms: Option<f64>, decode_ms: Option<f64>) -> bool {
+    probe_ms.is_some_and(|millis| millis < FAST_NETWORK_PROBE_MS)
+        && decode_ms.is_none_or(|millis| millis < FAST_NETWORK_DECODE_MS)
+}
 
 /// Offsets to preload around the folder cursor.
 ///
@@ -103,6 +110,8 @@ pub(super) struct DocumentService {
     pub(super) preload_decoding: HashSet<PathBuf>,
     /// EWMA of metadata-probe duration; `None` until one has been measured.
     pub(super) preload_probe_ms: Option<f64>,
+    /// EWMA of preload decode duration; `None` until one has completed.
+    pub(super) preload_decode_ms: Option<f64>,
     /// Whether the last preload schedule targeted a network share.
     pub(super) preload_network: bool,
     pub(super) preload_mode: i32,
@@ -119,6 +128,15 @@ impl DocumentService {
     pub(super) fn record_preload_probe(&mut self, elapsed: std::time::Duration) {
         let millis = elapsed.as_secs_f64() * 1000.0;
         self.preload_probe_ms = Some(match self.preload_probe_ms {
+            Some(previous) => previous * 0.7 + millis * 0.3,
+            None => millis,
+        });
+    }
+
+    /// Feed one preload decode duration into the same adaptive decision.
+    pub(super) fn record_preload_decode(&mut self, elapsed: std::time::Duration) {
+        let millis = elapsed.as_secs_f64() * 1000.0;
+        self.preload_decode_ms = Some(match self.preload_decode_ms {
             Some(previous) => previous * 0.7 + millis * 0.3,
             None => millis,
         });
@@ -292,30 +310,32 @@ impl DocumentService {
                     None => ImageDocument::load_with(&background_path, mode),
                 };
                 let result = loaded.and_then(|document| document.rotated(rotation));
+                let elapsed = started.elapsed();
                 match &result {
                     Ok(document) => crate::log_debug!(
-                        "decode {} ({}x{}, {} frame(s)) took {:?}",
+                        "decode {} ({}x{}, {} frame(s)) took {elapsed:?}",
                         background_path.display(),
                         document.meta.width,
                         document.meta.height,
-                        document.meta.frames.max(1),
-                        started.elapsed()
+                        document.meta.frames.max(1)
                     ),
                     Err(error) => crate::log_debug!(
-                        "decode {} failed after {:?}: {error}",
-                        background_path.display(),
-                        started.elapsed()
+                        "decode {} failed after {elapsed:?}: {error}",
+                        background_path.display()
                     ),
                 }
-                result
+                (result, elapsed)
             });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (result, elapsed) = task.await;
             this.update(cx, |this, cx| {
                 let Some(job) = this.service.load_jobs.remove(&key) else {
                     return;
                 };
                 this.service.preload_decoding.remove(&key.0);
+                if job.cache_result {
+                    this.service.record_preload_decode(elapsed);
+                }
                 if job.cache_result
                     && mode == color_mode(cx)
                     && let Ok(document) = &result
@@ -443,12 +463,10 @@ impl DocumentService {
         if network && !self.preload_network {
             // Measurements from a local folder say nothing about this share.
             self.preload_probe_ms = None;
+            self.preload_decode_ms = None;
         }
         self.preload_network = network;
-        let fast = network
-            && self
-                .preload_probe_ms
-                .is_some_and(|millis| millis < FAST_NETWORK_PROBE_MS);
+        let fast = network && preload_is_fast(self.preload_probe_ms, self.preload_decode_ms);
         let max_in_flight = if network {
             if fast { 2 } else { 1 }
         } else {
@@ -575,6 +593,25 @@ mod tests {
             preload_offsets(false, 4, false),
             vec![-4, -3, -2, -1, 1, 2, 3, 4]
         );
+    }
+
+    #[test]
+    fn preload_is_fast_requires_probe_and_decode() {
+        assert!(!preload_is_fast(None, None));
+        assert!(preload_is_fast(Some(100.0), None));
+        assert!(preload_is_fast(Some(100.0), Some(500.0)));
+        assert!(!preload_is_fast(Some(300.0), Some(100.0)));
+        assert!(!preload_is_fast(Some(100.0), Some(1200.0)));
+    }
+
+    #[test]
+    fn preload_decode_ewma_smooths_the_measurement() {
+        let mut service = DocumentService::default();
+        service.record_preload_decode(std::time::Duration::from_millis(100));
+        assert_eq!(service.preload_decode_ms, Some(100.0));
+        service.record_preload_decode(std::time::Duration::from_millis(200));
+        let value = service.preload_decode_ms.unwrap();
+        assert!((value - 130.0).abs() < 0.001);
     }
 
     #[test]

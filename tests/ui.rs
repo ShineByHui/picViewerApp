@@ -56,6 +56,21 @@ fn write_jpeg(path: &PathBuf, width: u32, height: u32) {
         .unwrap();
 }
 
+struct ProxyBudgetOverride;
+
+impl ProxyBudgetOverride {
+    fn set(pixels: u64) -> Self {
+        picviewer::image_document::set_proxy_budget_override(pixels);
+        Self
+    }
+}
+
+impl Drop for ProxyBudgetOverride {
+    fn drop(&mut self) {
+        picviewer::image_document::set_proxy_budget_override(0);
+    }
+}
+
 fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, Entity<MainWindow>) {
     let (handle, view) = cx.update(|cx| {
         gpui_kit::open_window(
@@ -78,7 +93,8 @@ fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, E
 async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
     let dir = temp_dir("proxy");
     let path = dir.join("huge.jpg");
-    // Just over the 24MP proxy trigger.
+    // Force a small proxy budget so the test is independent of machine memory.
+    let _budget = ProxyBudgetOverride::set(4_000_000);
     write_jpeg(&path, 6000, 4200);
 
     unsafe {

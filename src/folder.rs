@@ -181,7 +181,10 @@ impl Folder {
             progress(total, total);
         }
 
-        if !entries.iter().any(|entry| entry.path == current) {
+        if !entries
+            .iter()
+            .any(|entry| path_matches(&entry.path, &current))
+        {
             let metadata = if needs_metadata {
                 fs::metadata(&current).ok()
             } else {
@@ -197,6 +200,11 @@ impl Folder {
         let index = entries
             .iter()
             .position(|entry| entry.path == current)
+            .or_else(|| {
+                entries
+                    .iter()
+                    .position(|entry| same_name_ignore_case(&entry.path, &current))
+            })
             .unwrap_or(0);
 
         if cancelled.load(AtomicOrdering::Relaxed) {
@@ -266,11 +274,16 @@ impl Folder {
     /// so the installed folder does not jump back to the file that started the
     /// scan.
     pub fn select(&mut self, path: &Path) -> bool {
-        if let Some(index) = self
+        let index = self
             .entries
             .iter()
             .position(|entry| entry.as_path() == path)
-        {
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .position(|entry| same_name_ignore_case(entry, path))
+            });
+        if let Some(index) = index {
             self.index = index;
             true
         } else {
@@ -400,8 +413,24 @@ impl Folder {
     }
 
     pub fn contains(&self, path: &Path) -> bool {
-        self.entries.iter().any(|entry| entry == path)
+        self.entries.iter().any(|entry| path_matches(entry, path))
     }
+}
+
+/// Case-insensitive file-name comparison used after an exact path match fails.
+/// Case-insensitive volumes (SMB, default APFS/NTFS) may hand us a differently
+/// cased path than the one stored in the directory listing.
+fn same_name_ignore_case(left: &Path, right: &Path) -> bool {
+    match (left.file_name(), right.file_name()) {
+        (Some(left), Some(right)) => {
+            left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+        }
+        _ => false,
+    }
+}
+
+fn path_matches(entry: &Path, current: &Path) -> bool {
+    entry == current || same_name_ignore_case(entry, current)
 }
 
 /// Whether a scan has to `stat` every candidate entry.
@@ -932,6 +961,23 @@ mod tests {
             Folder::scan_with_progress(&current, &Settings::default(), &cancelled, &mut |_, _| {})
                 .is_none()
         );
+    }
+
+    #[test]
+    fn matches_entries_case_insensitively() {
+        let dir = TempDir::new();
+        let actual = dir.touch("Photo.PNG", b"x");
+        dir.touch("other.png", b"x");
+        let requested = dir.path().join("photo.png");
+
+        let folder = Folder::scan(&requested, &Settings::default()).unwrap();
+        assert_eq!(folder.len(), 2);
+        assert_eq!(folder.current(), Some(&actual));
+        assert!(folder.contains(&requested));
+
+        let mut folder = Folder::scan(&actual, &Settings::default()).unwrap();
+        assert!(folder.select(&requested));
+        assert_eq!(folder.current(), Some(&actual));
     }
 
     #[test]

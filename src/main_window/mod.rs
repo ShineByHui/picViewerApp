@@ -322,6 +322,9 @@ impl MainWindow {
             return;
         };
         self.service.remove_cached(&path);
+        // Reload is the user's "refresh from disk" action: ignore the
+        // directory-mtime reuse fast path.
+        self.session.force_folder_rescan = true;
         self.open_path(path, true, cx);
     }
 

@@ -95,7 +95,14 @@ impl ResampleController {
             let current = playback.animation_frame % count;
             let mut jobs = Vec::new();
             let generation = self.animation_generation;
-            for offset in 0..=ANIMATION_RESAMPLE_LOOKAHEAD {
+            // A paused animation only needs the visible frame; prefetching
+            // lookahead frames would burn CPU and cache for nothing.
+            let lookahead = if playback.animation_paused {
+                0
+            } else {
+                ANIMATION_RESAMPLE_LOOKAHEAD
+            };
+            for offset in 0..=lookahead {
                 let index = (current + offset) % count;
                 let key = ResampleKey {
                     frame: index,
@@ -119,7 +126,14 @@ impl ResampleController {
         };
 
         for (key, image) in jobs {
-            self.spawn_animation_resample(key, image, cx);
+            let priority = if key.frame == playback.animation_frame {
+                Priority::High
+            } else {
+                // Lookahead work must not compete with the visible frame or
+                // foreground decoding.
+                Priority::Low
+            };
+            self.spawn_animation_resample(key, image, priority, cx);
         }
     }
 
@@ -127,6 +141,7 @@ impl ResampleController {
         &mut self,
         key: ResampleKey,
         image: Arc<RenderImage>,
+        priority: Priority,
         cx: &mut Context<MainWindow>,
     ) {
         let generation = self.animation_generation;
@@ -140,7 +155,7 @@ impl ResampleController {
         };
         let task = cx
             .background_executor()
-            .spawn_with_priority(Priority::High, async move {
+            .spawn_with_priority(priority, async move {
                 let started = Instant::now();
                 let result = crate::resample::resize_render_image(
                     &image, key.width, key.height, resample, 1,

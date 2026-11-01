@@ -48,6 +48,8 @@ Notable additions:
   filtering/scaling settings (optional `fast-resize` feature)
 - `jpeg-decoder` (MIT/Apache-2.0): DCT-scaled JPEG decoding for the large-still
   proxy path
+- `rayon` (MIT/Apache-2.0): parallel JPEG decoding via `jpeg-decoder`'s default
+  feature
 - `trash` (MIT): Recycle Bin / freedesktop Trash on Windows and Linux
 
 ## qView translation catalogs

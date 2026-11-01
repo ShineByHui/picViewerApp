@@ -1,6 +1,6 @@
 [package]
 name = "picViewerApp"
-version = "7.0.87"
+version = "7.0.88"
 edition = "2024"
 rust-version = "1.99"
 description = "A qView-style image viewer UI built with Rust and GPUI"
@@ -22,7 +22,7 @@ memmap2 = "0.9"
 chrono = "0.4"
 mime_guess = "2"
 # DCT-scaled JPEG decoding for the large-still proxy path.
-jpeg-decoder = { version = "0.3", default-features = false }
+jpeg-decoder = "0.3"
 raw-window-handle = "0.6"
 smallvec = "1"
 futures = "0.3"

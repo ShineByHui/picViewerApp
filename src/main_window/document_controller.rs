@@ -147,7 +147,8 @@ impl MainWindow {
         // folder when nothing changed. Revalidation only needs one stat; a
         // folder that failed to read is never reused, so granting permission
         // and reopening retries the scan.
-        let reuse = if rescan && same_key {
+        let force = std::mem::take(&mut self.session.force_folder_rescan);
+        let reuse = if rescan && same_key && !force {
             self.session.folder.as_ref().and_then(|folder| {
                 if folder.read_error().is_some()
                     || folder.dir.as_path() != key.dir.as_path()

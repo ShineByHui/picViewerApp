@@ -26,6 +26,8 @@ pub(super) struct DocumentSession {
     pub(super) folder_scan_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// `(done, total)` candidates reported by the running scan.
     pub(super) folder_scan_progress: Option<(usize, usize)>,
+    /// Set by Reload so the next folder scan ignores the mtime-reuse fast path.
+    pub(super) force_folder_rescan: bool,
     /// Pending full-resolution upgrade for a proxied document:
     /// `(load_token, rotation)`.
     pub(super) proxy_upgrade: Option<(u64, u16)>,
@@ -69,6 +71,7 @@ impl Default for DocumentSession {
             proxy_upgrade: None,
             proxy_upgrade_failed: false,
             proxy_backup: None,
+            force_folder_rescan: false,
             folder_read_error_dir: None,
             loading: false,
             load_token: 0,

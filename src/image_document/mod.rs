@@ -88,17 +88,41 @@ fn jpeg_proxy_skips_limit(allow_proxy: bool, format: ImageFormat) -> bool {
 }
 
 /// Static stills above this many pixels are downscaled to
-/// [`PROXY_PIXEL_BUDGET`] for display; the full resolution is reloaded when
+/// the adaptive proxy budget for display; the full resolution is reloaded when
 /// the user zooms in far enough to need it.
-const PROXY_TRIGGER_PIXELS: u64 = 24 * 1024 * 1024;
-const PROXY_PIXEL_BUDGET: u64 = 16 * 1024 * 1024;
+static PROXY_BUDGET_OVERRIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Set a proxy pixel budget override for tests (`0` restores the adaptive
+/// budget). Not part of the stable API.
+#[doc(hidden)]
+pub fn set_proxy_budget_override(pixels: u64) {
+    PROXY_BUDGET_OVERRIDE.store(pixels, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Larger machines keep more detail in the proxy; the result is bounded so the
+/// preview stays a small fraction of memory.
+fn proxy_pixel_budget() -> u64 {
+    let override_pixels = PROXY_BUDGET_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+    if override_pixels > 0 {
+        return override_pixels;
+    }
+    proxy_budget_for_memory(crate::platform::current().total_memory())
+}
+
+fn proxy_budget_for_memory(total: Option<u64>) -> u64 {
+    const MIN_BYTES: u64 = 48 * 1024 * 1024;
+    const MAX_BYTES: u64 = 192 * 1024 * 1024;
+    let total = total.unwrap_or(8 * 1024 * 1024 * 1024);
+    (total / 128).clamp(MIN_BYTES, MAX_BYTES) / 4
+}
 
 /// Downscale a single still frame to the display proxy budget.
 fn apply_proxy(frames: &mut [DecodedFrame], width: u32, height: u32, allow: bool) -> bool {
     if !allow || frames.len() != 1 {
         return false;
     }
-    let Some((proxy_width, proxy_height)) = proxy_dimensions(width, height) else {
+    let Some((proxy_width, proxy_height)) = proxy_dimensions(width, height, proxy_pixel_budget())
+    else {
         return false;
     };
     let Some(resized) = frames[0].resized(proxy_width, proxy_height) else {
@@ -115,12 +139,9 @@ fn apply_proxy(frames: &mut [DecodedFrame], width: u32, height: u32, allow: bool
     true
 }
 
-/// Proxy dimensions for a still image, or `None` when it is small enough.
-fn proxy_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
-    if width as u64 * height as u64 <= PROXY_TRIGGER_PIXELS {
-        return None;
-    }
-    budget_dimensions(width, height, PROXY_PIXEL_BUDGET)
+/// Proxy dimensions for a still image, or `None` when it fits the budget.
+fn proxy_dimensions(width: u32, height: u32, budget: u64) -> Option<(u32, u32)> {
+    budget_dimensions(width, height, budget)
 }
 
 /// Dimensions that fit `pixels` into `budget`, preserving the aspect ratio.
@@ -536,7 +557,7 @@ impl ImageDocument {
         // allocation of decoding the full image before downscaling.
         if allow_proxy
             && format == ImageFormat::Jpeg
-            && let Some(mut frames) = decode_jpeg_scaled(bytes, PROXY_PIXEL_BUDGET)
+            && let Some(mut frames) = decode_jpeg_scaled(bytes, proxy_pixel_budget())
         {
             if let Some(target) = &target {
                 apply_color_conversion_decoded(&mut frames, icc.as_deref(), target)?;
@@ -925,6 +946,23 @@ impl ImageDocument {
 mod tests {
     use super::*;
     use image::{ImageBuffer, Rgba};
+
+    static PROXY_BUDGET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct ProxyBudgetTest;
+
+    impl ProxyBudgetTest {
+        fn new(pixels: u64) -> Self {
+            set_proxy_budget_override(pixels);
+            Self
+        }
+    }
+
+    impl Drop for ProxyBudgetTest {
+        fn drop(&mut self) {
+            set_proxy_budget_override(0);
+        }
+    }
 
     fn temp_path(extension: &str) -> PathBuf {
         // Tests run in parallel; the wall clock alone can hand the same
@@ -1947,6 +1985,8 @@ mod tests {
     #[test]
     #[ignore = "allocates a ~30MP JPEG"]
     fn huge_jpegs_use_scaled_decoding() {
+        let _lock = PROXY_BUDGET_LOCK.lock().unwrap();
+        let _budget = ProxyBudgetTest::new(4_000_000);
         let path = temp_path("jpg");
         image::RgbImage::from_pixel(6000, 5000, image::Rgb([1, 2, 3]))
             .save(&path)
@@ -1955,8 +1995,7 @@ mod tests {
         assert!(document.is_proxy());
         assert_eq!((document.meta.width, document.meta.height), (6000, 5000));
         assert!(
-            document.decoded_width as u64 * document.decoded_height as u64
-                <= PROXY_PIXEL_BUDGET + 2 * 7000
+            document.decoded_width as u64 * document.decoded_height as u64 <= 4_000_000 + 2 * 7000
         );
         let full = document.full_resolution(0).unwrap();
         assert!(!full.is_proxy());
@@ -1964,14 +2003,34 @@ mod tests {
     }
 
     #[test]
-    fn proxy_dimensions_bound_the_pixel_budget() {
-        assert_eq!(proxy_dimensions(4000, 3000), None);
-        assert_eq!(proxy_dimensions(5000, 5000), None);
+    fn proxy_dimensions_respect_the_budget() {
+        let budget = 16 * 1024 * 1024;
+        assert_eq!(proxy_dimensions(3000, 3000, budget), None);
 
-        let (width, height) = proxy_dimensions(8000, 6000).unwrap();
+        let (width, height) = proxy_dimensions(8000, 6000, budget).unwrap();
         assert!(width < 8000 && height < 6000);
         assert!((width as f32 / height as f32 - 4.0 / 3.0).abs() < 0.01);
-        assert!(width as u64 * height as u64 <= PROXY_PIXEL_BUDGET + 2 * 8000);
+        assert!(width as u64 * height as u64 <= budget + 2 * 8000);
+    }
+
+    #[test]
+    fn proxy_budget_scales_with_memory() {
+        assert_eq!(
+            proxy_budget_for_memory(Some(8 * 1024 * 1024 * 1024)),
+            16 * 1024 * 1024
+        );
+        assert_eq!(
+            proxy_budget_for_memory(Some(16 * 1024 * 1024 * 1024)),
+            32 * 1024 * 1024
+        );
+        assert_eq!(
+            proxy_budget_for_memory(Some(64 * 1024 * 1024 * 1024)),
+            48 * 1024 * 1024
+        );
+        assert_eq!(
+            proxy_budget_for_memory(Some(2 * 1024 * 1024 * 1024)),
+            12 * 1024 * 1024
+        );
     }
 
     #[test]
@@ -2009,6 +2068,8 @@ mod tests {
     #[test]
     #[ignore = "allocates a ~30MP fixture"]
     fn huge_stills_are_downscaled_to_a_proxy() {
+        let _lock = PROXY_BUDGET_LOCK.lock().unwrap();
+        let _budget = ProxyBudgetTest::new(4_000_000);
         let path = temp_path("png");
         let image = ImageBuffer::from_pixel(6000, 5000, Rgba([1u8, 2, 3, 255]));
         image.save(&path).unwrap();
@@ -2017,8 +2078,7 @@ mod tests {
         assert!(document.is_proxy());
         assert_eq!((document.meta.width, document.meta.height), (6000, 5000));
         assert!(
-            document.decoded_width as u64 * document.decoded_height as u64
-                <= PROXY_PIXEL_BUDGET + 2 * 6000
+            document.decoded_width as u64 * document.decoded_height as u64 <= 4_000_000 + 2 * 6000
         );
 
         let full = document.full_resolution(0).unwrap();
