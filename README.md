@@ -14,6 +14,34 @@
 
 > 接手开发请先读 [AGENTS.md](AGENTS.md)；功能差距、工程债与实现要点见下文。
 
+## 打包
+
+**不需要任何证书**，也不支持交叉打包；三平台各自在对应系统上用同一 commit 构建，
+产物落在 `dist/`（已 gitignore）。
+
+| 平台 | 命令 | 产物 |
+| --- | --- | --- |
+| macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app`、`picViewerApp-<版本>-macos.zip` |
+| Linux | `./scripts/bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/`、`.tar.gz` |
+| Windows | `.\scripts\bundle-windows.ps1`（PowerShell） | `dist\picViewerApp-<版本>-windows-<arch>\picViewerApp-<版本>.exe`、`.zip` |
+
+`./scripts/bundle.sh` 按系统自动分派；`PROFILE=debug` 可打调试包，`SIGN=0` 跳过 macOS
+ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
+
+release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symbols"`、
+`panic = "abort"`：产物更小，但 release 编译更慢；release 崩溃没有 Rust backtrace，
+排查问题请用 debug 构建。
+
+- macOS：生成 `Info.plist`（图标、单实例、图片 UTI 关联）与 hardened runtime 的 ad-hoc 签名；
+  正式分发才需要 `CODESIGN_IDENTITY` / `NOTARIZE=1`。
+- Linux：包含 `bin/`、desktop entry、hicolor 图标；WSL2 建议 Ubuntu 22.04 基线。
+- Windows：`build.rs` 用 `assets/app.rc` 把 `assets/icon.ico` 编入 exe。
+- 图标源文件是 `assets/icon.svg`（生成脚本的输入）；`assets/icon-original.svg` 是原始 SVG
+  的逐字节留档副本，不要编辑。改完图标后运行
+  `./scripts/make-icon.sh`（macOS/Linux，需要 rsvg-convert / Inkscape / ImageMagick / sips 之一）
+  或 `.\scripts\make-icon.ps1`（Windows，需要 Inkscape 或 ImageMagick），
+  重新生成 `icon.png`、多尺寸 `icon.ico` 和 `AppIcon.icns`。
+
 ## 功能概览
 
 ### 查看器
@@ -167,30 +195,6 @@ cargo run --offline --example snapshot --features snapshot
 加 `-- --check` 时不写文件，改为逐屏断言"非空、不是纯色、截图尺寸等于窗口逻辑尺寸 × 缩放因子"
 （空窗口/布局尺寸回归会直接失败），CI 的 macOS job 会跑这一项；像素基线与机器字体渲染相关，
 因此不做逐像素比对。`tests/ui.rs` 还会断言文件图片与内存图片的右键菜单项及其启用状态。
-
-## 打包
-
-**不需要任何证书**，也不支持交叉打包；三平台各自在对应系统上用同一 commit 构建，
-产物落在 `dist/`（已 gitignore）。
-
-| 平台 | 命令 | 产物 |
-| --- | --- | --- |
-| macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app`、`picViewerApp-<版本>-macos.zip` |
-| Linux | `./scripts/bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/`、`.tar.gz` |
-| Windows | `.\scripts\bundle-windows.ps1`（PowerShell） | `dist\picViewerApp-<版本>-windows-<arch>\picViewerApp-<版本>.exe`、`.zip` |
-
-`./scripts/bundle.sh` 按系统自动分派；`PROFILE=debug` 可打调试包，`SIGN=0` 跳过 macOS
-ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
-
-release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symbols"`、
-`panic = "abort"`：产物更小，但 release 编译更慢；release 崩溃没有 Rust backtrace，
-排查问题请用 debug 构建。
-
-- macOS：生成 `Info.plist`（图标、单实例、图片 UTI 关联）与 hardened runtime 的 ad-hoc 签名；
-  正式分发才需要 `CODESIGN_IDENTITY` / `NOTARIZE=1`。
-- Linux：包含 `bin/`、desktop entry、hicolor 图标；WSL2 建议 Ubuntu 22.04 基线。
-- Windows：`build.rs` 用 `assets/app.rc` 把 `assets/icon.ico` 编入 exe；
-  图标源文件 `assets/icon.svg`，改完运行 `.\scripts\make-icon.ps1` 重新生成多尺寸 `.ico`。
 
 ## 工程结构
 

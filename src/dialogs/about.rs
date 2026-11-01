@@ -111,9 +111,6 @@ impl gpui_kit::Render for AboutDialog {
                     .child(i18n::t("Built with Rust + GPUI"))
                     .child(div().child(i18n::t("UI modelled on qView, source under GPLv3")))
                     .child(div().child(i18n::t(
-                        "Icon glyph created by Guilhem from the Noun Project",
-                    )))
-                    .child(div().child(i18n::t(
                         "Copyright © 2018-2025 jurplel and qView contributors",
                     ))),
             )

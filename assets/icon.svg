@@ -1,34 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="picViewerApp">
-  <title>picViewerApp</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="图片浏览器 轮播 照片拼贴">
   <defs>
-    <linearGradient id="shell" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#353A43"/>
-      <stop offset="1" stop-color="#141519"/>
+    <linearGradient id="carBgCollage" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#36D1DC"/>
+      <stop offset="1" stop-color="#5B86E5"/>
     </linearGradient>
-    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFDE9B"/>
-      <stop offset="1" stop-color="#FFA726"/>
-    </linearGradient>
-    <linearGradient id="ridge-far" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3F8794"/>
-      <stop offset="1" stop-color="#275864"/>
-    </linearGradient>
-    <linearGradient id="ridge-near" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#7BDCC7"/>
-      <stop offset="1" stop-color="#37A093"/>
-    </linearGradient>
-    <clipPath id="shell-clip">
-      <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224"/>
-    </clipPath>
+    <clipPath id="clipCollage"><rect x="17" y="12" width="30" height="30" rx="6"/></clipPath>
   </defs>
-
-  <g clip-path="url(#shell-clip)">
-    <rect width="1024" height="1024" fill="url(#shell)"/>
-    <circle cx="700" cy="330" r="92" fill="url(#sun)"/>
-    <path d="M40 1024 L392 452 L744 1024 Z" fill="url(#ridge-far)"/>
-    <path d="M296 1024 L612 596 L928 1024 Z" fill="url(#ridge-near)"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#carBgCollage)"/>
+  <rect x="8" y="17" width="12" height="22" rx="4" fill="#FFFFFF" opacity=".35"/>
+  <rect x="44" y="17" width="12" height="22" rx="4" fill="#FFFFFF" opacity=".35"/>
+  <g clip-path="url(#clipCollage)">
+    <rect x="17" y="12" width="30" height="30" fill="#EAF6FF"/>
+    <rect x="20" y="16" width="14" height="12" rx="1.5" fill="#FFFFFF" transform="rotate(-8 27 22)"/>
+    <rect x="21.5" y="17.5" width="11" height="9" fill="#56CCF2" transform="rotate(-8 27 22)"/>
+    <rect x="28" y="18" width="15" height="13" rx="1.5" fill="#FFFFFF" transform="rotate(5 35 24)"/>
+    <rect x="29.5" y="19.5" width="12" height="10" fill="#2D9CDB" transform="rotate(5 35 24)"/>
+    <rect x="22" y="26" width="16" height="12" rx="1.5" fill="#FFFFFF" transform="rotate(-2 30 32)"/>
+    <rect x="23.5" y="27.5" width="13" height="9" fill="#FFB74D" transform="rotate(-2 30 32)"/>
+    <path d="M25 34l4-5 3 3 2-2 3 4z" fill="#FFFFFF" opacity=".35" transform="rotate(-2 30 32)"/>
   </g>
-
-  <rect x="6" y="6" width="1012" height="1012" rx="218" ry="218"
-        fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="12"/>
+  <path d="M12 28l-3 3 3 3" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>
+  <path d="M52 28l3 3-3 3" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>
+  <rect x="20" y="52" width="8" height="3" rx="1.5" fill="#FFFFFF" opacity=".9"/>
+  <rect x="31" y="52" width="8" height="3" rx="1.5" fill="#FFFFFF" opacity=".5"/>
+  <rect x="42" y="52" width="8" height="3" rx="1.5" fill="#FFFFFF" opacity=".3"/>
 </svg>
