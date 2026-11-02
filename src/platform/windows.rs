@@ -262,3 +262,123 @@ pub(crate) fn message_box(title: &str, text: &str) {
         )
     };
 }
+
+/// Bytes Win32 expects for `CF_DIB`: a `BITMAPINFOHEADER` followed by
+/// bottom-up BGRA rows.
+///
+/// Built on the caller's background thread because a 40 MP image is ~160 MB,
+/// and the toolkit's own clipboard write leaves `CF_DIB` out entirely.
+pub(crate) fn clipboard_dib(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let stride = width as usize * 4;
+    let mut dib = Vec::with_capacity(40 + stride * height as usize);
+
+    dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    dib.extend_from_slice(&(width as i32).to_le_bytes());
+    // Positive height means the rows are stored bottom-up, which is what CF_DIB
+    // consumers expect from a device-independent bitmap.
+    dib.extend_from_slice(&(height as i32).to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    dib.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    dib.extend_from_slice(&(stride as u32 * height).to_le_bytes());
+    dib.extend_from_slice(&2835i32.to_le_bytes()); // 72 dpi
+    dib.extend_from_slice(&2835i32.to_le_bytes());
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+
+    let pixels = rgba.as_raw();
+    for row in (0..height as usize).rev() {
+        let start = row * stride;
+        for pixel in pixels[start..start + stride].chunks_exact(4) {
+            // RGBA in memory, BGRA on the wire.
+            dib.push(pixel[2]);
+            dib.push(pixel[1]);
+            dib.push(pixel[0]);
+            dib.push(pixel[3]);
+        }
+    }
+    Some(dib)
+}
+
+/// Add the representations `gpui-pre`'s Win32 backend does not write.
+///
+/// Its `write_to_clipboard` stores `CF_UNICODETEXT` and a registered `"PNG"`
+/// format, drops `ClipboardEntry::ExternalPaths` on the floor and never emits
+/// `CF_DIB`. Office, Paint, WeChat and Explorer all read `CF_DIB`/`CF_HDROP`,
+/// so without this a copied image pastes nowhere. Must run *after* the toolkit
+/// wrote its entries, and must not empty the clipboard first.
+pub(crate) fn amend_image_clipboard(path: Option<&Path>, dib: Option<&[u8]>) {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(owner: *mut core::ffi::c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn SetClipboardData(format: u32, memory: *mut core::ffi::c_void)
+        -> *mut core::ffi::c_void;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+        fn GlobalLock(memory: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn GlobalUnlock(memory: *mut core::ffi::c_void) -> i32;
+        fn GlobalFree(memory: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+
+    const CF_DIB: u32 = 8;
+    const CF_HDROP: u32 = 15;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    /// Hand `bytes` to the clipboard; Windows takes ownership on success.
+    unsafe fn set_bytes(bytes: &[u8], format: u32) -> bool {
+        unsafe {
+            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+            if handle.is_null() {
+                return false;
+            }
+            let target = GlobalLock(handle);
+            if target.is_null() {
+                GlobalFree(handle);
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), target as *mut u8, bytes.len());
+            GlobalUnlock(handle);
+            if SetClipboardData(format, handle).is_null() {
+                GlobalFree(handle);
+                return false;
+            }
+            true
+        }
+    }
+
+    // SAFETY: the clipboard is opened for the duration of the writes and always
+    // closed; every HGLOBAL handed over is either owned by the system after a
+    // successful SetClipboardData or freed here.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return;
+        }
+        if let Some(dib) = dib {
+            set_bytes(dib, CF_DIB);
+        }
+        if let Some(path) = path {
+            // DROPFILES header: pFiles offset, screen point, fNC, fWide.
+            let mut drop = Vec::with_capacity(20 + (path.as_os_str().len() + 2) * 2);
+            drop.extend_from_slice(&20u32.to_le_bytes());
+            drop.extend_from_slice(&[0u8; 8]);
+            drop.extend_from_slice(&0i32.to_le_bytes());
+            drop.extend_from_slice(&1i32.to_le_bytes());
+            for unit in path.as_os_str().encode_wide() {
+                drop.extend_from_slice(&unit.to_le_bytes());
+            }
+            // Terminate this name, then the list itself.
+            drop.extend_from_slice(&[0, 0, 0, 0]);
+            set_bytes(&drop, CF_HDROP);
+        }
+        CloseClipboard();
+    }
+}

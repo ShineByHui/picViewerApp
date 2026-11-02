@@ -27,18 +27,21 @@ impl MainWindow {
         self.session.clipboard_generation = self.session.clipboard_generation.wrapping_add(1);
         let generation = self.session.clipboard_generation;
         let task = cx.background_executor().spawn(async move {
-            document
-                .full_resolution(rotation)
-                .ok()
-                .and_then(|document| document.frame_png_bytes(frame))
+            let document = document.full_resolution(rotation).ok()?;
+            // One RGBA copy feeds both representations: encoding PNG from the
+            // same buffer avoids decoding (and copying) the frame twice, which
+            // matters at 40 MP.
+            let rgba = document.frame_rgba(frame)?;
+            let dib = crate::platform::clipboard_dib(&rgba);
+            Some((encode_png(&rgba)?, dib))
         });
         cx.spawn(async move |this, cx| {
-            let png = task.await;
+            let encoded = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.session.clipboard_generation != generation {
                     return;
                 }
-                let Some(png) = png else {
+                let Some((png, dib)) = encoded else {
                     return;
                 };
                 let mut entries = path
@@ -50,6 +53,10 @@ impl MainWindow {
                     png,
                 )));
                 cx.write_to_clipboard(ClipboardItem { entries });
+                // Win32: add CF_DIB and CF_HDROP, which the toolkit's own
+                // clipboard write leaves out. Must follow the write above,
+                // because that one empties the clipboard first.
+                crate::platform::amend_image_clipboard(path.as_deref(), dib.as_deref());
             });
         })
         .detach();
@@ -112,6 +119,23 @@ impl MainWindow {
             crate::windows::open_url(cx, url);
         }
     }
+}
+
+/// Encode an RGBA frame as PNG without copying the pixels first.
+fn encode_png(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+    use image::ImageEncoder as _;
+
+    let (width, height) = rgba.dimensions();
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(
+            rgba.as_raw(),
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()?;
+    Some(png)
 }
 
 /// Clipboard entries that let other applications paste the file itself.

@@ -391,6 +391,24 @@ pub fn current() -> &'static dyn Platform {
     }
 }
 
+/// Clipboards formats the UI toolkit leaves out on this platform.
+///
+/// Only Windows needs the help: `gpui-pre`'s Win32 backend writes
+/// `CF_UNICODETEXT` plus a registered `"PNG"` format, never `CF_DIB`, and drops
+/// `ClipboardEntry::ExternalPaths` entirely — so nothing that reads a bitmap or
+/// a file list (Office, Paint, WeChat, Explorer) can paste a copied image.
+/// The macOS and X11 backends write both themselves, hence the no-ops.
+#[cfg(target_os = "windows")]
+pub(crate) use windows::{amend_image_clipboard, clipboard_dib};
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn clipboard_dib(_rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn amend_image_clipboard(_path: Option<&Path>, _dib: Option<&[u8]>) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
