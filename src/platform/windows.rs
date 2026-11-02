@@ -228,7 +228,10 @@ impl AppPaths for WindowsPlatform {
 /// Show a native message box.
 ///
 /// Released GUI builds run without a console (`windows_subsystem = "windows"`),
-/// so anything the CLI would otherwise print has to go through a dialog.
+/// so anything the CLI would otherwise print has to go through a dialog. Debug
+/// builds keep the console and print instead, which is why this is compiled for
+/// release builds only — matching the single call site in `windows/startup.rs`.
+#[cfg(not(debug_assertions))]
 pub(crate) fn message_box(title: &str, text: &str) {
     use std::os::windows::ffi::OsStrExt as _;
 

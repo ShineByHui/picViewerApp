@@ -59,6 +59,9 @@ impl ColorProfile {
         }
     }
 
+    /// Only the macOS working space is Display P3; compiling it elsewhere would
+    /// leave an unused function behind (the sole call site is cfg'd out too).
+    #[cfg(target_os = "macos")]
     fn display_p3() -> Self {
         Self {
             icc: Vec::new(),

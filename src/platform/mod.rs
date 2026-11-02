@@ -18,7 +18,9 @@ mod windows;
 #[cfg(target_os = "windows")]
 mod windows_dialogs;
 
-#[cfg(target_os = "windows")]
+/// Only release builds on Windows have no console to print CLI text to, so the
+/// dialog fallback (and this re-export) is compiled for that case only.
+#[cfg(all(target_os = "windows", not(debug_assertions)))]
 pub(crate) use windows::message_box;
 
 use crate::errors::FileOpError;
