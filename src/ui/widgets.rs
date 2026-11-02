@@ -347,13 +347,17 @@ pub fn select_box<T: 'static>(
 }
 
 /// A plain text field whose editing state lives in the owning dialog.
+///
+/// `caret` is the byte offset the caret is drawn at, or `None` when the field
+/// does not have keyboard focus. The owning dialog owns the value, the caret
+/// and every edit; this widget only renders them.
 #[allow(clippy::too_many_arguments)]
 pub fn text_field<T: 'static>(
     cx: &mut Context<T>,
     id: impl Into<ElementId>,
     value: &str,
     placeholder: &str,
-    focused: bool,
+    caret: Option<usize>,
     palette: Palette,
     focus_handle: &FocusHandle,
     on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
@@ -362,6 +366,16 @@ pub fn text_field<T: 'static>(
     let focus_handle = focus_handle.clone();
     let empty = value.is_empty();
     let text_color = palette.text;
+    // Clamp a stale offset (the value may have shrunk) to a character boundary;
+    // splitting mid-codepoint would panic.
+    let caret = caret.map(|pos| {
+        let mut pos = pos.min(value.len());
+        while pos > 0 && !value.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        pos
+    });
+    let focused = caret.is_some();
     let mut field = div()
         .id(id)
         .flex()
@@ -390,6 +404,8 @@ pub fn text_field<T: 'static>(
             on_key_down(this, event, window, cx);
         }));
 
+    let caret_rule = |palette: Palette| div().w(px(1.5)).h(px(15.)).bg(rgb(palette.caret));
+
     if empty {
         field = field.child(
             div()
@@ -397,12 +413,23 @@ pub fn text_field<T: 'static>(
                 .child(i18n::t(placeholder)),
         );
         if focused {
-            field = field.child(div().w(px(1.5)).h(px(15.)).bg(rgb(palette.caret)));
+            field = field.child(caret_rule(palette));
         }
     } else {
-        field = field.child(div().child(value.to_string()));
-        if focused {
-            field = field.child(div().w(px(1.5)).h(px(15.)).bg(rgb(palette.caret)));
+        match caret {
+            // Draw the text either side of the caret so it can sit anywhere,
+            // not just at the end.
+            Some(pos) => {
+                let (head, tail) = value.split_at(pos);
+                if !head.is_empty() {
+                    field = field.child(div().child(head.to_string()));
+                }
+                field = field.child(caret_rule(palette));
+                if !tail.is_empty() {
+                    field = field.child(div().child(tail.to_string()));
+                }
+            }
+            None => field = field.child(div().child(value.to_string())),
         }
     }
     field.into_any_element()

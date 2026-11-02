@@ -16,6 +16,10 @@ pub struct PromptDialog {
     kind: PromptKind,
     label: &'static str,
     value: String,
+    /// Byte offset of the caret. Always on a character boundary.
+    caret: usize,
+    /// The base name is still "selected": the next typed character replaces it
+    /// and keeps the extension, like the pre-filled selection in qView.
     select_base: bool,
     focus_handle: FocusHandle,
     first_frame: bool,
@@ -30,10 +34,12 @@ impl PromptDialog {
         select_base: bool,
         cx: &mut Context<Self>,
     ) -> Self {
+        let caret = value.len();
         Self {
             kind,
             label,
             value,
+            caret,
             select_base,
             focus_handle: cx.focus_handle(),
             first_frame: true,
@@ -71,6 +77,7 @@ impl PromptDialog {
         };
         self.label = "File name:";
         self.value = file_name;
+        self.caret = self.value.len();
         self.select_base = true;
         self.focus_requested = true;
         cx.notify();
@@ -80,6 +87,7 @@ impl PromptDialog {
         self.kind = PromptKind::OpenUrl;
         self.label = "URL of a supported image file:";
         self.value.clear();
+        self.caret = 0;
         self.select_base = false;
         self.focus_requested = true;
         cx.notify();
@@ -127,7 +135,68 @@ impl PromptDialog {
         crate::ui::window::hide_window(window);
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, _cx: &mut Context<Self>) {
+    /// Extension of the current value, dot included; kept when the base name is
+    /// replaced so renaming does not silently drop it.
+    fn extension(&self) -> String {
+        self.value
+            .rfind('.')
+            .filter(|index| *index > 0)
+            .map(|index| self.value[index..].to_string())
+            .unwrap_or_default()
+    }
+
+    fn insert_text(&mut self, text: &str) {
+        if self.select_base {
+            self.select_base = false;
+            let extension = self.extension();
+            self.value = format!("{text}{extension}");
+            self.caret = text.len();
+            return;
+        }
+        let at = self.caret.min(self.value.len());
+        self.value.insert_str(at, text);
+        self.caret = at + text.len();
+    }
+
+    fn delete_backward(&mut self) {
+        if self.select_base {
+            // Deleting the "selection" leaves the extension behind, which is
+            // what a pre-selected base name does in a native line edit.
+            self.select_base = false;
+            self.value = self.extension();
+            self.caret = 0;
+            return;
+        }
+        let at = self.caret.min(self.value.len());
+        if at == 0 {
+            return;
+        }
+        let start = prev_boundary(&self.value, at);
+        self.value.replace_range(start..at, "");
+        self.caret = start;
+    }
+
+    fn delete_forward(&mut self) {
+        self.select_base = false;
+        let at = self.caret.min(self.value.len());
+        if at >= self.value.len() {
+            return;
+        }
+        let end = next_boundary(&self.value, at);
+        self.value.replace_range(at..end, "");
+    }
+
+    fn move_caret(&mut self, forward: bool) {
+        self.select_base = false;
+        let at = self.caret.min(self.value.len());
+        self.caret = if forward {
+            next_boundary(&self.value, at)
+        } else {
+            prev_boundary(&self.value, at)
+        };
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         match key {
             "escape" => {
@@ -135,14 +204,33 @@ impl PromptDialog {
                 return;
             }
             "enter" => {
-                self.submit(window, _cx);
+                self.submit(window, cx);
                 return;
             }
             "backspace" => {
-                if self.select_base {
-                    self.select_base = false;
-                }
-                self.value.pop();
+                self.delete_backward();
+                return;
+            }
+            "delete" => {
+                self.delete_forward();
+                return;
+            }
+            "left" => {
+                self.move_caret(false);
+                return;
+            }
+            "right" => {
+                self.move_caret(true);
+                return;
+            }
+            "home" => {
+                self.select_base = false;
+                self.caret = 0;
+                return;
+            }
+            "end" => {
+                self.select_base = false;
+                self.caret = self.value.len();
                 return;
             }
             _ => {}
@@ -157,18 +245,7 @@ impl PromptDialog {
         if text.is_empty() {
             return;
         }
-        if self.select_base {
-            self.select_base = false;
-            let extension = self
-                .value
-                .rfind('.')
-                .filter(|index| *index > 0)
-                .map(|index| self.value[index..].to_string())
-                .unwrap_or_default();
-            self.value = format!("{text}{extension}");
-        } else {
-            self.value.push_str(text);
-        }
+        self.insert_text(text);
     }
 
     fn close(&mut self, window: &mut Window) {
@@ -189,7 +266,10 @@ impl gpui_kit::Render for PromptDialog {
         }
         window.set_window_title(&i18n::t(self.title()));
         let palette = Palette::for_window(window);
-        let focused = self.focus_handle.is_focused(window);
+        let caret = self
+            .focus_handle
+            .is_focused(window)
+            .then_some(self.caret.min(self.value.len()));
 
         div()
             .id("prompt-window")
@@ -211,7 +291,7 @@ impl gpui_kit::Render for PromptDialog {
                 "prompt-field",
                 &self.value,
                 "",
-                focused,
+                caret,
                 palette,
                 &self.focus_handle,
                 |_, _window, _cx| {},
@@ -250,3 +330,55 @@ impl gpui_kit::Render for PromptDialog {
 
 #[allow(dead_code)]
 fn _app(_: &mut gpui_kit::App) {}
+
+/// Largest character boundary before `at`; the caret must never land inside a
+/// multi-byte character, or slicing the value would panic.
+fn prev_boundary(value: &str, at: usize) -> usize {
+    let mut index = at.min(value.len());
+    if index == 0 {
+        return 0;
+    }
+    index -= 1;
+    while index > 0 && !value.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+/// Smallest character boundary after `at`.
+fn next_boundary(value: &str, at: usize) -> usize {
+    let mut index = at.min(value.len());
+    if index >= value.len() {
+        return value.len();
+    }
+    index += 1;
+    while index < value.len() && !value.is_char_boundary(index) {
+        index += 1;
+    }
+    index
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{next_boundary, prev_boundary};
+
+    #[test]
+    fn boundaries_step_over_whole_characters() {
+        let value = "a中b";
+        assert_eq!(prev_boundary(value, 0), 0);
+        assert_eq!(prev_boundary(value, 1), 0);
+        assert_eq!(prev_boundary(value, 4), 1); // start of 中
+        assert_eq!(prev_boundary(value, 5), 4);
+        assert_eq!(next_boundary(value, 0), 1);
+        assert_eq!(next_boundary(value, 1), 4);
+        assert_eq!(next_boundary(value, 4), 5);
+        assert_eq!(next_boundary(value, 5), 5);
+    }
+
+    #[test]
+    fn boundaries_clamp_out_of_range_offsets() {
+        let value = "abc";
+        assert_eq!(prev_boundary(value, 99), 2);
+        assert_eq!(next_boundary(value, 99), 3);
+    }
+}
