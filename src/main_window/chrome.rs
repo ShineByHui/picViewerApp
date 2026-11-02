@@ -172,6 +172,17 @@ impl MainWindow {
             .unwrap_or((1, 1));
         let scanning = self.session.folder.is_none() && self.session.folder_scan_inflight;
         let scan_progress = self.session.folder_scan_progress;
+        // A step advances the folder cursor immediately, but the new name,
+        // dimensions and file size only arrive with the document. Publishing the
+        // title in between writes it twice per step — the counter jumps to the
+        // new position while the name still belongs to the previous image, then
+        // the name catches up 100-500 ms later. That is what makes a slideshow's
+        // counter look like it speeds up and stalls. qView keeps the old title
+        // until the pixmap is in place (`waitingOnLoad`); hold it here too, as
+        // long as there is a previous image whose title can stay on screen.
+        let waiting_over_previous = self.session.loading
+            && self.session.pending_path.is_some()
+            && self.session.document.is_some();
         let title_key = WindowTitleKey {
             has_image: self.session.origin.is_some(),
             titlebar_mode: settings.titlebar_mode,
@@ -184,7 +195,7 @@ impl MainWindow {
             height: self.session.image_height,
             size_bytes: self.session.image_size_bytes,
         };
-        if self.chrome.window_title_key.as_ref() != Some(&title_key) {
+        if !waiting_over_previous && self.chrome.window_title_key.as_ref() != Some(&title_key) {
             let title = self.window_title(&settings);
             window.set_window_title(&title);
             self.chrome.window_title_key = Some(title_key);

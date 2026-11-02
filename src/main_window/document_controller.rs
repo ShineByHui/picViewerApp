@@ -505,6 +505,21 @@ impl MainWindow {
         if let Some(document) = self.service.take_cached(&path, rotation, mode) {
             let expected_size = document.meta.file_size;
             let expected_modified = document.meta.modified;
+            // A slideshow tick has to land on a fixed beat. Re-validating a
+            // cached file through the background executor costs a hop whose
+            // length depends on what else is queued, and that delay is added
+            // straight to the moment the new title appears — which is what
+            // makes the counter look like it speeds up and stalls. On a local
+            // volume the stat is microseconds, so run it inline; network shares
+            // keep the asynchronous check, where a stat can block for seconds.
+            if self.playback.active && !crate::platform::current().is_network_path(&path) {
+                if file_matches(&path, expected_size, expected_modified) {
+                    self.finish_load(path, token, rotation, Ok(document), cx);
+                } else {
+                    self.start_load(path, token, rotation, cx);
+                }
+                return;
+            }
             let background_path = path.clone();
             // The cache is keyed by path, so a file could have been replaced
             // since it was decoded. Check size and mtime off the UI thread
