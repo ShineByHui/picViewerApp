@@ -12,6 +12,11 @@ pub const APP_NAME: &str = "picViewerApp";
 /// version stamp and the packaging scripts all read this, so bumping the crate
 /// version is enough to move every one of them.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// App name as the window title shows it: `picViewerApp 7.0.100`.
+pub fn app_title() -> String {
+    format!("{APP_NAME} {APP_VERSION}")
+}
 pub const VIEWER_BG: u32 = 0x212121;
 
 #[derive(Clone, Copy, Debug)]

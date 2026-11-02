@@ -229,7 +229,7 @@ impl MainWindow {
                     format!("{position}/{count}")
                 };
             match settings.titlebar_mode {
-                0 => crate::theme::APP_NAME.into(),
+                0 => crate::theme::app_title().into(),
                 1 => name,
                 2 => format!("{position_label} - {name}").into(),
                 3 => format!(
@@ -237,13 +237,13 @@ impl MainWindow {
                     self.session.image_width,
                     self.session.image_height,
                     crate::dialogs::info::format_bytes(self.session.image_size_bytes),
-                    crate::theme::APP_NAME
+                    crate::theme::app_title()
                 )
                 .into(),
-                _ => crate::theme::APP_NAME.into(),
+                _ => crate::theme::app_title().into(),
             }
         } else {
-            crate::theme::APP_NAME.into()
+            crate::theme::app_title().into()
         }
     }
 }
