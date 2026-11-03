@@ -196,6 +196,17 @@ impl PromptDialog {
         };
     }
 
+    /// Put the caret where the user clicked. Clicking also drops the "base name
+    /// is selected" state, so the next character inserts instead of replacing.
+    fn place_caret(&mut self, index: usize) {
+        self.select_base = false;
+        let mut index = index.min(self.value.len());
+        while index > 0 && !self.value.is_char_boundary(index) {
+            index -= 1;
+        }
+        self.caret = index;
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         match key {
@@ -294,7 +305,12 @@ impl gpui_kit::Render for PromptDialog {
                 caret,
                 palette,
                 &self.focus_handle,
-                |_, _window, _cx| {},
+                |this, index, _window, cx| {
+                    if let Some(index) = index {
+                        this.place_caret(index);
+                        cx.notify();
+                    }
+                },
                 |this, event, window, cx| {
                     this.on_key(event, window, cx);
                     cx.notify();

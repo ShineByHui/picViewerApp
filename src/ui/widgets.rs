@@ -5,9 +5,11 @@
 //! buttons) that the Settings dialog needs without pulling in a component kit
 //! whose visual language differs from qView.
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, FocusHandle, KeyDownEvent, Pixels, SharedString,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, ElementId, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, SharedString, TextRun, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -346,11 +348,16 @@ pub fn select_box<T: 'static>(
     element.into_any_element()
 }
 
+/// Border (1 px) plus horizontal padding (6 px) of the field, i.e. how far the
+/// text starts from the field's left edge.
+const TEXT_INSET: f32 = 7.0;
+
 /// A plain text field whose editing state lives in the owning dialog.
 ///
 /// `caret` is the byte offset the caret is drawn at, or `None` when the field
 /// does not have keyboard focus. The owning dialog owns the value, the caret
-/// and every edit; this widget only renders them.
+/// and every edit; this widget only renders them. `on_click` receives the byte
+/// offset closest to the click, so a click inside the text can move the caret.
 #[allow(clippy::too_many_arguments)]
 pub fn text_field<T: 'static>(
     cx: &mut Context<T>,
@@ -360,7 +367,7 @@ pub fn text_field<T: 'static>(
     caret: Option<usize>,
     palette: Palette,
     focus_handle: &FocusHandle,
-    on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    on_click: impl Fn(&mut T, Option<usize>, &mut Window, &mut Context<T>) + 'static,
     on_key_down: impl Fn(&mut T, &KeyDownEvent, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
     let focus_handle = focus_handle.clone();
@@ -376,6 +383,13 @@ pub fn text_field<T: 'static>(
         pos
     });
     let focused = caret.is_some();
+    // Window-space x of the text's left edge, captured every prepaint so a click
+    // can be converted into a position inside the string.
+    let text_origin: Rc<RefCell<Option<Pixels>>> = Rc::new(RefCell::new(None));
+    let origin_for_prepaint = text_origin.clone();
+    let origin_for_click = text_origin.clone();
+    let value_for_click = value.to_string();
+    let focus_for_click = focus_handle.clone();
     let mut field = div()
         .id(id)
         .flex()
@@ -396,10 +410,18 @@ pub fn text_field<T: 'static>(
         .overflow_hidden()
         .track_focus(&focus_handle)
         .cursor_text()
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            window.focus(&focus_handle, cx);
-            on_click(this, window, cx);
-        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                window.focus(&focus_for_click, cx);
+                let index = origin_for_click.borrow().map(|field_x| {
+                    // The text starts inside the field's 1 px border and 6 px padding.
+                    let local_x = event.position.x - field_x - px(TEXT_INSET);
+                    caret_index_for_click(window, &value_for_click, local_x)
+                });
+                on_click(this, index, window, cx);
+            }),
+        )
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             on_key_down(this, event, window, cx);
         }));
@@ -432,7 +454,41 @@ pub fn text_field<T: 'static>(
             None => field = field.child(div().child(value.to_string())),
         }
     }
-    field.into_any_element()
+    // The prepaint listener has to sit on a plain `Div`: once an element is
+    // `Stateful` (after `.id()` / `.track_focus()`) the callback no longer runs,
+    // and the bounds are what turns a click position into a byte offset.
+    div()
+        .w_full()
+        .on_children_prepainted(move |bounds, _window, _cx| {
+            if let Some(field_bounds) = bounds.first() {
+                *origin_for_prepaint.borrow_mut() = Some(field_bounds.origin.x);
+            }
+        })
+        .child(field)
+        .into_any_element()
+}
+
+/// Byte offset in `text` closest to a click `x` pixels into the line.
+///
+/// Shaping through the system text stack is the only accurate way to map a
+/// position to an index: advances depend on the font, and CJK or emoji glyphs
+/// are much wider than ASCII.
+fn caret_index_for_click(window: &Window, text: &str, x: Pixels) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let style = window.text_style();
+    let run = TextRun {
+        len: text.len(),
+        font: style.font(),
+        color: style.color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    // 13 px matches the `text_size` this field is rendered with.
+    let layout = window.text_system().layout_line(text, px(13.), &[run], None);
+    layout.closest_index_for_x(x).min(text.len())
 }
 
 #[allow(clippy::too_many_arguments)]
