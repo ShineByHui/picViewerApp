@@ -1,3 +1,39 @@
 // Windows resource script. The lowest-numbered icon becomes the executable's
 // icon in Explorer and the taskbar; build.rs compiles this with rc.exe.
+//
+// The version block is what names the application outside its own window:
+// Explorer's "Open with" list shows FileDescription ("picViewerApp"), and
+// without a VERSIONINFO resource Windows falls back to the file name, which is
+// why the menu used to list "picViewerApp.exe".
+#include "app_version.h"
+
 1 ICON "icon.ico"
+
+1 VERSIONINFO
+FILEVERSION     APP_VER_MAJOR, APP_VER_MINOR, APP_VER_PATCH, 0
+PRODUCTVERSION  APP_VER_MAJOR, APP_VER_MINOR, APP_VER_PATCH, 0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x40004L    // VOS_NT_WINDOWS32
+FILETYPE        0x1L        // VFT_APP
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"    // U.S. English, Unicode
+        BEGIN
+            VALUE "CompanyName", "picViewerApp contributors"
+            VALUE "FileDescription", "picViewerApp"
+            VALUE "FileVersion", APP_VER_STRING
+            VALUE "InternalName", "picViewerApp"
+            VALUE "LegalCopyright", "Copyright (C) 2026 picViewerApp contributors"
+            VALUE "OriginalFilename", "picViewerApp.exe"
+            VALUE "ProductName", "picViewerApp"
+            VALUE "ProductVersion", APP_VER_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
