@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui_kit::{
+    ClipboardEntry, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb,
+};
 
 use crate::{i18n, theme::Palette};
 
@@ -209,6 +211,16 @@ impl PromptDialog {
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
+        let command = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
+        // Paste is the whole reason a URL is typed here by hand otherwise. It
+        // has to be handled before the modifier guard below, which drops every
+        // Ctrl/Cmd chord because the field has no other shortcuts.
+        if command && key == "v" {
+            if let Some(text) = clipboard_text(cx) {
+                self.insert_text(&text);
+            }
+            return;
+        }
         match key {
             "escape" => {
                 crate::ui::window::hide_window(window);
@@ -247,7 +259,7 @@ impl PromptDialog {
             _ => {}
         }
 
-        if event.keystroke.modifiers.platform || event.keystroke.modifiers.control {
+        if command {
             return;
         }
         let Some(text) = &event.keystroke.key_char else {
@@ -346,6 +358,25 @@ impl gpui_kit::Render for PromptDialog {
 
 #[allow(dead_code)]
 fn _app(_: &mut gpui_kit::App) {}
+
+/// Text on the clipboard, folded onto one line.
+///
+/// A URL is a single line, but copied links often arrive wrapped: strip the
+/// line breaks and surrounding whitespace rather than pasting something the
+/// validator will reject.
+fn clipboard_text(cx: &mut Context<PromptDialog>) -> Option<String> {
+    let item = cx.read_from_clipboard()?;
+    let text = item.entries.into_iter().find_map(|entry| match entry {
+        ClipboardEntry::String(text) => Some(text.text),
+        _ => None,
+    })?;
+    let text: String = text
+        .chars()
+        .filter(|character| *character != '\r' && *character != '\n')
+        .collect();
+    let text = text.trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
 
 /// Largest character boundary before `at`; the caret must never land inside a
 /// multi-byte character, or slicing the value would panic.
