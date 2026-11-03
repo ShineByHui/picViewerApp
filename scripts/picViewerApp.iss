@@ -224,6 +224,17 @@ const
   // someone's machine should not become an install target.
   DRIVE_FIXED = 3;
 
+procedure InitializeWizard;
+begin
+  // Inno has no directive for "accept by default": the licence page starts with
+  // neither radio selected and Next disabled, so updating costs two clicks.
+  // Pre-selecting the accept radio leaves the text on screen but makes it one
+  // click. Delete this procedure to go back; `LicenseFile` is what creates the
+  // page, and `ShouldSkipPage` would drop it entirely.
+  if Assigned(WizardForm.LicenseAcceptedRadio) then
+    WizardForm.LicenseAcceptedRadio.Checked := True;
+end;
+
 function GetDriveType(lpRootPathName: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
 
