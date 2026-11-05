@@ -76,6 +76,12 @@ pub struct OptionsDialog {
     bindings_suspended: bool,
     viewport_height: f32,
     first_frame: bool,
+    /// Inline editor for the slideshow timer spin box: `None` in `timer_caret`
+    /// means the field is not being edited and renders the draft value.
+    timer_focus: FocusHandle,
+    timer_text: String,
+    timer_caret: Option<usize>,
+    timer_select_all: bool,
 }
 
 impl OptionsDialog {
@@ -95,6 +101,10 @@ impl OptionsDialog {
             bindings_suspended: false,
             viewport_height: 530.,
             first_frame: true,
+            timer_focus: cx.focus_handle(),
+            timer_text: String::new(),
+            timer_caret: None,
+            timer_select_all: false,
         }
     }
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -105,6 +115,9 @@ impl OptionsDialog {
         self.select_scroll = None;
         self.overlay = None;
         self.selected_shortcut = None;
+        self.timer_caret = None;
+        self.timer_select_all = false;
+        self.timer_text.clear();
         self.restore_bindings(cx);
         cx.notify();
     }
@@ -116,6 +129,10 @@ impl OptionsDialog {
         self.draft != Settings::default() || self.draft_shortcuts != shortcuts::default_map()
     }
     fn apply(&mut self, cx: &mut Context<Self>) {
+        self.commit_timer_value();
+        self.timer_text = format!("{:.1}", self.draft.slideshow_timer);
+        self.timer_caret = None;
+        self.timer_select_all = false;
         let language_changed = cx.global::<AppState>().settings().language != self.draft.language;
         {
             let state = cx.global_mut::<AppState>();
@@ -160,6 +177,8 @@ impl OptionsDialog {
         self.draft_shortcuts = shortcuts::default_map();
         self.open_select = None;
         self.select_scroll = None;
+        self.timer_caret = None;
+        self.timer_select_all = false;
         cx.notify();
     }
     fn apply_select(&mut self, id: SelectId, index: usize, cx: &mut Context<Self>) {
@@ -243,6 +262,8 @@ impl OptionsDialog {
                     this.open_select = None;
                     this.select_scroll = None;
                     this.overlay = None;
+                    this.timer_caret = None;
+                    this.timer_select_all = false;
                     cx.notify();
                 }));
             if selected {

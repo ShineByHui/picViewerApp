@@ -227,6 +227,41 @@ pub fn spin_box<T: 'static>(
     on_decrement: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
     on_increment: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
+    let text_color = if enabled {
+        palette.text
+    } else {
+        palette.disabled_text
+    };
+    spin_box_shell(
+        cx,
+        id,
+        div()
+            .text_size(px(12.))
+            .text_color(rgb(text_color))
+            .child(value)
+            .into_any_element(),
+        suffix,
+        width,
+        enabled,
+        palette,
+        on_decrement,
+        on_increment,
+    )
+}
+
+/// [`spin_box`] with a caller-rendered value area, so it can hold a text field.
+#[allow(clippy::too_many_arguments)]
+pub fn spin_box_shell<T: 'static>(
+    cx: &mut Context<T>,
+    id: impl Into<ElementId>,
+    value: AnyElement,
+    suffix: impl Into<SharedString>,
+    width: f32,
+    enabled: bool,
+    palette: Palette,
+    on_decrement: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    on_increment: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+) -> AnyElement {
     let suffix: SharedString = suffix.into();
     let text_color = if enabled {
         palette.text
@@ -276,14 +311,7 @@ pub fn spin_box<T: 'static>(
         .border_color(rgb(palette.control_border))
         .bg(rgb(palette.control_bg))
         .opacity(if enabled { 1.0 } else { 0.6 })
-        .child(
-            div()
-                .flex_1()
-                .px(px(5.))
-                .text_size(px(12.))
-                .text_color(rgb(text_color))
-                .child(value),
-        )
+        .child(div().flex_1().h_full().px(px(5.)).child(value))
         .when(!suffix.is_empty(), |this| {
             this.child(
                 div()
@@ -303,6 +331,99 @@ pub fn spin_box<T: 'static>(
                 .child(up)
                 .child(down),
         )
+        .into_any_element()
+}
+
+/// A borderless text field that fills its parent, for use inside [`spin_box_shell`].
+///
+/// The owning dialog keeps the buffer and caret, exactly like [`text_field`].
+/// With `select_all` the whole value is highlighted and the next edit replaces
+/// it, matching a native number field that selects its text on focus.
+#[allow(clippy::too_many_arguments)]
+pub fn editable_value<T: 'static>(
+    cx: &mut Context<T>,
+    id: impl Into<ElementId>,
+    value: &str,
+    caret: Option<usize>,
+    select_all: bool,
+    focus_handle: &FocusHandle,
+    palette: Palette,
+    on_click: impl Fn(&mut T, Option<usize>, &mut Window, &mut Context<T>) + 'static,
+    on_key_down: impl Fn(&mut T, &KeyDownEvent, &mut Window, &mut Context<T>) + 'static,
+) -> AnyElement {
+    let focus_handle = focus_handle.clone();
+    let value = value.to_string();
+    let caret = caret.map(|pos| {
+        let mut pos = pos.min(value.len());
+        while pos > 0 && !value.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        pos
+    });
+    let text_origin: Rc<RefCell<Option<Pixels>>> = Rc::new(RefCell::new(None));
+    let origin_for_prepaint = text_origin.clone();
+    let origin_for_click = text_origin.clone();
+    let value_for_click = value.clone();
+    let focus_for_click = focus_handle.clone();
+
+    let mut field = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h_full()
+        .w_full()
+        .text_size(px(12.))
+        .text_color(rgb(palette.text))
+        .overflow_hidden()
+        .track_focus(&focus_handle)
+        .cursor_text()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                window.focus(&focus_for_click, cx);
+                let index = origin_for_click.borrow().map(|field_x| {
+                    let local_x = event.position.x - field_x;
+                    caret_index_for_click(window, &value_for_click, local_x, px(12.))
+                });
+                on_click(this, index, window, cx);
+            }),
+        )
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            on_key_down(this, event, window, cx);
+        }));
+
+    match caret {
+        Some(_) if select_all => {
+            field = field.child(
+                div()
+                    .rounded(px(2.))
+                    .bg(rgb(palette.selection))
+                    .text_color(rgb(palette.on_accent))
+                    .child(value.clone()),
+            );
+        }
+        Some(pos) => {
+            let (head, tail) = value.split_at(pos);
+            if !head.is_empty() {
+                field = field.child(div().child(head.to_string()));
+            }
+            field = field.child(div().w(px(1.5)).h(px(14.)).bg(rgb(palette.caret)));
+            if !tail.is_empty() {
+                field = field.child(div().child(tail.to_string()));
+            }
+        }
+        None => field = field.child(div().child(value.clone())),
+    }
+
+    div()
+        .h_full()
+        .w_full()
+        .on_children_prepainted(move |bounds, _window, _cx| {
+            if let Some(field_bounds) = bounds.first() {
+                *origin_for_prepaint.borrow_mut() = Some(field_bounds.origin.x);
+            }
+        })
+        .child(field)
         .into_any_element()
 }
 
@@ -417,7 +538,7 @@ pub fn text_field<T: 'static>(
                 let index = origin_for_click.borrow().map(|field_x| {
                     // The text starts inside the field's 1 px border and 6 px padding.
                     let local_x = event.position.x - field_x - px(TEXT_INSET);
-                    caret_index_for_click(window, &value_for_click, local_x)
+                    caret_index_for_click(window, &value_for_click, local_x, px(13.))
                 });
                 on_click(this, index, window, cx);
             }),
@@ -473,7 +594,7 @@ pub fn text_field<T: 'static>(
 /// Shaping through the system text stack is the only accurate way to map a
 /// position to an index: advances depend on the font, and CJK or emoji glyphs
 /// are much wider than ASCII.
-fn caret_index_for_click(window: &Window, text: &str, x: Pixels) -> usize {
+fn caret_index_for_click(window: &Window, text: &str, x: Pixels, text_size: Pixels) -> usize {
     if text.is_empty() {
         return 0;
     }
@@ -486,8 +607,9 @@ fn caret_index_for_click(window: &Window, text: &str, x: Pixels) -> usize {
         underline: None,
         strikethrough: None,
     };
-    // 13 px matches the `text_size` this field is rendered with.
-    let layout = window.text_system().layout_line(text, px(13.), &[run], None);
+    let layout = window
+        .text_system()
+        .layout_line(text, text_size, &[run], None);
     layout.closest_index_for_x(x).min(text.len())
 }
 

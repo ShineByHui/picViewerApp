@@ -79,23 +79,28 @@ impl super::OptionsDialog {
             150.,
         );
 
-        let slideshow_timer = self.draft.slideshow_timer;
-        let timer_spin = widgets::spin_box(
+        let timer_text = self.timer_display();
+        let timer_area = widgets::editable_value(
+            cx,
+            "options-slideshow-timer-value",
+            &timer_text,
+            self.timer_caret,
+            self.timer_select_all,
+            &self.timer_focus,
+            palette,
+            |this, index, window, cx| this.start_timer_edit(index, window, cx),
+            |this, event, window, cx| this.timer_key(event, window, cx),
+        );
+        let timer_spin = widgets::spin_box_shell(
             cx,
             "options-slideshow-timer",
-            format!("{slideshow_timer:.1}").into(),
+            timer_area,
             "sec",
             82.,
             true,
             palette,
-            |this, _window, cx| {
-                this.draft.slideshow_timer = (this.draft.slideshow_timer - 0.1).max(0.1);
-                cx.notify();
-            },
-            |this, _window, cx| {
-                this.draft.slideshow_timer = (this.draft.slideshow_timer + 0.1).min(999.9);
-                cx.notify();
-            },
+            |this, _window, cx| this.step_timer(-0.1, cx),
+            |this, _window, cx| this.step_timer(0.1, cx),
         );
 
         let after_delete = self.draft.after_delete as usize;
@@ -190,5 +195,165 @@ impl super::OptionsDialog {
             },
         )));
         page.into_any_element()
+    }
+
+    fn timer_display(&self) -> String {
+        if self.timer_caret.is_some() {
+            self.timer_text.clone()
+        } else {
+            format!("{:.1}", self.draft.slideshow_timer)
+        }
+    }
+
+    /// Fold the edit buffer into the draft when it parses as a number.
+    pub(super) fn commit_timer_value(&mut self) {
+        if let Ok(value) = self.timer_text.trim().parse::<f64>() {
+            if value.is_finite() {
+                self.draft.slideshow_timer = value.clamp(0.1, 999.9);
+            }
+        }
+    }
+
+    fn start_timer_edit(
+        &mut self,
+        index: Option<usize>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fresh = self.timer_caret.is_none();
+        if fresh {
+            self.timer_text = format!("{:.1}", self.draft.slideshow_timer);
+            self.timer_select_all = true;
+        } else {
+            self.timer_select_all = false;
+        }
+        self.timer_caret = Some(if fresh {
+            self.timer_text.len()
+        } else {
+            index.unwrap_or(self.timer_text.len()).min(self.timer_text.len())
+        });
+        cx.notify();
+    }
+
+    fn finish_timer_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_timer_value();
+        self.timer_text = format!("{:.1}", self.draft.slideshow_timer);
+        self.timer_caret = None;
+        self.timer_select_all = false;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn step_timer(&mut self, delta: f64, cx: &mut Context<Self>) {
+        if self.timer_caret.is_some() {
+            self.commit_timer_value();
+        }
+        self.draft.slideshow_timer = (self.draft.slideshow_timer + delta).clamp(0.1, 999.9);
+        if self.timer_caret.is_some() {
+            self.timer_text = format!("{:.1}", self.draft.slideshow_timer);
+            self.timer_caret = Some(self.timer_text.len());
+            self.timer_select_all = false;
+        }
+        cx.notify();
+    }
+
+    fn timer_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut caret) = self.timer_caret else {
+            return;
+        };
+        let key = event.keystroke.key.as_str();
+        let command = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
+        match key {
+            "escape" => {
+                self.timer_caret = None;
+                self.timer_select_all = false;
+                window.focus(&self.focus_handle, cx);
+                cx.notify();
+                return;
+            }
+            "enter" => {
+                self.finish_timer_edit(window, cx);
+                return;
+            }
+            "backspace" | "delete" if self.timer_select_all => {
+                self.timer_text.clear();
+                self.timer_caret = Some(0);
+                self.timer_select_all = false;
+            }
+            "backspace" => {
+                if caret > 0 {
+                    caret -= 1;
+                    self.timer_text.remove(caret);
+                }
+                self.timer_caret = Some(caret);
+                self.timer_select_all = false;
+            }
+            "delete" => {
+                if caret < self.timer_text.len() {
+                    self.timer_text.remove(caret);
+                }
+                self.timer_caret = Some(caret);
+                self.timer_select_all = false;
+            }
+            "left" => {
+                self.timer_caret = Some(if self.timer_select_all {
+                    0
+                } else {
+                    caret.saturating_sub(1)
+                });
+                self.timer_select_all = false;
+            }
+            "right" => {
+                self.timer_caret = Some(if self.timer_select_all {
+                    self.timer_text.len()
+                } else {
+                    (caret + 1).min(self.timer_text.len())
+                });
+                self.timer_select_all = false;
+            }
+            "home" => {
+                self.timer_caret = Some(0);
+                self.timer_select_all = false;
+            }
+            "end" => {
+                self.timer_caret = Some(self.timer_text.len());
+                self.timer_select_all = false;
+            }
+            "up" => {
+                self.step_timer(0.1, cx);
+                return;
+            }
+            "down" => {
+                self.step_timer(-0.1, cx);
+                return;
+            }
+            _ => {
+                if command {
+                    return;
+                }
+                if let Some(text) = &event.keystroke.key_char {
+                    for ch in text.chars() {
+                        if !(ch.is_ascii_digit() || ch == '.') {
+                            continue;
+                        }
+                        if self.timer_select_all {
+                            self.timer_text.clear();
+                            caret = 0;
+                            self.timer_select_all = false;
+                        }
+                        if ch == '.' && self.timer_text.contains('.') {
+                            continue;
+                        }
+                        if self.timer_text.len() >= 5 {
+                            continue;
+                        }
+                        self.timer_text.insert(caret, ch);
+                        caret += 1;
+                        self.timer_caret = Some(caret);
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 }

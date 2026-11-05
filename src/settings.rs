@@ -572,6 +572,8 @@ pub fn config_path() -> Option<PathBuf> {
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("system", "System Language"),
     ("en", "English (en)"),
+    ("zh_Hans", "简体中文 (zh_Hans)"),
+    ("zh_Hant", "繁體中文 (zh_Hant)"),
     ("bg", "Български (bg)"),
     ("bn", "বাংলা (bn)"),
     ("cs", "Čeština (cs)"),
@@ -599,8 +601,6 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("tr", "Türkçe (tr)"),
     ("uk", "Українська (uk)"),
     ("vi", "Tiếng Việt (vi)"),
-    ("zh_Hans", "简体中文 (zh_Hans)"),
-    ("zh_Hant", "繁體中文 (zh_Hant)"),
 ];
 
 pub fn language_index(code: &str) -> usize {
