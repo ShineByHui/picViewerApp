@@ -11,6 +11,7 @@ pub mod image_document;
 pub mod logging;
 pub mod main_window;
 mod migration;
+pub mod net;
 pub mod platform;
 pub mod resample;
 pub mod settings;

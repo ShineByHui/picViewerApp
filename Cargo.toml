@@ -1,6 +1,6 @@
 [package]
 name = "picViewerApp"
-version = "7.0.105"
+version = "7.0.106"
 edition = "2024"
 rust-version = "1.99"
 description = "A qView-style image viewer UI built with Rust and GPUI"
@@ -36,6 +36,7 @@ hayro-jpeg2000 = "0.4"
 avif-rust = "0.1"
 qcms = "0.3"
 fast_image_resize = { version = "6.1", optional = true }
+ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

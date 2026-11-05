@@ -21,7 +21,8 @@ pub fn run() {
     let open_welcome = args.iter().any(|arg| arg == "--welcome");
     let open_about = args.iter().any(|arg| arg == "--about");
     let (open_tx, mut open_rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
-    let application = gpui_kit::application();
+    let application = gpui_kit::application()
+        .with_http_client(std::sync::Arc::new(crate::net::UreqHttpClient::new()));
     application.on_open_urls(move |urls| {
         let _ = open_tx.unbounded_send(urls);
     });
