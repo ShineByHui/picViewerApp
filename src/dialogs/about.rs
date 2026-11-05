@@ -25,7 +25,7 @@ impl gpui_kit::Render for AboutDialog {
         let language = crate::i18n::language();
         if self.applied_language != language {
             self.applied_language = language;
-            window.set_window_title(&crate::i18n::t("About picViewerApp"));
+            window.set_window_title(&crate::i18n::t("About"));
         }
         if self.first_frame {
             self.first_frame = false;

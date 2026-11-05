@@ -37,10 +37,9 @@ impl gpui_kit::Render for WelcomeDialog {
             window.focus(&self.focus_handle, cx);
         }
         let bullets = [
-            "Right click to access the main menu",
-            "Drag the image to reposition it",
-            "Scroll to zoom in and out",
-            "Use arrow keys to switch files",
+            "Drop images or folders onto the window",
+            "Double-click the image to toggle fullscreen",
+            "Scroll to zoom, drag to pan",
         ];
 
         let mut list = div().flex().flex_col().gap(px(5.));
@@ -82,15 +81,26 @@ impl gpui_kit::Render for WelcomeDialog {
                     .text_color(rgb(0xFFFFFF))
                     .child(i18n::t("Welcome")),
             )
-            .child(div().h(px(10.)))
+            .child(div().h(px(6.)))
+            .child(
+                div()
+                    .font_family(LATO)
+                    .text_size(px(12.5))
+                    .text_color(rgb(0x8A8A8F))
+                    .child(format!(
+                        "{} {}",
+                        crate::theme::APP_NAME,
+                        crate::theme::APP_VERSION
+                    )),
+            )
+            .child(div().h(px(12.)))
             .child(
                 div()
                     .font_family(LATO)
                     .text_size(px(17.))
                     .line_height(px(23.))
                     .text_color(rgb(0xFFFFFF))
-                    .child(i18n::t("Thank you for downloading picViewerApp."))
-                    .child(div().child(i18n::t("Here's a few tips to get you started:"))),
+                    .child(i18n::t("A lightweight, fast image viewer.")),
             )
             .child(div().h(px(18.)))
             .child(list)

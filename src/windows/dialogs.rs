@@ -160,7 +160,7 @@ pub fn open_welcome_window(cx: &mut App) {
         defer_show(window, cx);
         return;
     }
-    let options = dialog_options("Welcome", 432., 360., cx);
+    let options = dialog_options("Welcome", 432., 310., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(WelcomeDialog::new));
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.welcome, handle, Some(view));
@@ -172,7 +172,7 @@ pub fn open_about_window(cx: &mut App) {
         defer_show(window, cx);
         return;
     }
-    let options = dialog_options("About picViewerApp", 380., 320., cx);
+    let options = dialog_options("About", 380., 320., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(AboutDialog::new));
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.about, handle, Some(view));

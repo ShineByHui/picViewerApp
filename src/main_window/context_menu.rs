@@ -415,7 +415,7 @@ impl MainWindow {
     /// qView's Help menu.
     pub(super) fn help_menu_entries(&self) -> Vec<MenuEntry> {
         vec![
-            MenuEntry::action("About picViewerApp", About).icon(icons::INFO),
+            MenuEntry::action("About", About).icon(icons::INFO),
             MenuEntry::action("Welcome", Welcome).icon(icons::HELP_OUTLINE),
         ]
     }
