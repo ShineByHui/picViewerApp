@@ -116,8 +116,6 @@ pub struct AppState {
     /// Menu enablement mirrored from the active window.
     pub commands: CommandState,
     pub quit_subscription: Option<gpui_kit::Subscription>,
-    /// Latest version reported by the update feed, shown in About.
-    pub latest_update_version: Option<String>,
     pub active_main: Option<Entity<MainWindow>>,
     pub main_windows: Vec<Entity<MainWindow>>,
     /// Window titles for the Window menu, keyed by entity id.
@@ -139,7 +137,6 @@ impl AppState {
             prefs: Preferences::load(),
             commands: CommandState::default(),
             quit_subscription: None,
-            latest_update_version: None,
             active_main: None,
             main_windows: Vec::new(),
             window_titles: std::collections::HashMap::new(),

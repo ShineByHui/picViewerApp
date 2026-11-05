@@ -41,7 +41,6 @@ mod file_ops;
 mod global_actions;
 mod main_windows;
 mod startup;
-mod updates;
 
 use dialogs::*;
 
@@ -81,5 +80,3 @@ pub use main_windows::save_active_window_geometry;
 pub(crate) use main_windows::trim_other_window_caches;
 pub use main_windows::view_for_image_path;
 pub use startup::run;
-pub use updates::check_for_updates;
-pub use updates::check_updates;

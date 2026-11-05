@@ -160,7 +160,7 @@ pub fn open_welcome_window(cx: &mut App) {
         defer_show(window, cx);
         return;
     }
-    let options = dialog_options("Welcome", 432., 392., cx);
+    let options = dialog_options("Welcome", 432., 360., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(WelcomeDialog::new));
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.welcome, handle, Some(view));
@@ -172,15 +172,8 @@ pub fn open_about_window(cx: &mut App) {
         defer_show(window, cx);
         return;
     }
-    let options = dialog_options("About picViewerApp", 380., 370., cx);
-    let latest = cx.global::<AppState>().latest_update_version.clone();
-    let opened = gpui_kit::open_window(options, cx, move |_, cx| {
-        cx.new(move |cx| {
-            let mut dialog = AboutDialog::new(cx);
-            dialog.set_latest_version(latest.clone(), cx);
-            dialog
-        })
-    });
+    let options = dialog_options("About picViewerApp", 380., 320., cx);
+    let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(AboutDialog::new));
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.about, handle, Some(view));
         defer_show(handle, cx);

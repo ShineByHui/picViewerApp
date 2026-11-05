@@ -48,7 +48,7 @@ cargo build --release --offline
 | 路径 | 职责 |
 | --- | --- |
 | `src/main.rs` → `windows::run()` | 入口：初始化 GPUI、状态、菜单、快捷键，开主窗口 |
-| `src/windows/` | `startup` / `main_windows` / `dialogs` / `file_ops` / `downloads` / `updates` / `global_actions`；对话框走 `Dialogs` 注册表 |
+| `src/windows/` | `startup` / `main_windows` / `dialogs` / `file_ops` / `downloads` / `global_actions`；对话框走 `Dialogs` 注册表 |
 | `src/app_state.rs` | 全局偏好、最近文件、`CommandState`、窗口注册表与 `Dialogs` 注册表 |
 | `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
 | `src/exporter.rs` | Save Image As 的编码/缩放（PNG/JPEG/WebP） |

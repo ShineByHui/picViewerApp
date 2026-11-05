@@ -49,7 +49,6 @@ const OPTION_KEYS: &[&str] = &[
     "askdelete",
     "allowmimecontentdetection",
     "saverecents",
-    "updatenotifications",
     "skiphidden",
 ];
 
@@ -289,7 +288,6 @@ fn apply_values(prefs: &mut Preferences, values: &HashMap<String, Value>) -> boo
     set_bool!("askdelete", ask_delete);
     set_bool!("allowmimecontentdetection", allow_mime_content_detection);
     set_bool!("saverecents", save_recents);
-    set_bool!("updatenotifications", update_notifications);
     set_bool!("skiphidden", skip_hidden);
 
     let mut shortcut_overrides = std::collections::BTreeMap::new();

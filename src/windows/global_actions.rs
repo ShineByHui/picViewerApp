@@ -141,9 +141,6 @@ pub fn register_global_actions(cx: &mut App) {
         open_recent(cx, 9);
     });
 
-    cx.on_action(|_: &actions::CheckForUpdates, cx| {
-        check_for_updates(cx);
-    });
     cx.on_action(|_: &actions::Settings, cx| {
         open_options_window(cx);
     });

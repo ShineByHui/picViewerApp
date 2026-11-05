@@ -124,8 +124,6 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
-- 更新检查：手动 + 启动 4h 节流；默认读取 Gitee Releases 最新发布，`PICVIEWER_UPDATE_URL`
-  可覆盖；发现新版本时弹窗带 Download 按钮，直接打开下载页。
 - 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。
 - 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 菜单与最近文件、
   标题栏 proxy icon、Window 菜单窗口列表、CLI `--help/--version`。
@@ -278,7 +276,7 @@ cargo run --offline --example snapshot --features snapshot
 ```text
 src/
   main.rs            入口
-  windows/           启动、窗口路由、对话框、文件操作、导出、下载与更新
+  windows/           启动、窗口路由、对话框、文件操作、导出与下载
   app_state.rs       全局偏好、命令状态、窗口/对话框注册表
   errors.rs          ImageError / FileOpError / PlatformError
   exporter.rs        Save Image As 的编码与缩放（PNG/JPEG/WebP）
@@ -366,7 +364,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 ### 状态与设置
 
 - 全局 `AppState`：`prefs`、`active_main`、`main_windows`、`window_titles`、对话框句柄、
-  `has_image`、`fullscreen`、`any_slideshow`、`latest_update_version`。
+  `has_image`、`fullscreen`、`any_slideshow`。
 - Settings 持久化为 JSON，修改后调用 `AppState::save()`；保存只把快照交给后台 writer 线程，
   连续写入会合并，退出前 `Preferences::flush()` 等待落盘。
 - 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；

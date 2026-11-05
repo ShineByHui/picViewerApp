@@ -414,14 +414,10 @@ impl MainWindow {
 
     /// qView's Help menu.
     pub(super) fn help_menu_entries(&self) -> Vec<MenuEntry> {
-        let mut entries = vec![
+        vec![
             MenuEntry::action("About picViewerApp", About).icon(icons::INFO),
             MenuEntry::action("Welcome", Welcome).icon(icons::HELP_OUTLINE),
-        ];
-        if !cfg!(target_os = "macos") {
-            entries.insert(1, MenuEntry::action("Check for Updates…", CheckForUpdates));
-        }
-        entries
+        ]
     }
 
     pub(super) fn context_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {

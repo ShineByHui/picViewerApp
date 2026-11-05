@@ -182,7 +182,6 @@ pub fn build(cx: &App) -> Vec<Menu> {
     } else {
         menu("Help").items([
             menu_action("About picViewerApp", About),
-            menu_action("Check for Updates…", CheckForUpdates),
             menu_action("Welcome", Welcome),
         ])
     };
@@ -206,7 +205,6 @@ pub fn build(cx: &App) -> Vec<Menu> {
     if macos {
         let app_menu = menu(crate::theme::APP_NAME).items([
             menu_action("About picViewerApp", About),
-            menu_action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             menu_action("Settings...", Settings),
             MenuItem::separator(),

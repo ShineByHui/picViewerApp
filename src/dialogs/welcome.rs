@@ -3,10 +3,8 @@
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 use crate::{
-    app_state::{self, AppState},
     i18n,
-    theme::{LATO, Palette},
-    ui::widgets,
+    theme::LATO,
 };
 
 pub struct WelcomeDialog {
@@ -38,9 +36,6 @@ impl gpui_kit::Render for WelcomeDialog {
             crate::ui::window::configure_dialog_window(window);
             window.focus(&self.focus_handle, cx);
         }
-        let palette = Palette::dark_for_window(window);
-        let update_notifications = app_state::state(cx).settings().update_notifications;
-
         let bullets = [
             "Right click to access the main menu",
             "Drag the image to reposition it",
@@ -62,24 +57,6 @@ impl gpui_kit::Render for WelcomeDialog {
                     .child(i18n::t(bullet)),
             );
         }
-
-        let update_checkbox = widgets::checkbox(
-            cx,
-            "welcome-update-checkbox",
-            "Enable update notifications on startup",
-            update_notifications,
-            true,
-            palette,
-            |_this, _window, cx| {
-                {
-                    let state = cx.global_mut::<AppState>();
-                    state.prefs.options.update_notifications =
-                        !state.prefs.options.update_notifications;
-                    state.save();
-                }
-                cx.notify();
-            },
-        );
 
         div()
             .id("welcome-window")
@@ -117,7 +94,5 @@ impl gpui_kit::Render for WelcomeDialog {
             )
             .child(div().h(px(18.)))
             .child(list)
-            .child(div().flex_1())
-            .child(update_checkbox)
     }
 }

@@ -71,10 +71,6 @@ pub fn run() {
             open_welcome_window(cx);
         }
 
-        if app_state::state(cx).settings().update_notifications {
-            check_updates(cx, true);
-        }
-
         if open_settings {
             open_options_window(cx);
         }

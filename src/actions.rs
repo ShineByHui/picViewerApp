@@ -47,7 +47,6 @@ gpui_kit::actions!(
         ToggleSlideshow,
         Settings,
         About,
-        CheckForUpdates,
         Welcome,
         ClearRecents,
         OpenWithOther,

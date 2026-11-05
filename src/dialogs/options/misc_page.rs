@@ -179,18 +179,6 @@ impl super::OptionsDialog {
         )));
         page = page.child(widgets::form_row_control(widgets::checkbox(
             cx,
-            "options-update-notifications",
-            "Update notifications on startup",
-            self.draft.update_notifications,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.update_notifications = !this.draft.update_notifications;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
             "options-skip-hidden",
             "Skip hidden files",
             self.draft.skip_hidden,

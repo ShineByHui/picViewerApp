@@ -177,8 +177,6 @@ pub struct Settings {
     pub allow_mime_content_detection: bool,
     #[serde(rename = "saverecents")]
     pub save_recents: bool,
-    #[serde(rename = "updatenotifications")]
-    pub update_notifications: bool,
     #[serde(rename = "skiphidden")]
     pub skip_hidden: bool,
 }
@@ -221,7 +219,6 @@ impl Default for Settings {
             ask_delete: true,
             allow_mime_content_detection: false,
             save_recents: true,
-            update_notifications: false,
             skip_hidden: true,
         }
     }
@@ -308,8 +305,6 @@ pub struct Preferences {
     /// Directory last used by an open/save dialog, mirroring qView's
     /// `lastFileDialogDir`.
     pub last_file_dialog_dir: Option<String>,
-    /// Unix seconds of the last automatic update check.
-    pub last_update_check: Option<i64>,
     /// Set when the settings file could not be parsed. Not persisted; the
     /// startup code shows it once and clears it.
     #[serde(skip)]
@@ -333,7 +328,6 @@ impl Default for Preferences {
             config_version: crate::theme::APP_VERSION.to_string(),
             window_geometry: None,
             last_file_dialog_dir: None,
-            last_update_check: None,
             config_warning: None,
             last_recents_audit: None,
             recents_audit_inflight: false,
