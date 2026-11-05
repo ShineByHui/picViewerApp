@@ -114,8 +114,11 @@ impl super::OptionsDialog {
             185.,
         );
         let resize_labels_enabled = self.draft.window_resize_mode != 0;
-        let (min_labels, min_index) =
-            Self::percent_labels(self.draft.min_window_resized_percentage);
+        let (min_labels, min_index) = Self::percent_labels(
+            self.draft.min_window_resized_percentage,
+            0,
+            self.draft.max_window_resized_percentage,
+        );
         let min_combo = self.combo(
             cx,
             palette,
@@ -126,8 +129,11 @@ impl super::OptionsDialog {
             resize_labels_enabled,
             152.,
         );
-        let (max_labels, max_index) =
-            Self::percent_labels(self.draft.max_window_resized_percentage);
+        let (max_labels, max_index) = Self::percent_labels(
+            self.draft.max_window_resized_percentage,
+            self.draft.min_window_resized_percentage,
+            100,
+        );
         let max_combo = self.combo(
             cx,
             palette,

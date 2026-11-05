@@ -173,7 +173,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
 | Open Recent 图标 | 原生菜单无图标（右键菜单与窗口内菜单栏有系统图标） | 全部用 `QFileIconProvider` |
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
-| 窗口尺寸上下限 | 百分比下拉选项（5% 步进；旧配置里的非 5 倍数会作为额外选项保留） | 数值框（5% 步进） |
+| 窗口尺寸上下限 | 百分比下拉选项（5% 步进；最大值按最小值过滤，反之亦然；旧配置的非 5 倍数或越界值作为额外选项保留） | 数值框（5% 步进） |
 
 补充：
 

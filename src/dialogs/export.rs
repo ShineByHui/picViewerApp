@@ -2,16 +2,17 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{
-    Context, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px, rgb,
-};
+use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 use crate::{
     exporter::{self, ExportOptions},
     image_document::ImageDocument,
     platform,
     theme::Palette,
-    ui::widgets,
+    ui::{
+        numeric::{clipboard_number, NumericEdit, NumericKey},
+        widgets,
+    },
 };
 
 pub struct ExportDialog {
@@ -28,6 +29,46 @@ pub struct ExportDialog {
     focus_handle: FocusHandle,
     first_frame: bool,
     applied_language: String,
+    quality_edit: NumericEdit,
+    scale_edit: NumericEdit,
+}
+
+/// The export dialog's numeric fields, which accept typing.
+#[derive(Clone, Copy)]
+enum ExportNumber {
+    Quality,
+    Scale,
+}
+
+impl ExportNumber {
+    fn step(self) -> f64 {
+        match self {
+            Self::Quality => 1.0,
+            Self::Scale => 10.0,
+        }
+    }
+
+    fn clamp(self, value: f64) -> f64 {
+        match self {
+            Self::Quality => value.round().clamp(1.0, 100.0),
+            Self::Scale => value.round().clamp(10.0, 400.0),
+        }
+    }
+
+    fn get(self, dialog: &ExportDialog) -> f64 {
+        match self {
+            Self::Quality => dialog.quality as f64,
+            Self::Scale => dialog.scale as f64,
+        }
+    }
+
+    fn set(self, dialog: &mut ExportDialog, value: f64) {
+        let value = value.round() as i32;
+        match self {
+            Self::Quality => dialog.quality = value,
+            Self::Scale => dialog.scale = value,
+        }
+    }
 }
 
 impl ExportDialog {
@@ -44,6 +85,8 @@ impl ExportDialog {
             focus_handle: cx.focus_handle(),
             first_frame: true,
             applied_language: crate::i18n::language(),
+            quality_edit: NumericEdit::new(cx),
+            scale_edit: NumericEdit::new(cx),
         }
     }
 
@@ -72,6 +115,8 @@ impl ExportDialog {
         self.format_index = 0;
         self.quality = exporter::DEFAULT_JPEG_QUALITY as i32;
         self.scale = 100;
+        self.quality_edit.reset();
+        self.scale_edit.reset();
         cx.notify();
     }
 
@@ -129,7 +174,129 @@ impl ExportDialog {
         }
     }
 
+    fn number_edit(&mut self, target: ExportNumber) -> &mut NumericEdit {
+        match target {
+            ExportNumber::Quality => &mut self.quality_edit,
+            ExportNumber::Scale => &mut self.scale_edit,
+        }
+    }
+
+    fn commit_number(&mut self, target: ExportNumber) {
+        if !self.number_edit(target).is_editing() {
+            return;
+        }
+        let parsed = self.number_edit(target).parse();
+        if let Some(value) = parsed {
+            target.set(self, target.clamp(value));
+        }
+        let text = format!("{:.0}", target.get(self));
+        self.number_edit(target).finish(text);
+    }
+
+    fn begin_number(
+        &mut self,
+        target: ExportNumber,
+        index: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let text = format!("{:.0}", target.get(self));
+        self.number_edit(target).begin(text, index);
+        cx.notify();
+    }
+
+    fn number_key(
+        &mut self,
+        target: ExportNumber,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self.focus_handle.clone();
+        let action = self.number_edit(target).key(event);
+        match action {
+            NumericKey::Ignored => return,
+            NumericKey::Edited => {}
+            NumericKey::Commit => {
+                self.commit_number(target);
+                window.focus(&root, cx);
+            }
+            NumericKey::Cancel => {
+                self.number_edit(target).cancel();
+                window.focus(&root, cx);
+            }
+            NumericKey::StepUp => self.step_number(target, target.step(), cx),
+            NumericKey::StepDown => self.step_number(target, -target.step(), cx),
+            NumericKey::Paste => {
+                if let Some(text) = clipboard_number(cx) {
+                    self.number_edit(target).paste(&text);
+                }
+            }
+        }
+        // The dialog root closes on Escape; keep it from firing while a field
+        // has the key.
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn step_number(&mut self, target: ExportNumber, delta: f64, cx: &mut Context<Self>) {
+        let editing = self.number_edit(target).is_editing();
+        let parsed = if editing {
+            self.number_edit(target).parse()
+        } else {
+            None
+        };
+        if let Some(value) = parsed {
+            target.set(self, target.clamp(value));
+        }
+        let next = target.clamp(target.get(self) + delta);
+        target.set(self, next);
+        if editing {
+            self.number_edit(target).show(format!("{:.0}", next));
+        }
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn number_spin(
+        &mut self,
+        cx: &mut Context<Self>,
+        palette: Palette,
+        target: ExportNumber,
+        id: &'static str,
+        value_id: &'static str,
+        suffix: &'static str,
+        width: f32,
+        enabled: bool,
+    ) -> gpui_kit::AnyElement {
+        let fallback = format!("{:.0}", target.get(self));
+        let edit = self.number_edit(target);
+        let text = edit.display(fallback);
+        let caret = edit.caret();
+        let select_all = edit.select_all();
+        let focus = edit.focus_handle().clone();
+        let step = target.step();
+        widgets::editable_spin(
+            cx,
+            id,
+            value_id,
+            &text,
+            caret,
+            select_all,
+            &focus,
+            suffix,
+            width,
+            enabled,
+            palette,
+            move |this, index, _window, cx| this.begin_number(target, index, cx),
+            move |this, event, window, cx| this.number_key(target, event, window, cx),
+            move |this, _window, cx| this.step_number(target, -step, cx),
+            move |this, _window, cx| this.step_number(target, step, cx),
+        )
+    }
+
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_number(ExportNumber::Quality);
+        self.commit_number(ExportNumber::Scale);
         let Some(document) = self.document.clone() else {
             return;
         };
@@ -182,46 +349,45 @@ impl gpui_kit::Render for ExportDialog {
                 palette,
                 move |this, _window, cx| {
                     this.format_index = index;
+                    this.quality_edit.cancel();
                     cx.notify();
                 },
             ));
         }
 
-        let quality_value: SharedString = self.quality.to_string().into();
-        let quality = widgets::spin_box(
+        let quality = if is_jpeg {
+            self.number_spin(
+                cx,
+                palette,
+                ExportNumber::Quality,
+                "export-quality",
+                "export-quality-value",
+                "",
+                90.,
+                true,
+            )
+        } else {
+            widgets::spin_box(
+                cx,
+                "export-quality",
+                self.quality.to_string().into(),
+                "",
+                90.,
+                false,
+                palette,
+                |_, _, _| {},
+                |_, _, _| {},
+            )
+        };
+        let scale = self.number_spin(
             cx,
-            "export-quality",
-            quality_value,
-            "",
-            90.,
-            is_jpeg,
             palette,
-            |this, _window, cx| {
-                this.quality = (this.quality - 1).max(1);
-                cx.notify();
-            },
-            |this, _window, cx| {
-                this.quality = (this.quality + 1).min(100);
-                cx.notify();
-            },
-        );
-        let scale_value: SharedString = self.scale.to_string().into();
-        let scale = widgets::spin_box(
-            cx,
+            ExportNumber::Scale,
             "export-scale",
-            scale_value,
+            "export-scale-value",
             "%",
             90.,
             true,
-            palette,
-            |this, _window, cx| {
-                this.scale = (this.scale - 10).max(10);
-                cx.notify();
-            },
-            |this, _window, cx| {
-                this.scale = (this.scale + 10).min(400);
-                cx.notify();
-            },
         );
 
         div()

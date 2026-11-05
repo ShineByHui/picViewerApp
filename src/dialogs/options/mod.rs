@@ -19,6 +19,7 @@ use crate::{
     theme::{Palette, icons},
     ui::{
         menu::{self, DropdownClose, DropdownSelect},
+        numeric::NumericEdit,
         widgets,
     },
 };
@@ -31,7 +32,7 @@ mod overlay;
 mod shortcuts_page;
 mod window_page;
 
-use numeric::{NumericEdit, NumericTarget};
+use numeric::NumericTarget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SelectId {
@@ -182,15 +183,23 @@ impl OptionsDialog {
         match id {
             SelectId::WindowResize => self.draft.window_resize_mode = index as i32,
             SelectId::MinWindowSize => {
-                if let Some(value) = percent_values(self.draft.min_window_resized_percentage)
-                    .get(index)
+                if let Some(value) = percent_values(
+                    self.draft.min_window_resized_percentage,
+                    0,
+                    self.draft.max_window_resized_percentage,
+                )
+                .get(index)
                 {
                     self.draft.min_window_resized_percentage = *value;
                 }
             }
             SelectId::MaxWindowSize => {
-                if let Some(value) = percent_values(self.draft.max_window_resized_percentage)
-                    .get(index)
+                if let Some(value) = percent_values(
+                    self.draft.max_window_resized_percentage,
+                    self.draft.min_window_resized_percentage,
+                    100,
+                )
+                .get(index)
                 {
                     self.draft.max_window_resized_percentage = *value;
                 }
@@ -231,10 +240,15 @@ impl OptionsDialog {
                 .collect::<Vec<_>>(),
         )
     }
-    /// Window-size percentages in 5% steps, plus the current value when it is
-    /// off the grid (older settings could contain any 0–100 value).
-    pub(super) fn percent_labels(current: i32) -> (Arc<[SharedString]>, usize) {
-        let values = percent_values(current);
+    /// Window-size percentages in 5% steps, limited to the other bound, plus
+    /// the current value when it is off the grid (older settings could contain
+    /// any 0–100 value).
+    pub(super) fn percent_labels(
+        current: i32,
+        lower: i32,
+        upper: i32,
+    ) -> (Arc<[SharedString]>, usize) {
+        let values = percent_values(current, lower, upper);
         let index = values
             .iter()
             .position(|value| *value == current.clamp(0, 100))
@@ -429,15 +443,27 @@ impl OptionsDialog {
     }
 }
 
-/// Percent choices for the window-size dropdowns. Values are 0–100 in 5% steps;
-/// a current value that predates the dropdowns is kept as an extra entry.
-fn percent_values(current: i32) -> Vec<i32> {
-    let mut values: Vec<i32> = (0..=100).step_by(5).collect();
-    let current = current.clamp(0, 100);
-    if !values.contains(&current) {
-        values.push(current);
-        values.sort_unstable();
+/// Percent choices for the window-size dropdowns. Values stay within the other
+/// bound, in 5% steps; endpoints and the current value are always included so
+/// an off-grid or legacy setting still has a matching row.
+fn percent_values(current: i32, lower: i32, upper: i32) -> Vec<i32> {
+    let lower = lower.clamp(0, 100);
+    let upper = upper.clamp(0, 100);
+    let (low, high) = if lower <= upper {
+        (lower, upper)
+    } else {
+        (upper, lower)
+    };
+    let mut values: Vec<i32> = (0..=100)
+        .step_by(5)
+        .filter(|value| *value >= low && *value <= high)
+        .collect();
+    for value in [low, high, current.clamp(0, 100)] {
+        if !values.contains(&value) {
+            values.push(value);
+        }
     }
+    values.sort_unstable();
     values
 }
 
@@ -630,11 +656,27 @@ mod tests {
 
     #[test]
     fn window_percentages_keep_off_grid_values() {
-        let values = percent_values(33);
+        let values = percent_values(33, 0, 100);
         assert_eq!(values.iter().filter(|value| **value == 33).count(), 1);
         assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(values.first(), Some(&0));
         assert_eq!(values.last(), Some(&100));
-        assert_eq!(percent_values(20), (0..=100).step_by(5).collect::<Vec<_>>());
+        assert_eq!(
+            percent_values(20, 0, 100),
+            (0..=100).step_by(5).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn window_percentages_respect_the_other_bound() {
+        assert_eq!(
+            percent_values(50, 30, 70),
+            (30..=70).step_by(5).collect::<Vec<_>>()
+        );
+        // A legacy min above max still has a row to display.
+        let legacy = percent_values(20, 30, 70);
+        assert!(legacy.contains(&20));
+        assert!(legacy.contains(&30));
+        assert!(legacy.contains(&70));
     }
 }

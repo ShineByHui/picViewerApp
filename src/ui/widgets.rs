@@ -427,6 +427,50 @@ pub fn editable_value<T: 'static>(
         .into_any_element()
 }
 
+/// A spin box whose value area is a text field: [`editable_value`] inside
+/// [`spin_box_shell`].
+#[allow(clippy::too_many_arguments)]
+pub fn editable_spin<T: 'static>(
+    cx: &mut Context<T>,
+    spin_id: &'static str,
+    value_id: &'static str,
+    value: &str,
+    caret: Option<usize>,
+    select_all: bool,
+    focus_handle: &FocusHandle,
+    suffix: &'static str,
+    width: f32,
+    enabled: bool,
+    palette: Palette,
+    on_click: impl Fn(&mut T, Option<usize>, &mut Window, &mut Context<T>) + 'static,
+    on_key_down: impl Fn(&mut T, &KeyDownEvent, &mut Window, &mut Context<T>) + 'static,
+    on_decrement: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    on_increment: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+) -> AnyElement {
+    let value = editable_value(
+        cx,
+        value_id,
+        value,
+        caret,
+        select_all,
+        focus_handle,
+        palette,
+        on_click,
+        on_key_down,
+    );
+    spin_box_shell(
+        cx,
+        spin_id,
+        value,
+        suffix,
+        width,
+        enabled,
+        palette,
+        on_decrement,
+        on_increment,
+    )
+}
+
 /// The closed appearance of a combo box. The caller renders the open menu.
 pub fn select_box<T: 'static>(
     cx: &mut Context<T>,
