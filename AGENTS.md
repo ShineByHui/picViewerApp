@@ -76,7 +76,8 @@ cargo build --release --offline
    不要改成 `remove_window()` / `drop` / 原生 close。
 5. **依赖版本慎动**：`gpui-pre` 系列是 `=0.3.9` 精确锁定（无头渲染与测试 harness 依赖它）；
    升级 `gpui-kit` 或新增依赖前先问用户，并跑完整 `cargo check`/`cargo test` 验证。
-6. **保持 GPLv3 与上游致谢**：LICENSE、About、`THIRD_PARTY_NOTICES.md`、README 中的 qView 归属说明不要删。
+6. **保持 GPLv3 与上游致谢**：LICENSE、`THIRD_PARTY_NOTICES.md`、README 中的 qView 归属说明不要删。
+   About 页按既定决定只做产品介绍，不放 qView 文案与链接。
 7. **不要修改本地 qView 参考仓库**（它有独立的 `.git`），也不要直接把 C++ 代码翻译进来。
 
 ## 5. 平台差异里最容易踩的两个坑

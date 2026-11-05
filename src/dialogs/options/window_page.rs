@@ -110,48 +110,33 @@ impl super::OptionsDialog {
             SelectId::WindowResize,
             Self::select_labels(WINDOW_RESIZE_MODES),
             resize_mode,
+            true,
             185.,
         );
         let resize_labels_enabled = self.draft.window_resize_mode != 0;
-        let min_percent = self.draft.min_window_resized_percentage;
-        let max_percent = self.draft.max_window_resized_percentage;
-        let min_spin = widgets::spin_box(
+        let (min_labels, min_index) =
+            Self::percent_labels(self.draft.min_window_resized_percentage);
+        let min_combo = self.combo(
             cx,
+            palette,
             "min-resize",
-            min_percent.to_string().into(),
-            "% of screen size",
-            152.,
+            SelectId::MinWindowSize,
+            min_labels,
+            min_index,
             resize_labels_enabled,
-            palette,
-            |this, _window, cx| {
-                this.draft.min_window_resized_percentage =
-                    (this.draft.min_window_resized_percentage - 5).max(0);
-                cx.notify();
-            },
-            |this, _window, cx| {
-                this.draft.min_window_resized_percentage =
-                    (this.draft.min_window_resized_percentage + 5).min(100);
-                cx.notify();
-            },
+            152.,
         );
-        let max_spin = widgets::spin_box(
+        let (max_labels, max_index) =
+            Self::percent_labels(self.draft.max_window_resized_percentage);
+        let max_combo = self.combo(
             cx,
-            "max-resize",
-            max_percent.to_string().into(),
-            "% of screen size",
-            152.,
-            resize_labels_enabled,
             palette,
-            |this, _window, cx| {
-                this.draft.max_window_resized_percentage =
-                    (this.draft.max_window_resized_percentage - 5).max(0);
-                cx.notify();
-            },
-            |this, _window, cx| {
-                this.draft.max_window_resized_percentage =
-                    (this.draft.max_window_resized_percentage + 5).min(100);
-                cx.notify();
-            },
+            "max-resize",
+            SelectId::MaxWindowSize,
+            max_labels,
+            max_index,
+            resize_labels_enabled,
+            152.,
         );
 
         let platform = crate::platform::current();
@@ -171,13 +156,13 @@ impl super::OptionsDialog {
         ));
         page = page.child(widgets::form_row_disabled(
             "Minimum size:",
-            min_spin,
+            min_combo,
             palette,
             resize_labels_enabled,
         ));
         page = page.child(widgets::form_row_disabled(
             "Maximum size:",
-            max_spin,
+            max_combo,
             palette,
             resize_labels_enabled,
         ));

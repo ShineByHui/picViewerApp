@@ -56,23 +56,15 @@ impl super::OptionsDialog {
             .child(widgets::form_label("Scaling:", palette, true))
             .child(div().flex_1().child(scaling_checks));
 
-        let scale_factor = self.draft.scale_factor;
-        let scale_spin = widgets::spin_box(
+        let scale_spin = self.numeric_spin(
             cx,
+            palette,
+            NumericTarget::Zoom,
             "options-scale-factor",
-            scale_factor.to_string().into(),
+            "options-scale-factor-value",
             "%",
             72.,
             true,
-            palette,
-            |this, _window, cx| {
-                this.draft.scale_factor = (this.draft.scale_factor - 5).max(1);
-                cx.notify();
-            },
-            |this, _window, cx| {
-                this.draft.scale_factor = (this.draft.scale_factor + 5).min(200);
-                cx.notify();
-            },
         );
 
         let scroll_zoom = self.draft.scroll_zoom as usize;
@@ -83,6 +75,7 @@ impl super::OptionsDialog {
             SelectId::ScrollZoom,
             Self::select_labels(SCROLL_ZOOM_MODES),
             scroll_zoom,
+            true,
             185.,
         );
 
@@ -94,6 +87,7 @@ impl super::OptionsDialog {
             SelectId::CropMode,
             Self::select_labels(CROP_MODES),
             crop_mode,
+            true,
             200.,
         );
 
@@ -105,6 +99,7 @@ impl super::OptionsDialog {
             SelectId::ColorSpace,
             Self::select_labels(COLOR_SPACE_MODES),
             color_space,
+            true,
             200.,
         );
 

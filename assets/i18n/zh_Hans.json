@@ -385,5 +385,8 @@
 "Save to:": "保存到：",
 "Choose...": "选择...",
 "Replace File": "替换文件",
-"{} already exists. Do you want to replace it?": "{} 已存在，是否替换？"
+"{} already exists. Do you want to replace it?": "{} 已存在，是否替换？",
+"Unsupported image format.": "不支持的图片格式。",
+"Could not read the current image.": "无法读取当前图片。",
+"Could not save image: {}": "无法保存图片：{}"
 }

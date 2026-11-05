@@ -8,8 +8,9 @@ impl super::OptionsDialog {
         palette: Palette,
         id: &'static str,
         select_id: SelectId,
-        labels: Arc<[&'static str]>,
+        labels: Arc<[SharedString]>,
         current: usize,
+        enabled: bool,
         width: f32,
     ) -> AnyElement {
         let is_open = self.open_select == Some(select_id);
@@ -18,6 +19,7 @@ impl super::OptionsDialog {
             id,
             labels.clone(),
             current,
+            enabled,
             width,
             palette,
             is_open,
@@ -32,7 +34,7 @@ impl super::OptionsDialog {
             .relative()
             .w(px(width))
             .child(select)
-            .when(is_open, |this| {
+            .when(is_open && enabled, |this| {
                 let select_cb: DropdownSelect<Self> = Rc::new(move |this, index, _window, cx| {
                     this.apply_select(select_id, index, cx);
                 });

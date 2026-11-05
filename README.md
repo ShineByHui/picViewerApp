@@ -173,11 +173,11 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
 | Open Recent 图标 | 原生菜单无图标（右键菜单与窗口内菜单栏有系统图标） | 全部用 `QFileIconProvider` |
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
-| 另存为默认目录 | 每次默认打开用户 Downloads，可在导出对话框内改选 | 打开上次使用的目录（`lastFileDialogDir`） |
+| 窗口尺寸上下限 | 百分比下拉选项（5% 步进；旧配置里的非 5 倍数会作为额外选项保留） | 数值框（5% 步进） |
 
 补充：
 
-- i18n：主要界面已中文化，MIME/技术错误/部分应用名仍可能英文；语言在 Apply/OK 后即时生效。
+- i18n：简/繁中文已补齐代码引用的界面文案；其他语言缺词条时回退英文，MIME/技术错误/部分应用名仍可能英文；语言在 Apply/OK 后即时生效。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单不参与系统辅助功能菜单树；原生菜单栏可正常键盘/辅助功能访问。
 - 网络卷扫描：按文件名排序时不为隐藏标记逐条 `stat`（网络卷上隐藏判断退化为文件名），
@@ -202,7 +202,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 
 | 项目 | 状态 |
 | --- | --- |
-| i18n 细节 | MIME 类型与 Open With 应用名按 qView 保留原文；错误页/文件操作错误有本地化摘要，底层解码细节仍可能英文 |
+| i18n 细节 | 简/繁中文已补齐代码引用的文案；项目新增文案未翻译其他语言，缺词条回退英文；MIME 类型与 Open With 应用名按 qView 保留原文，底层解码细节仍可能英文 |
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 使用 `jpeg-decoder` 的 DCT 缩放避免全图峰值；JXL/HEIC/AVIF 没有缩放解码 API |
@@ -349,7 +349,7 @@ Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、�
 ### 导出
 
 Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质量与缩放百分比，
-对话框里显示目标路径：默认用户 Downloads 目录，点 Choose… 走平台保存面板
+对话框里显示目标路径：默认上次使用的目录（首次为 Downloads），点 Choose… 走平台保存面板
 （macOS 为 `NSSavePanel`，按所选扩展名过滤）改选。确认后直接写入该路径；目标已存在时
 先弹应用内替换确认。编码与缩放由 `exporter.rs` 完成并放到后台 executor；写入前统一扩展名。
 下载目录由 `platform::AppPaths::downloads_dir()` 解析（Windows 走 Known Folder API，

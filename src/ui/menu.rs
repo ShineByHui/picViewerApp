@@ -456,7 +456,7 @@ pub type DropdownClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 pub fn dropdown<T: 'static>(
     cx: &mut Context<T>,
     id: impl Into<ElementId>,
-    labels: Arc<[&'static str]>,
+    labels: Arc<[SharedString]>,
     selected: usize,
     width: f32,
     offset_y: f32,
@@ -508,7 +508,6 @@ pub fn dropdown<T: 'static>(
                 .into_any_element(),
         );
     }
-
     let close_for_out = on_close.clone();
     let scroll_handle = scroll.clone();
     let panel = div()

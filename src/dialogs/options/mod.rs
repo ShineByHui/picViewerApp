@@ -26,13 +26,18 @@ use crate::{
 mod controls;
 mod image_page;
 mod misc_page;
+mod numeric;
 mod overlay;
 mod shortcuts_page;
 mod window_page;
 
+use numeric::{NumericEdit, NumericTarget};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SelectId {
     WindowResize,
+    MinWindowSize,
+    MaxWindowSize,
     ScrollZoom,
     CropMode,
     ColorSpace,
@@ -76,12 +81,9 @@ pub struct OptionsDialog {
     bindings_suspended: bool,
     viewport_height: f32,
     first_frame: bool,
-    /// Inline editor for the slideshow timer spin box: `None` in `timer_caret`
-    /// means the field is not being edited and renders the draft value.
-    timer_focus: FocusHandle,
-    timer_text: String,
-    timer_caret: Option<usize>,
-    timer_select_all: bool,
+    /// Inline editors for the numeric spin boxes.
+    timer_edit: NumericEdit,
+    zoom_edit: NumericEdit,
 }
 
 impl OptionsDialog {
@@ -101,10 +103,8 @@ impl OptionsDialog {
             bindings_suspended: false,
             viewport_height: 530.,
             first_frame: true,
-            timer_focus: cx.focus_handle(),
-            timer_text: String::new(),
-            timer_caret: None,
-            timer_select_all: false,
+            timer_edit: NumericEdit::new(cx),
+            zoom_edit: NumericEdit::new(cx),
         }
     }
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -115,9 +115,8 @@ impl OptionsDialog {
         self.select_scroll = None;
         self.overlay = None;
         self.selected_shortcut = None;
-        self.timer_caret = None;
-        self.timer_select_all = false;
-        self.timer_text.clear();
+        self.timer_edit.reset();
+        self.zoom_edit.reset();
         self.restore_bindings(cx);
         cx.notify();
     }
@@ -129,10 +128,8 @@ impl OptionsDialog {
         self.draft != Settings::default() || self.draft_shortcuts != shortcuts::default_map()
     }
     fn apply(&mut self, cx: &mut Context<Self>) {
-        self.commit_timer_value();
-        self.timer_text = format!("{:.1}", self.draft.slideshow_timer);
-        self.timer_caret = None;
-        self.timer_select_all = false;
+        self.numeric_commit(NumericTarget::Timer);
+        self.numeric_commit(NumericTarget::Zoom);
         let language_changed = cx.global::<AppState>().settings().language != self.draft.language;
         {
             let state = cx.global_mut::<AppState>();
@@ -177,13 +174,27 @@ impl OptionsDialog {
         self.draft_shortcuts = shortcuts::default_map();
         self.open_select = None;
         self.select_scroll = None;
-        self.timer_caret = None;
-        self.timer_select_all = false;
+        self.timer_edit.cancel();
+        self.zoom_edit.cancel();
         cx.notify();
     }
     fn apply_select(&mut self, id: SelectId, index: usize, cx: &mut Context<Self>) {
         match id {
             SelectId::WindowResize => self.draft.window_resize_mode = index as i32,
+            SelectId::MinWindowSize => {
+                if let Some(value) = percent_values(self.draft.min_window_resized_percentage)
+                    .get(index)
+                {
+                    self.draft.min_window_resized_percentage = *value;
+                }
+            }
+            SelectId::MaxWindowSize => {
+                if let Some(value) = percent_values(self.draft.max_window_resized_percentage)
+                    .get(index)
+                {
+                    self.draft.max_window_resized_percentage = *value;
+                }
+            }
             SelectId::ScrollZoom => self.draft.scroll_zoom = index as i32,
             SelectId::CropMode => self.draft.crop_mode = index as i32,
             SelectId::ColorSpace => self.draft.color_space_conversion = index as i32,
@@ -204,11 +215,35 @@ impl OptionsDialog {
         self.select_scroll = None;
         cx.notify();
     }
-    fn select_labels(labels: &'static [&'static str]) -> Arc<[&'static str]> {
-        Arc::from(labels)
+    fn select_labels(labels: &'static [&'static str]) -> Arc<[SharedString]> {
+        Arc::from(
+            labels
+                .iter()
+                .map(|label| SharedString::from(*label))
+                .collect::<Vec<_>>(),
+        )
     }
-    fn language_labels() -> Arc<[&'static str]> {
-        Arc::from(LANGUAGES.iter().map(|(_, name)| *name).collect::<Vec<_>>())
+    fn language_labels() -> Arc<[SharedString]> {
+        Arc::from(
+            LANGUAGES
+                .iter()
+                .map(|(_, name)| SharedString::from(*name))
+                .collect::<Vec<_>>(),
+        )
+    }
+    /// Window-size percentages in 5% steps, plus the current value when it is
+    /// off the grid (older settings could contain any 0–100 value).
+    pub(super) fn percent_labels(current: i32) -> (Arc<[SharedString]>, usize) {
+        let values = percent_values(current);
+        let index = values
+            .iter()
+            .position(|value| *value == current.clamp(0, 100))
+            .unwrap_or(0);
+        let labels = values
+            .iter()
+            .map(|value| SharedString::from(format!("{value}%")))
+            .collect::<Vec<_>>();
+        (Arc::from(labels), index)
     }
     fn render_tabs(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let tabs = [
@@ -262,8 +297,8 @@ impl OptionsDialog {
                     this.open_select = None;
                     this.select_scroll = None;
                     this.overlay = None;
-                    this.timer_caret = None;
-                    this.timer_select_all = false;
+                    this.timer_edit.cancel();
+                    this.zoom_edit.cancel();
                     cx.notify();
                 }));
             if selected {
@@ -394,24 +429,40 @@ impl OptionsDialog {
     }
 }
 
+/// Percent choices for the window-size dropdowns. Values are 0–100 in 5% steps;
+/// a current value that predates the dropdowns is kept as an extra entry.
+fn percent_values(current: i32) -> Vec<i32> {
+    let mut values: Vec<i32> = (0..=100).step_by(5).collect();
+    let current = current.clamp(0, 100);
+    if !values.contains(&current) {
+        values.push(current);
+        values.sort_unstable();
+    }
+    values
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ui_widgets_select(
     cx: &mut Context<OptionsDialog>,
     id: &'static str,
-    labels: Arc<[&'static str]>,
+    labels: Arc<[SharedString]>,
     current: usize,
+    enabled: bool,
     width: f32,
     palette: Palette,
     is_open: bool,
     select_id: SelectId,
 ) -> AnyElement {
-    let value = labels.get(current).copied().unwrap_or("").to_string();
+    let value = labels
+        .get(current)
+        .cloned()
+        .unwrap_or_else(|| SharedString::new(""));
     widgets::select_box(
         cx,
         format!("options-select-{id}"),
-        value.into(),
+        value,
         width,
-        true,
+        enabled,
         palette,
         move |this, _window, cx| {
             if is_open {
@@ -575,5 +626,15 @@ mod tests {
         assert!(combo_popup_max_height(100.) >= 160.);
         assert!(combo_popup_max_height(5000.) <= 420.);
         assert!(combo_popup_max_height(530.) > 300.);
+    }
+
+    #[test]
+    fn window_percentages_keep_off_grid_values() {
+        let values = percent_values(33);
+        assert_eq!(values.iter().filter(|value| **value == 33).count(), 1);
+        assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(values.first(), Some(&0));
+        assert_eq!(values.last(), Some(&100));
+        assert_eq!(percent_values(20), (0..=100).step_by(5).collect::<Vec<_>>());
     }
 }
