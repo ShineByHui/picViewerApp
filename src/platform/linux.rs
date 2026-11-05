@@ -128,4 +128,36 @@ impl AppPaths for LinuxPlatform {
             std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
         }
     }
+
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        xdg_download_dir().or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join("Downloads"))
+                .filter(|dir| dir.is_dir())
+        })
+    }
+}
+
+/// `XDG_DOWNLOAD_DIR` from `~/.config/user-dirs.dirs`, which is how desktop
+/// environments record a relocated Downloads folder.
+fn xdg_download_dir() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    let contents = std::fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
+    let home = std::env::var("HOME").ok()?;
+    for line in contents.lines() {
+        let Some(value) = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=") else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        let path = match value.strip_prefix("$HOME") {
+            Some(rest) => PathBuf::from(format!("{home}{rest}")),
+            None => PathBuf::from(value),
+        };
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    None
 }

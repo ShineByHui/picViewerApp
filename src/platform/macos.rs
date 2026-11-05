@@ -452,6 +452,12 @@ impl AppPaths for MacPlatform {
     fn config_dir(&self) -> Option<PathBuf> {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
     }
+
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Downloads"))
+            .filter(|dir| dir.is_dir())
+    }
 }
 
 /// Ask LaunchServices which applications can open this file, with the default

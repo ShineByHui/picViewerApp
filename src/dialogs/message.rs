@@ -19,6 +19,8 @@ pub struct MessageDialog {
     /// Optional "Download" target shown by update alerts.
     link: Option<String>,
     delete_action: Option<(PathBuf, bool)>,
+    /// Runs when a non-delete confirmation is accepted (e.g. replace a file).
+    confirm_action: Option<Box<dyn FnOnce(&mut gpui_kit::App)>>,
 }
 
 impl MessageDialog {
@@ -40,6 +42,7 @@ impl MessageDialog {
             alert: false,
             link: None,
             delete_action: None,
+            confirm_action: None,
         }
     }
 
@@ -73,6 +76,7 @@ impl MessageDialog {
         self.alert = false;
         self.link = None;
         self.delete_action = None;
+        self.confirm_action = None;
         cx.notify();
     }
 
@@ -93,12 +97,17 @@ impl MessageDialog {
         self.alert = true;
         self.link = link;
         self.delete_action = None;
+        self.confirm_action = None;
         self.focus_requested = true;
         cx.notify();
     }
 
     pub fn set_delete_action(&mut self, path: PathBuf, permanent: bool) {
         self.delete_action = Some((path, permanent));
+    }
+
+    pub fn set_confirm_action(&mut self, action: impl FnOnce(&mut gpui_kit::App) + 'static) {
+        self.confirm_action = Some(Box::new(action));
     }
 
     fn close(&mut self, window: &mut Window) {
@@ -113,6 +122,8 @@ impl gpui_kit::Render for MessageDialog {
             self.applied_language = language;
             let title = if self.delete_action.is_some() {
                 "Delete"
+            } else if self.confirm_action.is_some() {
+                "Replace File"
             } else {
                 "Error"
             };
@@ -218,10 +229,13 @@ impl gpui_kit::Render for MessageDialog {
                     true,
                     palette,
                     |this, window, cx| {
-                        let action = this.delete_action.clone();
+                        let confirm = this.confirm_action.take();
+                        let delete = this.delete_action.clone();
                         let remember = this.checked;
                         this.close(window);
-                        if let Some((path, permanent)) = action {
+                        if let Some(action) = confirm {
+                            action(cx);
+                        } else if let Some((path, permanent)) = delete {
                             crate::windows::perform_delete(cx, path, permanent, remember);
                         }
                     },

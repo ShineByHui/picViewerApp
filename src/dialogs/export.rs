@@ -16,12 +16,15 @@ use crate::{
 
 pub struct ExportDialog {
     document: Option<ImageDocument>,
-    source: Option<PathBuf>,
     frame: usize,
     rotation: u16,
     format_index: usize,
     quality: i32,
     scale: i32,
+    /// Folder the image will be written to, shown in the dialog.
+    directory: PathBuf,
+    /// Base name; the format extension is appended at export time.
+    stem: String,
     focus_handle: FocusHandle,
     first_frame: bool,
     applied_language: String,
@@ -31,12 +34,13 @@ impl ExportDialog {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             document: None,
-            source: None,
             frame: 0,
             rotation: 0,
             format_index: 0,
             quality: exporter::DEFAULT_JPEG_QUALITY as i32,
             scale: 100,
+            directory: crate::windows::save_dialog_directory(cx),
+            stem: "image".to_string(),
             focus_handle: cx.focus_handle(),
             first_frame: true,
             applied_language: crate::i18n::language(),
@@ -51,8 +55,18 @@ impl ExportDialog {
         rotation: u16,
         cx: &mut Context<Self>,
     ) {
+        self.stem = source
+            .as_ref()
+            .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
+            .or_else(|| {
+                std::path::Path::new(&document.name)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+            })
+            .unwrap_or("image")
+            .to_string();
+        self.directory = crate::windows::save_dialog_directory(cx);
         self.document = Some(document);
-        self.source = source;
         self.frame = frame;
         self.rotation = rotation;
         self.format_index = 0;
@@ -65,6 +79,56 @@ impl ExportDialog {
         exporter::EXPORT_FORMATS[self.format_index.min(exporter::EXPORT_FORMATS.len() - 1)]
     }
 
+    fn suggested_name(&self, format: image::ImageFormat) -> String {
+        format!("{}.{}", self.stem, exporter::format_extension(format))
+    }
+
+    fn target_path(&self, format: image::ImageFormat) -> PathBuf {
+        self.directory.join(self.suggested_name(format))
+    }
+
+    /// Ask the platform picker for a full save path and adopt it as the target.
+    fn choose_path(&mut self, cx: &mut Context<Self>) {
+        let directory = self.directory.clone();
+        let suggested = self.suggested_name(self.format());
+        let extension = exporter::format_extension(self.format());
+        if let Some(receiver) =
+            platform::current().pick_save_path(&directory, &suggested, &[extension])
+        {
+            cx.spawn(async move |this, cx| {
+                if let Ok(Some(path)) = receiver.await {
+                    let _ = this.update(cx, |this, cx| {
+                        crate::windows::remember_dialog_directory(cx, &path);
+                        this.adopt_path(path);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = receiver.await {
+                let _ = this.update(cx, |this, cx| {
+                    crate::windows::remember_dialog_directory(cx, &path);
+                    this.adopt_path(path);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn adopt_path(&mut self, path: PathBuf) {
+        if let Some(parent) = path.parent() {
+            self.directory = parent.to_path_buf();
+        }
+        if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+            self.stem = stem.to_string();
+        }
+    }
+
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(document) = self.document.clone() else {
             return;
@@ -75,49 +139,17 @@ impl ExportDialog {
             quality: self.quality.clamp(1, 100) as u8,
             scale_percent: self.scale.clamp(10, 400) as u32,
         };
-        let source = self.source.clone();
+        let target = self.target_path(format);
         let frame = self.frame;
         let rotation = self.rotation;
-        let directory = crate::windows::dialog_directory(cx, source.as_deref());
-        let stem = source
-            .as_ref()
-            .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
-            .or_else(|| {
-                std::path::Path::new(&document.name)
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-            })
-            .unwrap_or("image");
-        let extension = exporter::format_extension(format);
-        let suggested = format!("{stem}.{extension}");
-
-        if let Some(receiver) =
-            platform::current().pick_save_path(&directory, &suggested, &[extension])
-        {
-            cx.spawn(async move |_this, cx| {
-                if let Ok(Some(path)) = receiver.await {
-                    cx.update(|cx| {
-                        crate::windows::remember_dialog_directory(cx, &path);
-                        crate::windows::start_export(cx, document, frame, path, options, rotation);
-                    });
-                }
-            })
-            .detach();
-            crate::ui::window::hide_window(window);
+        crate::windows::remember_dialog_directory(cx, &target);
+        crate::ui::window::hide_window(window);
+        if target.exists() {
+            crate::windows::open_replace_confirmation(cx, target.clone(), move |cx| {
+                crate::windows::start_export(cx, document, frame, target, options, rotation);
+            });
         } else {
-            // GPUI's save prompt has no type filter; the extension is
-            // normalized again before writing.
-            let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
-            cx.spawn(async move |_this, cx| {
-                if let Ok(Ok(Some(path))) = receiver.await {
-                    cx.update(|cx| {
-                        crate::windows::remember_dialog_directory(cx, &path);
-                        crate::windows::start_export(cx, document, frame, path, options, rotation);
-                    });
-                }
-            })
-            .detach();
-            crate::ui::window::hide_window(window);
+            crate::windows::start_export(cx, document, frame, target, options, rotation);
         }
     }
 }
@@ -214,6 +246,42 @@ impl gpui_kit::Render for ExportDialog {
             ))
             .child(widgets::form_row("Quality:", quality, palette))
             .child(widgets::form_row("Scale:", scale, palette))
+            .child(widgets::form_row(
+                "Save to:",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .h(px(24.))
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(palette.control_border))
+                            .bg(rgb(palette.control_bg))
+                            .text_size(px(12.))
+                            .text_color(rgb(palette.text))
+                            .overflow_hidden()
+                            .child(self.target_path(format).display().to_string()),
+                    )
+                    .child(widgets::button(
+                        cx,
+                        "export-choose",
+                        "Choose...",
+                        false,
+                        true,
+                        palette,
+                        |this, _window, cx| this.choose_path(cx),
+                    ))
+                    .into_any_element(),
+                palette,
+            ))
             .child(div().flex_1())
             .child(
                 div()

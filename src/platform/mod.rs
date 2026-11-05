@@ -346,6 +346,9 @@ pub trait SettingsVisibility: Send + Sync {
 pub trait AppPaths: Send + Sync {
     /// Platform config directory (before appending the app name).
     fn config_dir(&self) -> Option<PathBuf>;
+
+    /// The user's Downloads folder, when the platform can resolve it.
+    fn downloads_dir(&self) -> Option<PathBuf>;
 }
 
 /// Aggregate of every platform service. Call sites keep using

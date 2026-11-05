@@ -375,5 +375,9 @@
 "The file operation failed.": "文件操作失败。",
 "The download failed.": "下载失败。",
 "(Error {})": "(错误代码 {})",
-"Loading full resolution…": "正在加载完整分辨率…"
+"Loading full resolution…": "正在加载完整分辨率…",
+"Save to:": "保存到：",
+"Choose...": "选择...",
+"Replace File": "替换文件",
+"{} already exists. Do you want to replace it?": "{} 已存在，是否替换？"
 }

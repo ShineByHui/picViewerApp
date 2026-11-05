@@ -29,6 +29,38 @@ unsafe extern "system" {
     fn GetPhysicallyInstalledSystemMemory(total_memory_in_kilobytes: *mut u64) -> i32;
 }
 
+#[repr(C)]
+struct Guid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+/// `FOLDERID_Downloads`; the known-folder API resolves OneDrive redirection and
+/// relocations that a hard-coded `%USERPROFILE%\Downloads` would miss.
+const FOLDERID_DOWNLOADS: Guid = Guid {
+    data1: 0x374D_E290,
+    data2: 0x123F,
+    data3: 0x4565,
+    data4: [0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B],
+};
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHGetKnownFolderPath(
+        rfid: *const Guid,
+        flags: u32,
+        token: *mut std::ffi::c_void,
+        path: *mut *mut u16,
+    ) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoTaskMemFree(memory: *mut std::ffi::c_void);
+}
+
 impl FileManager for WindowsPlatform {
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, FileOpError> {
         // The undo stack needs a handle on the recycled item. `trash` resolves
@@ -222,6 +254,27 @@ impl AppPaths for WindowsPlatform {
         std::env::var_os("APPDATA")
             .or_else(|| std::env::var_os("LOCALAPPDATA"))
             .map(PathBuf::from)
+    }
+
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        let mut path: *mut u16 = std::ptr::null_mut();
+        let result =
+            unsafe { SHGetKnownFolderPath(&FOLDERID_DOWNLOADS, 0, std::ptr::null_mut(), &mut path) };
+        if result != 0 || path.is_null() {
+            return std::env::var_os("USERPROFILE")
+                .map(|home| PathBuf::from(home).join("Downloads"))
+                .filter(|dir| dir.is_dir());
+        }
+        let length = unsafe {
+            let mut length = 0;
+            while *path.add(length) != 0 {
+                length += 1;
+            }
+            length
+        };
+        let value = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(path, length) });
+        unsafe { CoTaskMemFree(path.cast()) };
+        Some(PathBuf::from(value))
     }
 }
 

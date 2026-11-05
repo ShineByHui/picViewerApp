@@ -116,8 +116,10 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   Show in Finder / Show File Info、Open Recent。
 - Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
-- Save Image As：导出对话框可选 PNG / JPEG / WebP、JPEG 质量与缩放百分比；
-  动画导出当前帧；后台编码不阻塞界面；同名覆盖由系统保存面板确认。
+- Save Image As：导出对话框可选 PNG / JPEG / WebP、JPEG 质量与缩放百分比，并显示目标
+  路径（首次使用为用户 Downloads，之后沿用上次选定/使用过的目录，可点 Choose… 改选）；
+  动画导出当前帧；后台编码不阻塞界面；同名覆盖由应用内确认框二次确认。
+  Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
@@ -173,6 +175,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
 | Open Recent 图标 | 原生菜单无图标（右键菜单与窗口内菜单栏有系统图标） | 全部用 `QFileIconProvider` |
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
+| 另存为默认目录 | 每次默认打开用户 Downloads，可在导出对话框内改选 | 打开上次使用的目录（`lastFileDialogDir`） |
 
 补充：
 
@@ -348,8 +351,11 @@ Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、�
 ### 导出
 
 Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质量与缩放百分比，
-再走平台保存面板（macOS 为 `NSSavePanel`，按所选扩展名过滤）。编码与缩放由
-`exporter.rs` 完成并放到后台 executor；写入前统一扩展名，同名覆盖由系统保存面板确认。
+对话框里显示目标路径：默认用户 Downloads 目录，点 Choose… 走平台保存面板
+（macOS 为 `NSSavePanel`，按所选扩展名过滤）改选。确认后直接写入该路径；目标已存在时
+先弹应用内替换确认。编码与缩放由 `exporter.rs` 完成并放到后台 executor；写入前统一扩展名。
+下载目录由 `platform::AppPaths::downloads_dir()` 解析（Windows 走 Known Folder API，
+Linux 读 XDG `user-dirs.dirs`，macOS 为 `~/Downloads`）。
 
 ### 内存图片
 

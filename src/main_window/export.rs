@@ -32,7 +32,7 @@ impl MainWindow {
         }
         let frame = self.playback.animation_frame % document.meta.frames.max(1) as usize;
         let rotation = self.session.rotation;
-        let directory = crate::windows::dialog_directory(cx, self.session.file_path());
+        let directory = crate::windows::save_dialog_directory(cx);
         let stem = self
             .session
             .display_name()

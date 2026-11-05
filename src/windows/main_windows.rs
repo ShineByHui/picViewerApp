@@ -34,6 +34,21 @@ pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
+
+/// Starting folder for save dialogs: the last used directory, falling back to
+/// the platform Downloads folder on first use.
+pub fn save_dialog_directory(cx: &App) -> PathBuf {
+    let state = cx.global::<AppState>();
+    if let Some(dir) = state.prefs.last_file_dialog_dir.as_ref()
+        && std::path::Path::new(dir).is_dir()
+    {
+        return PathBuf::from(dir);
+    }
+    crate::platform::current()
+        .downloads_dir()
+        .unwrap_or_else(|| dialog_directory(cx, None))
+}
+
 /// Remember the folder a save/open dialog ended in.
 pub fn remember_dialog_directory(cx: &mut App, path: &std::path::Path) {
     let directory = if path.is_dir() {

@@ -79,7 +79,7 @@ pub fn open_export_window(
         return;
     }
 
-    let options = dialog_options("Export Image", 400., 260., cx);
+    let options = dialog_options("Export Image", 400., 300., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| {
             let mut dialog = ExportDialog::new(cx);
@@ -316,6 +316,55 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         defer_show(handle, cx);
     }
 }
+/// Ask whether an existing file may be overwritten, then run `action` on Yes.
+pub fn open_replace_confirmation(
+    cx: &mut App,
+    path: PathBuf,
+    action: impl FnOnce(&mut App) + 'static,
+) {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let message = crate::i18n::tf(
+        "{} already exists. Do you want to replace it?",
+        &[&file_name],
+    );
+
+    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.message) {
+        let visible = window
+            .update(cx, |_, window, _| window.is_visible())
+            .unwrap_or(false);
+        if visible {
+            defer_show(window, cx);
+            return;
+        }
+        let _ = window.update(cx, |_, window, _| {
+            window.set_window_title(&crate::i18n::t("Replace File"))
+        });
+        view.update(cx, |this, cx| {
+            this.reset(message, None, "Replace", cx);
+            this.set_confirm_action(action);
+        });
+        defer_show(window, cx);
+        return;
+    }
+
+    let options = dialog_options("Replace File", 430., 162., cx);
+    let opened = gpui_kit::open_window(options, cx, |_, cx| {
+        cx.new(move |cx| {
+            let mut dialog = MessageDialog::new(message, None, "Replace", cx);
+            dialog.set_confirm_action(action);
+            dialog
+        })
+    });
+    if let Ok((handle, view)) = opened {
+        remember_dialog(cx, |state| &mut state.dialogs.message, handle, Some(view));
+        defer_show(handle, cx);
+    }
+}
+
 /// Show a simple OK-only error dialog, reusing the message window slot.
 pub fn open_alert(cx: &mut App, message: impl ToString) {
     open_alert_with_link(cx, message, None);
