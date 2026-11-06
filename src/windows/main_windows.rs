@@ -265,6 +265,7 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
             is_resizable: true,
             is_minimizable: true,
             window_min_size: Some(size(px(160.), px(120.))),
+            window_decorations: crate::ui::title_bar::decorations(),
             ..Default::default()
         },
         cx,

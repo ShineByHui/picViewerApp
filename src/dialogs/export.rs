@@ -411,89 +411,96 @@ impl gpui_kit::Render for ExportDialog {
             true,
         );
 
-        div()
-            .id("export-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(palette.window_bg))
-            .text_color(rgb(palette.text))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
-                if event.keystroke.key == "escape" {
-                    crate::ui::window::hide_window(window);
-                }
-            }))
-            .p(px(18.))
-            .gap(px(10.))
-            .child(widgets::form_row(
-                "Format:",
-                format_row.into_any_element(),
-                palette,
-            ))
-            .child(widgets::form_row("Quality:", quality, palette))
-            .child(widgets::form_row("Scale:", scale, palette))
-            .child(widgets::form_row(
-                "Save to:",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .h(px(24.))
-                            .px(px(6.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(rgb(palette.control_border))
-                            .bg(rgb(palette.control_bg))
-                            .text_size(px(12.))
-                            .text_color(rgb(palette.text))
-                            .overflow_hidden()
-                            .child(self.target_path(format).display().to_string()),
-                    )
-                    .child(widgets::button(
-                        cx,
-                        "export-choose",
-                        "Choose...",
-                        false,
-                        true,
-                        palette,
-                        |this, _window, cx| this.choose_path(cx),
-                    ))
-                    .into_any_element(),
-                palette,
-            ))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(widgets::button(
-                        cx,
-                        "export-cancel",
-                        "Cancel",
-                        false,
-                        true,
-                        palette,
-                        |_this, window, _cx| crate::ui::window::hide_window(window),
-                    ))
-                    .child(widgets::button(
-                        cx,
-                        "export-confirm",
-                        "Export",
-                        true,
-                        self.document.is_some(),
-                        palette,
-                        |this, window, cx| this.export(window, cx),
-                    )),
-            )
+        crate::ui::title_bar::wrap(
+            window,
+            div()
+                .id("export-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(palette.window_bg))
+                .text_color(rgb(palette.text))
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+                    if event.keystroke.key == "escape" {
+                        crate::ui::window::hide_window(window);
+                    }
+                }))
+                .p(px(18.))
+                .gap(px(10.))
+                .child(widgets::form_row(
+                    "Format:",
+                    format_row.into_any_element(),
+                    palette,
+                ))
+                .child(widgets::form_row("Quality:", quality, palette))
+                .child(widgets::form_row("Scale:", scale, palette))
+                .child(widgets::form_row(
+                    "Save to:",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h(px(24.))
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(palette.control_border))
+                                .bg(rgb(palette.control_bg))
+                                .text_size(px(12.))
+                                .text_color(rgb(palette.text))
+                                .overflow_hidden()
+                                .child(self.target_path(format).display().to_string()),
+                        )
+                        .child(widgets::button(
+                            cx,
+                            "export-choose",
+                            "Choose...",
+                            false,
+                            true,
+                            palette,
+                            |this, _window, cx| this.choose_path(cx),
+                        ))
+                        .into_any_element(),
+                    palette,
+                ))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(widgets::button(
+                            cx,
+                            "export-cancel",
+                            "Cancel",
+                            false,
+                            true,
+                            palette,
+                            |_this, window, _cx| crate::ui::window::hide_window(window),
+                        ))
+                        .child(widgets::button(
+                            cx,
+                            "export-confirm",
+                            "Export",
+                            true,
+                            self.document.is_some(),
+                            palette,
+                            |this, window, cx| this.export(window, cx),
+                        )),
+                )
+                .into_any_element(),
+            crate::i18n::t("Export Image"),
+            palette,
+            crate::ui::title_bar::DIALOG_CONTROLS,
+        )
     }
 }
 

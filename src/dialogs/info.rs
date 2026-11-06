@@ -230,21 +230,28 @@ impl gpui_kit::Render for InfoDialog {
             form = form.child(info_row("Frames:", frames.to_string(), palette));
         }
 
-        div()
-            .id("info-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(palette.window_bg))
-            .text_color(rgb(palette.text))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
-                if event.keystroke.key == "escape" {
-                    crate::ui::window::hide_window(window);
-                }
-            }))
-            .p(px(16.))
-            .child(form)
+        crate::ui::title_bar::wrap(
+            window,
+            div()
+                .id("info-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(palette.window_bg))
+                .text_color(rgb(palette.text))
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+                    if event.keystroke.key == "escape" {
+                        crate::ui::window::hide_window(window);
+                    }
+                }))
+                .p(px(16.))
+                .child(form)
+                .into_any_element(),
+            crate::i18n::t("File Info"),
+            palette,
+            crate::ui::title_bar::DIALOG_CONTROLS,
+        )
     }
 }
 

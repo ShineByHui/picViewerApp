@@ -171,63 +171,70 @@ impl gpui_kit::Render for OpenWithDialog {
             );
         }
 
-        div()
-            .id("open-with-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(palette.window_bg))
-            .text_color(rgb(palette.text))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    crate::ui::window::hide_window(window);
-                } else if event.keystroke.key == "enter" {
-                    this.open_selected(window, cx);
-                }
-            }))
-            .p(px(16.))
-            .gap(px(12.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgb(palette.text))
-                    .child(i18n::t("Choose an application to open the image with:")),
-            )
-            .child(list)
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(widgets::button(
-                        cx,
-                        "open-with-other",
-                        "Other…",
-                        false,
-                        true,
-                        palette,
-                        |this, window, cx| this.choose_other(window, cx),
-                    ))
-                    .child(widgets::button(
-                        cx,
-                        "open-with-cancel",
-                        "Cancel",
-                        false,
-                        true,
-                        palette,
-                        |_this, window, _cx| crate::ui::window::hide_window(window),
-                    ))
-                    .child(widgets::button(
-                        cx,
-                        "open-with-open",
-                        "Open",
-                        true,
-                        !self.apps.is_empty(),
-                        palette,
-                        |this, window, cx| this.open_selected(window, cx),
-                    )),
-            )
+        crate::ui::title_bar::wrap(
+            window,
+            div()
+                .id("open-with-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(palette.window_bg))
+                .text_color(rgb(palette.text))
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        crate::ui::window::hide_window(window);
+                    } else if event.keystroke.key == "enter" {
+                        this.open_selected(window, cx);
+                    }
+                }))
+                .p(px(16.))
+                .gap(px(12.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(palette.text))
+                        .child(i18n::t("Choose an application to open the image with:")),
+                )
+                .child(list)
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(widgets::button(
+                            cx,
+                            "open-with-other",
+                            "Other…",
+                            false,
+                            true,
+                            palette,
+                            |this, window, cx| this.choose_other(window, cx),
+                        ))
+                        .child(widgets::button(
+                            cx,
+                            "open-with-cancel",
+                            "Cancel",
+                            false,
+                            true,
+                            palette,
+                            |_this, window, _cx| crate::ui::window::hide_window(window),
+                        ))
+                        .child(widgets::button(
+                            cx,
+                            "open-with-open",
+                            "Open",
+                            true,
+                            !self.apps.is_empty(),
+                            palette,
+                            |this, window, cx| this.open_selected(window, cx),
+                        )),
+                )
+                .into_any_element(),
+            i18n::t("Open With"),
+            palette,
+            crate::ui::title_bar::DIALOG_CONTROLS,
+        )
     }
 }
 

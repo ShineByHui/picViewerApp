@@ -294,65 +294,72 @@ impl gpui_kit::Render for PromptDialog {
             .is_focused(window)
             .then_some(self.caret.min(self.value.len()));
 
-        div()
-            .id("prompt-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(palette.window_bg))
-            .text_color(rgb(palette.text))
-            .p(px(18.))
-            .gap(px(12.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgb(palette.text))
-                    .child(i18n::t(self.label)),
-            )
-            .child(crate::ui::widgets::text_field(
-                cx,
-                "prompt-field",
-                &self.value,
-                "",
-                caret,
-                palette,
-                &self.focus_handle,
-                |this, index, _window, cx| {
-                    if let Some(index) = index {
-                        this.place_caret(index);
+        crate::ui::title_bar::wrap(
+            window,
+            div()
+                .id("prompt-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(palette.window_bg))
+                .text_color(rgb(palette.text))
+                .p(px(18.))
+                .gap(px(12.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(palette.text))
+                        .child(i18n::t(self.label)),
+                )
+                .child(crate::ui::widgets::text_field(
+                    cx,
+                    "prompt-field",
+                    &self.value,
+                    "",
+                    caret,
+                    palette,
+                    &self.focus_handle,
+                    |this, index, _window, cx| {
+                        if let Some(index) = index {
+                            this.place_caret(index);
+                            cx.notify();
+                        }
+                    },
+                    |this, event, window, cx| {
+                        this.on_key(event, window, cx);
                         cx.notify();
-                    }
-                },
-                |this, event, window, cx| {
-                    this.on_key(event, window, cx);
-                    cx.notify();
-                },
-            ))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(crate::ui::widgets::button(
-                        cx,
-                        "prompt-cancel",
-                        "Cancel",
-                        false,
-                        true,
-                        palette,
-                        |this, window, _cx| this.close(window),
-                    ))
-                    .child(crate::ui::widgets::button(
-                        cx,
-                        "prompt-ok",
-                        "OK",
-                        true,
-                        true,
-                        palette,
-                        |this, window, cx| this.submit(window, cx),
-                    )),
-            )
+                    },
+                ))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(crate::ui::widgets::button(
+                            cx,
+                            "prompt-cancel",
+                            "Cancel",
+                            false,
+                            true,
+                            palette,
+                            |this, window, _cx| this.close(window),
+                        ))
+                        .child(crate::ui::widgets::button(
+                            cx,
+                            "prompt-ok",
+                            "OK",
+                            true,
+                            true,
+                            palette,
+                            |this, window, cx| this.submit(window, cx),
+                        )),
+                )
+                .into_any_element(),
+            i18n::t(self.title()),
+            palette,
+            crate::ui::title_bar::DIALOG_CONTROLS,
+        )
     }
 }
 

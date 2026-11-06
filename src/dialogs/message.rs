@@ -118,15 +118,15 @@ impl MessageDialog {
 impl gpui_kit::Render for MessageDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = crate::i18n::language();
+        let title = if self.delete_action.is_some() {
+            "Delete"
+        } else if self.confirm_action.is_some() {
+            "Replace File"
+        } else {
+            "Error"
+        };
         if self.applied_language != language {
             self.applied_language = language;
-            let title = if self.delete_action.is_some() {
-                "Delete"
-            } else if self.confirm_action.is_some() {
-                "Replace File"
-            } else {
-                "Error"
-            };
             window.set_window_title(&crate::i18n::t(title));
         }
         if self.first_frame {
@@ -242,6 +242,12 @@ impl gpui_kit::Render for MessageDialog {
                 ))
         };
 
-        root.child(div().flex_1()).child(footer)
+        crate::ui::title_bar::wrap(
+            window,
+            root.child(div().flex_1()).child(footer).into_any_element(),
+            crate::i18n::t(title),
+            palette,
+            crate::ui::title_bar::DIALOG_CONTROLS,
+        )
     }
 }

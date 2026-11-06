@@ -140,54 +140,67 @@ impl gpui_kit::Render for ProgressDialog {
             None => (BAR_WIDTH, 0.35),
         };
 
-        div()
-            .id("progress-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(palette.window_bg))
-            .text_color(rgb(palette.text))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _cx| {
-                if event.keystroke.key == "escape" {
-                    this.cancel(window);
-                }
-            }))
-            .p(px(20.))
-            .gap(px(12.))
-            .child(div().text_size(px(13.)).child(self.title.clone()))
-            .child(
-                div()
-                    .h(px(8.))
-                    .w(px(BAR_WIDTH))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(rgb(palette.control_border))
-                    .bg(rgb(palette.control_bg))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(px(fill_width))
-                            .rounded(px(4.))
-                            .bg(rgb(palette.accent))
-                            .opacity(fill_opacity),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(rgb(palette.secondary_text))
-                    .child(self.detail.clone()),
-            )
-            .child(div().flex_1())
-            .child(div().flex().justify_end().child(widgets::button(
-                cx,
-                "progress-cancel",
-                "Cancel",
-                false,
-                true,
-                palette,
-                |this, window, _cx| this.cancel(window),
-            )))
+        let cancelled = self.cancelled.clone();
+        crate::ui::title_bar::wrap_with_close(
+            window,
+            div()
+                .id("progress-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(palette.window_bg))
+                .text_color(rgb(palette.text))
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _cx| {
+                    if event.keystroke.key == "escape" {
+                        this.cancel(window);
+                    }
+                }))
+                .p(px(20.))
+                .gap(px(12.))
+                .child(div().text_size(px(13.)).child(self.title.clone()))
+                .child(
+                    div()
+                        .h(px(8.))
+                        .w(px(BAR_WIDTH))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(palette.control_border))
+                        .bg(rgb(palette.control_bg))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(px(fill_width))
+                                .rounded(px(4.))
+                                .bg(rgb(palette.accent))
+                                .opacity(fill_opacity),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(rgb(palette.secondary_text))
+                        .child(self.detail.clone()),
+                )
+                .child(div().flex_1())
+                .child(div().flex().justify_end().child(widgets::button(
+                    cx,
+                    "progress-cancel",
+                    "Cancel",
+                    false,
+                    true,
+                    palette,
+                    |this, window, _cx| this.cancel(window),
+                )))
+                .into_any_element(),
+            crate::i18n::t("Open URL..."),
+            palette,
+            crate::ui::title_bar::DIALOG_CONTROLS,
+            move |window, _cx| {
+                // Closing the window must abort the transfer as well.
+                cancelled.store(true, Ordering::SeqCst);
+                crate::ui::window::hide_window(window);
+            },
+        )
     }
 }

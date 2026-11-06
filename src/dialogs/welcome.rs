@@ -57,52 +57,60 @@ impl gpui_kit::Render for WelcomeDialog {
             );
         }
 
-        div()
-            .id("welcome-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(0x212121))
-            .text_color(rgb(0xFFFFFF))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
-                if event.keystroke.key == "escape" {
-                    crate::ui::window::hide_window(window);
-                }
-            }))
-            .px(px(30.))
-            .pt(px(22.))
-            .pb(px(24.))
-            .child(
-                div()
-                    .font_family(LATO)
-                    .font_weight(gpui_kit::FontWeight::LIGHT)
-                    .text_size(px(70.))
-                    .text_color(rgb(0xFFFFFF))
-                    .child(i18n::t("Welcome")),
-            )
-            .child(div().h(px(6.)))
-            .child(
-                div()
-                    .font_family(LATO)
-                    .text_size(px(12.5))
-                    .text_color(rgb(0x8A8A8F))
-                    .child(format!(
-                        "{} {}",
-                        crate::theme::APP_NAME,
-                        crate::theme::APP_VERSION
-                    )),
-            )
-            .child(div().h(px(12.)))
-            .child(
-                div()
-                    .font_family(LATO)
-                    .text_size(px(17.))
-                    .line_height(px(23.))
-                    .text_color(rgb(0xFFFFFF))
-                    .child(i18n::t("A lightweight, fast image viewer.")),
-            )
-            .child(div().h(px(18.)))
-            .child(list)
+        crate::ui::title_bar::wrap(
+            window,
+            div()
+                .id("welcome-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(0x212121))
+                .text_color(rgb(0xFFFFFF))
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+                    if event.keystroke.key == "escape" {
+                        crate::ui::window::hide_window(window);
+                    }
+                }))
+                .px(px(30.))
+                .pt(px(22.))
+                .pb(px(24.))
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .font_weight(gpui_kit::FontWeight::LIGHT)
+                        .text_size(px(70.))
+                        .text_color(rgb(0xFFFFFF))
+                        .child(i18n::t("Welcome")),
+                )
+                .child(div().h(px(6.)))
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .text_size(px(12.5))
+                        .text_color(rgb(0x8A8A8F))
+                        .child(format!(
+                            "{} {}",
+                            crate::theme::APP_NAME,
+                            crate::theme::APP_VERSION
+                        )),
+                )
+                .child(div().h(px(12.)))
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .text_size(px(17.))
+                        .line_height(px(23.))
+                        .text_color(rgb(0xFFFFFF))
+                        .child(i18n::t("A lightweight, fast image viewer.")),
+                )
+                .child(div().h(px(18.)))
+                .child(list)
+                .into_any_element(),
+            // The welcome window is always dark, so its title bar is too.
+            i18n::t("Welcome"),
+            crate::theme::Palette::dark_for_window(window),
+            crate::ui::title_bar::DIALOG_CONTROLS,
+        )
     }
 }

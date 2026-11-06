@@ -112,6 +112,7 @@ impl MainWindow {
                     screen_size,
                     available_size,
                     frame_inset,
+                    crate::ui::title_bar::inset(window),
                 ) {
                     window.resize(window_size);
                 }

@@ -35,55 +35,62 @@ impl gpui_kit::Render for AboutDialog {
         }
         let _ = crate::ui::window::ensure_working_color_space(window);
 
-        div()
-            .id("about-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(0x212121))
-            .text_color(rgb(0xFFFFFF))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
-                if event.keystroke.key == "escape" {
-                    crate::ui::window::hide_window(window);
-                }
-            }))
-            .px(px(26.))
-            .pt(px(20.))
-            .pb(px(20.))
-            .child(
-                div()
-                    .font_family(LATO)
-                    .font_weight(gpui_kit::FontWeight::LIGHT)
-                    // Fit the longer product name on one line.
-                    .text_size(px(48.))
-                    .child(crate::theme::APP_NAME),
-            )
-            .child(div().font_family(LATO).text_size(px(21.)).child(format!(
-                "{} {}",
-                i18n::t("version"),
-                crate::theme::APP_VERSION
-            )))
-            .child(div().h(px(8.)))
-            .child(
-                div()
-                    .font_family(LATO)
-                    .text_size(px(13.))
-                    .text_color(rgb(0xE8E8E8))
-                    .child(i18n::t("A lightweight, fast image viewer.")),
-            )
-            .child(div().h(px(18.)))
-            .child(
-                div()
-                    .font_family(LATO)
-                    .text_size(px(11.5))
-                    .line_height(px(17.))
-                    .text_color(rgb(0xE8E8E8))
-                    .child(i18n::t("Built with Rust + GPUI"))
-                    .child(div().child(i18n::t("Open source under GPLv3")))
-                    .child(div().child(i18n::t(
-                        "Copyright © 2026 picViewerApp contributors",
-                    ))),
-            )
+        crate::ui::title_bar::wrap(
+            window,
+            div()
+                .id("about-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(0x212121))
+                .text_color(rgb(0xFFFFFF))
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+                    if event.keystroke.key == "escape" {
+                        crate::ui::window::hide_window(window);
+                    }
+                }))
+                .px(px(26.))
+                .pt(px(20.))
+                .pb(px(20.))
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .font_weight(gpui_kit::FontWeight::LIGHT)
+                        // Fit the longer product name on one line.
+                        .text_size(px(48.))
+                        .child(crate::theme::APP_NAME),
+                )
+                .child(div().font_family(LATO).text_size(px(21.)).child(format!(
+                    "{} {}",
+                    i18n::t("version"),
+                    crate::theme::APP_VERSION
+                )))
+                .child(div().h(px(8.)))
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .text_size(px(13.))
+                        .text_color(rgb(0xE8E8E8))
+                        .child(i18n::t("A lightweight, fast image viewer.")),
+                )
+                .child(div().h(px(18.)))
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .text_size(px(11.5))
+                        .line_height(px(17.))
+                        .text_color(rgb(0xE8E8E8))
+                        .child(i18n::t("Built with Rust + GPUI"))
+                        .child(div().child(i18n::t("Open source under GPLv3")))
+                        .child(div().child(i18n::t(
+                            "Copyright © 2026 picViewerApp contributors",
+                        ))),
+                )
+                .into_any_element(),
+            i18n::t("About"),
+            crate::theme::Palette::dark_for_window(window),
+            crate::ui::title_bar::DIALOG_CONTROLS,
+        )
     }
 }

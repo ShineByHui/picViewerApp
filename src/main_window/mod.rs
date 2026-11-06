@@ -283,6 +283,7 @@ impl MainWindow {
         screen_size: Size<Pixels>,
         available_size: Size<Pixels>,
         frame_inset: Size<Pixels>,
+        title_bar_height: f32,
     ) -> Option<Size<Pixels>> {
         let document = self.session.document.as_ref()?;
         if document.meta.width == 0 || document.meta.height == 0 {
@@ -298,7 +299,7 @@ impl MainWindow {
             available_height: available_size.height.as_f32(),
             frame_width: frame_inset.width.as_f32(),
             frame_height: frame_inset.height.as_f32(),
-            menu_height: menu_bar::inset(settings.menu_bar_enabled),
+            menu_height: menu_bar::inset(settings.menu_bar_enabled) + title_bar_height,
             min_percentage: settings.min_window_resized_percentage.clamp(1, 100) as f32 / 100.0,
             max_percentage: settings.max_window_resized_percentage.clamp(1, 100) as f32 / 100.0,
         });
@@ -963,7 +964,7 @@ fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindo
 /// height.
 fn viewer_size(menu_bar_enabled: bool, window: &Window) -> Size<Pixels> {
     let viewport = window.viewport_size();
-    let inset = px(menu_bar::inset(menu_bar_enabled));
+    let inset = px(menu_bar::inset(menu_bar_enabled) + crate::ui::title_bar::inset(window));
     if viewport.height.as_f32() <= inset.as_f32() {
         return viewport;
     }

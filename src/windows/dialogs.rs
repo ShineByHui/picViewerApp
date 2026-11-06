@@ -99,6 +99,13 @@ pub(super) fn dialog_options(
     height: f32,
     cx: &mut App,
 ) -> WindowOptions {
+    // The title bar is drawn inside the window, so grow it to keep the content
+    // area the size the dialog was designed for.
+    let height = if crate::ui::title_bar::enabled() {
+        height + crate::ui::title_bar::HEIGHT
+    } else {
+        height
+    };
     let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx));
     WindowOptions {
         window_bounds: Some(bounds),
@@ -111,6 +118,7 @@ pub(super) fn dialog_options(
         focus: true,
         is_resizable: false,
         is_minimizable: false,
+        window_decorations: crate::ui::title_bar::decorations(),
         ..Default::default()
     }
 }

@@ -88,8 +88,9 @@ impl MainWindow {
     }
 
     /// Where the dropdown for `index` should appear: left edge of its label,
-    /// directly under the bar.
-    pub(super) fn menu_bar_anchor(&self, index: usize) -> Point<Pixels> {
+    /// directly under the bar. `top_inset` is the client-side title bar above
+    /// the bar, if one is drawn.
+    pub(super) fn menu_bar_anchor(&self, index: usize, top_inset: f32) -> Point<Pixels> {
         let x = self
             .chrome
             .menu_bar_bounds
@@ -97,7 +98,7 @@ impl MainWindow {
             .get(index)
             .map(|bounds| bounds.origin.x)
             .unwrap_or(px(0.));
-        gpui_kit::point(x, px(MENU_BAR_HEIGHT))
+        gpui_kit::point(x, px(top_inset + MENU_BAR_HEIGHT))
     }
 
     /// Index of the open menu bar menu, for tests and automation.

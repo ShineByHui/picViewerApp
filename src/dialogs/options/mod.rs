@@ -551,7 +551,9 @@ impl gpui_kit::Render for OptionsDialog {
             window.set_window_title(&crate::i18n::t("Settings"));
         }
         let palette = Palette::for_window(window);
-        self.viewport_height = window.viewport_size().height.as_f32();
+        // Dropdowns are capped against the content area, not the whole window.
+        self.viewport_height =
+            window.viewport_size().height.as_f32() - crate::ui::title_bar::inset(window);
         let tabs = self.render_tabs(cx, palette);
         let content = self.render_content(cx, palette);
         let bottom = self.render_bottom_bar(cx, palette);
@@ -562,42 +564,54 @@ impl gpui_kit::Render for OptionsDialog {
             None
         };
 
-        div()
-            .id("options-window")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(palette.window_bg))
-            .text_color(rgb(palette.text))
-            .track_focus(&self.focus_handle)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .mx(px(12.))
-                    .mt(px(10.))
-                    .mb(px(12.))
-                    .child(tabs)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .w_full()
-                            .overflow_hidden()
-                            .border_l_1()
-                            .border_r_1()
-                            .border_b_1()
-                            .border_color(rgb(palette.separator))
-                            .bg(rgb(palette.window_bg))
-                            .child(content),
-                    ),
-            )
-            .child(bottom)
-            .children(overlay)
+        crate::ui::title_bar::wrap_with_close(
+            window,
+            div()
+                .id("options-window")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(palette.window_bg))
+                .text_color(rgb(palette.text))
+                .track_focus(&self.focus_handle)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .mx(px(12.))
+                        .mt(px(10.))
+                        .mb(px(12.))
+                        .child(tabs)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h(px(0.))
+                                .w_full()
+                                .overflow_hidden()
+                                .border_l_1()
+                                .border_r_1()
+                                .border_b_1()
+                                .border_color(rgb(palette.separator))
+                                .bg(rgb(palette.window_bg))
+                                .child(content),
+                        ),
+                )
+                .child(bottom)
+                .children(overlay)
+                .into_any_element(),
+            crate::i18n::t("Settings"),
+            palette,
+            crate::ui::title_bar::DIALOG_CONTROLS,
+            |window, cx| {
+                // Same cleanup as the native close path above.
+                crate::ui::window::hide_window(window);
+                crate::windows::rebind_keys(cx);
+            },
+        )
     }
 }
 
