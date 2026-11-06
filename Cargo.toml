@@ -1,6 +1,6 @@
 [package]
 name = "picViewerApp"
-version = "7.1.1"
+version = "7.1.2"
 edition = "2024"
 rust-version = "1.99"
 description = "A qView-style image viewer UI built with Rust and GPUI"

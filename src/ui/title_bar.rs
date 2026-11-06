@@ -14,14 +14,21 @@ use gpui_kit::{
 
 use crate::theme::{Palette, icons};
 
-/// Height of the title bar, including its bottom border.
-pub const HEIGHT: f32 = 32.;
+/// Height of the title bar strip.
+pub const HEIGHT: f32 = 36.;
 
 /// Width of the invisible resize handles along the window edges.
 const RESIZE_EDGE: f32 = 5.;
 
-/// Width of one window-control button.
-const CONTROL_WIDTH: f32 = 44.;
+/// Firefox-style window control: a 24px circle with a 16px line icon, 13px
+/// between circles and 10px from the window edge.
+const CONTROL_SIZE: f32 = 24.;
+const CONTROL_ICON: f32 = 16.;
+const CONTROL_GAP: f32 = 13.;
+const CONTROL_END_INSET: f32 = 10.;
+/// The circles are tinted with the text color: 10% at rest, 15% on hover.
+const CONTROL_TINT: u32 = 0x1A;
+const CONTROL_HOVER_TINT: u32 = 0x26;
 
 /// Which window-control buttons a title bar shows.
 #[derive(Clone, Copy)]
@@ -83,10 +90,12 @@ pub fn close_window(window: &mut Window, _cx: &mut App) {
 
 /// Build the title bar strip.
 pub fn render(
+    window: &Window,
     title: impl Into<SharedString>,
     palette: Palette,
     controls: Controls,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
+    divider: bool,
 ) -> AnyElement {
     let title: SharedString = title.into();
 
@@ -118,12 +127,19 @@ pub fn render(
         .child(
             div()
                 .text_size(px(12.5))
-                .text_color(rgb(palette.secondary_text))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(rgb(palette.text))
                 .whitespace_nowrap()
                 .child(title),
         );
 
-    let mut control_row = div().flex().flex_none().items_center().h_full();
+    let mut control_row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .gap(px(CONTROL_GAP))
+        .pr(px(CONTROL_END_INSET));
     if controls.minimize {
         control_row = control_row.child(control_button(
             "title-bar-minimize",
@@ -133,9 +149,14 @@ pub fn render(
         ));
     }
     if controls.maximize {
+        let glyph = if window.is_maximized() {
+            icons::RESTORE
+        } else {
+            icons::MAXIMIZE
+        };
         control_row = control_row.child(control_button(
             "title-bar-zoom",
-            icons::ZOOM_WINDOW,
+            glyph,
             palette,
             |window, _cx| window.zoom_window(),
         ));
@@ -147,18 +168,22 @@ pub fn render(
         on_close,
     ));
 
-    div()
+    let mut bar = div()
         .flex()
         .flex_none()
         .items_center()
         .w_full()
         .h(px(HEIGHT))
         .bg(rgb(palette.menu_bg))
-        .border_b(px(1.))
-        .border_color(rgb(palette.menu_separator))
         .child(drag_area)
-        .child(control_row)
-        .into_any_element()
+        .child(control_row);
+    if divider {
+        // Merged with the menu bar below, only the menu bar keeps a border.
+        bar = bar
+            .border_b(px(1.))
+            .border_color(rgb(palette.menu_separator));
+    }
+    bar.into_any_element()
 }
 
 fn control_button(
@@ -167,14 +192,17 @@ fn control_button(
     palette: Palette,
     on_press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let idle = gpui_kit::rgba((palette.text << 8) | CONTROL_TINT);
+    let hover = gpui_kit::rgba((palette.text << 8) | CONTROL_HOVER_TINT);
     div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
-        .w(px(CONTROL_WIDTH))
-        .h_full()
-        .hover(move |style| style.bg(rgb(palette.hover)))
+        .size(px(CONTROL_SIZE))
+        .rounded(px(CONTROL_SIZE / 2.))
+        .bg(idle)
+        .hover(move |style| style.bg(hover))
         .on_mouse_down(
             MouseButton::Left,
             move |_event: &MouseDownEvent, window, cx| {
@@ -183,7 +211,7 @@ fn control_button(
                 on_press(window, cx);
             },
         )
-        .child(crate::ui::widgets::icon(glyph, 14., palette.secondary_text))
+        .child(crate::ui::widgets::icon(glyph, CONTROL_ICON, palette.text))
         .into_any_element()
 }
 
@@ -308,7 +336,7 @@ pub fn wrap_with_close(
         .flex()
         .flex_col()
         .size_full()
-        .child(render(title, palette, controls, on_close))
+        .child(render(window, title, palette, controls, on_close, true))
         .child(div().flex_1().min_h(px(0.)).child(content))
         .into_any_element()
 }

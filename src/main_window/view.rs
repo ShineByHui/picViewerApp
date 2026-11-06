@@ -313,10 +313,12 @@ impl MainWindow {
         let mut content = div().flex().flex_col().size_full();
         if title_bar_visible {
             content = content.child(crate::ui::title_bar::render(
+                window,
                 self.window_title(&settings),
                 palette,
                 crate::ui::title_bar::MAIN_CONTROLS,
                 crate::ui::title_bar::close_window,
+                !menu_bar_visible,
             ));
         }
         if menu_bar_visible {

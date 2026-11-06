@@ -267,6 +267,8 @@ pub mod icons {
     pub const CHECK: &str = "\u{e5ca}";
     pub const CLOSE: &str = "\u{e5cd}";
     pub const MINIMIZE: &str = "\u{e931}";
+    pub const MAXIMIZE: &str = "\u{e3c6}";
+    pub const RESTORE: &str = "\u{e3c8}";
     pub const ZOOM_WINDOW: &str = "\u{e8a8}";
     pub const ARROW_DROP_DOWN: &str = "\u{e5c5}";
     pub const ARROW_UP: &str = "\u{e5d8}";
