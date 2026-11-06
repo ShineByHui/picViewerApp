@@ -158,8 +158,7 @@ impl OptionsDialog {
         suffix: &'static str,
         width: f32,
         enabled: bool,
-    ) -> AnyElement {
-        let fallback = format_value(target.get(&self.draft), target.decimals());
+    ) -> AnyElement {        let fallback = format_value(target.get(&self.draft), target.decimals());
         let edit = self.numeric_edit(target);
         let text = edit.display(fallback);
         let caret = edit.caret();
@@ -183,5 +182,47 @@ impl OptionsDialog {
             move |this, _window, cx| this.numeric_step(target, -step, cx),
             move |this, _window, cx| this.numeric_step(target, step, cx),
         )
+    }
+
+    /// Used by the UI test harness to focus the timer field like a click does.
+    #[doc(hidden)]
+    pub fn preview_focus_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self
+            .numeric_edit(NumericTarget::Timer)
+            .focus_handle()
+            .clone();
+        self.numeric_begin(NumericTarget::Timer, None, cx);
+        window.focus(&focus, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timer_rounds_to_tenths_and_stays_in_range() {
+        assert_eq!(NumericTarget::Timer.clamp(0.0), 0.1);
+        assert_eq!(NumericTarget::Timer.clamp(5.04), 5.0);
+        assert_eq!(NumericTarget::Timer.clamp(5.06), 5.1);
+        assert_eq!(NumericTarget::Timer.clamp(9999.0), 999.9);
+    }
+
+    #[test]
+    fn zoom_rounds_to_whole_percents_and_stays_in_range() {
+        assert_eq!(NumericTarget::Zoom.clamp(0.0), 1.0);
+        assert_eq!(NumericTarget::Zoom.clamp(12.6), 13.0);
+        assert_eq!(NumericTarget::Zoom.clamp(999.0), 200.0);
+    }
+
+    #[test]
+    fn targets_read_and_write_the_settings() {
+        let mut settings = Settings::default();
+        NumericTarget::Timer.set(&mut settings, 2.5);
+        assert_eq!(NumericTarget::Timer.get(&settings), 2.5);
+
+        NumericTarget::Zoom.set(&mut settings, 33.0);
+        assert_eq!(settings.scale_factor, 33);
+        assert_eq!(NumericTarget::Zoom.get(&settings), 33.0);
     }
 }

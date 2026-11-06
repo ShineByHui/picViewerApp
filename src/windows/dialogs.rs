@@ -79,7 +79,7 @@ pub fn open_export_window(
         return;
     }
 
-    let options = dialog_options("Export Image", 400., 300., cx);
+    let options = dialog_options("Export Image", 480., 300., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| {
             let mut dialog = ExportDialog::new(cx);

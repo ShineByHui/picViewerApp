@@ -315,7 +315,7 @@ fn menu_panel<T: 'static>(
                 .hover(move |style| {
                     style
                         .bg(rgb(palette.hover))
-                        .text_color(rgb(palette.on_accent))
+                        .text_color(rgb(palette.text))
                 })
                 .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                     if !*hovered {
@@ -496,7 +496,7 @@ pub fn dropdown<T: 'static>(
                 .hover(move |style| {
                     style
                         .bg(rgb(palette.hover))
-                        .text_color(rgb(palette.on_accent))
+                        .text_color(rgb(palette.text))
                 })
                 .on_click(
                     cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {

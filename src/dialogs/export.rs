@@ -294,6 +294,27 @@ impl ExportDialog {
         )
     }
 
+    /// Used by the UI test harness to focus the scale field like a click does.
+    #[doc(hidden)]
+    pub fn preview_focus_scale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.scale_edit.focus_handle().clone();
+        self.scale_edit.begin(format!("{:.0}", self.scale), None);
+        window.focus(&focus, cx);
+    }
+
+    /// Used by the UI test harness to fold a pending edit into the draft.
+    #[doc(hidden)]
+    pub fn commit_for_test(&mut self) {
+        self.commit_number(ExportNumber::Quality);
+        self.commit_number(ExportNumber::Scale);
+    }
+
+    /// Used by the UI test harness to read the committed scale.
+    #[doc(hidden)]
+    pub fn scale_for_test(&self) -> i32 {
+        self.scale
+    }
+
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_number(ExportNumber::Quality);
         self.commit_number(ExportNumber::Scale);
@@ -473,5 +494,25 @@ impl gpui_kit::Render for ExportDialog {
                         |this, window, cx| this.export(window, cx),
                     )),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_and_scale_clamp_to_supported_ranges() {
+        assert_eq!(ExportNumber::Quality.clamp(0.0), 1.0);
+        assert_eq!(ExportNumber::Quality.clamp(101.0), 100.0);
+        assert_eq!(ExportNumber::Quality.clamp(73.6), 74.0);
+        assert_eq!(ExportNumber::Scale.clamp(5.0), 10.0);
+        assert_eq!(ExportNumber::Scale.clamp(401.0), 400.0);
+    }
+
+    #[test]
+    fn steppers_keep_the_original_increments() {
+        assert_eq!(ExportNumber::Quality.step(), 1.0);
+        assert_eq!(ExportNumber::Scale.step(), 10.0);
     }
 }

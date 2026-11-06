@@ -13,12 +13,7 @@ use std::{
 
 /// Strings that are intentionally left in English (technical diagnostics and
 /// the fixture used by the i18n fallback test).
-const ALLOWED_UNTRANSLATED: &[&str] = &[
-    "Could not read the current image.",
-    "Could not save image: {}",
-    "Unsupported image format.",
-    "a string that has no translation",
-];
+const ALLOWED_UNTRANSLATED: &[&str] = &["a string that has no translation"];
 
 const NEEDLES: &[&str] = &[
     "t(\"",

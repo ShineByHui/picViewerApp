@@ -131,7 +131,7 @@ impl MainWindow {
                 .hover(move |style| {
                     style
                         .bg(rgb(palette.hover))
-                        .text_color(rgb(palette.on_accent))
+                        .text_color(rgb(palette.text))
                 })
                 .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                     if *hovered {

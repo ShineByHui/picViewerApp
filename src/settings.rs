@@ -637,6 +637,14 @@ mod tests {
     }
 
     #[test]
+    fn chinese_follows_english_in_the_language_list() {
+        let english = language_index("en");
+        assert_eq!(language_index("system"), 0);
+        assert_eq!(language_index("zh_Hans"), english + 1);
+        assert_eq!(language_index("zh_Hant"), english + 2);
+    }
+
+    #[test]
     fn recents_audit_drops_missing_files_and_duplicates() {
         let path =
             std::env::temp_dir().join(format!("picviewer-recents-test-{}.png", std::process::id()));

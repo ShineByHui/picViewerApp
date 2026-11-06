@@ -71,7 +71,7 @@ impl Palette {
             menu_bg: 0xF6F6F6,
             menu_border: 0xBEBEC3,
             menu_separator: 0xD4D4D8,
-            hover: 0x0A84FF,
+            hover: 0xDCDCE0,
             table_header: 0xF2F2F4,
             table_border: 0xD1D1D6,
             field_text: 0x1D1D1F,
@@ -101,7 +101,7 @@ impl Palette {
             menu_bg: 0x2C2C2E,
             menu_border: 0x3F3F42,
             menu_separator: 0x3F3F42,
-            hover: 0x0A84FF,
+            hover: 0x3A3A3C,
             table_header: 0x323234,
             table_border: 0x48484A,
             field_text: 0xF2F2F7,
@@ -274,4 +274,18 @@ pub mod icons {
     pub const ARROW_DROP_UP: &str = "\u{e5c7}";
     pub const ADD: &str = "\u{e145}";
     pub const REMOVE: &str = "\u{e15b}";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Menus draw the selected row with `accent`; hover must not reuse that
+    /// color or an open dropdown shows two identical highlights.
+    #[test]
+    fn menu_hover_differs_from_the_selected_accent() {
+        for palette in [Palette::light(), Palette::dark()] {
+            assert_ne!(palette.hover, palette.accent);
+        }
+    }
 }

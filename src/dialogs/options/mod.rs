@@ -609,6 +609,38 @@ impl OptionsDialog {
         cx.notify();
     }
 
+    /// Used by the UI test harness to exercise Apply without clicking it.
+    #[doc(hidden)]
+    pub fn apply_for_test(&mut self, cx: &mut Context<Self>) {
+        self.apply(cx);
+    }
+
+    /// Used by the UI test harness to pick a minimum window-size percentage.
+    #[doc(hidden)]
+    pub fn preview_choose_min_size(&mut self, percent: i32, cx: &mut Context<Self>) {
+        let values = percent_values(
+            self.draft.min_window_resized_percentage,
+            0,
+            self.draft.max_window_resized_percentage,
+        );
+        if let Some(index) = values.iter().position(|value| *value == percent) {
+            self.apply_select(SelectId::MinWindowSize, index, cx);
+        }
+    }
+
+    /// Used by the UI test harness to pick a maximum window-size percentage.
+    #[doc(hidden)]
+    pub fn preview_choose_max_size(&mut self, percent: i32, cx: &mut Context<Self>) {
+        let values = percent_values(
+            self.draft.max_window_resized_percentage,
+            self.draft.min_window_resized_percentage,
+            100,
+        );
+        if let Some(index) = values.iter().position(|value| *value == percent) {
+            self.apply_select(SelectId::MaxWindowSize, index, cx);
+        }
+    }
+
     /// Used by the local UI snapshot harness.
     #[doc(hidden)]
     pub fn preview_shortcut_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
