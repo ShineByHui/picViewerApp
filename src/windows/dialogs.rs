@@ -119,6 +119,7 @@ pub(super) fn dialog_options(
         is_resizable: false,
         is_minimizable: false,
         window_decorations: crate::ui::title_bar::decorations(),
+        app_id: Some(crate::theme::APP_ID.into()),
         ..Default::default()
     }
 }

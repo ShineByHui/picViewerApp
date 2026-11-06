@@ -23,6 +23,7 @@
 | --- | --- | --- |
 | macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app`、`picViewerApp-<版本>-macos.zip` |
 | Linux | `./scripts/bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/`、`.tar.gz` |
+| Linux（deb） | `./scripts/bundle-deb.sh` | `dist/picviewerapp_<版本>-1_<arch>.deb` |
 | Windows | `.\scripts\bundle-windows.ps1`（PowerShell） | `dist\picViewerApp-<版本>-windows-<arch>\picViewerApp-<版本>.exe`、`.zip` |
 | Windows（安装包） | `.\scripts\bundle-windows-installer.ps1` | `dist\picViewerApp-<版本>-win64.exe` |
 
@@ -76,7 +77,9 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   正式分发才需要 `CODESIGN_IDENTITY` / `NOTARIZE=1`。
 - 重新打包/重新 ad-hoc 签名后，macOS 可能把 App 当作新的客户端重新询问桌面/网络卷权限；
   在「隐私与安全性 → 文件与文件夹」里重新允许即可（读目录失败时 App 也会提示该路径）。
-- Linux：包含 `bin/`、desktop entry、hicolor 图标；WSL2 建议 Ubuntu 22.04 基线。
+- Linux：包含 `bin/`、desktop entry、hicolor 图标；`bundle-deb.sh` 另外产出 deb
+  （`dpkg-deb` 构建，不需要 root；安装用 `sudo apt install ./dist/picviewerapp_*.deb`）。
+  WSL2 建议 Ubuntu 22.04 基线。
 - Windows：`build.rs` 用 `assets/app.rc` 把 `assets/icon.ico` 编入 exe。
 - 图标源文件是 `assets/icon.svg`（生成脚本的输入）；`assets/icon-original.svg` 是原始 SVG
   的逐字节留档副本，不要编辑。改完图标后运行
@@ -159,7 +162,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
-| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows.ps1 -Installer`）；macOS/Linux 仍只出 zip/tar.gz | macOS 出 dmg、Linux 出 deb/rpm |
+| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows.ps1 -Installer`），Linux 有 deb（`bundle-deb.sh`）；macOS 仍只出 zip、Linux 仍缺 rpm | macOS 出 dmg、Linux 出 deb/rpm |
 
 ### 行为不完全一致
 
@@ -223,7 +226,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 1. **功能与体验收尾**：最近文件系统图标、右键菜单辅助功能等。
 2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样先做设计。
 3. **跨平台实机**：有 Windows/Linux 机器时再验证回收站、窗口内菜单栏、Settings 可见项。
-4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、deb/rpm/msi、签名/公证与自动发布。
+4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi/dmg、签名/公证与自动发布。
 
 ## 运行
 

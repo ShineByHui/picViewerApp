@@ -8,6 +8,10 @@ use std::cell::RefCell;
 use gpui_kit::{Window, WindowAppearance, rgb, rgba};
 
 pub const APP_NAME: &str = "picViewerApp";
+/// Must match the name of the installed `.desktop` file (without the
+/// extension) so Wayland and X11 window managers can associate the window with
+/// its icon and file associations.
+pub const APP_ID: &str = "com.picviewerapp.PicViewerApp";
 /// Single-sourced from `Cargo.toml`: `--version`, the About dialog, the config
 /// version stamp and the packaging scripts all read this, so bumping the crate
 /// version is enough to move every one of them.
