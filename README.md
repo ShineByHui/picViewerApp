@@ -124,7 +124,8 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   动画导出当前帧；后台编码不阻塞界面；同名覆盖由应用内确认框二次确认。
   Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
-  `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示。
+  `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；
+  过滤器模式大小写不敏感（相机大写 `.JPG` 等扩展名同样可见）。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
 - Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
 - 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。

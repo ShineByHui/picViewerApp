@@ -22,7 +22,24 @@ pub fn is_available() -> bool {
 fn globs(extensions: &[&str]) -> String {
     extensions
         .iter()
-        .map(|extension| format!("*.{extension}"))
+        .map(|extension| {
+            // GTK/Qt filter globs are case-sensitive; classes also match .JPG.
+            let pattern: String = extension
+                .chars()
+                .map(|character| {
+                    if character.is_ascii_alphabetic() {
+                        format!(
+                            "[{}{}]",
+                            character.to_ascii_lowercase(),
+                            character.to_ascii_uppercase()
+                        )
+                    } else {
+                        character.to_string()
+                    }
+                })
+                .collect();
+            format!("*.{pattern}")
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -115,7 +132,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn image_globs_are_space_separated() {
-        assert_eq!(globs(&["png", "jpg"]), "*.png *.jpg");
+    fn image_globs_match_any_casing() {
+        assert_eq!(globs(&["png", "j2k"]), "*.[pP][nN][gG] *.[jJ]2[kK]");
     }
 }
