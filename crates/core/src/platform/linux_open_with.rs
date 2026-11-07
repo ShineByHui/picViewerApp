@@ -47,7 +47,11 @@ pub(crate) fn list_open_with_apps(path: &Path, limit: Option<usize>) -> Vec<Open
         })
         .collect();
     matches.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    matches.dedup_by(|a, b| a.path == b.path);
+    // The same desktop entry can surface under several names; after sorting by
+    // name those duplicates are not adjacent, so keep the first occurrence of
+    // each path instead of `dedup_by`.
+    let mut seen = HashSet::new();
+    matches.retain(|app| seen.insert(app.path.clone()));
     if let Some(limit) = limit {
         matches.truncate(limit);
     }

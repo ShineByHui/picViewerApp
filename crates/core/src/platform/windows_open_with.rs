@@ -8,9 +8,12 @@
 //! to a direct spawn.
 
 use std::{
+    collections::{HashMap, HashSet},
     ffi::c_void,
     path::{Path, PathBuf},
     ptr::{null_mut, slice_from_raw_parts},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use super::{OpenWithApp, common_natural_cmp};
@@ -335,7 +338,11 @@ fn assemble_apps(
         })
         .collect();
     apps.sort_by(|left, right| common_natural_cmp(&left.name, &right.name));
-    apps.dedup_by(|left, right| left.path == right.path);
+    // The same executable can be registered under several display names; after
+    // sorting by name those duplicates are not adjacent, so `dedup_by` would
+    // miss them. Keep the first occurrence of each path in name order.
+    let mut seen = HashSet::new();
+    apps.retain(|app| seen.insert(app.path.clone()));
     if let Some(default) = default_name
         && let Some(index) = apps.iter().position(|app| app.name == default)
     {
@@ -347,14 +354,41 @@ fn assemble_apps(
     apps
 }
 
+/// The context menu rebuilds its entries on every render while open, so the
+/// shell enumeration (COM init + `SHAssocEnumHandlers` + `AssocQueryString`)
+/// must not run per frame. Cache the assembled list per extension for a short
+/// TTL, like the macOS backend; the limit is applied on read so callers asking
+/// for different limits share one enumeration.
+static OPEN_WITH_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<OpenWithApp>)>>> =
+    OnceLock::new();
+const OPEN_WITH_CACHE_TTL: Duration = Duration::from_secs(30);
+
 pub(crate) fn list_open_with_apps(path: &Path, limit: Option<usize>) -> Vec<OpenWithApp> {
     let Some(extension) = extension_of(path) else {
         return Vec::new();
     };
+    let key = extension.to_ascii_lowercase();
+    let cache = OPEN_WITH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock()
+        && let Some((cached_at, apps)) = cache.get(&key)
+        && cached_at.elapsed() < OPEN_WITH_CACHE_TTL
+    {
+        return match limit {
+            Some(limit) => apps.iter().take(limit).cloned().collect(),
+            None => apps.clone(),
+        };
+    }
     let entries = enumerate_handlers(&extension);
     let default = default_app_name(&extension);
     let current_exe = std::env::current_exe().ok();
-    assemble_apps(entries, default.as_deref(), current_exe.as_deref(), limit)
+    let apps = assemble_apps(entries, default.as_deref(), current_exe.as_deref(), None);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(key, (Instant::now(), apps.clone()));
+    }
+    match limit {
+        Some(limit) => apps.into_iter().take(limit).collect(),
+        None => apps,
+    }
 }
 
 /// Invokes the handler whose executable is `app` with `path` as a shell data
@@ -475,6 +509,22 @@ mod tests {
         );
         let names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
         assert_eq!(names, ["Paint", "Viewer 2", "Viewer 10"]);
+    }
+
+    #[test]
+    fn dedup_keeps_first_name_when_same_exe_sorts_apart() {
+        let apps = assemble_apps(
+            vec![
+                entry("Zebra", r"C:\Apps\shared.exe"),
+                entry("Alpha", r"C:\Apps\shared.exe"),
+                entry("Middle", r"C:\Apps\other.exe"),
+            ],
+            None,
+            None,
+            None,
+        );
+        let names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, ["Alpha", "Middle"]);
     }
 
     #[test]
