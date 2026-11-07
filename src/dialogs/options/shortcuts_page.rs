@@ -40,7 +40,7 @@ impl super::OptionsDialog {
             };
             for value in values {
                 if !value.is_empty() && other.contains(value) {
-                    let shortcut = shortcuts::readable_shortcut(value);
+                    let shortcut = crate::shortcut_format::readable_shortcut(value);
                     let action = shortcuts::readable_name(def.key);
                     return Some(
                         i18n::tf("\"{}\" is already bound to \"{}\"", &[&shortcut, &action]).into(),
@@ -107,7 +107,7 @@ impl super::OptionsDialog {
             let shortcut_text = self
                 .draft_shortcuts
                 .get(def.key)
-                .map(|values| shortcuts::readable_shortcuts(values))
+                .map(|values| crate::shortcut_format::readable_shortcuts(values))
                 .unwrap_or_default();
             let row = div()
                 .id(("shortcut-row", index as u64))

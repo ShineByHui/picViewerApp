@@ -305,19 +305,19 @@ Cargo workspace：根 crate `picViewerApp`（lib 名 `picviewer`）只做 GPUI �
 `crate::settings` / `picviewer::image_document` 等历史路径不变。改 UI 不再重编解码/平台层。
 
 ```text
-crates/core/         picviewer-core：不依赖窗口系统的纯逻辑（仍链接 gpui-kit 的数据类型）
+crates/core/         picviewer-core：不依赖窗口系统的纯逻辑（仅余 RenderImage 仍来自 gpui-kit）
   src/
     errors.rs        ImageError / FileOpError / PlatformError
     consts.rs        APP_NAME / APP_VERSION / VIEWER_BG（两个 crate 共用）
     exporter.rs      Save Image As 的编码与缩放（PNG/JPEG/WebP）
-    shortcuts.rs     36 条快捷键、平台化显示、Settings 显示名
+    shortcuts.rs     36 条快捷键表与 Settings 显示名（键位格式化在应用侧 shortcut_format）
     settings.rs      qView 设置项与 JSON 持久化
     image_document/  门面、加载编排、元数据/探测/静态/动画/特殊格式解码
       apng.rs        APNG 分块解析/合成/按需解码
       color.rs       ICC 解析、Display P3 工作色域、qcms 变换链
     animation.rs     大动画按需解码（帧窗口 + 解码线程）
     resample.rs      缩放重采样双后端
-    i18n.rs          翻译表加载与查找（crates/core/assets/i18n/*.json）
+    i18n.rs          翻译表加载与查找，返回 Arc<str>（词表在 crates/core/assets/i18n/*.json）
     viewport.rs      适配/缩放/平移数学
     folder.rs        目录扫描、排序、前后导航
     platform/        Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框/Open With
@@ -332,6 +332,8 @@ src/
   theme.rs           配色、尺寸、Material 图标码位（常量 re-export 自 core::consts）
   temp_file.rs       旧版临时图片文件名的识别（仅启动清理使用）
   net.rs             ureq HTTP 客户端（Open URL 下载）
+  i18n.rs            应用侧翻译包装：core 的 Arc<str> → GPUI SharedString
+  shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
   main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
                      session/service/document_controller/viewport/resample/playback/chrome 控制器；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
@@ -441,7 +443,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   generation 防竞态；动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
   按实测重采样耗时与当前帧延迟/播放速度自适应）；50ms debounce。
 - **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
-  i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`；词表整体放在 `RwLock<Option<Arc<Catalog>>>`，
+  i18n 表存 `Arc<str>`，core 的 `t()` 返回 `Arc<str>`，应用侧 `src/i18n.rs` 包装成 GPUI
+  `SharedString`（同一套 SmolStr 转换，无额外每帧分配）；词表整体放在 `RwLock<Option<Arc<Catalog>>>`，
   读取短暂持读锁克隆 `Arc`，切换语言后旧词表随引用计数回收（不再永久泄漏）。
 - **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、
   目录扫描和拖放目录扫描用 `Priority::Low`，大目录扫描不会把当前图的解码与缩放挤到后面。

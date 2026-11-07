@@ -42,7 +42,7 @@ fn shortcut_hint(cx: &Context<MainWindow>, key: &str) -> Option<SharedString> {
         .shortcuts
         .get(key)
         .and_then(|values| values.first())
-        .map(|value| shortcuts::readable_shortcut(value))
+        .map(|value| crate::shortcut_format::readable_shortcut(value))
         .filter(|value| !value.is_empty())
         .map(SharedString::from)
 }

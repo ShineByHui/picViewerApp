@@ -11,8 +11,6 @@ use std::{
     sync::{Arc, OnceLock, RwLock},
 };
 
-use gpui_kit::SharedString;
-
 static MAPS: &[(&str, &str)] = &[
     ("bg", include_str!("../assets/i18n/bg.json")),
     ("bn", include_str!("../assets/i18n/bn.json")),
@@ -101,7 +99,7 @@ pub fn language() -> String {
 /// Callers that need a context-specific variant (for example the Settings
 /// shortcut table, which uses qView's `ShortcutManager` names rather than the
 /// menu labels) can test for a namespaced key and fall back themselves.
-pub fn try_t(source: &str) -> Option<SharedString> {
+pub fn try_t(source: &str) -> Option<Arc<str>> {
     let catalog = catalog()?;
     let map = &catalog.map;
     // Most sources have no mnemonic marker, so avoid allocating a normalized
@@ -112,11 +110,14 @@ pub fn try_t(source: &str) -> Option<SharedString> {
     } else {
         map.get(source)
     }?;
-    Some(SharedString::from(translated.clone()))
+    Some(translated.clone())
 }
 
-pub fn t(source: &str) -> SharedString {
-    try_t(source).unwrap_or_else(|| SharedString::new(source))
+/// Returns a cheaply-clonable `Arc<str>`; the UI converts it to a GPUI
+/// `SharedString` at the call site (`SharedString: From<Arc<str>>`), keeping the
+/// core free of the renderer dependency without adding per-frame allocation.
+pub fn t(source: &str) -> Arc<str> {
+    try_t(source).unwrap_or_else(|| Arc::from(source))
 }
 
 /// Translate a template and replace `{}` placeholders in order.
@@ -199,17 +200,17 @@ mod tests {
     #[test]
     fn chinese_catalog_translates_and_falls_back() {
         init("zh_Hans");
-        assert_eq!(t("File"), "文件");
-        assert_eq!(t("Open..."), "打开...");
-        assert_eq!(t("Miscellaneous"), "其他");
-        assert_eq!(t("shortcut/First File"), "首张图片");
+        assert_eq!(&*t("File"), "文件");
+        assert_eq!(&*t("Open..."), "打开...");
+        assert_eq!(&*t("Miscellaneous"), "其他");
+        assert_eq!(&*t("shortcut/First File"), "首张图片");
         assert_eq!(try_t("a string that has no translation"), None);
         assert_eq!(
-            t("a string that has no translation"),
+            &*t("a string that has no translation"),
             "a string that has no translation"
         );
         init("en");
-        assert_eq!(t("File"), "File");
+        assert_eq!(&*t("File"), "File");
     }
 
     #[test]

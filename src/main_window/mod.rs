@@ -59,7 +59,6 @@ use crate::{
         ColorSpaceMode, DocumentOrigin, ImageDocument, ImageMeta, ImageTransform, MemorySource,
     },
     settings::Settings,
-    shortcuts,
     theme::{Palette, icons},
     ui::menu::{self, MenuClose, MenuEntry, MenuHover, MenuSelect},
     viewport::{self, ViewState},

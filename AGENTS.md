@@ -66,9 +66,9 @@ cargo build --release --offline
 | `crates/core/src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color`；`proxy`（解码限额与大图代理） |
 | `crates/core/src/viewport.rs` / `folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
 | `crates/core/src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
-| `crates/core/src/settings.rs` / `shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
+| `crates/core/src/settings.rs` / `shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表（键位格式化与捕获在 `src/shortcut_format.rs`，依赖 GPUI Keystroke） |
 | `crates/core/src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
-| `crates/core/src/i18n.rs` | 翻译表（词表在 `crates/core/assets/i18n/*.json`）；菜单树翻译在 `src/ui/menu.rs` |
+| `crates/core/src/i18n.rs` | 翻译表（词表在 `crates/core/assets/i18n/*.json`），返回 `Arc<str>`；应用 `src/i18n.rs` 包装成 SharedString；菜单树翻译在 `src/ui/menu.rs` |
 | `crates/core/src/migration.rs` | macOS qView 偏好首次启动迁移（core 内部模块） |
 | `tests/` | `ui.rs`、`viewer_flow.rs`、`menu_bar.rs`、`dialogs.rs`、`settings_edit.rs`、`export_edit.rs`、`window_size_options.rs`、`i18n.rs`（平台限制见 §6） |
 
