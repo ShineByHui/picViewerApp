@@ -8,10 +8,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicPtr, Ordering},
-    },
+    sync::{Arc, OnceLock, RwLock},
 };
 
 use gpui_kit::SharedString;
@@ -48,27 +45,22 @@ static MAPS: &[(&str, &str)] = &[
     ("zh_Hant", include_str!("../assets/i18n/zh_Hant.json")),
 ];
 
-/// One immutable translation snapshot. `init` swaps the pointer to a fresh
-/// catalog; readers never take a lock.
+/// One immutable translation snapshot. `init` swaps in a fresh `Arc`; readers
+/// clone the `Arc` under a brief read lock, so the previous catalog is freed
+/// once the last reader releases it instead of leaking on every switch.
 struct Catalog {
     map: HashMap<String, Arc<str>>,
     language: String,
 }
 
-static CURRENT: OnceLock<AtomicPtr<Catalog>> = OnceLock::new();
+static CURRENT: OnceLock<RwLock<Option<Arc<Catalog>>>> = OnceLock::new();
 
-fn slot() -> &'static AtomicPtr<Catalog> {
-    CURRENT.get_or_init(|| AtomicPtr::new(std::ptr::null_mut()))
+fn slot() -> &'static RwLock<Option<Arc<Catalog>>> {
+    CURRENT.get_or_init(|| RwLock::new(None))
 }
 
-fn catalog() -> Option<&'static Catalog> {
-    let pointer = slot().load(Ordering::Acquire);
-    if pointer.is_null() {
-        return None;
-    }
-    // SAFETY: `init` only publishes pointers obtained from `Box::leak` and never
-    // frees them, so a catalog that was visible before the swap stays valid.
-    Some(unsafe { &*pointer })
+fn catalog() -> Option<Arc<Catalog>> {
+    slot().read().ok()?.clone()
 }
 
 pub fn init(language: &str) {
@@ -87,13 +79,15 @@ pub fn init(language: &str) {
                 .collect()
         })
         .unwrap_or_default();
-    let catalog: &'static Catalog = Box::leak(Box::new(Catalog {
+    let catalog = Arc::new(Catalog {
         map,
         language: code,
-    }));
-    // Old catalogs are intentionally leaked: a render on another thread may
-    // still hold the previous reference, and switching languages is rare.
-    slot().swap(catalog as *const Catalog as *mut Catalog, Ordering::AcqRel);
+    });
+    // The old catalog is reclaimed when the last reader holding its `Arc`
+    // releases it; switching languages no longer leaks.
+    if let Ok(mut current) = slot().write() {
+        *current = Some(catalog);
+    }
 }
 
 pub fn language() -> String {
@@ -108,7 +102,8 @@ pub fn language() -> String {
 /// shortcut table, which uses qView's `ShortcutManager` names rather than the
 /// menu labels) can test for a namespaced key and fall back themselves.
 pub fn try_t(source: &str) -> Option<SharedString> {
-    let map = &catalog()?.map;
+    let catalog = catalog()?;
+    let map = &catalog.map;
     // Most sources have no mnemonic marker, so avoid allocating a normalized
     // key on every lookup (rendering translates labels repeatedly).
     let translated = if source.contains('&') {

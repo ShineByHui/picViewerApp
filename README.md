@@ -440,7 +440,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   generation 防竞态；动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
   按实测重采样耗时与当前帧延迟/播放速度自适应）；50ms debounce。
 - **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
-  i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`；查找走 `AtomicPtr` 快照，不加锁。
+  i18n 表存 `Arc<str>`，`t()` 返回 `SharedString`；词表整体放在 `RwLock<Option<Arc<Catalog>>>`，
+  读取短暂持读锁克隆 `Arc`，切换语言后旧词表随引用计数回收（不再永久泄漏）。
 - **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、
   目录扫描和拖放目录扫描用 `Priority::Low`，大目录扫描不会把当前图的解码与缩放挤到后面。
 - **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、
