@@ -93,7 +93,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 ### 查看器
 
 - **格式**：JPEG/PNG/GIF/WebP/TIFF/BMP/ICO；纯 Rust 解码 HEIC/HEIF、JP2/J2K、JXL、AVIF；
-  SVG/SVGZ（`usvg` + GPUI `SvgRenderer`）；EXIF 方向校正。
+  SVG/SVGZ（`usvg` + `resvg` 直接栅格化）；EXIF 方向校正。
 - **色彩**：读取内嵌 ICC。macOS 把窗口的 CAMetalLayer 标记为 Display P3 工作色域，图片像素
   和 UI 颜色都转到 P3（`AutoDetect`/`Disabled` 直接转，`Srgb` 先裁剪到 sRGB 再转），再由
   Core Animation 映射到实际显示器 profile；未标记图片按 sRGB 处理。Windows/Linux 仍是
@@ -179,6 +179,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 色彩管理 | macOS 以 Display P3 为固定工作色域（窗口层打 P3 标记，图片与 UI 颜色都转 P3，再交给系统映射到显示器）；Windows/Linux 用 sRGB | 每张图片按显示器 profile 转换并给 QImage 打标记，宽色域内容原样保留 |
 | 动画帧缩放 | 逐帧同步，单帧 4MP 预算，超出回退 GPU | 无预算 |
 | SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
+| SVG 文本 | 系统字体（resvg 栅格化），不做彩色 emoji 逐字替换 | Qt 字体渲染 |
 | 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
 | 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
 | Open Recent 图标 | 原生菜单无图标（右键菜单与窗口内菜单栏有系统图标） | 全部用 `QFileIconProvider` |

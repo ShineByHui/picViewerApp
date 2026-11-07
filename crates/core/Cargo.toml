@@ -26,6 +26,9 @@ futures = "0.3"
 # APNG frames are re-wrapped as standalone PNGs, so every frame needs a CRC32.
 crc32fast = "1"
 usvg = { version = "0.46", default-features = false }
+# SVG rasterization (usvg + tiny-skia) without the GPUI renderer; matches the
+# feature set GPUI's SvgRenderer used (text, system fonts, embedded rasters).
+resvg = "0.46"
 jxl-oxide = { version = "0.12", features = ["image"] }
 heic-decoder = "0.1"
 hayro-jpeg2000 = "0.4"

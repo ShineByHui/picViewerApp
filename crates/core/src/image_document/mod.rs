@@ -38,7 +38,7 @@ pub use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
 
 use crate::animation::{DEFAULT_LAZY_THRESHOLD, FrameProcessorFactory, FrameStore, LazyAnimation};
 use crate::errors::{ImageError, ImageErrorKind};
-use gpui_kit::{DevicePixels, RenderImage, Size, SvgRenderer, SvgSize};
+use gpui_kit::RenderImage;
 use image::{
     DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
@@ -1619,7 +1619,12 @@ mod tests {
         let document = ImageDocument::load(&path).unwrap();
         assert_eq!((document.meta.width, document.meta.height), (64, 32));
         assert_eq!(document.meta.frames, 1);
-        assert!(document.first_render().unwrap().size(0).width.0 > 0);
+        let render = document.first_render().unwrap();
+        assert!(render.size(0).width.0 > 0);
+        // The red rect must come back as straight BGRA red, guarding the
+        // premultiplied-RGBA -> BGRA conversion in the SVG rasterizer.
+        let bytes = render.as_bytes(0).unwrap();
+        assert_eq!(&bytes[..4], &[0, 0, 255, 255]);
         let _ = fs::remove_file(path);
     }
 

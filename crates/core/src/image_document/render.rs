@@ -26,7 +26,7 @@ impl DecodedFrame {
         Self::from_bgra(width, height, rgba)
     }
 
-    /// Build from bytes that are already in BGRA order (e.g. `SvgRenderer`).
+    /// Build from bytes that are already in BGRA order (e.g. the SVG rasterizer).
     pub(crate) fn from_bgra(width: u32, height: u32, bgra: Vec<u8>) -> Option<Self> {
         if bgra.len()
             != (width as usize)
@@ -38,14 +38,6 @@ impl DecodedFrame {
         Some(Self {
             buffer: image::RgbaImage::from_raw(width, height, bgra)?,
         })
-    }
-
-    /// Copy the first frame of an already-BGRA render image (SVG).
-    pub(crate) fn from_render_image(image: &RenderImage) -> Option<Self> {
-        let size = image.size(0);
-        let width = u32::try_from(size.width.0).ok()?;
-        let height = u32::try_from(size.height.0).ok()?;
-        Self::from_bgra(width, height, image.as_bytes(0)?.to_vec())
     }
 
     pub(crate) fn dimensions(&self) -> (u32, u32) {
