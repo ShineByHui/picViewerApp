@@ -150,19 +150,21 @@ pub fn render(
     if controls.minimize {
         control_row = control_row.child(control_button(
             "title-bar-minimize",
+            "Minimize",
             icons::MINIMIZE,
             palette,
             |window, _cx| window.minimize_window(),
         ));
     }
     if controls.maximize {
-        let glyph = if window.is_maximized() {
-            icons::RESTORE
+        let (label, glyph) = if window.is_maximized() {
+            ("Restore", icons::RESTORE)
         } else {
-            icons::MAXIMIZE
+            ("Maximize", icons::MAXIMIZE)
         };
         control_row = control_row.child(control_button(
             "title-bar-zoom",
+            label,
             glyph,
             palette,
             |window, _cx| window.zoom_window(),
@@ -170,6 +172,7 @@ pub fn render(
     }
     control_row = control_row.child(control_button(
         "title-bar-close",
+        "Close",
         icons::CLOSE,
         palette,
         on_close,
@@ -193,14 +196,25 @@ pub fn render(
 
 fn control_button(
     id: &'static str,
+    label: &'static str,
     glyph: &'static str,
     palette: Palette,
     on_press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let idle = gpui_kit::rgba((palette.text << 8) | CONTROL_TINT);
     let hover = gpui_kit::rgba((palette.text << 8) | CONTROL_HOVER_TINT);
+    let label: SharedString = crate::i18n::t(label).into();
+    let tooltip_label = label.clone();
     div()
         .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .tooltip(move |_, cx| {
+            cx.new(|_| ControlTooltip {
+                text: tooltip_label.clone(),
+            })
+            .into()
+        })
         .flex()
         .items_center()
         .justify_center()
@@ -218,6 +232,29 @@ fn control_button(
         )
         .child(crate::ui::widgets::icon(glyph, CONTROL_ICON, palette.text))
         .into_any_element()
+}
+
+/// Tooltip body for the window controls.
+struct ControlTooltip {
+    text: SharedString,
+}
+
+impl gpui_kit::Render for ControlTooltip {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(4.))
+            .bg(rgb(0x2C2C2E))
+            .text_size(px(11.))
+            .text_color(rgb(0xF2F2F7))
+            .whitespace_nowrap()
+            .child(self.text.clone())
+    }
 }
 
 /// Invisible handles along the window edges and corners. Without them a
