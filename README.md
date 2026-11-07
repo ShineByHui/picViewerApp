@@ -5,9 +5,10 @@
 
 - 程序名 / Cargo 包名 / 二进制：`picViewerApp`；lib crate：`picviewer`
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；默认界面语言简体中文
-- 技术栈：`gpui-kit 0.8.0`、Rust edition 2024
+- 技术栈：`gpui-kit 0.8.0`、Rust edition 2024；Cargo workspace（界面 crate + `crates/core` 纯逻辑 crate）
 - 跨平台：Trash / 恢复 / 重命名 / 文件管理器 / 隐藏文件 / 排序 / 配置目录 / 快捷键命名
-  统一走 `src/platform`；Windows/Linux 后端已实现并交叉编译验证（未实机运行）
+  统一走 `crates/core/src/platform`；Windows 已做真机视觉走查，Linux Wayland 标题栏与 zenity 对话框
+  已真机验证（回收站、窗口内菜单栏、暗色主题等待补验）
 - 打包：`scripts/bundle.sh` 一条命令出三平台产物，**不需要证书**
 - 上游参考源码：macOS `/Users/hui/code/qView`；Windows `D:\data\open-source\qView`
   （只读，基线为上游 `main`；本机记录 `b436dff`／2026-10-23，更新方法见 [AGENTS.md](AGENTS.md) §9）
@@ -127,7 +128,10 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；
   过滤器模式大小写不敏感（相机大写 `.JPG` 等扩展名同样可见）。
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
-- Open With：LaunchServices 枚举、默认应用置顶、最多 8 个 + Other…；右键菜单/选择窗口显示应用图标。
+- Open With：macOS 走 LaunchServices 枚举（默认应用置顶、右键菜单/选择窗口显示应用图标）；
+  Linux 扫描 XDG data 目录的 `.desktop` 项按文件 MIME 过滤（排除隐藏/终端项与自身），
+  启动优先 `gio launch`、失败回退解析 Exec 字段码；最多 8 个 + Other…。
+  Windows 暂未枚举关联应用，只有 Other…。
 - 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。
 - 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 菜单与最近文件、
   标题栏 proxy icon、Window 菜单窗口列表、CLI `--help/--version`。
@@ -146,13 +150,14 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   默认值、控件联动对齐 qView；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
   36 条快捷键表（双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。
 - **其他窗口**：Welcome、About、File Info、Rename…、Open URL…、删除确认、Open With、
-  Export Image、下载进度。
+  Export Image、下载进度。对话框配色跟随系统亮/暗外观（Welcome/About 恒深色）。
 
 ## 与 qView 的已知差异
 
-对照上游 `main@b436dff`（2026-10-29 复核）：
+对照上游 `main@b436dff`（2026-11-07 复核）：
 
-- 设置项：上游 `settingsmanager.cpp` 的 35 个 JSON key 与 `src/settings.rs` **完全一致**。
+- 设置项：上游 `settingsmanager.cpp` 共 35 个 JSON key，`crates/core/src/settings.rs` 实现其中 34 个；
+  唯一差异是 `updatenotifications`（更新检查功能已整体移除，不做）。
 - 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
@@ -163,7 +168,8 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
-| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows.ps1 -Installer`），Linux 有 deb（`bundle-deb.sh`）；macOS 仍只出 zip、Linux 仍缺 rpm | macOS 出 dmg、Linux 出 deb/rpm |
+| Windows Open With 应用枚举 | `actionmanager.cpp::buildOpenWithMenu` | 目前只有 Other…；macOS/Linux 已枚举 |
+| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows-installer.ps1`），Linux 有 deb（`bundle-deb.sh`）；macOS 仍只出 zip、Linux 仍缺 rpm | macOS 出 dmg、Linux 出 rpm |
 
 ### 行为不完全一致
 
@@ -204,7 +210,10 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 - Linux Wayland：GNOME 不提供服务端窗口装饰，GPUI 也不绘制客户端装饰，因此 Wayland 会话下
   应用显式请求客户端装饰，主窗口与所有对话框自绘标题栏（标题、关闭、拖动、边缘缩放；主窗口
   另有最小化/最大化按钮与双击最大化，对话框只有关闭），全屏时自动隐藏；X11/Windows/macOS
-  仍使用系统标题栏。
+  仍使用系统标题栏。窗口控件为 Firefox 风格 24px 圆形按钮，带无障碍角色/标签与本地化 tooltip；
+  标题栏激活时用强调底色、失焦恢复相邻表面色（对齐 Adwaita 的 active/backdrop），与菜单栏
+  合并为同一表面、只保留细分隔线；视口、菜单锚点、状态浮层与按图片调整窗口尺寸都会扣除
+  标题栏高度，对话框高度按标题栏补偿。
 
 ### 工程债与待办
 
@@ -214,19 +223,20 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 使用 `jpeg-decoder` 的 DCT 缩放避免全图峰值；JXL/HEIC/AVIF 没有缩放解码 API |
-| 解码线程竞争 | `jpeg-decoder` 默认走 rayon 全局池，与 GPUI executor 争核；`bench --large` 可测并发解码与重采样负载，暂未限制 rayon 线程数 |
+| 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；`bench --large` 可测并发解码与重采样负载 |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
-| 跨平台实机 | Windows/Linux 回收站、窗口内菜单栏、平台可见项未真机验证 |
+| 跨平台实机 | Windows 已做亮色 150% DPI 视觉走查（2026-11-06），Linux Wayland 标题栏与 zenity 对话框已真机验证；回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
 | 自动发布 | 暂缓：安装包、签名/公证与发布流程尚未排期 |
 
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
-1. **功能与体验收尾**：最近文件系统图标、右键菜单辅助功能等。
+1. **功能与体验收尾**：Windows Open With 枚举、最近文件系统图标、右键菜单辅助功能、
+   暗色主题走查等。
 2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样先做设计。
-3. **跨平台实机**：有 Windows/Linux 机器时再验证回收站、窗口内菜单栏、Settings 可见项。
+3. **跨平台实机**：补验 Windows/Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
 4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi/dmg、签名/公证与自动发布。
 
 ## 运行
@@ -238,6 +248,9 @@ cargo run --offline
 # 启动时显示一张或多张图片
 cargo run --offline -- docs/demo.jpg
 cargo run --offline -- docs/demo.jpg /path/to/other.png
+
+# 启动时打开文件夹：后台扫描后显示第一张图片（与拖放文件夹一致）
+cargo run --offline -- /path/to/folder
 
 # 发布构建
 cargo build --release --offline
@@ -260,7 +273,9 @@ cargo run --offline -- --about
 配置：
 
 ```text
-~/Library/Application Support/picViewerApp/settings.json
+macOS   ~/Library/Application Support/picViewerApp/settings.json
+Windows %APPDATA%\picViewerApp\settings.json
+Linux   ~/.config/picViewerApp/settings.json（或 $XDG_CONFIG_HOME/picViewerApp/）
 ```
 
 `PICVIEWER_CONFIG_DIR=/some/dir` 可覆盖；删除配置目录可重新体验首次启动 Welcome。
@@ -281,37 +296,48 @@ cargo run --offline --example snapshot --features snapshot
 
 ## 工程结构
 
+Cargo workspace：根 crate `picViewerApp`（lib 名 `picviewer`）只做 GPUI 界面与窗口编排；
+纯逻辑在 `crates/core`（lib 名 `picviewer_core`），通过根 lib.rs 的 `pub use` 保持
+`crate::settings` / `picviewer::image_document` 等历史路径不变。改 UI 不再重编解码/平台层。
+
 ```text
+crates/core/         picviewer-core：不依赖窗口系统的纯逻辑（仍链接 gpui-kit 的数据类型）
+  src/
+    errors.rs        ImageError / FileOpError / PlatformError
+    consts.rs        APP_NAME / APP_VERSION / VIEWER_BG（两个 crate 共用）
+    exporter.rs      Save Image As 的编码与缩放（PNG/JPEG/WebP）
+    shortcuts.rs     36 条快捷键、平台化显示、Settings 显示名
+    settings.rs      qView 设置项与 JSON 持久化
+    image_document/  门面、加载编排、元数据/探测/静态/动画/特殊格式解码
+      apng.rs        APNG 分块解析/合成/按需解码
+      color.rs       ICC 解析、Display P3 工作色域、qcms 变换链
+    animation.rs     大动画按需解码（帧窗口 + 解码线程）
+    resample.rs      缩放重采样双后端
+    i18n.rs          翻译表加载与查找（crates/core/assets/i18n/*.json）
+    viewport.rs      适配/缩放/平移数学
+    folder.rs        目录扫描、排序、前后导航
+    platform/        Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框/Open With
+    migration.rs     macOS qView 偏好首次启动迁移
+    logging.rs       PICVIEWER_LOG 分级日志与 log_* 宏
 src/
   main.rs            入口
   windows/           启动、窗口路由、对话框、文件操作、导出与下载
   app_state.rs       全局偏好、命令状态、窗口/对话框注册表
-  errors.rs          ImageError / FileOpError / PlatformError
-  exporter.rs        Save Image As 的编码与缩放（PNG/JPEG/WebP）
   app_menu.rs        原生菜单栏、Dock 菜单、Window 菜单
   actions.rs         Action 定义与动态键位注册
-  shortcuts.rs       36 条快捷键、平台化显示、Settings 显示名
-  settings.rs        qView 设置项与 JSON 持久化
-  theme.rs           配色、尺寸、Material 图标码位
-  image_document/    门面、加载编排、元数据/探测/静态/动画/特殊格式解码
-    apng.rs          APNG 分块解析/合成/按需解码
-    color.rs         ICC 解析、Display P3 工作色域、qcms 变换链
-  animation.rs       大动画按需解码（帧窗口 + 解码线程）
-  resample.rs        缩放重采样双后端
-  i18n.rs            翻译表加载与查找（assets/i18n/*.json）
-  viewport.rs        适配/缩放/平移数学
-  folder.rs          目录扫描、排序、前后导航
-  platform/          Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框
+  theme.rs           配色、尺寸、Material 图标码位（常量 re-export 自 core::consts）
   temp_file.rs       旧版临时图片文件名的识别（仅启动清理使用）
+  net.rs             ureq HTTP 客户端（Open URL 下载）
   main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
                      session/service/document_controller/viewport/resample/playback/chrome 控制器；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
-  ui/                窗口 facade、自绘菜单、表单控件
+  ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
+                     Wayland 自绘标题栏（title_bar）
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
 examples/snapshot.rs 全界面截图
 fuzz/                解码器模糊测试（独立 crate，cargo-fuzz + nightly）
-assets/              字体、i18n、图标
+assets/              字体、图标（i18n 词表在 crates/core/assets/i18n/）
 docs/demo.jpg        示例图片
 ```
 
@@ -347,7 +373,7 @@ Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列�
 ### 平台层
 
 Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、配置目录、平台文案、快捷键格式
-统一走 `src/platform/Platform`。macOS 用 `NSFileManager`/CoreFoundation，文件选择用
+统一走 `crates/core/src/platform` 的 `Platform` trait。macOS 用 `NSFileManager`/CoreFoundation，文件选择用
 `NSOpenPanel`/`NSSavePanel`；Windows/Linux 用 `trash` crate（Shell API / freedesktop），
 撤销通过原路径 restore。新增平台能力时扩展 trait，不要在 UI 代码里散落 `cfg(target_os)`。
 文件选择由 `FileDialogs` 子 trait 提供：返回 `None` 时调用方回退到 GPUI 的
@@ -439,8 +465,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 
 ```bash
 cargo build
-cargo test --lib          # 155 passed + 6 ignored
-cargo test                # macOS 上 tests/menu_bar.rs 为 0 例（见下）
+cargo test --workspace --lib   # 193 例（含 6 例 ignored；平台用例按系统条件编译）
+cargo test --workspace         # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```
 
@@ -451,15 +477,21 @@ cargo clippy --all-targets
 - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级、键盘导航和
   Reload 强制重扫（目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
   上无法打开目录句柄设置时间戳。
+- `tests/settings_edit.rs`、`tests/export_edit.rs`、`tests/window_size_options.rs` 是
+  GPUI 接线测试：设置/导出的数值框输入与粘贴必须落到应用后的偏好和编码参数，
+  窗口尺寸上下限下拉互相过滤。
+- `tests/i18n.rs` 扫描源码中的 `t("…")` 等字面量，守护简中翻译表不缺词条；
+  `tests/viewer_flow.rs` 做目录扫描 → 解码 → 变换 → 动画的跨模块集成检查。
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
-  Windows/Linux 尚未实机运行。
+  Windows 已完成亮色 150% DPI 的真实窗口视觉走查（2026-11-06），Linux Wayland 自绘标题栏
+  与 zenity 对话框已真机验证（2026-11）；回收站、窗口内菜单栏与暗色主题仍待补验。
 - 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
   GPUI 交互仍需真机验证。
 - 色彩：用 sRGB 色块图与 Display P3 色块图分别对比 qView 截图，P3 层标记后同一张图的
   八个色块逐通道一致（误差 ≤1）；宽色域 P3 原色也一致。无头渲染走
   `use_srgb_working_space()`，不做 P3 转换。
 - `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
-  `check-cross.yml` 额外验证 `src/platform` 的三目标编译。
+  `check-cross.yml` 额外验证 `crates/core/src/platform` 的三目标编译。
   Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
   `libxkbcommon-x11`、`libvulkan`、`pkg-config`。
 - workflow 已提交，但尚未在真实 runner 上跑过。
