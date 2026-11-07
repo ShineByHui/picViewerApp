@@ -110,6 +110,7 @@ impl gpui_kit::Render for WelcomeDialog {
             // The welcome window is always dark, so its title bar is too.
             i18n::t("Welcome"),
             crate::theme::Palette::dark_for_window(window),
+            0x212121,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }

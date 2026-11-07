@@ -233,6 +233,7 @@ impl gpui_kit::Render for OpenWithDialog {
                 .into_any_element(),
             i18n::t("Open With"),
             palette,
+            palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }

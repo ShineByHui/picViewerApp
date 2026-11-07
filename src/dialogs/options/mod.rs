@@ -605,6 +605,7 @@ impl gpui_kit::Render for OptionsDialog {
                 .into_any_element(),
             crate::i18n::t("Settings"),
             palette,
+            palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
             |window, cx| {
                 // Same cleanup as the native close path above.

@@ -195,6 +195,7 @@ impl gpui_kit::Render for ProgressDialog {
                 .into_any_element(),
             crate::i18n::t("Open URL..."),
             palette,
+            palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
             move |window, _cx| {
                 // Closing the window must abort the transfer as well.

@@ -247,6 +247,7 @@ impl gpui_kit::Render for MessageDialog {
             root.child(div().flex_1()).child(footer).into_any_element(),
             crate::i18n::t(title),
             palette,
+            palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }

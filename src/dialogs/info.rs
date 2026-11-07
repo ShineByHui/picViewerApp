@@ -250,6 +250,7 @@ impl gpui_kit::Render for InfoDialog {
                 .into_any_element(),
             crate::i18n::t("File Info"),
             palette,
+            palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }

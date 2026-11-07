@@ -358,6 +358,7 @@ impl gpui_kit::Render for PromptDialog {
                 .into_any_element(),
             i18n::t(self.title()),
             palette,
+            palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }

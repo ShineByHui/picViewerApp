@@ -316,9 +316,9 @@ impl MainWindow {
                 window,
                 self.window_title(&settings),
                 palette,
+                palette.menu_bg,
                 crate::ui::title_bar::MAIN_CONTROLS,
                 crate::ui::title_bar::close_window,
-                !menu_bar_visible,
             ));
         }
         if menu_bar_visible {

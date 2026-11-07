@@ -88,14 +88,16 @@ pub fn close_window(window: &mut Window, _cx: &mut App) {
     crate::ui::window::hide_window(window);
 }
 
-/// Build the title bar strip.
+/// Build the title bar strip. `background` should match the surface directly
+/// below (menu bar or dialog body): Chrome-style chrome is one colour with a
+/// single hairline, not a second shade.
 pub fn render(
     window: &Window,
     title: impl Into<SharedString>,
     palette: Palette,
+    background: u32,
     controls: Controls,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
-    divider: bool,
 ) -> AnyElement {
     let title: SharedString = title.into();
 
@@ -168,22 +170,20 @@ pub fn render(
         on_close,
     ));
 
-    let mut bar = div()
+    div()
         .flex()
         .flex_none()
         .items_center()
         .w_full()
         .h(px(HEIGHT))
-        .bg(rgb(palette.menu_bg))
+        .bg(rgb(background))
+        // One hairline separates the title strip from whatever follows
+        // (menu bar or dialog body), matching Clash Verge / Firefox chrome.
+        .border_b(px(1.))
+        .border_color(rgb(palette.separator))
         .child(drag_area)
-        .child(control_row);
-    if divider {
-        // Merged with the menu bar below, only the menu bar keeps a border.
-        bar = bar
-            .border_b(px(1.))
-            .border_color(rgb(palette.menu_separator));
-    }
-    bar.into_any_element()
+        .child(control_row)
+        .into_any_element()
 }
 
 fn control_button(
@@ -314,9 +314,18 @@ pub fn wrap(
     content: AnyElement,
     title: impl Into<SharedString>,
     palette: Palette,
+    background: u32,
     controls: Controls,
 ) -> AnyElement {
-    wrap_with_close(window, content, title, palette, controls, close_window)
+    wrap_with_close(
+        window,
+        content,
+        title,
+        palette,
+        background,
+        controls,
+        close_window,
+    )
 }
 
 /// Like [`wrap`], but lets the dialog run its own cleanup when the close
@@ -326,6 +335,7 @@ pub fn wrap_with_close(
     content: AnyElement,
     title: impl Into<SharedString>,
     palette: Palette,
+    background: u32,
     controls: Controls,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -336,7 +346,9 @@ pub fn wrap_with_close(
         .flex()
         .flex_col()
         .size_full()
-        .child(render(window, title, palette, controls, on_close, true))
+        .child(render(
+            window, title, palette, background, controls, on_close,
+        ))
         .child(div().flex_1().min_h(px(0.)).child(content))
         .into_any_element()
 }

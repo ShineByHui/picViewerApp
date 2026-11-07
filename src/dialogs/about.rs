@@ -90,6 +90,7 @@ impl gpui_kit::Render for AboutDialog {
                 .into_any_element(),
             i18n::t("About"),
             crate::theme::Palette::dark_for_window(window),
+            0x212121,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }
