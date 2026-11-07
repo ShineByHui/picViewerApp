@@ -227,9 +227,33 @@ impl MainWindow {
     pub fn with_image(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut window = Self::new(cx);
         window.chrome.launched_with_image = true;
-        // Decode in the background so the window appears immediately; the
-        // viewer shows its loading state until the first frame is installed.
-        window.open_path(path, true, cx);
+        if path.is_dir() {
+            // A directory argument means "open its first image". Scan off the
+            // UI thread: large and network folders would otherwise freeze
+            // window creation. The folder scan in `open_path` then fills in
+            // navigation around the chosen file.
+            let settings = app_state::state(cx).settings().clone();
+            cx.spawn(async move |this, cx| {
+                let first = cx
+                    .background_executor()
+                    .spawn(async move {
+                        Folder::scan_directory(&path, &settings)
+                            .and_then(|folder| folder.entries().first().cloned())
+                    })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if let Some(first) = first {
+                        this.open_path(first, true, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        } else {
+            // Decode in the background so the window appears immediately; the
+            // viewer shows its loading state until the first frame is installed.
+            window.open_path(path, true, cx);
+        }
         window
     }
 
