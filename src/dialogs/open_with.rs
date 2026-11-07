@@ -247,6 +247,7 @@ fn icons_for(apps: &[OpenWithApp]) -> Vec<Option<Arc<RenderImage>>> {
                 .and_then(|(width, height, rgba)| {
                     crate::image_document::render_image_from_rgba(width, height, rgba)
                 })
+                .map(|frame| crate::frame_bridge::gpu(&frame))
         })
         .collect()
 }

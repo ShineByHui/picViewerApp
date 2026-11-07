@@ -2,12 +2,12 @@ use super::*;
 
 /// One decoded frame in GPUI's BGRA byte order.
 ///
-/// Decoders produce this instead of `RenderImage`, so decoding stays testable
-/// (and fuzzable) without the renderer and every RGBA→BGRA conversion happens
-/// at one boundary.
+/// Decoders produce this instead of a renderer frame, so decoding stays
+/// testable (and fuzzable) without the renderer and every RGBA→BGRA conversion
+/// happens at one boundary.
 pub(crate) struct DecodedFrame {
-    /// An `RgbaImage` whose bytes are already BGRA; `RenderImage` reads the
-    /// buffer as-is.
+    /// An `RgbaImage` whose bytes are already BGRA; the renderer frame reads
+    /// the buffer as-is.
     buffer: image::RgbaImage,
 }
 
@@ -63,16 +63,16 @@ impl DecodedFrame {
         self.buffer.as_mut()
     }
 
-    pub(crate) fn into_render(self) -> Arc<RenderImage> {
-        Arc::new(RenderImage::new(vec![Frame::new(self.buffer)]))
+    pub(crate) fn into_frame(self) -> Arc<dyn FrameImage> {
+        crate::frame::wrap(Frame::new(self.buffer))
     }
 }
 
 pub(crate) fn render_decoded_frames(frames: Vec<DecodedFrame>) -> FrameStore {
-    FrameStore::All(frames.into_iter().map(DecodedFrame::into_render).collect())
+    FrameStore::All(frames.into_iter().map(DecodedFrame::into_frame).collect())
 }
 
-/// Wrap raw RGBA pixels (e.g. an application icon) in a `RenderImage`.
+/// Wrap raw RGBA pixels (e.g. an application icon) in a renderer frame.
 ///
 /// The bytes are sRGB; they are converted into the window's working color
 /// space so file icons keep their intended saturation on a tagged layer.
@@ -80,7 +80,7 @@ pub fn render_image_from_rgba(
     width: u32,
     height: u32,
     mut rgba: Vec<u8>,
-) -> Option<Arc<RenderImage>> {
+) -> Option<Arc<dyn FrameImage>> {
     if rgba.len()
         != (width as usize)
             .saturating_mul(height as usize)
@@ -91,7 +91,7 @@ pub fn render_image_from_rgba(
     crate::image_document::convert_ui_rgba(&mut rgba);
     swap_rgba_to_bgra_bytes(&mut rgba);
     let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+    Some(crate::frame::wrap(Frame::new(buffer)))
 }
 pub(crate) fn swap_rgba_to_bgra_bytes(buffer: &mut [u8]) {
     for pixel in buffer.as_chunks_mut::<4>().0 {
@@ -99,12 +99,7 @@ pub(crate) fn swap_rgba_to_bgra_bytes(buffer: &mut [u8]) {
     }
 }
 pub(crate) fn render_frames(frames: Vec<Frame>) -> FrameStore {
-    FrameStore::All(
-        frames
-            .into_iter()
-            .map(|frame| Arc::new(RenderImage::new(vec![frame])))
-            .collect(),
-    )
+    FrameStore::All(frames.into_iter().map(crate::frame::wrap).collect())
 }
 pub(crate) fn swap_rgba_to_bgra(buffer: &mut image::RgbaImage) {
     for pixel in buffer.as_chunks_mut::<4>().0 {

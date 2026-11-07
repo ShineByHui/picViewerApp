@@ -2,6 +2,7 @@ pub mod actions;
 pub mod app_menu;
 pub mod app_state;
 pub mod dialogs;
+pub mod frame_bridge;
 pub mod i18n;
 pub mod main_window;
 pub mod net;

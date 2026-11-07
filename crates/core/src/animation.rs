@@ -3,8 +3,8 @@
 //! Long or high-resolution animations are kept as compressed bytes plus a small
 //! window of decoded frames. A dedicated worker thread owns the (not `Send`)
 //! `image` frame iterator and decodes sequentially on request; the UI only ever
-//! touches `Arc<RenderImage>`s in the shared window, so switching frames stays a
-//! pointer clone.
+//! touches `Arc<dyn FrameImage>`s in the shared window, so switching frames
+//! stays a pointer clone.
 
 use std::{
     collections::BTreeMap,
@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::RenderImage;
+use crate::frame::{self, FrameImage};
 use image::{
     AnimationDecoder, Frame, ImageFormat, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
@@ -45,19 +45,19 @@ pub type FrameProcessorFactory = Arc<dyn Fn() -> Box<dyn FnMut(Frame) -> Frame> 
 /// Every decoded frame, either fully materialised or lazily produced.
 #[derive(Clone)]
 pub enum FrameStore {
-    All(Vec<Arc<RenderImage>>),
+    All(Vec<Arc<dyn FrameImage>>),
     Lazy(Arc<LazyAnimation>),
 }
 
 impl FrameStore {
-    pub fn frame(&self, index: usize) -> Option<Arc<RenderImage>> {
+    pub fn frame(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
         match self {
             Self::All(frames) => frames.get(index).cloned(),
             Self::Lazy(lazy) => lazy.frame(index),
         }
     }
 
-    pub fn first(&self) -> Option<Arc<RenderImage>> {
+    pub fn first(&self) -> Option<Arc<dyn FrameImage>> {
         match self {
             Self::All(frames) => frames.first().cloned(),
             Self::Lazy(lazy) => lazy.frame(0),
@@ -78,7 +78,7 @@ impl FrameStore {
     }
 
     /// Blocking lookup used by Save Frame As / Copy, which need one exact frame.
-    pub fn frame_blocking(&self, index: usize) -> Option<Arc<RenderImage>> {
+    pub fn frame_blocking(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
         match self {
             Self::All(frames) => frames.get(index).cloned(),
             Self::Lazy(lazy) => lazy.ensure(index),
@@ -94,7 +94,7 @@ impl FrameStore {
 
     /// Every texture this store currently owns, for releasing sprite-atlas
     /// entries when the document is replaced.
-    pub fn images(&self) -> Vec<Arc<RenderImage>> {
+    pub fn images(&self) -> Vec<Arc<dyn FrameImage>> {
         match self {
             Self::All(frames) => frames.clone(),
             Self::Lazy(lazy) => lazy.images(),
@@ -102,7 +102,7 @@ impl FrameStore {
     }
 
     /// Frames evicted by a lazy decoder since the last call.
-    pub fn take_evicted(&self) -> Vec<Arc<RenderImage>> {
+    pub fn take_evicted(&self) -> Vec<Arc<dyn FrameImage>> {
         match self {
             Self::All(_) => Vec::new(),
             Self::Lazy(lazy) => lazy.take_evicted(),
@@ -194,41 +194,33 @@ fn swap_to_bgra(buffer: &mut RgbaImage) {
     }
 }
 
-fn render_bytes(frame: &Arc<RenderImage>) -> u64 {
-    let size = frame.size(0);
-    (size.width.0.max(0) as u64)
-        .saturating_mul(size.height.0.max(0) as u64)
-        .saturating_mul(4)
+fn render_bytes(frame: &Arc<dyn FrameImage>) -> u64 {
+    let (width, height) = frame.size();
+    (width as u64).saturating_mul(height as u64).saturating_mul(4)
 }
 
-fn render_to_rgba(frame: &Arc<RenderImage>) -> Option<RgbaImage> {
-    let size = frame.size(0);
-    let width = u32::try_from(size.width.0).ok()?;
-    let height = u32::try_from(size.height.0).ok()?;
-    let mut bytes = frame.as_bytes(0)?.to_vec();
+fn render_to_rgba(frame: &Arc<dyn FrameImage>) -> Option<RgbaImage> {
+    let (width, height) = frame.size();
+    let mut bytes = frame.bgra().to_vec();
     for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     RgbaImage::from_raw(width, height, bytes)
 }
 
-fn bgra_to_render(frame: Frame) -> Arc<RenderImage> {
-    Arc::new(RenderImage::new(vec![frame]))
-}
-
-fn rgba_to_render(mut rgba: RgbaImage) -> Arc<RenderImage> {
+fn rgba_to_render(mut rgba: RgbaImage) -> Arc<dyn FrameImage> {
     swap_to_bgra(&mut rgba);
-    Arc::new(RenderImage::new(vec![Frame::new(rgba)]))
+    frame::wrap(Frame::new(rgba))
 }
 
 /// Decoded frames around the playhead, keyed by frame index.
 struct FrameWindow {
-    frames: BTreeMap<usize, Arc<RenderImage>>,
+    frames: BTreeMap<usize, Arc<dyn FrameImage>>,
     capacity: usize,
     /// Frames evicted by the decoder worker. The UI drains these to release
     /// their sprite-atlas entries; dropping the `Arc` alone would leave the
     /// GPU textures resident.
-    evicted: Vec<Arc<RenderImage>>,
+    evicted: Vec<Arc<dyn FrameImage>>,
 }
 
 impl FrameWindow {
@@ -240,11 +232,11 @@ impl FrameWindow {
         }
     }
 
-    fn get(&self, index: usize) -> Option<Arc<RenderImage>> {
+    fn get(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
         self.frames.get(&index).cloned()
     }
 
-    fn insert(&mut self, index: usize, frame: Arc<RenderImage>) {
+    fn insert(&mut self, index: usize, frame: Arc<dyn FrameImage>) {
         self.frames.insert(index, frame);
         // Evict by distance from the newest frame, not by key order: after a
         // backwards seek the freshly decoded low indices must stay resident.
@@ -263,7 +255,7 @@ impl FrameWindow {
         }
     }
 
-    fn nearest(&self, index: usize) -> Option<Arc<RenderImage>> {
+    fn nearest(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
         // Prefer a decoded frame at or before the playhead; when the playhead
         // wrapped to 0, fall back to the tail (the previous loop's last frame)
         // instead of jumping forward to the next one.
@@ -274,7 +266,7 @@ impl FrameWindow {
             .map(|(_, frame)| frame.clone())
     }
 
-    fn entries(&self) -> Vec<(usize, Arc<RenderImage>)> {
+    fn entries(&self) -> Vec<(usize, Arc<dyn FrameImage>)> {
         self.frames.iter().map(|(i, f)| (*i, f.clone())).collect()
     }
 
@@ -282,7 +274,7 @@ impl FrameWindow {
         self.frames.values().map(render_bytes).sum()
     }
 
-    fn images(&self) -> Vec<Arc<RenderImage>> {
+    fn images(&self) -> Vec<Arc<dyn FrameImage>> {
         self.frames
             .values()
             .chain(self.evicted.iter())
@@ -290,7 +282,7 @@ impl FrameWindow {
             .collect()
     }
 
-    fn take_evicted(&mut self) -> Vec<Arc<RenderImage>> {
+    fn take_evicted(&mut self) -> Vec<Arc<dyn FrameImage>> {
         std::mem::take(&mut self.evicted)
     }
 }
@@ -328,7 +320,7 @@ impl LazyAnimation {
     ) -> Arc<Self> {
         let mut window = FrameWindow::new(WINDOW);
         for (index, frame) in seed.into_iter().take(WINDOW).enumerate() {
-            window.insert(index, bgra_to_render(frame));
+            window.insert(index, frame::wrap(frame));
         }
         Arc::new(Self {
             bytes,
@@ -348,7 +340,7 @@ impl LazyAnimation {
     }
 
     /// Current frame, or the closest decoded one while the worker catches up.
-    pub fn frame(&self, index: usize) -> Option<Arc<RenderImage>> {
+    pub fn frame(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
         if let Some(frame) = self.window.lock().ok().and_then(|w| w.get(index)) {
             return Some(frame);
         }
@@ -364,7 +356,7 @@ impl LazyAnimation {
     }
 
     /// Resident frames plus any that were evicted but not released yet.
-    pub(crate) fn images(&self) -> Vec<Arc<RenderImage>> {
+    pub(crate) fn images(&self) -> Vec<Arc<dyn FrameImage>> {
         self.window
             .lock()
             .map(|window| window.images())
@@ -373,7 +365,7 @@ impl LazyAnimation {
 
     /// Frames the worker evicted since the last call. The window releases
     /// their sprite-atlas entries on its next render.
-    pub(crate) fn take_evicted(&self) -> Vec<Arc<RenderImage>> {
+    pub(crate) fn take_evicted(&self) -> Vec<Arc<dyn FrameImage>> {
         self.window
             .lock()
             .map(|mut window| window.take_evicted())
@@ -414,7 +406,7 @@ impl LazyAnimation {
     }
 
     /// Block until `index` is decoded; used by Save Frame As / Copy.
-    pub fn ensure(&self, index: usize) -> Option<Arc<RenderImage>> {
+    pub fn ensure(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
         if let Some(frame) = self.window.lock().ok().and_then(|w| w.get(index)) {
             return Some(frame);
         }
@@ -573,7 +565,7 @@ impl Worker {
                 swap_to_bgra(&mut buffer);
                 let frame = processor(Frame::new(buffer));
                 let buffer = self.orientation.apply(frame.into_buffer());
-                let render = bgra_to_render(Frame::new(buffer));
+                let render = frame::wrap(Frame::new(buffer));
                 if let Ok(mut window) = self.window.lock() {
                     window.insert(next, render);
                 }
@@ -710,7 +702,7 @@ mod tests {
         assert!(window.get(0).is_none(), "oldest frame is evicted");
         assert!(window.get(2).is_some());
         let nearest = window.nearest(1).expect("nearest frame");
-        assert_eq!(nearest.size(0).width.0, 3);
+        assert_eq!(nearest.size().0, 3);
     }
 
     #[test]

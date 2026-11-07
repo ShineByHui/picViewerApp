@@ -158,6 +158,7 @@ impl AppState {
 }
 
 pub fn init(cx: &mut App) {
+    crate::frame_bridge::init();
     cx.set_global(AppState::new());
 }
 

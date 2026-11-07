@@ -20,9 +20,11 @@ fn cached_icon_image(
         if let Some(icon) = cache.borrow().get(path) {
             return icon.clone();
         }
-        let icon = load().and_then(|(width, height, rgba)| {
-            crate::image_document::render_image_from_rgba(width, height, rgba)
-        });
+        let icon = load()
+            .and_then(|(width, height, rgba)| {
+                crate::image_document::render_image_from_rgba(width, height, rgba)
+            })
+            .map(|frame| gpu(&frame));
         let mut cache = cache.borrow_mut();
         if cache.len() >= 64 {
             cache.clear();

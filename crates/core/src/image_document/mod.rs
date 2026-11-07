@@ -38,7 +38,7 @@ pub use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
 
 use crate::animation::{DEFAULT_LAZY_THRESHOLD, FrameProcessorFactory, FrameStore, LazyAnimation};
 use crate::errors::{ImageError, ImageErrorKind};
-use gpui_kit::RenderImage;
+use crate::frame::FrameImage;
 use image::{
     DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
@@ -128,7 +128,7 @@ pub struct ImageDocument {
     pub origin: DocumentOrigin,
     pub name: String,
     pub meta: ImageMeta,
-    /// One `RenderImage` per frame (or a lazily decoded store for big
+    /// One decoded frame per entry (or a lazily decoded store for big
     /// animations). Frame lookups hand out `Arc` clones, never pixel copies.
     frames: FrameStore,
     /// Dimensions actually stored in `frames`; smaller than `meta` for a proxy.
@@ -178,13 +178,7 @@ impl ImageDocument {
     ) -> Self {
         let (decoded_width, decoded_height) = frames
             .first()
-            .and_then(|image| {
-                let size = image.size(0);
-                Some((
-                    u32::try_from(size.width.0).ok()?,
-                    u32::try_from(size.height.0).ok()?,
-                ))
-            })
+            .map(|image| image.size())
             .unwrap_or((meta.width, meta.height));
         Self {
             origin: DocumentOrigin::File(path),
@@ -635,12 +629,12 @@ impl ImageDocument {
     /// GPUI keeps a painted image in the window's sprite atlas until
     /// `drop_image` is called; releasing the document must hand these back so
     /// the GPU memory goes with them.
-    pub fn render_images(&self) -> Vec<Arc<RenderImage>> {
+    pub fn render_images(&self) -> Vec<Arc<dyn FrameImage>> {
         self.frames.images()
     }
 
     /// Frames a lazy decoder evicted since the last call.
-    pub fn take_evicted_images(&self) -> Vec<Arc<RenderImage>> {
+    pub fn take_evicted_images(&self) -> Vec<Arc<dyn FrameImage>> {
         self.frames.take_evicted()
     }
 
@@ -676,7 +670,7 @@ impl ImageDocument {
     }
 
     /// The frame handed to `img()` for still images.
-    pub fn first_render(&self) -> Option<Arc<RenderImage>> {
+    pub fn first_render(&self) -> Option<Arc<dyn FrameImage>> {
         self.frames.first()
     }
 
@@ -731,7 +725,7 @@ impl ImageDocument {
     /// Render a single frame for the viewer's animation controls. Frames are
     /// stored individually (or fetched from the lazy window), so this is an
     /// `Arc` clone, not a pixel copy.
-    pub fn frame_image(&self, index: usize) -> Option<Arc<RenderImage>> {
+    pub fn frame_image(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
         self.frames.frame(index)
     }
 
@@ -748,10 +742,8 @@ impl ImageDocument {
     pub fn frame_rgba(&self, index: usize) -> Option<image::RgbaImage> {
         // Save/Copy need one exact frame, so block for lazily decoded ones.
         let frame = self.frames.frame_blocking(index)?;
-        let size = frame.size(0);
-        let width = u32::try_from(size.width.0).ok()?;
-        let height = u32::try_from(size.height.0).ok()?;
-        let mut rgba = frame.as_bytes(0)?.to_vec();
+        let (width, height) = frame.size();
+        let mut rgba = frame.bgra().to_vec();
         for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
@@ -827,8 +819,8 @@ mod tests {
         let document = ImageDocument::load(&path).unwrap();
         assert_eq!((document.meta.width, document.meta.height), (7, 3));
         assert_eq!(document.frame_count(), None);
-        assert_eq!(document.first_render().unwrap().size(0).width.0, 7);
-        assert_eq!(document.first_render().unwrap().size(0).height.0, 3);
+        assert_eq!(document.first_render().unwrap().size().0, 7);
+        assert_eq!(document.first_render().unwrap().size().1, 3);
 
         let _ = fs::remove_file(path);
     }
@@ -948,8 +940,8 @@ mod tests {
         assert_eq!(document.meta.frames, 2);
         assert_eq!(document.delays.len(), 2);
         let frame = document.frame_image(1).unwrap();
-        assert_eq!(frame.size(0).width.0, 4);
-        assert_eq!(frame.size(0).height.0, 3);
+        assert_eq!(frame.size().0, 4);
+        assert_eq!(frame.size().1, 3);
         assert!(document.frame_png_bytes(1).is_some());
         let _ = fs::remove_file(path);
     }
@@ -1085,7 +1077,7 @@ mod tests {
 
         // Second frame is BGRA blue, not the first frame's red.
         let frame = document.frame_image(1).unwrap();
-        let bytes = frame.as_bytes(0).unwrap();
+        let bytes = frame.bgra();
         assert_eq!(&bytes[0..4], &[255, 0, 0, 255]);
 
         // Frames are stored individually: looking one up is an Arc clone, and
@@ -1131,7 +1123,7 @@ mod tests {
         let document = ImageDocument::load(&path).unwrap();
 
         let frame = document.frame_image(1).unwrap();
-        let bytes = frame.as_bytes(0).unwrap();
+        let bytes = frame.bgra();
         let pixel = |x: u32, y: u32| -> [u8; 4] {
             let offset = ((y * 4 + x) * 4) as usize;
             bytes[offset..offset + 4].try_into().unwrap()
@@ -1344,7 +1336,7 @@ mod tests {
 
         // The first frames are seeded, so rendering starts immediately (BGRA).
         let first = lazy.frame_image(0).expect("seeded first frame");
-        let first_pixels = first.as_bytes(0).unwrap();
+        let first_pixels = first.bgra();
         assert_eq!(&first_pixels[0..4], &[210, 40, 0, 255]);
 
         // Frame 7 lies beyond the seed window; `frame_rgba` blocks until the
@@ -1410,7 +1402,7 @@ mod tests {
 
         // Seeded first frame is BGRA (RGBA [0,10,200] -> [200,10,0]).
         let first = lazy.frame_image(0).unwrap();
-        assert_eq!(&first.as_bytes(0).unwrap()[0..4], &[200, 10, 0, 255]);
+        assert_eq!(&first.bgra()[0..4], &[200, 10, 0, 255]);
 
         // Frame 7 is composed by the worker.
         let seventh = lazy.frame_rgba(7).unwrap();
@@ -1595,7 +1587,7 @@ mod tests {
         let document = ImageDocument::load(&path).unwrap();
         assert_eq!(document.meta.frames, 1);
         let frame = document.frame_image(0).unwrap();
-        assert_eq!(&frame.as_bytes(0).unwrap()[0..4], &[30, 20, 10, 255]);
+        assert_eq!(&frame.bgra()[0..4], &[30, 20, 10, 255]);
         let _ = fs::remove_file(path);
     }
 
@@ -1620,10 +1612,10 @@ mod tests {
         assert_eq!((document.meta.width, document.meta.height), (64, 32));
         assert_eq!(document.meta.frames, 1);
         let render = document.first_render().unwrap();
-        assert!(render.size(0).width.0 > 0);
+        assert!(render.size().0 > 0);
         // The red rect must come back as straight BGRA red, guarding the
         // premultiplied-RGBA -> BGRA conversion in the SVG rasterizer.
-        let bytes = render.as_bytes(0).unwrap();
+        let bytes = render.bgra();
         assert_eq!(&bytes[..4], &[0, 0, 255, 255]);
         let _ = fs::remove_file(path);
     }

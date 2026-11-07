@@ -73,7 +73,7 @@ fn opens_navigates_and_rotates_through_a_folder() {
     let animation = ImageDocument::load(&next).unwrap();
     assert!(animation.is_animated());
     assert_eq!(animation.meta.frames, 2);
-    assert_eq!(animation.frame_image(1).unwrap().size(0).width.0, 4);
+    assert_eq!(animation.frame_image(1).unwrap().size().0, 4);
 
     let last = folder.step(1, false).expect("last file");
     assert_eq!(last, b);

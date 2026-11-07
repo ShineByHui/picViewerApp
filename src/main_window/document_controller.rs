@@ -337,7 +337,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(previous) = self.session.proxy_backup.take() {
-            release_images(previous.render_images(), cx);
+            release_images(gpu_all(previous.render_images()), cx);
         }
         let bytes = backup
             .as_ref()
@@ -459,7 +459,7 @@ impl MainWindow {
         let bytes = backup.memory_estimate();
         if let Some(previous) = self.session.document.replace(backup) {
             // The full-resolution texture goes back to the GPU atlas.
-            release_images(previous.render_images(), cx);
+            release_images(gpu_all(previous.render_images()), cx);
         }
         self.service.set_current_document_bytes(bytes);
         self.resample.target = None;
@@ -682,7 +682,7 @@ impl MainWindow {
         if let Some(previous) = self.session.document.replace(document.clone()) {
             // Release the previous image's GPU texture; the next frame draws
             // the document installed here.
-            release_images(previous.render_images(), cx);
+            release_images(gpu_all(previous.render_images()), cx);
         }
         self.service
             .set_current_document_bytes(document.memory_estimate());
@@ -759,7 +759,7 @@ impl MainWindow {
         self.adopt_pending_path();
         self.session.loading = false;
         if let Some(previous) = self.session.document.take() {
-            release_images(previous.render_images(), cx);
+            release_images(gpu_all(previous.render_images()), cx);
         }
         self.set_proxy_backup(None, cx);
         self.service.set_current_document_bytes(0);

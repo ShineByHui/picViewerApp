@@ -25,6 +25,8 @@ use gpui_kit::{
     Window, div, img, prelude::*, px, rgb, size,
 };
 
+use crate::frame_bridge::{GpuFrame, gpu, gpu_all};
+
 mod actions;
 mod animation;
 mod chrome;
@@ -636,14 +638,14 @@ impl MainWindow {
                     self.service.clear_cache();
                 }
                 if let Some(previous) = self.session.document.replace(transformed.clone()) {
-                    release_images(previous.render_images(), cx);
+                    release_images(gpu_all(previous.render_images()), cx);
                 }
                 self.service
                     .set_current_document_bytes(transformed.memory_estimate());
                 if let Some(backup) = self.session.proxy_backup.take() {
                     // Rotating rebuilds every pixel, so the old backup's
                     // textures can go as soon as the new one is ready.
-                    let images = backup.render_images();
+                    let images = gpu_all(backup.render_images());
                     let transformed_backup = backup.transformed(transform).ok();
                     release_images(images, cx);
                     self.set_proxy_backup(transformed_backup, cx);
@@ -826,7 +828,6 @@ impl MainWindow {
         else {
             return;
         };
-        let frames = frame_count as usize;
         let resample = if smooth {
             crate::resample::Resample::Smooth
         } else {
@@ -838,13 +839,13 @@ impl MainWindow {
             .background_executor()
             .spawn_with_priority(Priority::High, async move {
                 let started = Instant::now();
-                let result =
-                    crate::resample::resize_render_image(&source, width, height, resample, frames);
+                let source = GpuFrame(source);
+                let result = crate::resample::resize_frame_image(&source, width, height, resample)
+                    .map(|frame| gpu(&frame));
                 crate::log_debug!(
-                    "resample still to {}x{} ({} frame(s)) took {:?}",
+                    "resample still to {}x{} took {:?}",
                     width,
                     height,
-                    frames,
                     started.elapsed()
                 );
                 result
@@ -862,7 +863,7 @@ impl MainWindow {
                     // now on; the document's full-resolution texture can leave
                     // the sprite atlas until a zoom falls back to it.
                     if let Some(document) = this.session.document.as_ref() {
-                        release_images(document.render_images(), cx);
+                        release_images(gpu_all(document.render_images()), cx);
                     }
                     cx.notify();
                 }

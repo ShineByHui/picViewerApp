@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::RenderImage;
+use crate::frame::{self, FrameImage};
 use image::{Frame, Rgba, RgbaImage};
 
 // Reused across resize calls so the SIMD scratch buffers (convolution / alpha
@@ -52,7 +52,7 @@ pub const SCALE_TOLERANCE: f32 = 1.0;
 /// should be used as-is.
 ///
 /// `display` is the on-screen size in device pixels (logical size multiplied by
-/// the scale factor), which is what `RenderImage` is drawn at 1:1.
+/// the scale factor), which is what the frame is drawn at 1:1.
 pub fn target_size(
     image_width: u32,
     image_height: u32,
@@ -95,34 +95,27 @@ pub fn resize_frame(frame: &Frame, width: u32, height: u32, resample: Resample) 
     ))
 }
 
-/// Resample every frame of an image, preserving delays.
-pub fn resize_render_image(
-    source: &RenderImage,
+/// Resample a single decoded frame.
+pub fn resize_frame_image(
+    source: &dyn FrameImage,
     width: u32,
     height: u32,
     resample: Resample,
-    frame_count: usize,
-) -> Option<Arc<RenderImage>> {
-    let mut frames = Vec::with_capacity(frame_count.max(1));
-    for index in 0..frame_count.max(1) {
-        let size = source.size(index);
-        let source_width = u32::try_from(size.width.0).ok()?;
-        let source_height = u32::try_from(size.height.0).ok()?;
-        if source_width == 0 || source_height == 0 {
-            return None;
-        }
-        let bytes = source.as_bytes(index)?;
-        if bytes.len() != source_width as usize * source_height as usize * 4 {
-            return None;
-        }
-        // `RenderImage` stores BGRA. Resampling treats the four channels
-        // uniformly, so the result is still BGRA and must not be swapped again.
-        // Pass the bytes straight to the resizer: the SIMD path only needs a
-        // borrowed view, so the frame is not copied just to wrap it.
-        let resized = resize_bytes(source_width, source_height, bytes, width, height, resample)?;
-        frames.push(Frame::new(resized));
+) -> Option<Arc<dyn FrameImage>> {
+    let (source_width, source_height) = source.size();
+    if source_width == 0 || source_height == 0 {
+        return None;
     }
-    Some(Arc::new(RenderImage::new(frames)))
+    let bytes = source.bgra();
+    if bytes.len() != source_width as usize * source_height as usize * 4 {
+        return None;
+    }
+    // Frames store BGRA. Resampling treats the four channels uniformly, so
+    // the result is still BGRA and must not be swapped again. Pass the bytes
+    // straight to the resizer: the SIMD path only needs a borrowed view, so
+    // the frame is not copied just to wrap it.
+    let resized = resize_bytes(source_width, source_height, bytes, width, height, resample)?;
+    Some(frame::wrap(Frame::new(resized)))
 }
 
 /// The actual kernel. `image` frames store BGRA bytes; both branches operate on
@@ -257,21 +250,16 @@ mod tests {
         assert_eq!(resized.buffer().dimensions(), (2, 2));
     }
 
-    /// The viewer hands `RenderImage` BGRA bytes to `img()`. A resampled frame
-    /// replaces the full-resolution one a moment after it is first drawn, so a
-    /// stray channel swap here shows up as the whole picture changing colour.
+    /// The viewer hands BGRA bytes to `img()`. A resampled frame replaces the
+    /// full-resolution one a moment after it is first drawn, so a stray
+    /// channel swap here shows up as the whole picture changing colour.
     #[test]
-    fn resampling_a_render_image_keeps_bgra_order() {
+    fn resampling_a_frame_keeps_bgra_order() {
         for resample in [Resample::Nearest, Resample::Smooth] {
-            let source = Arc::new(RenderImage::new(vec![Frame::new(solid(
-                8,
-                8,
-                [10, 20, 30, 255],
-            ))]));
-            let resized = resize_render_image(&source, 4, 4, resample, 1).unwrap();
-            let bytes = resized.as_bytes(0).unwrap();
+            let source = frame::wrap(Frame::new(solid(8, 8, [10, 20, 30, 255])));
+            let resized = resize_frame_image(&*source, 4, 4, resample).unwrap();
             assert_eq!(
-                &bytes[..4],
+                &resized.bgra()[..4],
                 &[10, 20, 30, 255],
                 "resampling must not reorder channels ({resample:?})"
             );
@@ -279,13 +267,8 @@ mod tests {
     }
 
     #[test]
-    fn resampling_rejects_mismatched_frame_data() {
-        let source = Arc::new(RenderImage::new(vec![Frame::new(solid(
-            4,
-            4,
-            [1, 2, 3, 255],
-        ))]));
-        // Asking for a frame that does not exist must not panic.
-        assert!(resize_render_image(&source, 2, 2, Resample::Nearest, 3).is_none());
+    fn resampling_rejects_empty_frames() {
+        let source = frame::wrap(Frame::new(RgbaImage::new(0, 0)));
+        assert!(resize_frame_image(&*source, 2, 2, Resample::Nearest).is_none());
     }
 }

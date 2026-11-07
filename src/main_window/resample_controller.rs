@@ -65,7 +65,7 @@ impl ResampleController {
         if let Some(document) = document {
             let evicted = document.take_evicted_images();
             if !evicted.is_empty() {
-                release_images(evicted, cx);
+                release_images(gpu_all(evicted), cx);
             }
         }
         let (frame, animated, frame_index) = {
@@ -86,6 +86,7 @@ impl ResampleController {
             };
             (frame, document.is_animated(), index)
         };
+        let frame = gpu(&frame);
 
         if !animated {
             if let Some((_, image)) = self.resampled.clone() {
@@ -168,7 +169,7 @@ impl ResampleController {
                     document.prefetch_frame(index);
                     continue;
                 };
-                jobs.push((key, image));
+                jobs.push((key, gpu(&image)));
             }
             jobs
         };
@@ -238,9 +239,10 @@ impl ResampleController {
             .background_executor()
             .spawn_with_priority(priority, async move {
                 let started = Instant::now();
-                let result = crate::resample::resize_render_image(
-                    &image, key.width, key.height, resample, 1,
-                );
+                let source = GpuFrame(image);
+                let result =
+                    crate::resample::resize_frame_image(&source, key.width, key.height, resample)
+                        .map(|frame| gpu(&frame));
                 let elapsed = started.elapsed();
                 crate::log_debug!(
                     "resample frame {} to {}x{} took {:?}",
