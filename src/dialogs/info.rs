@@ -215,7 +215,7 @@ impl gpui_kit::Render for InfoDialog {
         let rows: [(&str, String); 7] = [
             ("Name:", self.info.name.clone()),
             ("Type:", self.info.mime.clone()),
-            ("Location:", self.info.location.clone()),
+            ("Folder:", self.info.location.clone()),
             ("Size:", self.info.size_text()),
             ("Modified:", self.info.modified_text()),
             ("Dimensions:", self.info.dimensions_text()),
