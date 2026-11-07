@@ -66,7 +66,15 @@ impl FileManager for LinuxPlatform {
 
 // Remaining services use the trait defaults: no native picker (GPUI's prompt is
 // used instead), no desktop-shell integration, generic labels.
-impl OpenWithService for LinuxPlatform {}
+impl OpenWithService for LinuxPlatform {
+    fn list_open_with_apps(&self, path: &Path, limit: Option<usize>) -> Vec<super::OpenWithApp> {
+        super::linux_open_with::list_open_with_apps(path, limit)
+    }
+
+    fn open_with(&self, path: &Path, app: &Path) -> Result<(), FileOpError> {
+        super::linux_open_with::open_with(path, app)
+    }
+}
 impl DesktopShell for LinuxPlatform {}
 impl Locale for LinuxPlatform {}
 impl Shortcuts for LinuxPlatform {}

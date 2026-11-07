@@ -11,6 +11,8 @@ mod common;
 mod linux;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod linux_dialogs;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod linux_open_with;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
