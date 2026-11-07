@@ -15,6 +15,16 @@ pub fn run() {
         show_cli_text(&format!("picViewerApp {}", crate::theme::APP_VERSION));
         return;
     }
+    // jpeg-decoder decodes on the rayon global pool; cap it at half the
+    // logical cores so concurrent decode + resample leaves room for the GPUI
+    // executor (bench --large measured ~1.6x decode slowdown otherwise).
+    let decode_threads = std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(4)
+        / 2;
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(decode_threads.max(1))
+        .build_global();
     crate::log_info!("starting picViewerApp {}", crate::theme::APP_VERSION);
     cleanup_stale_temp_files();
     let open_settings = args.iter().any(|arg| arg == "--settings");

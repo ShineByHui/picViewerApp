@@ -382,7 +382,7 @@ impl MainWindow {
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(menu_state) = self.context_menu {
             let mut entries = self.context_menu_entries(cx);
-            crate::i18n::translate_entries(&mut entries);
+            crate::ui::menu::translate_entries(&mut entries);
 
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| {
                 this.close_context_menu(cx);
@@ -419,7 +419,7 @@ impl MainWindow {
         if let Some(state) = self.chrome.menu_bar
             && let Some((_, mut entries)) = self.menu_bar_menus(cx).into_iter().nth(state.index)
         {
-            crate::i18n::translate_entries(&mut entries);
+            crate::ui::menu::translate_entries(&mut entries);
             let position = self.menu_bar_anchor(state.index, crate::ui::title_bar::inset(window));
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));
             let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {

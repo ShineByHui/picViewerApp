@@ -1,0 +1,52 @@
+[package]
+name = "picviewer-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Core logic for picViewerApp: decoding, viewport math, folder navigation, settings and platform services"
+
+[lib]
+name = "picviewer_core"
+path = "src/lib.rs"
+
+[dependencies]
+# RenderImage/Size/Keystroke/SharedString are GPUI data types shared with the UI
+# crate; no windowing or rendering code lives here.
+gpui-kit = { version = "0.8.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = "0.25"
+# Static images are decoded from a mapping instead of a second copy of the file.
+memmap2 = "0.9"
+mime_guess = "2"
+# DCT-scaled JPEG decoding for the large-still proxy path.
+jpeg-decoder = "0.3"
+futures = "0.3"
+# APNG frames are re-wrapped as standalone PNGs, so every frame needs a CRC32.
+crc32fast = "1"
+usvg = { version = "0.46", default-features = false }
+jxl-oxide = { version = "0.12", features = ["image"] }
+heic-decoder = "0.1"
+hayro-jpeg2000 = "0.4"
+avif-rust = "0.1"
+qcms = "0.3"
+fast_image_resize = { version = "6.1", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError", "NSUserDefaults", "NSValue", "NSArray"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSPanel", "NSOpenPanel", "NSSavePanel", "NSResponder", "NSDocumentController", "NSWorkspace", "NSBitmapImageRep", "block2"] }
+block2 = "0.6"
+objc2-core-graphics = { version = "0.3", features = ["CGColorSpace", "CGDirectDisplay", "CGDisplayConfiguration", "CGDataProvider"] }
+objc2-core-foundation = "0.3"
+core-foundation-sys = "0.8"
+
+[target.'cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))'.dependencies]
+trash = "5"
+
+[features]
+default = ["fast-resize"]
+# SIMD image resampling for filtering/scaling settings; falls back to the
+# pure-Rust `image::imageops::resize` path when disabled.
+fast-resize = ["dep:fast_image_resize"]

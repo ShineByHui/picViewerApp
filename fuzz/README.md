@@ -19,4 +19,4 @@ cargo +nightly fuzz run decode -- docs/demo.jpg
 
 Longer campaigns can run in a nightly CI job. Findings are saved under
 `fuzz/artifacts/decode/`; add a minimized input as a normal regression test in
-`src/image_document/` before deleting it.
+`crates/core/src/image_document/` before deleting it.

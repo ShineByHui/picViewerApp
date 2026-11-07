@@ -23,7 +23,7 @@ mod windows_dialogs;
 /// Only release builds on Windows have no console to print CLI text to, so the
 /// dialog fallback (and this re-export) is compiled for that case only.
 #[cfg(all(target_os = "windows", not(debug_assertions)))]
-pub(crate) use windows::message_box;
+pub use windows::message_box;
 
 use crate::errors::FileOpError;
 
@@ -406,15 +406,15 @@ pub fn current() -> &'static dyn Platform {
 /// a file list (Office, Paint, WeChat, Explorer) can paste a copied image.
 /// The macOS and X11 backends write both themselves, hence the no-ops.
 #[cfg(target_os = "windows")]
-pub(crate) use windows::{amend_image_clipboard, clipboard_dib};
+pub use windows::{amend_image_clipboard, clipboard_dib};
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn clipboard_dib(_rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+pub fn clipboard_dib(_rgba: &image::RgbaImage) -> Option<Vec<u8>> {
     None
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn amend_image_clipboard(_path: Option<&Path>, _dib: Option<&[u8]>) {}
+pub fn amend_image_clipboard(_path: Option<&Path>, _dib: Option<&[u8]>) {}
 
 #[cfg(test)]
 mod tests {

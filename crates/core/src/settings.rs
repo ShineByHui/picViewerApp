@@ -229,9 +229,9 @@ impl Settings {
     /// background when the custom colour is disabled.
     pub fn background_rgb(&self) -> u32 {
         if self.bg_color_enabled {
-            parse_hex_color(&self.bg_color).unwrap_or(crate::theme::VIEWER_BG)
+            parse_hex_color(&self.bg_color).unwrap_or(crate::consts::VIEWER_BG)
         } else {
-            crate::theme::VIEWER_BG
+            crate::consts::VIEWER_BG
         }
     }
 
@@ -325,7 +325,7 @@ impl Default for Preferences {
             recents: Vec::new(),
             first_launch: false,
             config_schema: MIGRATIONS.len() as u32,
-            config_version: crate::theme::APP_VERSION.to_string(),
+            config_version: crate::consts::APP_VERSION.to_string(),
             window_geometry: None,
             last_file_dialog_dir: None,
             config_warning: None,
@@ -403,7 +403,7 @@ impl Preferences {
         }
         self.ensure_shortcuts();
         self.audit_recents();
-        self.config_version = crate::theme::APP_VERSION.to_string();
+        self.config_version = crate::consts::APP_VERSION.to_string();
     }
 
     fn ensure_shortcuts(&mut self) {
@@ -494,7 +494,7 @@ impl Preferences {
     /// Snapshot the recents paths for a background audit, or return `None`
     /// when one is already running / not due. If recents are disabled the list
     /// is cleared here so the caller's menu build sees the change.
-    pub(crate) fn begin_recents_audit(&mut self) -> Option<Vec<String>> {
+    pub fn begin_recents_audit(&mut self) -> Option<Vec<String>> {
         if !self.options.save_recents {
             self.recents.clear();
             return None;
@@ -520,7 +520,7 @@ impl Preferences {
 
     /// Apply a background audit's result. Returns whether the menu contents
     /// changed and therefore need to be rebuilt.
-    pub(crate) fn finish_recents_audit(
+    pub fn finish_recents_audit(
         &mut self,
         existing: &std::collections::HashSet<String>,
     ) -> bool {
@@ -707,7 +707,7 @@ mod tests {
 
         assert_eq!(prefs.config_schema, MIGRATIONS.len() as u32);
         assert!(prefs.shortcuts.contains_key("open"));
-        assert_eq!(prefs.config_version, crate::theme::APP_VERSION);
+        assert_eq!(prefs.config_version, crate::consts::APP_VERSION);
     }
 
     #[test]

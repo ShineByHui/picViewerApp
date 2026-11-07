@@ -4356,18 +4356,42 @@ dependencies = [
 
 [[package]]
 name = "picViewerApp"
-version = "7.1.9"
+version = "7.1.10"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "image",
+ "mime_guess",
+ "objc2 0.6.5",
+ "picviewer-core",
+ "raw-window-handle",
+ "rayon",
+ "serde_json",
+ "smallvec",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "pico-args"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
+
+[[package]]
+name = "picviewer-core"
+version = "7.1.10"
 dependencies = [
  "avif-rust",
  "block2 0.6.2",
- "chrono",
  "core-foundation-sys",
  "crc32fast",
  "fast_image_resize",
  "futures",
  "gpui-kit",
- "gpui-pre",
- "gpui-pre-platform",
  "hayro-jpeg2000",
  "heic-decoder",
  "image",
@@ -4381,21 +4405,11 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "qcms",
- "raw-window-handle",
  "serde",
  "serde_json",
- "smallvec",
  "trash",
- "ureq",
- "url",
  "usvg",
 ]
-
-[[package]]
-name = "pico-args"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "pin-project"

@@ -285,7 +285,7 @@ impl AppPaths for WindowsPlatform {
 /// builds keep the console and print instead, which is why this is compiled for
 /// release builds only — matching the single call site in `windows/startup.rs`.
 #[cfg(not(debug_assertions))]
-pub(crate) fn message_box(title: &str, text: &str) {
+pub fn message_box(title: &str, text: &str) {
     use std::os::windows::ffi::OsStrExt as _;
 
     #[link(name = "user32")]
@@ -324,7 +324,7 @@ pub(crate) fn message_box(title: &str, text: &str) {
 ///
 /// Built on the caller's background thread because a 40 MP image is ~160 MB,
 /// and the toolkit's own clipboard write leaves `CF_DIB` out entirely.
-pub(crate) fn clipboard_dib(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+pub fn clipboard_dib(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
         return None;
@@ -367,7 +367,7 @@ pub(crate) fn clipboard_dib(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
 /// `CF_DIB`. Office, Paint, WeChat and Explorer all read `CF_DIB`/`CF_HDROP`,
 /// so without this a copied image pastes nowhere. Must run *after* the toolkit
 /// wrote its entries, and must not empty the clipboard first.
-pub(crate) fn amend_image_clipboard(path: Option<&Path>, dib: Option<&[u8]>) {
+pub fn amend_image_clipboard(path: Option<&Path>, dib: Option<&[u8]>) {
     use std::os::windows::ffi::OsStrExt as _;
 
     #[link(name = "user32")]

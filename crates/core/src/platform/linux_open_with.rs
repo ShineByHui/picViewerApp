@@ -298,7 +298,7 @@ fn opens_itself(exec: &str) -> bool {
         .first()
         .and_then(|program| Path::new(program).file_name())
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name == crate::theme::APP_NAME)
+        .is_some_and(|name| name == crate::consts::APP_NAME)
 }
 
 fn mime_for_path(path: &Path) -> Option<&'static str> {

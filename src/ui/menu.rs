@@ -34,6 +34,16 @@ pub struct MenuEntry {
     pub action: Option<Box<dyn Action>>,
 }
 
+/// Translate a context menu tree in place.
+pub fn translate_entries(entries: &mut [MenuEntry]) {
+    for entry in entries {
+        entry.label = crate::i18n::t(&entry.label);
+        if let Some(submenu) = &mut entry.submenu {
+            translate_entries(submenu);
+        }
+    }
+}
+
 impl MenuEntry {
     pub fn action(label: impl Into<SharedString>, action: impl Action) -> Self {
         Self {

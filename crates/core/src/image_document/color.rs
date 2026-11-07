@@ -350,7 +350,7 @@ fn build_ui_transforms() -> UiTransforms {
 }
 
 /// Convert opaque `0xRRGGBB` UI colors from sRGB into the window working space.
-pub(crate) fn convert_ui_colors(colors: &mut [u32]) {
+pub fn convert_ui_colors(colors: &mut [u32]) {
     with_ui_transforms(|transforms| {
         let Some(transform) = &transforms.bgra else {
             return;
@@ -375,14 +375,14 @@ pub(crate) fn convert_ui_colors(colors: &mut [u32]) {
 }
 
 /// Convert one opaque `0xRRGGBB` UI color from sRGB into the working space.
-pub(crate) fn convert_ui_color(color: u32) -> u32 {
+pub fn convert_ui_color(color: u32) -> u32 {
     let mut colors = [color];
     convert_ui_colors(&mut colors);
     colors[0]
 }
 
 /// Convert RGBA UI pixels (system file/app icons) into the working space.
-pub(crate) fn convert_ui_rgba(rgba: &mut [u8]) {
+pub fn convert_ui_rgba(rgba: &mut [u8]) {
     with_ui_transforms(|transforms| {
         if let Some(transform) = &transforms.rgba {
             transform.apply(rgba);

@@ -1,10 +1,23 @@
-[package]
-name = "picViewerApp"
-version = "7.1.9"
+[workspace]
+members = ["crates/core"]
+resolver = "3"
+
+# Single version source for both crates: the packaging scripts grep the first
+# `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
+# in each crate, so keep the literal here and let members inherit it.
+[workspace.package]
+version = "7.1.10"
 edition = "2024"
 rust-version = "1.99"
-description = "A qView-style image viewer UI built with Rust and GPUI"
 license = "GPL-3.0-or-later"
+
+[package]
+name = "picViewerApp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A qView-style image viewer UI built with Rust and GPUI"
 default-run = "picViewerApp"
 
 [[bin]]
@@ -12,43 +25,23 @@ name = "picViewerApp"
 path = "src/main.rs"
 
 [dependencies]
+picviewer-core = { path = "crates/core" }
 gpui-kit = { version = "0.8.0", default-features = false }
 gpui-pre-platform = { version = "=0.3.9", optional = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 image = "0.25"
-# Static images are decoded from a mapping instead of a second copy of the file.
-memmap2 = "0.9"
 chrono = "0.4"
 mime_guess = "2"
-# DCT-scaled JPEG decoding for the large-still proxy path.
-jpeg-decoder = "0.3"
 raw-window-handle = "0.6"
 smallvec = "1"
 futures = "0.3"
-# APNG frames are re-wrapped as standalone PNGs, so every frame needs a CRC32.
-crc32fast = "1"
 url = "2"
-usvg = { version = "0.46", default-features = false }
-jxl-oxide = { version = "0.12", features = ["image"] }
-heic-decoder = "0.1"
-hayro-jpeg2000 = "0.4"
-avif-rust = "0.1"
-qcms = "0.3"
-fast_image_resize = { version = "6.1", optional = true }
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+# jpeg-decoder (in picviewer-core) decodes on the rayon global pool; the app
+# caps that pool at startup so decode work leaves cores for the GPUI executor.
+rayon = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError", "NSUserDefaults", "NSValue", "NSArray"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSPanel", "NSOpenPanel", "NSSavePanel", "NSResponder", "NSDocumentController", "NSWorkspace", "NSBitmapImageRep", "block2"] }
-block2 = "0.6"
-objc2-core-graphics = { version = "0.3", features = ["CGColorSpace", "CGDirectDisplay", "CGDisplayConfiguration", "CGDataProvider"] }
-objc2-core-foundation = "0.3"
-core-foundation-sys = "0.8"
-
-[target.'cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))'.dependencies]
-trash = "5"
 
 [lib]
 name = "picviewer"
@@ -59,7 +52,7 @@ default = ["fast-resize"]
 snapshot = ["dep:gpui-pre-platform", "gpui-pre-platform/test-support"]
 # SIMD image resampling for filtering/scaling settings; falls back to the
 # pure-Rust `image::imageops::resize` path when disabled.
-fast-resize = ["dep:fast_image_resize"]
+fast-resize = ["picviewer-core/fast-resize"]
 
 [profile.dev]
 opt-level = 1
@@ -92,3 +85,4 @@ required-features = ["snapshot"]
 [dev-dependencies]
 # Test-only window harness (headless platform, keystrokes, frame rendering).
 gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
+serde_json = "1"

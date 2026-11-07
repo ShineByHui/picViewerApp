@@ -33,7 +33,7 @@ use color::{
     apply_color_pipeline_decoded, apply_pipeline_to_buffer, embedded_icc, make_frame_processor,
     resolve_color_pipeline,
 };
-pub(crate) use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
+pub use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
 
 use crate::animation::{DEFAULT_LAZY_THRESHOLD, FrameProcessorFactory, FrameStore, LazyAnimation};
 use crate::errors::{ImageError, ImageErrorKind};
@@ -823,12 +823,12 @@ impl ImageDocument {
     /// GPUI keeps a painted image in the window's sprite atlas until
     /// `drop_image` is called; releasing the document must hand these back so
     /// the GPU memory goes with them.
-    pub(crate) fn render_images(&self) -> Vec<Arc<RenderImage>> {
+    pub fn render_images(&self) -> Vec<Arc<RenderImage>> {
         self.frames.images()
     }
 
     /// Frames a lazy decoder evicted since the last call.
-    pub(crate) fn take_evicted_images(&self) -> Vec<Arc<RenderImage>> {
+    pub fn take_evicted_images(&self) -> Vec<Arc<RenderImage>> {
         self.frames.take_evicted()
     }
 
@@ -1813,7 +1813,7 @@ mod tests {
 
     #[test]
     fn decodes_the_bundled_demo_jpeg() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/demo.jpg");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg");
         let document = ImageDocument::load(&path).unwrap();
         assert!(document.meta.width > 0);
         assert!(document.meta.height > 0);
@@ -1958,7 +1958,7 @@ mod tests {
 
     #[test]
     fn metadata_can_reuse_decoded_bytes() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/demo.jpg");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg");
         let bytes = fs::read(&path).unwrap();
         let from_path = ImageMeta::read(&path).unwrap();
         let from_bytes = ImageMeta::read_with_bytes(&path, &bytes).unwrap();

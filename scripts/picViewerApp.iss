@@ -135,7 +135,7 @@ Root: HKA; Subkey: "SOFTWARE\Classes\{#MyAppProgId}"; ValueType: string; ValueNa
 Root: HKA; Subkey: "SOFTWARE\Classes\{#MyAppProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: fileassociation
 Root: HKA; Subkey: "SOFTWARE\Classes\{#MyAppProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Tasks: fileassociation
 
-; --- Extensions the viewer can actually open (src/image_document/detect.rs) --
+; --- Extensions the viewer can actually open (crates/core/src/image_document/detect.rs) --
 ; Only OpenWithProgids is written, so the user's current default viewer stays.
 Root: HKA; Subkey: "SOFTWARE\Classes\.png\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppProgId}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassociation
 Root: HKA; Subkey: "SOFTWARE\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppProgId}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassociation
@@ -252,7 +252,7 @@ begin
 end;
 
 // Mirrors qView: ask before throwing the user's settings away. The config lives
-// in %APPDATA%\picViewerApp\settings.json (src/settings.rs).
+// in %APPDATA%\picViewerApp\settings.json (crates/core/src/settings.rs).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ConfigDir: String;

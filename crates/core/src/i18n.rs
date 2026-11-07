@@ -133,16 +133,6 @@ pub fn tf(source: &str, args: &[&str]) -> String {
     output
 }
 
-/// Translate a context menu tree in place.
-pub fn translate_entries(entries: &mut [crate::ui::menu::MenuEntry]) {
-    for entry in entries {
-        entry.label = t(&entry.label);
-        if let Some(submenu) = &mut entry.submenu {
-            translate_entries(submenu);
-        }
-    }
-}
-
 pub fn system_language() -> String {
     if let Some(code) = std::env::var("LC_ALL")
         .or_else(|_| std::env::var("LANG"))

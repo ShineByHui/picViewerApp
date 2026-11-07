@@ -14,8 +14,11 @@
   基线是上游 `main` 分支（最新发布 7.1 之后）；macOS 克隆当前 HEAD `b436dff`（2026-10-23），
   Windows 克隆可能更旧，以 `git -C <qView 路径> log -1` 为准。
 - **技术栈**：Rust 2024、`gpui-kit` 0.8.0（底层 `gpui-pre =0.3.9`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
-- **规模**：`src/` 约 55 个文件；`main_window/mod.rs` 仍是编排核心，状态、视图与重采样/加载已拆到子模块。
-- **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
+- **规模**：Cargo workspace——根 crate `picViewerApp`（lib 名 `picviewer`，约 30 个文件）只做 GPUI
+  界面与窗口编排；`crates/core`（lib 名 `picviewer_core`，约 40 个文件）是纯逻辑：解码、视口、
+  目录、设置、平台层、i18n。根 `lib.rs` 用 `pub use` 保持 `crate::settings` 等历史路径。
+  `main_window/mod.rs` 仍是编排核心，状态、视图与重采样/加载已拆到子模块。
+- **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `crates/core/src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
 - **图形/界面语言**：界面源字符串用英文，运行时走 `i18n::t()` 查 qView 翻译表；默认简体中文。
 
 > **当前阶段（2026-11）**：只做功能与体验，**不排期 CI、自动发布与签名/公证**。
@@ -31,8 +34,9 @@ cargo run --offline                          # 空查看器
 cargo run --offline -- docs/demo.jpg         # 带图启动
 cargo run --offline -- --settings            # 开发用：直接开设置窗口（还有 --welcome / --about）
 cargo check --offline                        # 需要验证时的快速检查（3–10 秒）；不要主动跑，见 §6
-cargo test --offline --lib                   # 单元测试（同上，按需运行）
-cargo test --offline                         # 全部（Windows/Linux 才含 menu_bar；见 §6）
+cargo test --offline --workspace --lib       # 两个 crate 的单元测试（同上，按需运行）
+cargo test --offline --workspace             # 全部（Windows/Linux 才含 menu_bar；见 §6）
+cargo test --offline -p picviewer-core       # 只跑核心 crate（不启用 GPUI test-support）
 cargo clippy --offline --all-targets         # 用户要求时再跑
 cargo build --release --offline
 ./scripts/bundle.sh                          # 三平台打包，不需要证书
@@ -47,29 +51,33 @@ cargo build --release --offline
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/main.rs` → `windows::run()` | 入口：初始化 GPUI、状态、菜单、快捷键，开主窗口 |
+| `src/main.rs` → `windows::run()` | 入口：初始化 GPUI、状态、菜单、快捷键，开主窗口；启动时限制 rayon 全局池 |
+| `src/lib.rs` | 界面模块 + `pub use picviewer_core::*`（保持 `crate::settings` 等历史路径） |
 | `src/windows/` | `startup` / `main_windows` / `dialogs` / `file_ops` / `downloads` / `global_actions`；对话框走 `Dialogs` 注册表 |
 | `src/app_state.rs` | 全局偏好、最近文件、`CommandState`、窗口注册表与 `Dialogs` 注册表 |
-| `src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
-| `src/exporter.rs` | Save Image As 的编码/缩放（PNG/JPEG/WebP） |
 | `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
 | `src/main_window/` | `mod.rs` 编排；`view.rs` 元素树；`actions.rs` 动作注册；`session` / `document_service` / `document_controller` / `viewport_controller` / `resample_controller` / `playback` / `chrome`（含 `sync_window_state`）控制器；`file_ops` / `clipboard` / `export`；`animation` / `context_menu` / `menu_bar` |
-| `src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
-| `src/viewport.rs` / `src/folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
-| `src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
 | `src/temp_file.rs` | 旧版临时图片文件名的识别（仅启动清理使用） |
-| `src/settings.rs` / `src/shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
-| `src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
-| `src/ui/` | `window.rs` 平台窗口 facade；`menu.rs` 浮动菜单/下拉；`widgets.rs` 表单控件 |
+| `src/ui/` | `window.rs` 平台窗口 facade；`menu.rs` 浮动菜单/下拉；`widgets.rs` 表单控件；`numeric.rs` 共享数值编辑；`title_bar.rs` Wayland 自绘标题栏 |
 | `src/dialogs/` | `options/`（按页面拆分）/ Welcome / About / File Info / Rename / Open URL / Progress / Message / Open With / Export |
-| `tests/` | `ui.rs`、`viewer_flow.rs`、`menu_bar.rs`、`dialogs.rs`（平台限制见 §6） |
+| `crates/core/src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
+| `crates/core/src/consts.rs` | `APP_NAME` / `APP_VERSION` / `VIEWER_BG`（界面 crate 的 `theme` re-export） |
+| `crates/core/src/exporter.rs` | Save Image As 的编码/缩放（PNG/JPEG/WebP） |
+| `crates/core/src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
+| `crates/core/src/viewport.rs` / `folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
+| `crates/core/src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
+| `crates/core/src/settings.rs` / `shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
+| `crates/core/src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
+| `crates/core/src/i18n.rs` | 翻译表（词表在 `crates/core/assets/i18n/*.json`）；菜单树翻译在 `src/ui/menu.rs` |
+| `crates/core/src/migration.rs` | macOS qView 偏好首次启动迁移（core 内部模块） |
+| `tests/` | `ui.rs`、`viewer_flow.rs`、`menu_bar.rs`、`dialogs.rs`、`settings_edit.rs`、`export_edit.rs`、`window_size_options.rs`、`i18n.rs`（平台限制见 §6） |
 
 ## 4. 硬性约束（违反会破坏兼容性或平台行为）
 
-1. **不重命名 Settings 的 JSON key**：`src/settings.rs` 里的 `#[serde(rename = "...")]` 是 qView 的键名，
+1. **不重命名 Settings 的 JSON key**：`crates/core/src/settings.rs` 里的 `#[serde(rename = "...")]` 是 qView 的键名，
    改名会让用户旧配置失效。
-2. **UI 文案写英文源字符串**，通过 `crate::i18n::t()` 翻译；不要硬编码中文（`assets/i18n/*.json` 里补词条）。
-3. **平台相关逻辑必须走 `src/platform/`**：不要在 UI/查看器代码里散落 `cfg(target_os)` 的
+2. **UI 文案写英文源字符串**，通过 `crate::i18n::t()` 翻译；不要硬编码中文（`crates/core/assets/i18n/*.json` 里补词条）。
+3. **平台相关逻辑必须走 `crates/core/src/platform/`**：不要在 UI/查看器代码里散落 `cfg(target_os)` 的
    Trash/恢复/文件管理器/隐藏文件/排序逻辑；新增系统能力就扩展 `Platform` trait 并补三平台实现。
 4. **macOS 不得销毁 NSWindow**：macOS 27 + AppKit 有 `_NSTouchBarFinderObservation` KVO 崩溃，
    关闭窗口一律走 `src/ui/window.rs` 的 hide/show（`orderOut:` / `makeKeyAndOrderFront:`），
@@ -105,7 +113,7 @@ cargo build --release --offline
 - **该写的测试代码仍要写**：新增/修改纯逻辑时，按现有模式补测试（`viewport`、`folder`、`resample`、
   `settings`、`image_document` 里都有现成写法），只是**不主动执行**。
 - **确有必要才运行**：用户要求、排查已报告的问题、或改动落在高风险纯逻辑
-  （`viewport`/`folder`/`image_document`/`settings`）且没有其他验证手段时，才跑 `cargo test --offline`。
+  （`viewport`/`folder`/`image_document`/`settings`）且没有其他验证手段时，才跑 `cargo test --offline --workspace`。
 - **完整测试的平台差异**：
   - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏
     （`menu_bar::visible()` 恒为 false），文件顶部已加 `#![cfg(not(target_os = "macos"))]`，macOS 上 0 例；
@@ -121,9 +129,9 @@ cargo build --release --offline
 
 - **术语约定**：用户说「提交 git」「提交」时，意思是**提交并推送到远端**（`git commit` + `git push origin main`），
   不需要再追问是否 push；只有明确说「先别推」时才只做本地提交。
-- **每次提交前先递增版本号**：`Cargo.toml` 的 `[package] version` 末位 +1（`7.0.1` → `7.0.2` …），
-  并手动同步 `Cargo.lock` 里 `name = "picViewerApp"` 那条的 `version`（改这一个字段即可，
-  不必为此跑构建）。minor / major 只在用户明确要求时才跳。
+- **每次提交前先递增版本号**：根 `Cargo.toml` 的 `[workspace.package] version` 末位 +1（`7.0.1` → `7.0.2` …），
+  两个 crate 都继承它；并手动同步 `Cargo.lock` 里 `name = "picViewerApp"` 和 `name = "picviewer-core"`
+  两条的 `version`（改这两个字段即可，不必为此跑构建）。minor / major 只在用户明确要求时才跳。
   一个提交一次递增，多个提交就是多次递增，不要攒在一起改。
 - **commit message 用简体中文**（标题一行、正文列要点），不要用英文标题。
   - Windows/Git Bash 下多行中文提交信息建议：先写到 `.git/COMMIT_MSG_CN.txt`，再 `git commit -F`，
@@ -135,8 +143,9 @@ cargo build --release --offline
 
 ## 8. 已知工程坑（Windows 开发机尤其明显）
 
-- **一次 Run 可能要 2–5 分钟**：单体 crate + GPUI 泛型单态化，dev profile 还是 `opt-level = 1`。
-  配置见 `Cargo.toml`：`[profile.dev] debug = 1`、`[profile.dev.package."*"] debug = false`。
+- **一次 Run 可能要 2–5 分钟**：GPUI 泛型单态化，dev profile 还是 `opt-level = 1`。
+  已拆 workspace（界面 + `picviewer-core`）：改 UI 只重编界面 crate，改核心逻辑两个都重编。
+  配置见根 `Cargo.toml`：`[profile.dev] debug = 1`、`[profile.dev.package."*"] debug = false`。
   想更快就先用 `cargo check`，只在看界面时 build。
 - **不要在编译过程中重复触发构建**：会抢 `target\debug\.cargo-build-lock`，后一个直接报「拒绝访问」。
 - **不要中途打断构建**：损坏的增量缓存会让 MSVC 报 `LNK2001 anon.llvm...`；

@@ -288,7 +288,7 @@ impl DesktopShell for MacPlatform {
             }
             None => {
                 window.setRepresentedURL(None);
-                window.setRepresentedFilename(&NSString::from_str(crate::theme::APP_NAME));
+                window.setRepresentedFilename(&NSString::from_str(crate::consts::APP_NAME));
             }
         }
     }
@@ -656,7 +656,7 @@ fn collect_apps(directory: &Path, depth: usize, apps: &mut Vec<OpenWithApp>) {
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("Application")
                 .to_string();
-            if name != crate::theme::APP_NAME {
+            if name != crate::consts::APP_NAME {
                 apps.push(OpenWithApp {
                     name,
                     subtitle: directory.display().to_string(),
@@ -676,7 +676,7 @@ mod tests {
     #[test]
     #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
     fn launch_services_provides_app_icons() {
-        let apps = PLATFORM.list_open_with_apps(Path::new("docs/demo.jpg"), Some(1));
+        let apps = PLATFORM.list_open_with_apps(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), Some(1));
         let app = apps.first().expect("expected at least one handler");
         let (width, height, rgba) = PLATFORM.app_icon_rgba(&app.path).expect("app icon");
         assert!(width > 0 && height > 0);
@@ -686,7 +686,7 @@ mod tests {
     #[test]
     #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
     fn launch_services_lists_apps_for_jpeg() {
-        let apps = PLATFORM.list_open_with_apps(Path::new("docs/demo.jpg"), None);
+        let apps = PLATFORM.list_open_with_apps(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), None);
         println!(
             "{} apps, first: {:?}",
             apps.len(),

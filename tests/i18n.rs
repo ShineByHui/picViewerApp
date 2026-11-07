@@ -105,14 +105,13 @@ fn scanner_skips_identifiers_that_end_in_t() {
 #[test]
 fn ui_strings_have_simplified_chinese_translations() {
     let catalog: HashMap<String, String> =
-        serde_json::from_str(include_str!("../assets/i18n/zh_Hans.json"))
+        serde_json::from_str(include_str!("../crates/core/assets/i18n/zh_Hans.json"))
             .expect("zh_Hans.json must parse");
 
     let mut files = Vec::new();
-    rs_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut files,
-    );
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    rs_files(&manifest.join("src"), &mut files);
+    rs_files(&manifest.join("crates/core/src"), &mut files);
 
     let mut missing = BTreeSet::new();
     for file in files {
