@@ -1,0 +1,100 @@
+# 运行、性能与测试
+
+> 返回 [README](../README.md) · 打包见 [packaging.md](packaging.md) · 代理约定见 [AGENTS.md](../AGENTS.md)
+
+## 运行
+
+```bash
+# 空查看器
+cargo run --offline
+
+# 启动时显示一张或多张图片
+cargo run --offline -- docs/demo.jpg
+cargo run --offline -- docs/demo.jpg /path/to/other.png
+
+# 启动时打开文件夹：后台扫描后显示第一张图片（与拖放文件夹一致）
+cargo run --offline -- /path/to/folder
+
+# 发布构建
+cargo build --release --offline
+./target/release/picViewerApp docs/demo.jpg
+
+# 开发用窗口开关
+cargo run --offline -- --settings
+cargo run --offline -- --welcome
+cargo run --offline -- --about
+```
+
+需要观察性能时设置 `PICVIEWER_LOG=debug`，会打印目录扫描、preload probe、解码和重采样的耗时。
+
+## 性能冒烟
+
+`cargo run --release --offline --example bench`（目录扫描、6MP 解码、重采样耗时，
+所有耗时取 5 轮中位数以消除桌面背景负载的噪声）。
+加 `-- --large` 会额外生成 48MP JPEG，测 DCT 代理解码、全图重载/代理升级，以及并发解码与
+重采样抢核时的解码耗时（`jpeg-decoder` 内部用 rayon）。macOS 8 核实测：代理约 315ms /
+30.5MiB，全图约 273ms / 183.1MiB；两张并行解码约 1.8×，7 个重采样线程同时跑时单张解码
+约慢 1.6×。Windows 16 核实测（2026-11-07）：代理约 330ms / 30.5MiB，全图约 340ms /
+183.1MiB；15 个重采样线程抢核时单张解码约 1.2–1.5s。bench 不走应用启动路径，可用
+`RAYON_NUM_THREADS=N` 对比限核效果：16→8 线程对解码吞吐的影响在噪声范围内，
+限核的收益是给 UI 线程留核、避免多张并行解码时线程过订。**代理主要省内存而不是解码时间**。
+
+## 配置
+
+```text
+macOS   ~/Library/Application Support/picViewerApp/settings.json
+Windows %APPDATA%\picViewerApp\settings.json
+Linux   ~/.config/picViewerApp/settings.json（或 $XDG_CONFIG_HOME/picViewerApp/）
+```
+
+`PICVIEWER_CONFIG_DIR=/some/dir` 可覆盖；删除配置目录可重新体验首次启动 Welcome。
+配置文件无法解析时会先重命名为 `settings.json.corrupt-<时间戳>` 再恢复默认设置，并在启动后提示备份位置。
+
+## 无头 UI 截图
+
+```bash
+cargo run --offline --example snapshot --features snapshot
+```
+
+用 GPUI 的无头渲染器（macOS 走 Metal）把每个界面输出到 `target/screenshots/`（已 gitignore）。
+`snapshot` feature 不进入正式二进制；截图不含原生标题栏，改 UI 后需重跑并肉眼检查。
+
+加 `-- --check` 时不写文件，改为逐屏断言"非空、不是纯色、截图尺寸等于窗口逻辑尺寸 × 缩放因子"
+（空窗口/布局尺寸回归会直接失败），CI 的 macOS job 会跑这一项；像素基线与机器字体渲染相关，
+因此不做逐像素比对。`tests/ui.rs` 还会断言文件图片与内存图片的右键菜单项及其启用状态。
+
+## 测试与 CI
+
+```bash
+cargo build
+cargo test --workspace --lib   # 200 例（含 7 例 ignored；平台用例按系统条件编译）
+cargo test --workspace         # macOS 上 tests/menu_bar.rs 为 0 例（见下）
+cargo clippy --all-targets
+```
+
+- `tests/menu_bar.rs` 验证窗口内菜单栏，只在 Windows/Linux 有意义——macOS 走原生菜单栏、
+  `visible()` 恒为 false，所以文件顶部加了 `#![cfg(not(target_os = "macos"))]`，macOS 上是 0 例。
+- `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 断言隐藏窗口被复用，
+  其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
+- `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级、键盘导航和
+  Reload 强制重扫（目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
+  上无法打开目录句柄设置时间戳。
+- `tests/settings_edit.rs`、`tests/export_edit.rs`、`tests/window_size_options.rs` 是
+  GPUI 接线测试：设置/导出的数值框输入与粘贴必须落到应用后的偏好和编码参数，
+  窗口尺寸上下限下拉互相过滤。
+- `tests/i18n.rs` 扫描源码中的 `t("…")` 等字面量，守护简中翻译表不缺词条；
+  `tests/viewer_flow.rs` 做目录扫描 → 解码 → 变换 → 动画的跨模块集成检查。
+- 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
+  Windows 已完成亮色 150% DPI 的真实窗口视觉走查（2026-11-06），Linux Wayland 自绘标题栏
+  与 zenity 对话框已真机验证（2026-11）；回收站、窗口内菜单栏与暗色主题仍待补验。
+- 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
+  GPUI 交互仍需真机验证。
+- 色彩：用 sRGB 色块图与 Display P3 色块图分别对比 qView 截图，P3 层标记后同一张图的
+  八个色块逐通道一致（误差 ≤1）；宽色域 P3 原色也一致。无头渲染走
+  `use_srgb_working_space()`，不做 P3 转换。
+- `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
+  `check-cross.yml` 额外验证 `crates/core/src/platform` 的三目标编译。
+  Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
+  `libxkbcommon-x11`、`libvulkan`、`pkg-config`。
+- workflow 已提交，但尚未在真实 runner 上跑过。
+- 依赖检查：`deny.toml` + CI 的 `cargo-deny` / `cargo-audit`；工具链由 `rust-toolchain.toml` 固定到 stable。

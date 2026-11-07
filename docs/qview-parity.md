@@ -1,0 +1,154 @@
+# 功能概览与 qView 差异对照
+
+> 返回 [README](../README.md) · 架构与设计见 [architecture.md](architecture.md) · 代理约定见 [AGENTS.md](../AGENTS.md)
+
+## 功能概览
+
+### 查看器
+
+- **格式**：JPEG/PNG/GIF/WebP/TIFF/BMP/ICO；纯 Rust 解码 HEIC/HEIF、JP2/J2K、JXL、AVIF；
+  SVG/SVGZ（`usvg` + `resvg` 直接栅格化）；EXIF 方向校正。
+- **色彩**：读取内嵌 ICC。macOS 把窗口的 CAMetalLayer 标记为 Display P3 工作色域，图片像素
+  和 UI 颜色都转到 P3（`AutoDetect`/`Disabled` 直接转，`Srgb` 先裁剪到 sRGB 再转），再由
+  Core Animation 映射到实际显示器 profile；未标记图片按 sRGB 处理。Windows/Linux 仍是
+  未标记的 sRGB 层。
+- **动画**：GIF / 动态 WebP / APNG 逐帧控制（暂停、下一帧、速度 ±25%、重置）；
+  APNG 支持 `dispose_op`/`blend_op`；超过 128 MiB 走按需解码（6 帧窗口 + 解码线程）。
+- **视口**：缩放 / 平移 / 原始尺寸 / 适应窗口；滚轮、拖拽、双指捏合、中键；
+  `scrollzoom`、`fractionalzoom`、`cursorzoom`、`scalingtwoenabled` 等设置生效。
+- **适配模式**：Fit whole image / Fit height / Fit width；窗口缩放后保持。
+- **窗口尺寸**：`windowresizemode` 为 1/2 时按图像尺寸调整，受最小/最大屏幕百分比限制；
+  计算时扣除标题栏/边框和菜单栏，百分比相对整屏、以可用区域为上界（对齐 qView `resizeWindow`）。
+- **文件夹导航**：Name（自然排序）/ Modified / Created / Size / Type(MIME) / Random，
+  升降序、跳过隐藏文件与 `._*`、可选 MIME 内容检测、循环、首/前/后/末/随机。
+  目录扫描在后台执行；扫描复用 `DirEntry` 元数据，按排序模式只读取实际需要的字段；
+  打开与预加载共享同一个在途解码任务。
+- **缩放画质**：`filteringenabled` 选择 Lanczos3 / Nearest，CPU 侧重采样
+  （`fast_image_resize` SIMD，关闭 feature 时 `image::imageops::resize` 保底）；
+  50ms debounce、3× 上限、接近原尺寸时跳过；动画帧使用同一套重采样，
+  当前帧和下一帧在后台预缩放（4MP/帧预算，4 帧缓存），渲染线程不阻塞。
+
+### 文件与系统
+
+- 原生多选 Open、拖拽打开、复制/粘贴（路径 + 位图 + URL）、Reload File、
+  Show in Finder / Show File Info、Open Recent。
+- Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
+  `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
+- Save Image As：导出对话框可选 PNG / JPEG / WebP、JPEG 质量与缩放百分比，并显示目标
+  路径（首次使用为用户 Downloads，之后沿用上次选定/使用过的目录，可点 Choose… 改选）；
+  动画导出当前帧；后台编码不阻塞界面；同名覆盖由应用内确认框二次确认。
+  Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
+- Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
+  `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；
+  过滤器模式大小写不敏感（相机大写 `.JPG` 等扩展名同样可见）。
+- Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
+- Open With：macOS 走 LaunchServices 枚举（默认应用置顶、右键菜单/选择窗口显示应用图标）；
+  Linux 扫描 XDG data 目录的 `.desktop` 项按文件 MIME 过滤（排除隐藏/终端项与自身），
+  启动优先 `gio launch`、失败回退解析 Exec 字段码；Windows 用 `SHAssocEnumHandlers`
+  枚举系统推荐应用（含 UWP，默认应用置顶），启动走 `IAssocHandler::Invoke`，
+  直接选可执行文件时回退为普通启动；最多 8 个 + Other…。应用图标目前仅 macOS 提供。
+- 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。
+- 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 菜单与最近文件、
+  标题栏 proxy icon、Window 菜单窗口列表、CLI `--help/--version`。
+- 多窗口：active-window 路由；设置实时应用到所有主窗口。
+
+### 界面与设置
+
+- **主窗口**：深色画布（默认 `#212121`）、4 种标题栏模式、全屏详情栏、
+  标题栏 `当前位置/总数`、双击切换全屏、ESC 关闭浮层、⌘W 隐藏、⌘Q 退出。
+- **原生 macOS 菜单栏**：picViewerApp / File / Edit / View / Go / Tools / Window / Help，
+  菜单项、分隔线、enablement 与 qView `ActionManager` 对齐。
+- **右键菜单**：自绘（GPUI 无原生 context menu API），带 Material 图标、快捷键提示、
+  子菜单、悬停高亮、边缘翻转。Open Recent / Open With 的系统图标直接画进 32×32 位图，
+  渲染后的 `RenderImage` 按路径缓存；菜单每帧重建条目时不会重复转色或上传纹理。
+- **Settings**：顶部标签页 Window / Image / Miscellaneous / Shortcuts，选项、顺序、
+  默认值、控件联动对齐 qView；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
+  36 条快捷键表（双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。
+- **其他窗口**：Welcome、About、File Info、Rename…、Open URL…、删除确认、Open With、
+  Export Image、下载进度。对话框配色跟随系统亮/暗外观（Welcome/About 恒深色）。
+
+## 与 qView 的已知差异
+
+对照上游 `main@b436dff`（2026-11-07 复核）：
+
+- 设置项：上游 `settingsmanager.cpp` 共 35 个 JSON key，`crates/core/src/settings.rs` 实现其中 34 个；
+  唯一差异是 `updatenotifications`（更新检查功能已整体移除，不做）。
+- 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
+- 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
+  `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
+- `randomfile`（上游 2026-07 加入）已实现，不是差异。
+
+### 仍未实现
+
+| 功能 | 上游位置 | 说明 |
+| --- | --- | --- |
+| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
+| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows-installer.ps1`），Linux 有 deb（`bundle-deb.sh`）；macOS 仍只出 zip、Linux 仍缺 rpm | macOS 出 dmg、Linux 出 rpm |
+
+### 行为不完全一致
+
+| 项目 | 本项目 | qView |
+| --- | --- | --- |
+| 缩放实现 | CPU 重采样（`fast_image_resize`） | Qt `SmoothTransformation`；多一次内存拷贝 |
+| 色彩管理 | macOS 以 Display P3 为固定工作色域（窗口层打 P3 标记，图片与 UI 颜色都转 P3，再交给系统映射到显示器）；Windows/Linux 用 sRGB | 每张图片按显示器 profile 转换并给 QImage 打标记，宽色域内容原样保留 |
+| 动画帧缩放 | 逐帧同步，单帧 4MP 预算，超出回退 GPU | 无预算 |
+| SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
+| SVG 文本 | 系统字体（resvg 栅格化），不做彩色 emoji 逐字替换 | Qt 字体渲染 |
+| 错误提示 | 文件名 + 错误文本 | 额外显示 `Error N` 数字码 |
+| 滚轮 Auto | 按 `ScrollDelta::Pixels/Lines` 推断设备 | 读取设备类型 |
+| Open Recent 图标 | 原生菜单无图标（右键菜单与窗口内菜单栏有系统图标） | 全部用 `QFileIconProvider` |
+| 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
+| 窗口尺寸上下限 | 百分比下拉选项（5% 步进；最大值按最小值过滤，反之亦然；旧配置的非 5 倍数或越界值作为额外选项保留） | 数值框（5% 步进） |
+
+补充：
+
+- i18n：简/繁中文已补齐代码引用的界面文案；其他语言缺词条时回退英文，MIME/技术错误/部分应用名仍可能英文；语言在 Apply/OK 后即时生效。
+- Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
+- 右键菜单不参与系统辅助功能菜单树；原生菜单栏可正常键盘/辅助功能访问。
+- 网络卷扫描：按文件名排序时不为隐藏标记逐条 `stat`（网络卷上隐藏判断退化为文件名），
+  避免 SMB/NFS 冷缓存下每项数毫秒、大目录累计数秒的延迟；日期/大小排序仍读取元数据。
+  扫描期间标题显示「Scanning...（已完成/总数）」，Esc 可取消；同目录再次打开且目录 mtime
+  未变时复用现有列表；Reload 强制重扫；文件名定位在精确匹配失败时按大小写不敏感回退；
+  读目录失败会弹一次提示，不再静默退化成 1/1。
+- 网络卷预加载：按实测延迟自适应。没有测量时只预取下一张、最多 1 个在途；探测+解码
+  ≤500ms 时放宽为 Extended 模式前后各两张、最多 3 个在途；≤1500ms 时前后各一张、最多
+  2 个在途；更慢则退回 1 个在途。Adjacent 模式始终最多前后各一张。动画暂停时只重采样当前帧，
+  预读帧使用低优先级。本地卷仍按设置预取。
+- 超大静态图（自适应代理预算约 12–48MP，按物理内存变化；且代理至少要把像素数减半才启用，
+  避免为 15% 的收益多分配一份缩放缓冲）：JPEG 用 DCT 缩放直接解码到代理预算，其他格式解码后
+  缩到预算；放大到接近原始像素时后台重载全图（左上角显示「正在加载完整分辨率…」），缩回
+  适配视图会释放全图恢复代理；导出/复制始终使用全分辨率。代理只降低显示期内存，
+  非 JPEG 格式的解码峰值仍是全图。
+- 单次解码上限按物理内存的 1/4 动态计算（512 MiB–4 GiB，未知平台 2 GiB）。
+- macOS 打包的 `Info.plist` 带有桌面/文稿/下载/可移动卷/网络卷的 TCC 用途说明；读目录因权限
+  被拒时，错误框会附带「系统设置 → 隐私与安全性 → 文件与文件夹」的授权路径。
+- Linux Wayland：GNOME 不提供服务端窗口装饰，GPUI 也不绘制客户端装饰，因此 Wayland 会话下
+  应用显式请求客户端装饰，主窗口与所有对话框自绘标题栏（标题、关闭、拖动、边缘缩放；主窗口
+  另有最小化/最大化按钮与双击最大化，对话框只有关闭），全屏时自动隐藏；X11/Windows/macOS
+  仍使用系统标题栏。窗口控件为 Firefox 风格 24px 圆形按钮，带无障碍角色/标签与本地化 tooltip；
+  标题栏激活时用强调底色、失焦恢复相邻表面色（对齐 Adwaita 的 active/backdrop），与菜单栏
+  合并为同一表面、只保留细分隔线；视口、菜单锚点、状态浮层与按图片调整窗口尺寸都会扣除
+  标题栏高度，对话框高度按标题栏补偿。
+
+## 工程债与待办
+
+| 项目 | 状态 |
+| --- | --- |
+| i18n 细节 | 简/繁中文已补齐代码引用的文案；项目新增文案未翻译其他语言，缺词条回退英文；MIME 类型与 Open With 应用名按 qView 保留原文，底层解码细节仍可能英文 |
+| CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
+| 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
+| 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 使用 `jpeg-decoder` 的 DCT 缩放避免全图峰值；JXL/HEIC/AVIF 没有缩放解码 API |
+| 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见 [development.md](development.md) 的 bench 数据） |
+| JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
+| 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
+| 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
+| 跨平台实机 | Windows 已做亮色 150% DPI 视觉走查（2026-11-06），Open With 启动与 File Info 文案已真机确认（2026-11-07）；Linux Wayland 标题栏与 zenity 对话框已真机验证；回收站、窗口内菜单栏、暗色主题仍待补验 |
+| 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
+| 自动发布 | 暂缓：安装包、签名/公证与发布流程尚未排期 |
+
+当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
+
+1. **功能与体验收尾**：最近文件系统图标、右键菜单辅助功能、暗色主题走查等。
+2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样先做设计。
+3. **跨平台实机**：补验 Windows/Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
+4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi/dmg、签名/公证与自动发布。

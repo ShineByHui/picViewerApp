@@ -1,9 +1,11 @@
 # AGENTS.md
 
 面向在本仓库里工作的 AI 编码代理（以及新加入的人）。这里是**操作手册**，不是功能文档：
-功能清单、差距表与实现要点在 [README.md](README.md)。
+功能清单与差距表在 [docs/qview-parity.md](docs/qview-parity.md)，工程结构与设计说明在
+[docs/architecture.md](docs/architecture.md)，[README.md](README.md) 只是项目门面。
 
-**开工前按顺序读**：本文件 → `README.md` 的「功能概览 / 已知差异 / 工程债 / 实现要点」→ 工程结构。
+**开工前按顺序读**：本文件 → [docs/qview-parity.md](docs/qview-parity.md)（功能 / 已知差异 / 工程债）
+→ [docs/architecture.md](docs/architecture.md)（工程结构 / 设计说明）。
 需要改行为时，先查本地 qView 源码（见下文「对照上游」），不要凭记忆猜。
 
 ---
@@ -49,28 +51,14 @@ cargo build --release --offline
 
 ## 3. 代码地图
 
-| 路径 | 职责 |
-| --- | --- |
-| `src/main.rs` → `windows::run()` | 入口：初始化 GPUI、状态、菜单、快捷键，开主窗口；启动时限制 rayon 全局池 |
-| `src/lib.rs` | 界面模块 + `pub use picviewer_core::*`（保持 `crate::settings` 等历史路径） |
-| `src/windows/` | `startup` / `main_windows` / `dialogs` / `file_ops` / `downloads` / `global_actions`；对话框走 `Dialogs` 注册表 |
-| `src/app_state.rs` | 全局偏好、最近文件、`CommandState`、窗口注册表与 `Dialogs` 注册表 |
-| `src/app_menu.rs` | 原生应用菜单（macOS）；Windows/Linux 的菜单树由它构建后交给 `cx.set_menus` |
-| `src/main_window/` | `mod.rs` 编排；`view.rs` 元素树；`actions.rs` 动作注册；`session` / `document_service` / `document_controller` / `viewport_controller` / `resample_controller` / `playback` / `chrome`（含 `sync_window_state`）控制器；`file_ops` / `clipboard` / `export`；`animation` / `context_menu` / `menu_bar` |
-| `src/temp_file.rs` | 旧版临时图片文件名的识别（仅启动清理使用） |
-| `src/ui/` | `window.rs` 平台窗口 facade；`menu.rs` 浮动菜单/下拉；`widgets.rs` 表单控件；`numeric.rs` 共享数值编辑；`title_bar.rs` Wayland 自绘标题栏 |
-| `src/dialogs/` | `options/`（按页面拆分）/ Welcome / About / File Info / Rename / Open URL / Progress / Message / Open With / Export |
-| `crates/core/src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
-| `crates/core/src/consts.rs` | `APP_NAME` / `APP_VERSION` / `VIEWER_BG`（界面 crate 的 `theme` re-export） |
-| `crates/core/src/exporter.rs` | Save Image As 的编码/缩放（PNG/JPEG/WebP） |
-| `crates/core/src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color`；`proxy`（解码限额与大图代理） |
-| `crates/core/src/viewport.rs` / `folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
-| `crates/core/src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
-| `crates/core/src/settings.rs` / `shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表（键位格式化与捕获在 `src/shortcut_format.rs`，依赖 GPUI Keystroke） |
-| `crates/core/src/platform/` | `Platform` trait + macOS/Windows/Linux 实现（Trash、重命名、文件管理器、隐藏文件、排序、配置目录、平台文案） |
-| `crates/core/src/i18n.rs` | 翻译表（词表在 `crates/core/assets/i18n/*.json`），返回 `Arc<str>`；应用 `src/i18n.rs` 包装成 SharedString；菜单树翻译在 `src/ui/menu.rs` |
-| `crates/core/src/migration.rs` | macOS qView 偏好首次启动迁移（core 内部模块） |
-| `tests/` | `ui.rs`、`viewer_flow.rs`、`menu_bar.rs`、`dialogs.rs`、`settings_edit.rs`、`export_edit.rs`、`window_size_options.rs`、`i18n.rs`（平台限制见 §6） |
+完整工程结构与设计说明见 [docs/architecture.md](docs/architecture.md)。几个操作地标：
+
+- 入口 `src/main.rs` → `windows::run()`：初始化 GPUI/状态/菜单/快捷键，开主窗口；启动时限制 rayon 全局池。
+- 菜单条目统一改 `src/main_window/context_menu.rs` 的 `*_menu_entries()`，右键菜单与窗口内菜单栏同时生效。
+- 平台能力一律走 `crates/core/src/platform/` 的 `Platform` trait，别在 UI 代码散落 `cfg(target_os)`。
+- 纯逻辑（`viewport`/`folder`/`resample`/`settings`/`image_document`）改前先补单测；core 仅余 `RenderImage` 仍来自 gpui-kit。
+- 快捷键表在 `crates/core/src/shortcuts.rs`，GPUI 键位格式化/捕获在 `src/shortcut_format.rs`；i18n 词表在 `crates/core/assets/i18n/`。
+- 测试在 `tests/`，平台限制见 §6。
 
 ## 4. 硬性约束（违反会破坏兼容性或平台行为）
 
@@ -101,7 +89,7 @@ cargo build --release --offline
 4. **Windows 安装包的四个不可动项**（`scripts/picViewerApp.iss`）：`AppId` 是升级标识，改了会并排安装；
    装进 `{app}` 的 exe 必须是**不带版本号**的 `picViewerApp.exe`（快捷方式和 ProgID 指向它，
    跨版本要能复用）；文件关联只写 `OpenWithProgids`/`Capabilities`，扩展名清单必须与
-   `src/image_document/detect.rs::is_image_path()` 同步，不要顺手把默认程序抢过来；
+   `crates/core/src/image_document/detect.rs::is_image_path()` 同步，不要顺手把默认程序抢过来；
    `scripts/inno/ChineseSimplified.isl` 不能删（Inno 编译器不自带中文），且 `[Languages]` 的顺序
    就是默认语言顺序——中文放第一，英文第二，否则中文系统也会进英文向导。
 
@@ -114,13 +102,9 @@ cargo build --release --offline
   `settings`、`image_document` 里都有现成写法），只是**不主动执行**。
 - **确有必要才运行**：用户要求、排查已报告的问题、或改动落在高风险纯逻辑
   （`viewport`/`folder`/`image_document`/`settings`）且没有其他验证手段时，才跑 `cargo test --offline --workspace`。
-- **完整测试的平台差异**：
-  - `tests/menu_bar.rs` 验证窗口内菜单栏，**只在 Windows/Linux 有意义**；macOS 不绘制该菜单栏
-    （`menu_bar::visible()` 恒为 false），文件顶部已加 `#![cfg(not(target_os = "macos"))]`，macOS 上 0 例；
-  - `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 走隐藏窗口复用路径，
-    其他平台走销毁后重建路径；
-  - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，需要先 `init` + `register_global_actions` +
-    `rebind_keys`，并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。
+- **完整测试的平台差异**：各测试文件的平台限制见 [docs/development.md](docs/development.md)「测试与 CI」。
+  写 GPUI 窗口测试（`tests/ui.rs` 模式）需要先 `init` + `register_global_actions` + `rebind_keys`，
+  并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。
 - **界面改动**：不做像素基线比对；需要目视确认时按用户要求跑
   `--example snapshot`（macOS/Linux），Windows 上由用户真机查看。
   空窗口冒烟检查用 `--example snapshot --features snapshot -- --check`（CI 的 macOS job 会跑）。
@@ -136,10 +120,10 @@ cargo build --release --offline
 - **commit message 用简体中文**（标题一行、正文列要点），不要用英文标题。
   - Windows/Git Bash 下多行中文提交信息建议：先写到 `.git/COMMIT_MSG_CN.txt`，再 `git commit -F`，
     提交后删除该文件（含反斜杠路径的 heredoc 可能被安全策略拦截）。
-- 一个提交只做一件事；涉及行为变更时同步更新 README 的「已知差异 / 工程债」表，
+- 一个提交只做一件事；涉及行为变更时同步更新 [docs/qview-parity.md](docs/qview-parity.md) 的「已知差异 / 工程债」表，
   变更历史由 `git log` 记录，不再单独维护清单。
 - 远端是 Gitee：`origin` = `https://gitee.com/1099764422/picViewerApp.git`，主分支 `main`。
-- 改了「仍待实现」的东西，顺手更新 README 的对应表格。
+- 改了「仍待实现」的东西，顺手更新 [docs/qview-parity.md](docs/qview-parity.md) 的对应表格。
 
 ## 8. 已知工程坑（Windows 开发机尤其明显）
 
@@ -171,7 +155,8 @@ cargo build --release --offline
 **不能用来判断上游版本**。
 
 更新基线：`git -C <路径> fetch origin && git -C <路径> checkout main`，然后
-`git -C <路径> log -1 --format="%h %ad %s" --date=short` 记录新 HEAD 并同步 README 与本节。
+`git -C <路径> log -1 --format="%h %ad %s" --date=short` 记录新 HEAD 并同步
+[docs/qview-parity.md](docs/qview-parity.md)（差异表头的基线）与本节。
 
 搜索示例：
 
@@ -191,5 +176,6 @@ Select-String -Path D:\data\open-source\qView\src\*.cpp -Pattern "ScalingTwoEnab
 
 ---
 
-**维护约定**：本文件只写"怎么在这里干活"。功能清单、差距表和实现要点放 README，
-变更历史看 `git log`，避免两份文档互相抄。结构或硬约束变化时才改这里。
+**维护约定**：本文件只写"怎么在这里干活"。功能清单、差距表放 [docs/qview-parity.md](docs/qview-parity.md)，
+结构与实现要点放 [docs/architecture.md](docs/architecture.md)，README 只做门面；
+变更历史看 `git log`，避免多处互相抄。结构或硬约束变化时才改这里。

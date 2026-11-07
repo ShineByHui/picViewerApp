@@ -1,0 +1,174 @@
+# 工程结构与设计说明
+
+> 返回 [README](../README.md) · 功能与差异见 [qview-parity.md](qview-parity.md) · 代理约定见 [AGENTS.md](../AGENTS.md)
+
+## 工程结构
+
+Cargo workspace：根 crate `picViewerApp`（lib 名 `picviewer`）只做 GPUI 界面与窗口编排；
+纯逻辑在 `crates/core`（lib 名 `picviewer_core`），通过根 lib.rs 的 `pub use` 保持
+`crate::settings` / `picviewer::image_document` 等历史路径不变。改 UI 不再重编解码/平台层。
+
+```text
+crates/core/         picviewer-core：不依赖窗口系统的纯逻辑（仅余 RenderImage 仍来自 gpui-kit）
+  src/
+    errors.rs        ImageError / FileOpError / PlatformError
+    consts.rs        APP_NAME / APP_VERSION / VIEWER_BG（两个 crate 共用）
+    exporter.rs      Save Image As 的编码与缩放（PNG/JPEG/WebP）
+    shortcuts.rs     36 条快捷键表与 Settings 显示名（键位格式化在应用侧 shortcut_format）
+    settings.rs      qView 设置项与 JSON 持久化
+    image_document/  门面、加载编排、元数据/探测/静态/动画/特殊格式解码
+      apng.rs        APNG 分块解析/合成/按需解码
+      color.rs       ICC 解析、Display P3 工作色域、qcms 变换链
+    animation.rs     大动画按需解码（帧窗口 + 解码线程）
+    resample.rs      缩放重采样双后端
+    i18n.rs          翻译表加载与查找，返回 Arc<str>（词表在 crates/core/assets/i18n/*.json）
+    viewport.rs      适配/缩放/平移数学
+    folder.rs        目录扫描、排序、前后导航
+    platform/        Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框/Open With
+    migration.rs     macOS qView 偏好首次启动迁移
+    logging.rs       PICVIEWER_LOG 分级日志与 log_* 宏
+src/
+  main.rs            入口
+  windows/           启动、窗口路由、对话框、文件操作、导出与下载
+  app_state.rs       全局偏好、命令状态、窗口/对话框注册表
+  app_menu.rs        原生菜单栏、Dock 菜单、Window 菜单
+  actions.rs         Action 定义与动态键位注册
+  theme.rs           配色、尺寸、Material 图标码位（常量 re-export 自 core::consts）
+  temp_file.rs       旧版临时图片文件名的识别（仅启动清理使用）
+  net.rs             ureq HTTP 客户端（Open URL 下载）
+  i18n.rs            应用侧翻译包装：core 的 Arc<str> → GPUI SharedString
+  shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
+  main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
+                     session/service/document_controller/viewport/resample/playback/chrome 控制器；
+                     file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
+  dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
+  ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
+                     Wayland 自绘标题栏（title_bar）
+  snapshot.rs        无头渲染辅助（仅 snapshot feature）
+examples/snapshot.rs 全界面截图
+fuzz/                解码器模糊测试（独立 crate，cargo-fuzz + nightly）
+assets/              字体、图标（i18n 词表在 crates/core/assets/i18n/）
+docs/demo.jpg        示例图片
+```
+
+## 设计说明
+
+### 为什么关闭窗口是“隐藏”而不是销毁
+
+macOS 27 上，GPUI/AppKit 销毁 NSWindow 会触发 `_NSTouchBarFinderObservation` 的
+KVO 异常并崩溃：
+
+```text
+Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "nextResponder" …
+```
+
+`src/ui/window.rs` 因此直接调用 AppKit：关闭 = `orderOut:`（保留 NSWindow），
+再打开 = `makeKeyAndOrderFront:`；对话框设置 `setExcludedFromWindowsMenu:`；
+主窗口按设置强制 `NSAppearanceNameDarkAqua`。
+
+### 菜单
+
+File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`），
+快捷键等价物由 keymap 自动显示。右键菜单没有原生 API，由 `src/ui/menu.rs` 自绘。
+Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列表会失效）。
+
+菜单是状态快照：图片加载、全屏切换、设置变化后要 `refresh_menus(cx)` / `cx.set_menus(...)`。
+新增菜单项时同步更新 Action、快捷键表（需要时）和右键菜单；条目统一改
+`main_window/context_menu.rs` 的 `*_menu_entries()`，右键菜单与窗口内菜单栏会同时生效。
+
+重建原生菜单会收起用户已经打开的菜单，所以 `CommandState` 的相等性按文件扩展名而不是完整路径
+比较（Open With 子菜单只依赖扩展名）；幻灯片播放期间只在菜单结构变化时才重建，
+播放推进不会把菜单顶掉。
+
+### 平台层
+
+Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、配置目录、平台文案、快捷键格式
+统一走 `crates/core/src/platform` 的 `Platform` trait。macOS 用 `NSFileManager`/CoreFoundation，文件选择用
+`NSOpenPanel`/`NSSavePanel`；Windows/Linux 用 `trash` crate（Shell API / freedesktop），
+撤销通过原路径 restore。新增平台能力时扩展 trait，不要在 UI 代码里散落 `cfg(target_os)`。
+文件选择由 `FileDialogs` 子 trait 提供：返回 `None` 时调用方回退到 GPUI 的
+`prompt_for_paths`/`prompt_for_new_path`。原生面板以 oneshot receiver 异步返回，
+调用方用 `cx.spawn` 等待，**不能**在 action 回调里 `runModal`。
+
+### 导出
+
+Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质量与缩放百分比，
+对话框里显示目标路径：默认上次使用的目录（首次为 Downloads），点 Choose… 走平台保存面板
+（macOS 为 `NSSavePanel`，按所选扩展名过滤）改选。确认后直接写入该路径；目标已存在时
+先弹应用内替换确认。编码与缩放由 `exporter.rs` 完成并放到后台 executor；写入前统一扩展名。
+下载目录由 `platform::AppPaths::downloads_dir()` 解析（Windows 走 Known Folder API，
+Linux 读 XDG `user-dirs.dirs`，macOS 为 `~/Downloads`）。
+
+### 内存图片
+
+剪贴板和 Open URL 的图片用 `ImageDocument::load_from_bytes` 直接解码，不再写临时文件。
+`DocumentOrigin::Memory` 记录来源：这类图片没有文件路径，删除/重命名/Show in Finder/
+Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、Save Image As 与 File Info 仍可用。
+
+### 状态与设置
+
+- 全局 `AppState`：`prefs`、`active_main`、`main_windows`、`window_titles`、对话框句柄、
+  `has_image`、`fullscreen`、`any_slideshow`。
+- Settings 持久化为 JSON，修改后调用 `AppState::save()`；保存只把快照交给后台 writer 线程，
+  连续写入会合并，退出前 `Preferences::flush()` 等待落盘。
+- 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；
+  隐藏标题栏、Dock 最近文件、窗口几何已接入。
+- 语言切换：`OptionsDialog::apply` 调用 `i18n::init` 换表，重建原生菜单并
+  `refresh_windows()`；所有标签在下一帧按新语言重新查表，各对话框在 render 里检测语言变化后
+  同步自己的窗口标题（标题只在创建时设置，不像标签那样每帧重查）。
+- 对话框通过 `raise_existing` / 存储 handle 复用；显示统一走 `defer_show`。
+
+### 解码、动画与缓存
+
+- **扫描与加载**：`Folder::scan` 在后台执行，用 generation 丢弃过期结果；打开与预加载
+  共用同一个 in-flight 解码任务（按 path + rotation + color mode 去重），
+  导航到正在预加载的文件不会重复解码。
+- **大图**：静态图用 mmap 解码；超过 8 GiB 拒绝。预加载按解码内存计预算
+  （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
+- **缓存上限**：每窗口有模式预算，另加进程级 2 GiB 上限；超限时各窗口按 LRU 清理；
+  当前显示的文档不入缓存。单个预加载文档可以占满窗口预算（相机原图常超过预算的一半），
+  否则会解码后立即丢弃、每次调度都重来一遍。
+- **纹理生命周期**：GPUI 的 `img()` 会把 `RenderImage` 常驻在窗口 sprite atlas 中，仅丢弃
+  `Arc` 只释放 CPU 缓冲，不释放显存。换图、换缩放、动画帧淘汰、释放代理备份时都要调用
+  `main_window::release_images()`（内部 `App::drop_image`，延迟到本帧更新结束执行）。
+  显示缩放纹理时也会释放整张原图的 atlas 条目，避免 40MP 照片在适配视图下仍占一整张显存。
+- **动画按需解码**：超过 128 MiB 的 GIF/WebP/APNG，打开时只解析容器元数据并解前 6 帧，
+  之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
+  所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、共享窗口读帧；
+  `Save Frame As`/Copy 走 `ensure()`。小动画仍整段解码；2 GiB / 10000 帧上限保留。
+- **ICC / 工作色域**：macOS 的 `ui::window::ensure_working_color_space` 给每个窗口的
+  CAMetalLayer 设 `displayP3ColorSpace`；解码时按「内嵌 profile →（`Srgb` 模式下先裁剪到
+  sRGB）→ Display P3」组成 qcms 变换链，大图按 4 字节对齐分块并行执行。UI 调色板
+  （`theme::working_palette`）、查看器背景色、系统文件/应用图标也统一转 P3；无头渲染
+  （snapshot 与像素测试）调用 `use_srgb_working_space()` 退回 sRGB。**不要**只给 CAMetalLayer
+  标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
+- **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
+  `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。静态图后台任务 +
+  generation 防竞态；动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
+  按实测重采样耗时与当前帧延迟/播放速度自适应）；50ms debounce。
+- **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
+  i18n 表存 `Arc<str>`，core 的 `t()` 返回 `Arc<str>`，应用侧 `src/i18n.rs` 包装成 GPUI
+  `SharedString`（同一套 SmolStr 转换，无额外每帧分配）；词表整体放在 `RwLock<Option<Arc<Catalog>>>`，
+  读取短暂持读锁克隆 `Arc`，切换语言后旧词表随引用计数回收（不再永久泄漏）。
+- **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、
+  目录扫描和拖放目录扫描用 `Priority::Low`，大目录扫描不会把当前图的解码与缩放挤到后面。
+- **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、
+  静态/动画 resample 的耗时。
+
+### 已知风险与注意
+
+1. 解码在后台线程；切图靠 `load_token` 丢弃旧结果，不要去掉 token 检查。
+2. `RenderImage` 全程 BGRA；重采样直接对 BGRA 做，不要来回转 RGBA。
+3. SVG 固定 4096px/32× 栅格化，极限放大仍会糊。
+4. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须 `suppress_window_resize()`。
+5. `any_slideshow` 仍是应用级标志；窗口注册表已做失效 entity 清理。
+6. Window 菜单窗口列表由本项目生成（AppKit `setWindowsMenu:` 在翻译后失效），
+   对话框另设 `setExcludedFromWindowsMenu:` 双保险，但隐藏对话框仍可能出现在自动列表。
+7. `--settings` / `--welcome` / `--about` 是开发开关。
+8. 受限沙箱才会出现 `~/Library` 写入告警，正常 IDE/终端不会出现。
+9. 原生文件面板必须用 `beginWithCompletionHandler:` 异步打开；在 action 回调里 `runModal`
+   会嵌套 AppKit 事件循环并重入 GPUI 的 `App` RefCell（`RefCell already borrowed` → abort）。
+10. release 构建 strip 符号且 `panic = "abort"`：崩溃没有 Rust backtrace；排查问题用 debug 构建。
+11. 宽色域依赖 GPUI 把 `CAMetalLayer` 作为窗口 backing layer（`view.layer`）。升级
+    `gpui-kit` / `gpui-pre` 后要确认 `ensure_working_color_space` 仍能取到该 layer，并用 sRGB
+    与 P3 两张色块图重新对比 qView。
