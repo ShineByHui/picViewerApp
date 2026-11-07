@@ -88,9 +88,9 @@ pub fn close_window(window: &mut Window, _cx: &mut App) {
     crate::ui::window::hide_window(window);
 }
 
-/// Build the title bar strip. `background` should match the surface directly
-/// below (menu bar or dialog body): Chrome-style chrome is one colour with a
-/// single hairline, not a second shade.
+/// Build the title bar strip. The active window tints the bar; inactive
+/// windows keep `background`, i.e. the colour the bar had before it gained
+/// focus, like Adwaita's backdrop header bars.
 pub fn render(
     window: &Window,
     title: impl Into<SharedString>,
@@ -100,6 +100,11 @@ pub fn render(
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let title: SharedString = title.into();
+    let background = if window.is_window_active() {
+        palette.header_bg
+    } else {
+        background
+    };
 
     let drag_area = div()
         .flex()
@@ -177,8 +182,8 @@ pub fn render(
         .w_full()
         .h(px(HEIGHT))
         .bg(rgb(background))
-        // One hairline separates the title strip from whatever follows
-        // (menu bar or dialog body), matching Clash Verge / Firefox chrome.
+        // A hairline on top of the colour step; the colour difference carries
+        // most of the separation, like GNOME's header bar above content.
         .border_b(px(1.))
         .border_color(rgb(palette.separator))
         .child(drag_area)

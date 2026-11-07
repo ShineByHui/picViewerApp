@@ -26,6 +26,9 @@ pub const VIEWER_BG: u32 = 0x212121;
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub dark: bool,
+    /// Window title bar while the window is active (Adwaita-style: a shade
+    /// away from the content).
+    pub header_bg: u32,
     pub window_bg: u32,
     pub content_bg: u32,
     pub sidebar_bg: u32,
@@ -56,6 +59,7 @@ impl Palette {
     pub fn light() -> Self {
         Self {
             dark: false,
+            header_bg: 0xDDDDDD,
             window_bg: 0xECECEC,
             content_bg: 0xECECEC,
             sidebar_bg: 0xE2E2E2,
@@ -86,6 +90,7 @@ impl Palette {
     pub fn dark() -> Self {
         Self {
             dark: true,
+            header_bg: 0x3A3A3C,
             window_bg: 0x2B2B2D,
             content_bg: 0x2B2B2D,
             sidebar_bg: 0x242426,
@@ -187,6 +192,7 @@ fn palette_in_working_space(mut palette: Palette) -> Palette {
         palette.table_border,
         palette.field_text,
         palette.caret,
+        palette.header_bg,
     ];
     crate::image_document::convert_ui_colors(&mut colors);
     palette.window_bg = colors[0];
@@ -213,6 +219,7 @@ fn palette_in_working_space(mut palette: Palette) -> Palette {
     palette.table_border = colors[21];
     palette.field_text = colors[22];
     palette.caret = colors[23];
+    palette.header_bg = colors[24];
     palette
 }
 
