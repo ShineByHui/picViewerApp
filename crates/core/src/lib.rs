@@ -1,10 +1,11 @@
 //! Core logic for picViewerApp: image decoding, viewport math, folder
 //! navigation, settings, translations and platform services.
 //!
-//! This crate links `gpui-kit` only for shared data types (`RenderImage`,
-//! `Size`, `Keystroke`, `SharedString`); windowing, menus and rendering live in
-//! the `picViewerApp` crate. Splitting the two keeps UI edits from recompiling
-//! the decoding/platform half of the codebase.
+//! This crate does not link GPUI: decoded frames are renderer-agnostic
+//! `Arc<dyn frame::FrameImage>` values, and the application binds its frame
+//! factory at startup (see `frame_bridge` on the app side). Windowing, menus
+//! and rendering live in the `picViewerApp` crate; splitting the two keeps UI
+//! edits from recompiling the decoding/platform half of the codebase.
 
 pub mod animation;
 pub mod consts;

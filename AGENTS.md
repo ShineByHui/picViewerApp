@@ -56,7 +56,8 @@ cargo build --release --offline
 - 入口 `src/main.rs` → `windows::run()`：初始化 GPUI/状态/菜单/快捷键，开主窗口；启动时限制 rayon 全局池。
 - 菜单条目统一改 `src/main_window/context_menu.rs` 的 `*_menu_entries()`，右键菜单与窗口内菜单栏同时生效。
 - 平台能力一律走 `crates/core/src/platform/` 的 `Platform` trait，别在 UI 代码散落 `cfg(target_os)`。
-- 纯逻辑（`viewport`/`folder`/`resample`/`settings`/`image_document`）改前先补单测；core 仅余 `RenderImage` 仍来自 gpui-kit。
+- 纯逻辑（`viewport`/`folder`/`resample`/`settings`/`image_document`）改前先补单测；core 不依赖 gpui-kit，
+  帧经 `frame::FrameImage`/`FrameFactory` trait 由应用侧 `frame_bridge` 注入 GpuFrame 实现。
 - 快捷键表在 `crates/core/src/shortcuts.rs`，GPUI 键位格式化/捕获在 `src/shortcut_format.rs`；i18n 词表在 `crates/core/assets/i18n/`。
 - 测试在 `tests/`，平台限制见 §6。
 

@@ -9,10 +9,11 @@ Cargo workspace：根 crate `picViewerApp`（lib 名 `picviewer`）只做 GPUI �
 `crate::settings` / `picviewer::image_document` 等历史路径不变。改 UI 不再重编解码/平台层。
 
 ```text
-crates/core/         picviewer-core：不依赖窗口系统的纯逻辑（仅余 RenderImage 仍来自 gpui-kit）
+crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（帧经 FrameImage trait 由渲染器注入）
   src/
     errors.rs        ImageError / FileOpError / PlatformError
     consts.rs        APP_NAME / APP_VERSION / VIEWER_BG（两个 crate 共用）
+    frame.rs         FrameImage/FrameFactory trait；未注入时回退纯 CPU 帧（测试/fuzz）
     exporter.rs      Save Image As 的编码与缩放（PNG/JPEG/WebP）
     shortcuts.rs     36 条快捷键表与 Settings 显示名（键位格式化在应用侧 shortcut_format）
     settings.rs      qView 设置项与 JSON 持久化
@@ -37,6 +38,7 @@ src/
   temp_file.rs       旧版临时图片文件名的识别（仅启动清理使用）
   net.rs             ureq HTTP 客户端（Open URL 下载）
   i18n.rs            应用侧翻译包装：core 的 Arc<str> → GPUI SharedString
+  frame_bridge.rs    GpuFrame 零拷贝桥：core 帧 → RenderImage（img()/drop_image），app_state::init 注入
   shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
   main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
                      session/service/document_controller/viewport/resample/playback/chrome 控制器；
