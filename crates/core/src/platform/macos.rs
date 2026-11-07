@@ -676,7 +676,7 @@ mod tests {
     #[test]
     #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
     fn launch_services_provides_app_icons() {
-        let apps = PLATFORM.list_open_with_apps(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), Some(1));
+        let apps = PLATFORM.list_open_with_apps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), Some(1));
         let app = apps.first().expect("expected at least one handler");
         let (width, height, rgba) = PLATFORM.app_icon_rgba(&app.path).expect("app icon");
         assert!(width > 0 && height > 0);
@@ -686,7 +686,7 @@ mod tests {
     #[test]
     #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
     fn launch_services_lists_apps_for_jpeg() {
-        let apps = PLATFORM.list_open_with_apps(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), None);
+        let apps = PLATFORM.list_open_with_apps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), None);
         println!(
             "{} apps, first: {:?}",
             apps.len(),
