@@ -130,8 +130,9 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 - Open URL：可取消的下载窗口、64MB 上限、按魔数校验图片类型；下载字节直接解码，不写临时文件。
 - Open With：macOS 走 LaunchServices 枚举（默认应用置顶、右键菜单/选择窗口显示应用图标）；
   Linux 扫描 XDG data 目录的 `.desktop` 项按文件 MIME 过滤（排除隐藏/终端项与自身），
-  启动优先 `gio launch`、失败回退解析 Exec 字段码；最多 8 个 + Other…。
-  Windows 暂未枚举关联应用，只有 Other…。
+  启动优先 `gio launch`、失败回退解析 Exec 字段码；Windows 用 `SHAssocEnumHandlers`
+  枚举系统推荐应用（含 UWP，默认应用置顶），启动走 `IAssocHandler::Invoke`，
+  直接选可执行文件时回退为普通启动；最多 8 个 + Other…。应用图标目前仅 macOS 提供。
 - 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。
 - 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 菜单与最近文件、
   标题栏 proxy icon、Window 菜单窗口列表、CLI `--help/--version`。
@@ -168,7 +169,6 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
-| Windows Open With 应用枚举 | `actionmanager.cpp::buildOpenWithMenu` | 目前只有 Other…；macOS/Linux 已枚举 |
 | 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows-installer.ps1`），Linux 有 deb（`bundle-deb.sh`）；macOS 仍只出 zip、Linux 仍缺 rpm | macOS 出 dmg、Linux 出 rpm |
 
 ### 行为不完全一致
@@ -233,8 +233,8 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
-1. **功能与体验收尾**：Windows Open With 枚举、最近文件系统图标、右键菜单辅助功能、
-   暗色主题走查等。
+1. **功能与体验收尾**：最近文件系统图标、右键菜单辅助功能、暗色主题走查、
+   Windows Open With 启动链路真机验证等。
 2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样先做设计。
 3. **跨平台实机**：补验 Windows/Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
 4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi/dmg、签名/公证与自动发布。
@@ -469,7 +469,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 
 ```bash
 cargo build
-cargo test --workspace --lib   # 193 例（含 6 例 ignored；平台用例按系统条件编译）
+cargo test --workspace --lib   # 200 例（含 7 例 ignored；平台用例按系统条件编译）
 cargo test --workspace         # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 ```

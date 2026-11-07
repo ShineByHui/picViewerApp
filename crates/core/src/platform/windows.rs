@@ -183,10 +183,17 @@ impl FileManager for WindowsPlatform {
     }
 }
 
-// The remaining services currently use the trait defaults: Windows opens files
-// through `Open With` (std::process), offers no native picker (GPUI's prompt is
-// used instead) and has no dock/shell integration to mirror.
-impl OpenWithService for WindowsPlatform {}
+// DesktopShell/Locale/Shortcuts/SettingsVisibility use the trait defaults;
+// Open With goes through the Shell association API in `windows_open_with`.
+impl OpenWithService for WindowsPlatform {
+    fn list_open_with_apps(&self, path: &Path, limit: Option<usize>) -> Vec<super::OpenWithApp> {
+        super::windows_open_with::list_open_with_apps(path, limit)
+    }
+
+    fn open_with(&self, path: &Path, app: &Path) -> Result<(), FileOpError> {
+        super::windows_open_with::open_with(path, app)
+    }
+}
 impl DesktopShell for WindowsPlatform {}
 impl Locale for WindowsPlatform {}
 impl Shortcuts for WindowsPlatform {}

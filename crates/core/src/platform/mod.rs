@@ -19,6 +19,8 @@ mod macos;
 mod windows;
 #[cfg(target_os = "windows")]
 mod windows_dialogs;
+#[cfg(target_os = "windows")]
+mod windows_open_with;
 
 /// Only release builds on Windows have no console to print CLI text to, so the
 /// dialog fallback (and this re-export) is compiled for that case only.
