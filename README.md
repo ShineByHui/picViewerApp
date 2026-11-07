@@ -223,7 +223,7 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 使用 `jpeg-decoder` 的 DCT 缩放避免全图峰值；JXL/HEIC/AVIF 没有缩放解码 API |
-| 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；`bench --large` 可测并发解码与重采样负载 |
+| 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见「运行」节 bench 数据） |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
@@ -264,11 +264,15 @@ cargo run --offline -- --about
 
 需要观察性能时设置 `PICVIEWER_LOG=debug`，会打印目录扫描、preload probe、解码和重采样的耗时。
 
-性能冒烟：`cargo run --release --offline --example bench`（目录扫描、6MP 解码、重采样耗时）。
+性能冒烟：`cargo run --release --offline --example bench`（目录扫描、6MP 解码、重采样耗时，
+所有耗时取 5 轮中位数以消除桌面背景负载的噪声）。
 加 `-- --large` 会额外生成 48MP JPEG，测 DCT 代理解码、全图重载/代理升级，以及并发解码与
 重采样抢核时的解码耗时（`jpeg-decoder` 内部用 rayon）。macOS 8 核实测：代理约 315ms /
 30.5MiB，全图约 273ms / 183.1MiB；两张并行解码约 1.8×，7 个重采样线程同时跑时单张解码
-约慢 1.6×。**代理主要省内存而不是解码时间**。
+约慢 1.6×。Windows 16 核实测（2026-11-07）：代理约 330ms / 30.5MiB，全图约 340ms /
+183.1MiB；15 个重采样线程抢核时单张解码约 1.2–1.5s。bench 不走应用启动路径，可用
+`RAYON_NUM_THREADS=N` 对比限核效果：16→8 线程对解码吞吐的影响在噪声范围内，
+限核的收益是给 UI 线程留核、避免多张并行解码时线程过订。**代理主要省内存而不是解码时间**。
 
 配置：
 

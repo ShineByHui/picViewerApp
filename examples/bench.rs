@@ -4,10 +4,14 @@
 //!   cargo run --release --offline --example bench
 //!   cargo run --release --offline --example bench -- --large
 //!
-//! The numbers are for comparing local changes, not a CI gate. `--large`
-//! additionally writes a 48 MP JPEG fixture and measures the DCT proxy path,
-//! the zoom-triggered full-resolution upgrade, and how JPEG decoding behaves
-//! when it shares the machine with resampling work.
+//! The numbers are for comparing local changes, not a CI gate. Every timing is
+//! the median of `ROUNDS` runs: single runs on a desktop swing ~±20% with
+//! background load, which hides real differences. `--large` additionally writes
+//! a 48 MP JPEG fixture and measures the DCT proxy path, the zoom-triggered
+//! full-resolution upgrade, and how JPEG decoding behaves when it shares the
+//! machine with resampling work. The bench does not go through the app startup
+//! path, so the rayon pool is uncapped here; set `RAYON_NUM_THREADS=N` to
+//! compare against the app's half-cores cap.
 
 use std::{
     fs,
@@ -28,11 +32,27 @@ use picviewer::{
     settings::Settings,
 };
 
+const ROUNDS: usize = 5;
+
+/// Median of `ROUNDS` timings of `f`.
+fn measure(mut f: impl FnMut()) -> Duration {
+    let mut samples: Vec<Duration> = (0..ROUNDS)
+        .map(|_| {
+            let started = Instant::now();
+            f();
+            started.elapsed()
+        })
+        .collect();
+    samples.sort();
+    samples[ROUNDS / 2]
+}
+
 fn main() {
     let dir = std::env::temp_dir().join(format!("picviewer-bench-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
 
+    println!("timings: median of {ROUNDS} runs");
     scan_and_resample(&dir);
 
     if std::env::args().any(|arg| arg == "--large") {
@@ -52,42 +72,40 @@ fn scan_and_resample(dir: &Path) {
     }
     let current = dir.join("img0000.png");
 
-    let started = Instant::now();
-    let folder = Folder::scan(&current, &Settings::default()).unwrap();
-    println!(
-        "scan (name): {:>10?}  {} entries",
-        started.elapsed(),
-        folder.len()
-    );
+    let mut entries = 0;
+    let elapsed = measure(|| {
+        let folder = Folder::scan(&current, &Settings::default()).unwrap();
+        entries = folder.len();
+    });
+    println!("scan (name): {:>10?}  {} entries", elapsed, entries);
 
     let by_date = Settings {
         sort_mode: 1,
         ..Default::default()
     };
-    let started = Instant::now();
-    let folder = Folder::scan(&current, &by_date).unwrap();
-    println!(
-        "scan (date): {:>10?}  {} entries",
-        started.elapsed(),
-        folder.len()
-    );
+    let elapsed = measure(|| {
+        let _ = Folder::scan(&current, &by_date).unwrap();
+    });
+    println!("scan (date): {:>10?}  {} entries", elapsed, entries);
 
     let big_path = dir.join("big.png");
     let big = ImageBuffer::from_pixel(3000, 2000, Rgba([10u8, 20, 30, 255]));
     big.save(&big_path).unwrap();
-    let started = Instant::now();
-    let document = ImageDocument::load(&big_path).unwrap();
+    let mut dimensions = (0, 0);
+    let elapsed = measure(|| {
+        let document = ImageDocument::load(&big_path).unwrap();
+        dimensions = (document.meta.width, document.meta.height);
+    });
     println!(
         "decode 6MP:  {:>10?}  {}x{}",
-        started.elapsed(),
-        document.meta.width,
-        document.meta.height
+        elapsed, dimensions.0, dimensions.1
     );
 
     let frame = ImageFrame::new(big);
-    let started = Instant::now();
-    let _ = resample::resize_frame(&frame, 1920, 1280, Resample::Smooth);
-    println!("resample:    {:>10?}", started.elapsed());
+    let elapsed = measure(|| {
+        let _ = resample::resize_frame(&frame, 1920, 1280, Resample::Smooth);
+    });
+    println!("resample:    {:>10?}", elapsed);
 }
 
 const LARGE_WIDTH: u32 = 8_000;
@@ -114,9 +132,11 @@ fn large_jpeg(dir: &Path) {
 
     picviewer::image_document::set_proxy_budget_override(LARGE_PROXY_PIXELS);
 
-    let started = Instant::now();
-    let proxy = ImageDocument::load(&path).unwrap();
-    let proxy_elapsed = started.elapsed();
+    let mut document = None;
+    let proxy_elapsed = measure(|| {
+        document = Some(ImageDocument::load(&path).unwrap());
+    });
+    let proxy = document.unwrap();
     let proxy_mib = proxy.memory_estimate() as f64 / (1024.0 * 1024.0);
     println!(
         "jpeg proxy:  {:>10?}  is_proxy={}  {:.1} MiB  ({:.0}% of source pixels)",
@@ -126,10 +146,11 @@ fn large_jpeg(dir: &Path) {
         f64::from(proxy.proxy_scale()).powi(2) * 100.0
     );
 
-    let started = Instant::now();
-    let full = ImageDocument::load_full(&path, ColorSpaceMode::Disabled).unwrap();
-    let full_elapsed = started.elapsed();
-    let full_mib = full.memory_estimate() as f64 / (1024.0 * 1024.0);
+    let mut full_document = None;
+    let full_elapsed = measure(|| {
+        full_document = Some(ImageDocument::load_full(&path, ColorSpaceMode::Disabled).unwrap());
+    });
+    let full_mib = full_document.unwrap().memory_estimate() as f64 / (1024.0 * 1024.0);
     println!(
         "jpeg full:   {:>10?}  {:.1} MiB  ({:.1}x proxy memory)",
         full_elapsed,
@@ -137,16 +158,16 @@ fn large_jpeg(dir: &Path) {
         full_mib / proxy_mib.max(1.0)
     );
 
-    let started = Instant::now();
-    let upgraded = proxy.full_resolution(0).unwrap();
+    let mut upgraded_mib = 0.0;
+    let elapsed = measure(|| {
+        let upgraded = proxy.full_resolution(0).unwrap();
+        upgraded_mib = upgraded.memory_estimate() as f64 / (1024.0 * 1024.0);
+    });
     println!(
         "upgrade:     {:>10?}  {:.1} MiB  (proxy -> full resolution)",
-        started.elapsed(),
-        upgraded.memory_estimate() as f64 / (1024.0 * 1024.0)
+        elapsed, upgraded_mib
     );
 
-    drop(full);
-    drop(upgraded);
     drop(proxy);
     picviewer::image_document::set_proxy_budget_override(0);
 
@@ -185,20 +206,20 @@ fn large_jpeg_fixture(dir: &Path) -> PathBuf {
 /// concurrent background decodes and foreground resampling fight over the
 /// same cores, which would argue against overlapping preload decodes.
 fn thread_pool_competition(path: &Path, solo: Duration, cores: usize) {
-    let started = Instant::now();
-    let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
-    let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
-    let sequential = started.elapsed();
-
-    let started = Instant::now();
-    thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| {
-                let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
-            });
-        }
+    let sequential = measure(|| {
+        let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
+        let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
     });
-    let parallel = started.elapsed();
+
+    let parallel = measure(|| {
+        thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
+                });
+            }
+        });
+    });
     println!(
         "2 decodes:   seq {:>10?}  parallel {:>10?}  ({:.2}x)",
         sequential,
@@ -223,9 +244,11 @@ fn thread_pool_competition(path: &Path, solo: Duration, cores: usize) {
                 }
             });
         }
-        let started = Instant::now();
-        let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
-        let contended = started.elapsed();
+        // Workers keep running across rounds so every sample sees steady
+        // contention, not a ramp-up.
+        let contended = measure(|| {
+            let _ = ImageDocument::load_full(path, ColorSpaceMode::Disabled).unwrap();
+        });
         stop.store(true, Ordering::Relaxed);
         println!(
             "decode load: {:>10?}  under {} resample workers ({:.2}x solo)",
