@@ -16,6 +16,17 @@ use std::sync::Arc;
 use gpui_kit::RenderImage;
 use image::{Frame, Rgba, RgbaImage};
 
+// Reused across resize calls so the SIMD scratch buffers (convolution / alpha
+// / super-sampling) are allocated once per worker thread instead of on every
+// animation frame or zoom step. The resampler grows them as needed and keeps
+// the capacity; GPUI's background executor is a thread pool, so each worker
+// thread reuses its own instance.
+#[cfg(feature = "fast-resize")]
+thread_local! {
+    static RESIZER: std::cell::RefCell<fast_image_resize::Resizer> =
+        std::cell::RefCell::new(fast_image_resize::Resizer::new());
+}
+
 /// Which kernel to use. Mirrors qView's `filteringenabled`: smooth vs nearest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resample {
@@ -150,7 +161,7 @@ pub(crate) fn resize_bytes(
     #[cfg(feature = "fast-resize")]
     {
         use fast_image_resize::{
-            FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+            FilterType, PixelType, ResizeAlg, ResizeOptions,
             images::{Image, ImageRef},
         };
 
@@ -162,8 +173,8 @@ pub(crate) fn resize_bytes(
             Resample::Nearest => ResizeAlg::Nearest,
         };
         let options = ResizeOptions::new().resize_alg(algorithm);
-        Resizer::new()
-            .resize(&source_view, &mut destination, &options)
+        RESIZER
+            .with(|resizer| resizer.borrow_mut().resize(&source_view, &mut destination, &options))
             .ok()?;
         RgbaImage::from_raw(width, height, destination.into_vec())
     }
