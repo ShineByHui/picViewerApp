@@ -63,7 +63,7 @@ cargo build --release --offline
 | `crates/core/src/errors.rs` | `ImageError` / `FileOpError` / `PlatformError` |
 | `crates/core/src/consts.rs` | `APP_NAME` / `APP_VERSION` / `VIEWER_BG`（界面 crate 的 `theme` re-export） |
 | `crates/core/src/exporter.rs` | Save Image As 的编码/缩放（PNG/JPEG/WebP） |
-| `crates/core/src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color` |
+| `crates/core/src/image_document/` | 门面与加载编排；`meta` / `detect` / `render` / `static_decode` / `animation_scan` / `svg` / `foreign`；`apng` / `color`；`proxy`（解码限额与大图代理） |
 | `crates/core/src/viewport.rs` / `folder.rs` | 纯数学：适配/缩放/平移；扫描/排序/导航（都有独立单测，改这里先写测试） |
 | `crates/core/src/resample.rs` | 缩放重采样（`fast_image_resize` SIMD + `image` 保底双后端） |
 | `crates/core/src/settings.rs` / `shortcuts.rs` | qView 设置项与其 JSON key / 快捷键表 |
