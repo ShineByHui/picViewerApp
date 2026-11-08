@@ -4,17 +4,17 @@
 //! (`crate::shortcuts`); these utilities need GPUI's `Keystroke` type, so they
 //! sit in the UI crate to keep the core free of the renderer dependency.
 
-use gpui_kit::Keystroke;
+use gpui_kit::{Keystroke, OperatingSystem};
 
 use crate::platform;
 
 /// Render one stored keystroke (`cmd-shift-o`) with macOS symbols.
-pub fn readable_shortcut(value: &str) -> String {
+pub fn readable_shortcut(value: &str, os: OperatingSystem) -> String {
     if value.trim().is_empty() {
         return String::new();
     }
     let platform = platform::current();
-    match Keystroke::parse(value) {
+    match Keystroke::parse_with_os(value, os) {
         Ok(keystroke) => {
             let mut out = String::new();
             if platform.uses_shortcut_symbols() {
@@ -117,11 +117,11 @@ fn readable_key_text(key: &str) -> String {
     }
 }
 
-pub fn readable_shortcuts(values: &[String]) -> String {
+pub fn readable_shortcuts(values: &[String], os: OperatingSystem) -> String {
     values
         .iter()
         .filter(|value| !value.is_empty())
-        .map(|value| readable_shortcut(value))
+        .map(|value| readable_shortcut(value, os))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -165,35 +165,42 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn formatting_matches_qt() {
-        assert_eq!(readable_shortcut("cmd-shift-o"), "⇧⌘O");
-        assert_eq!(readable_shortcut("cmd-alt-backspace"), "⌥⌘⌫");
-        assert_eq!(readable_shortcut("cmd-enter"), "⌘↩");
-        assert_eq!(readable_shortcut("f2"), "F2");
-        assert_eq!(readable_shortcut("left"), "←");
-        assert_eq!(readable_shortcut("cmd-,"), "⌘,");
-        assert_eq!(readable_shortcut("["), "[");
+        let os = OperatingSystem::Mac;
+        assert_eq!(readable_shortcut("cmd-shift-o", os), "⇧⌘O");
+        assert_eq!(readable_shortcut("cmd-alt-backspace", os), "⌥⌘⌫");
+        assert_eq!(readable_shortcut("cmd-enter", os), "⌘↩");
+        assert_eq!(readable_shortcut("f2", os), "F2");
+        assert_eq!(readable_shortcut("left", os), "←");
+        assert_eq!(readable_shortcut("cmd-,", os), "⌘,");
+        assert_eq!(readable_shortcut("[", os), "[");
     }
 
     #[test]
     #[cfg(not(target_os = "macos"))]
     fn formatting_matches_qt_text() {
-        assert_eq!(readable_shortcut("ctrl-shift-o"), "Ctrl+Shift+O");
+        let os = OperatingSystem::Windows;
+        assert_eq!(readable_shortcut("ctrl-shift-o", os), "Ctrl+Shift+O");
         assert_eq!(
-            readable_shortcut("ctrl-alt-backspace"),
+            readable_shortcut("ctrl-alt-backspace", os),
             "Ctrl+Alt+Backspace"
         );
-        assert_eq!(readable_shortcut("ctrl-enter"), "Ctrl+Enter");
-        assert_eq!(readable_shortcut("f2"), "F2");
-        assert_eq!(readable_shortcut("left"), "Left");
-        assert_eq!(readable_shortcut("["), "[");
+        assert_eq!(readable_shortcut("ctrl-enter", os), "Ctrl+Enter");
+        assert_eq!(readable_shortcut("f2", os), "F2");
+        assert_eq!(readable_shortcut("left", os), "Left");
+        assert_eq!(readable_shortcut("[", os), "[");
     }
 
     #[test]
     fn all_defaults_parse() {
+        let os = match std::env::consts::OS {
+            "macos" => OperatingSystem::Mac,
+            "windows" => OperatingSystem::Windows,
+            _ => OperatingSystem::Linux,
+        };
         for values in default_map().values() {
             for value in values {
                 assert!(
-                    Keystroke::parse(value).is_ok(),
+                    Keystroke::parse_with_os(value, os).is_ok(),
                     "default shortcut {value} should parse"
                 );
             }

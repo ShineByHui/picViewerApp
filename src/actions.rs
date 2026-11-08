@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui_kit::{KeyBinding, Keystroke};
+use gpui_kit::{App, KeyBinding};
 
 gpui_kit::actions!(
     picviewer,
@@ -95,11 +95,20 @@ gpui_kit::actions!(
 );
 
 macro_rules! bind_shortcut {
-    ($bindings:ident, $map:ident, $key:literal, $action:ty) => {
+    ($bindings:ident, $map:ident, $cx:ident, $key:literal, $action:ty) => {
         if let Some(values) = $map.get($key) {
             for value in values {
-                if !value.trim().is_empty() && Keystroke::parse(value).is_ok() {
-                    $bindings.push(KeyBinding::new(value, <$action>::default(), None));
+                if !value.trim().is_empty()
+                    && let Ok(binding) = KeyBinding::load(
+                        value,
+                        Box::new(<$action>::default()),
+                        None,
+                        false,
+                        None,
+                        $cx,
+                    )
+                {
+                    $bindings.push(binding);
                 }
             }
         }
@@ -107,43 +116,43 @@ macro_rules! bind_shortcut {
 }
 
 /// Build the global key bindings from the user's shortcut table.
-pub fn build_key_bindings(map: &BTreeMap<String, Vec<String>>) -> Vec<KeyBinding> {
+pub fn build_key_bindings(map: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
     let mut bindings = Vec::new();
-    bind_shortcut!(bindings, map, "open", Open);
-    bind_shortcut!(bindings, map, "openurl", OpenUrl);
-    bind_shortcut!(bindings, map, "reloadfile", ReloadFile);
-    bind_shortcut!(bindings, map, "opencontainingfolder", OpenContainingFolder);
-    bind_shortcut!(bindings, map, "showfileinfo", ShowFileInfo);
-    bind_shortcut!(bindings, map, "undo", RestoreFromTrash);
-    bind_shortcut!(bindings, map, "copy", Copy);
-    bind_shortcut!(bindings, map, "paste", Paste);
-    bind_shortcut!(bindings, map, "rename", Rename);
-    bind_shortcut!(bindings, map, "delete", MoveToTrash);
-    bind_shortcut!(bindings, map, "deletepermanent", DeletePermanently);
-    bind_shortcut!(bindings, map, "firstfile", FirstFile);
-    bind_shortcut!(bindings, map, "previousfile", PreviousFile);
-    bind_shortcut!(bindings, map, "nextfile", NextFile);
-    bind_shortcut!(bindings, map, "lastfile", LastFile);
-    bind_shortcut!(bindings, map, "randomfile", RandomFile);
-    bind_shortcut!(bindings, map, "zoomin", ZoomIn);
-    bind_shortcut!(bindings, map, "zoomout", ZoomOut);
-    bind_shortcut!(bindings, map, "resetzoom", ResetZoom);
-    bind_shortcut!(bindings, map, "originalsize", OriginalSize);
-    bind_shortcut!(bindings, map, "rotateright", RotateRight);
-    bind_shortcut!(bindings, map, "rotateleft", RotateLeft);
-    bind_shortcut!(bindings, map, "mirror", Mirror);
-    bind_shortcut!(bindings, map, "flip", Flip);
-    bind_shortcut!(bindings, map, "saveframeas", SaveFrameAs);
-    bind_shortcut!(bindings, map, "pause", Pause);
-    bind_shortcut!(bindings, map, "nextframe", NextFrame);
-    bind_shortcut!(bindings, map, "decreasespeed", DecreaseSpeed);
-    bind_shortcut!(bindings, map, "resetspeed", ResetSpeed);
-    bind_shortcut!(bindings, map, "increasespeed", IncreaseSpeed);
-    bind_shortcut!(bindings, map, "slideshow", ToggleSlideshow);
-    bind_shortcut!(bindings, map, "options", Settings);
-    bind_shortcut!(bindings, map, "newwindow", NewWindow);
-    bind_shortcut!(bindings, map, "closewindow", CloseWindow);
-    bind_shortcut!(bindings, map, "closeallwindows", CloseAll);
-    bind_shortcut!(bindings, map, "quit", Quit);
+    bind_shortcut!(bindings, map, cx, "open", Open);
+    bind_shortcut!(bindings, map, cx, "openurl", OpenUrl);
+    bind_shortcut!(bindings, map, cx, "reloadfile", ReloadFile);
+    bind_shortcut!(bindings, map, cx, "opencontainingfolder", OpenContainingFolder);
+    bind_shortcut!(bindings, map, cx, "showfileinfo", ShowFileInfo);
+    bind_shortcut!(bindings, map, cx, "undo", RestoreFromTrash);
+    bind_shortcut!(bindings, map, cx, "copy", Copy);
+    bind_shortcut!(bindings, map, cx, "paste", Paste);
+    bind_shortcut!(bindings, map, cx, "rename", Rename);
+    bind_shortcut!(bindings, map, cx, "delete", MoveToTrash);
+    bind_shortcut!(bindings, map, cx, "deletepermanent", DeletePermanently);
+    bind_shortcut!(bindings, map, cx, "firstfile", FirstFile);
+    bind_shortcut!(bindings, map, cx, "previousfile", PreviousFile);
+    bind_shortcut!(bindings, map, cx, "nextfile", NextFile);
+    bind_shortcut!(bindings, map, cx, "lastfile", LastFile);
+    bind_shortcut!(bindings, map, cx, "randomfile", RandomFile);
+    bind_shortcut!(bindings, map, cx, "zoomin", ZoomIn);
+    bind_shortcut!(bindings, map, cx, "zoomout", ZoomOut);
+    bind_shortcut!(bindings, map, cx, "resetzoom", ResetZoom);
+    bind_shortcut!(bindings, map, cx, "originalsize", OriginalSize);
+    bind_shortcut!(bindings, map, cx, "rotateright", RotateRight);
+    bind_shortcut!(bindings, map, cx, "rotateleft", RotateLeft);
+    bind_shortcut!(bindings, map, cx, "mirror", Mirror);
+    bind_shortcut!(bindings, map, cx, "flip", Flip);
+    bind_shortcut!(bindings, map, cx, "saveframeas", SaveFrameAs);
+    bind_shortcut!(bindings, map, cx, "pause", Pause);
+    bind_shortcut!(bindings, map, cx, "nextframe", NextFrame);
+    bind_shortcut!(bindings, map, cx, "decreasespeed", DecreaseSpeed);
+    bind_shortcut!(bindings, map, cx, "resetspeed", ResetSpeed);
+    bind_shortcut!(bindings, map, cx, "increasespeed", IncreaseSpeed);
+    bind_shortcut!(bindings, map, cx, "slideshow", ToggleSlideshow);
+    bind_shortcut!(bindings, map, cx, "options", Settings);
+    bind_shortcut!(bindings, map, cx, "newwindow", NewWindow);
+    bind_shortcut!(bindings, map, cx, "closewindow", CloseWindow);
+    bind_shortcut!(bindings, map, cx, "closeallwindows", CloseAll);
+    bind_shortcut!(bindings, map, cx, "quit", Quit);
     bindings
 }

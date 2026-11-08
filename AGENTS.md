@@ -15,7 +15,7 @@
 - **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView)（Qt 图片查看器）的界面与交互；
   基线是上游 `main` 分支（最新发布 7.1 之后）；macOS 克隆当前 HEAD `b436dff`（2026-10-23），
   Windows 克隆可能更旧，以 `git -C <qView 路径> log -1` 为准。
-- **技术栈**：Rust 2024、`gpui-kit` 0.8.0（底层 `gpui-pre =0.3.9`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
+- **技术栈**：Rust 2024、`gpui-kit` 0.9.0（底层 `gpui-pre =0.3.11`，版本是精确锁定的）、`image` + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
 - **规模**：Cargo workspace——根 crate `picViewerApp`（lib 名 `picviewer`，约 30 个文件）只做 GPUI
   界面与窗口编排；`crates/core`（lib 名 `picviewer_core`，约 40 个文件）是纯逻辑：解码、视口、
   目录、设置、平台层、i18n。根 `lib.rs` 用 `pub use` 保持 `crate::settings` 等历史路径。
@@ -71,7 +71,7 @@ cargo build --release --offline
 4. **macOS 不得销毁 NSWindow**：macOS 27 + AppKit 有 `_NSTouchBarFinderObservation` KVO 崩溃，
    关闭窗口一律走 `src/ui/window.rs` 的 hide/show（`orderOut:` / `makeKeyAndOrderFront:`），
    不要改成 `remove_window()` / `drop` / 原生 close。
-5. **依赖版本慎动**：`gpui-pre` 系列是 `=0.3.9` 精确锁定（无头渲染与测试 harness 依赖它）；
+5. **依赖版本慎动**：`gpui-pre` 系列是 `=0.3.11` 精确锁定（无头渲染与测试 harness 依赖它）；
    升级 `gpui-kit` 或新增依赖前先问用户，并跑完整 `cargo check`/`cargo test` 验证。
 6. **保持 GPLv3 与上游致谢**：LICENSE、`THIRD_PARTY_NOTICES.md`、README 中的 qView 归属说明不要删。
    About 页按既定决定只做产品介绍，不放 qView 文案与链接。

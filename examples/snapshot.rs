@@ -191,7 +191,7 @@ fn main() {
         export_handle,
         export_view,
         move |this: &mut ExportDialog, _window: &mut Window, cx: &mut Context<ExportDialog>| {
-            this.reset(document, Some(export_source.clone()), 0, cx);
+            this.reset(document, Some(export_source.clone()), 0, 0, cx);
         },
     );
     save(&mut cx, export_handle, "export.png", (400., 260.));

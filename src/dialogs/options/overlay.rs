@@ -28,7 +28,7 @@ impl super::OptionsDialog {
                 let display = if editor.values.is_empty() {
                     String::new()
                 } else {
-                    crate::shortcut_format::readable_shortcuts(&editor.values)
+                    crate::shortcut_format::readable_shortcuts(&editor.values, cx.platform_info().os)
                 };
                 let error = editor.error.clone();
 

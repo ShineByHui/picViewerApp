@@ -135,7 +135,7 @@ impl MainWindow {
                     this.viewport.drag = None;
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.handle_scroll(event, window, cx);
                 cx.stop_propagation();
             }))

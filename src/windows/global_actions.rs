@@ -5,7 +5,7 @@ use super::*;
 pub fn rebind_keys(cx: &mut App) {
     let shortcut_map = app_state::state(cx).prefs.shortcuts.clone();
     cx.clear_key_bindings();
-    cx.bind_keys(actions::build_key_bindings(&shortcut_map));
+    cx.bind_keys(actions::build_key_bindings(&shortcut_map, cx));
 }
 fn active_window(cx: &mut App) -> Option<gpui_kit::AnyWindowHandle> {
     cx.active_window()

@@ -21,7 +21,7 @@ use futures::channel::oneshot;
 use gpui_kit::{
     AnyElement, Bounds, ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths,
     FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
-    Pixels, Point, Priority, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, Size, Task,
+    Pixels, Point, Priority, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size, Task,
     Window, div, img, prelude::*, px, rgb, size,
 };
 
@@ -362,7 +362,7 @@ impl MainWindow {
 
     fn handle_scroll(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
