@@ -56,3 +56,51 @@ pub fn gpu(frame: &Arc<dyn FrameImage>) -> Arc<RenderImage> {
 pub fn gpu_all(frames: Vec<Arc<dyn FrameImage>>) -> Vec<Arc<RenderImage>> {
     frames.iter().map(gpu).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Frame, Rgba, RgbaImage};
+
+    fn frame(color: [u8; 4]) -> Arc<dyn FrameImage> {
+        picviewer_core::frame::wrap(Frame::new(RgbaImage::from_pixel(2, 2, Rgba(color))))
+    }
+
+    #[test]
+    fn gpu_hands_back_the_same_texture_without_copying() {
+        init();
+        let frame = frame([1, 2, 3, 4]);
+        let texture = gpu(&frame);
+        assert!(Arc::ptr_eq(&texture, &gpu(&frame)));
+        // The trait view and the texture read one buffer: no boundary copy.
+        assert_eq!(
+            frame.bgra().as_ptr(),
+            texture.as_bytes(0).unwrap().as_ptr()
+        );
+    }
+
+    #[test]
+    fn distinct_frames_keep_distinct_textures() {
+        init();
+        let a = frame([1, 2, 3, 4]);
+        let b = frame([5, 6, 7, 8]);
+        assert!(!Arc::ptr_eq(&gpu(&a), &gpu(&b)));
+        let all = gpu_all(vec![a.clone(), b.clone()]);
+        assert!(Arc::ptr_eq(&all[0], &gpu(&a)));
+        assert!(Arc::ptr_eq(&all[1], &gpu(&b)));
+    }
+
+    #[test]
+    fn core_resample_output_stays_on_the_gpu_factory() {
+        init();
+        let source = frame([10, 20, 30, 255]);
+        let resized = picviewer_core::resample::resize_frame_image(
+            &*source,
+            1,
+            1,
+            picviewer_core::resample::Resample::Nearest,
+        )
+        .expect("resample");
+        assert_eq!(gpu(&resized).size(0).width.0, 1);
+    }
+}

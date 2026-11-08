@@ -158,7 +158,7 @@ impl MainWindow {
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
             if self.resample.last_zoom != Some(zoom_key) {
                 self.resample.last_zoom = Some(zoom_key);
-                self.schedule_resample(scale_factor, cx);
+                self.resample.schedule_resample(scale_factor, cx);
             }
         }
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {

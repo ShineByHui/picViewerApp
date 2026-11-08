@@ -54,6 +54,144 @@ impl ResampleController {
         }
     }
 
+    /// Debounced entry point for zoom/viewport changes.
+    pub(super) fn schedule_resample(&mut self, scale_factor: f32, cx: &mut Context<MainWindow>) {
+        if self.debounce.is_some() {
+            return;
+        }
+        self.debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.resample.debounce = None;
+                this.resample.request_resample(
+                    scale_factor,
+                    this.viewport.view.scale,
+                    this.session.document.as_ref(),
+                    &mut this.playback,
+                    cx,
+                );
+            });
+        }));
+    }
+
+    /// Rebuild the display-sized texture when the viewport zoom changed.
+    ///
+    /// Mirrors qView's `scaleExpensively()`: debounce 50ms, skip near-original
+    /// sizes, and fall back to the full-resolution texture past 3x zoom.
+    pub(super) fn request_resample(
+        &mut self,
+        scale_factor: f32,
+        zoom: f32,
+        document: Option<&ImageDocument>,
+        playback: &mut SlideshowController,
+        cx: &mut Context<MainWindow>,
+    ) {
+        let Some((image_width, image_height, frame_count)) = document.map(|document| {
+            (
+                document.meta.width,
+                document.meta.height,
+                document.meta.frames.max(1),
+            )
+        }) else {
+            return;
+        };
+        let settings = app_state::state(cx).settings().clone();
+        let display = (
+            image_width as f32 * zoom * scale_factor,
+            image_height as f32 * zoom * scale_factor,
+        );
+        let Some((width, height)) = crate::resample::target_size(
+            image_width,
+            image_height,
+            display,
+            settings.scaling_enabled,
+            settings.scaling_two_enabled,
+            zoom,
+        ) else {
+            self.set_resampled(None, cx);
+            self.clear_animation_resamples(cx);
+            self.target = None;
+            return;
+        };
+        let smooth = crate::resample::Resample::from_filtering_enabled(settings.filtering_enabled)
+            == crate::resample::Resample::Smooth;
+        // Magnifying with the smooth kernel would only double-blur what the GPU
+        // already interpolates, so leave those to the GPU. Nearest resampling
+        // is still worth it: it is what makes pixel art crisp past 100%.
+        if width > image_width && height > image_height && smooth {
+            self.set_resampled(None, cx);
+            self.clear_animation_resamples(cx);
+            self.target = None;
+            return;
+        }
+        self.target = Some((width, height, smooth));
+        self.clear_animation_resamples(cx);
+        if frame_count > 1 {
+            // Animations pre-resample current + lookahead in the background.
+            self.set_resampled(None, cx);
+            self.prefetch_animation_resamples(document, playback, cx);
+            return;
+        }
+        let key = ResampleKey {
+            frame: 0,
+            width,
+            height,
+            smooth,
+        };
+        if self.resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
+            return;
+        }
+        // Drop the stale texture so the viewer keeps drawing the original while
+        // the new one is being produced.
+        self.set_resampled(None, cx);
+        let Some(source) = self.current_render(document, playback, cx) else {
+            return;
+        };
+        let resample = if smooth {
+            crate::resample::Resample::Smooth
+        } else {
+            crate::resample::Resample::Nearest
+        };
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::High, async move {
+                let started = Instant::now();
+                let source = GpuFrame(source);
+                let result = crate::resample::resize_frame_image(&source, width, height, resample)
+                    .map(|frame| gpu(&frame));
+                crate::log_debug!(
+                    "resample still to {}x{} took {:?}",
+                    width,
+                    height,
+                    started.elapsed()
+                );
+                result
+            });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.resample.generation != generation {
+                    return;
+                }
+                this.resample.task = None;
+                if let Some(image) = result {
+                    this.resample.set_resampled(Some((key, image)), cx);
+                    // The display-sized texture is what `img()` paints from
+                    // now on; the document's full-resolution texture can leave
+                    // the sprite atlas until a zoom falls back to it.
+                    if let Some(document) = this.session.document.as_ref() {
+                        release_images(gpu_all(document.render_images()), cx);
+                    }
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub(super) fn current_render(
         &mut self,
         document: Option<&ImageDocument>,
