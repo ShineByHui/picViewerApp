@@ -87,30 +87,7 @@ mod platform {
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
             return false;
         };
-        let ns_view = appkit.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
-        if ns_view.is_null() {
-            return false;
-        }
-        unsafe {
-            let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_view, layer];
-            if layer.is_null() {
-                return false;
-            }
-            let ns_space: *mut objc2::runtime::AnyObject =
-                objc2::msg_send![objc2::class!(NSColorSpace), displayP3ColorSpace];
-            if ns_space.is_null() {
-                return false;
-            }
-            let space: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_space, CGColorSpace];
-            if space.is_null() {
-                return false;
-            }
-            let current: *mut objc2::runtime::AnyObject = objc2::msg_send![layer, colorspace];
-            if current != space {
-                let _: () = objc2::msg_send![layer, setColorspace: space];
-            }
-            true
-        }
+        crate::platform::ensure_window_color_space(appkit.ns_view.as_ptr())
     }
 }
 

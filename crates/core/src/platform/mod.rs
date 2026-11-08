@@ -418,6 +418,15 @@ pub fn clipboard_dib(_rgba: &image::RgbaImage) -> Option<Vec<u8>> {
 #[cfg(not(target_os = "windows"))]
 pub fn amend_image_clipboard(_path: Option<&Path>, _dib: Option<&[u8]>) {}
 
+/// Tag the window's backing layer with the working color space (macOS).
+#[cfg(target_os = "macos")]
+pub use macos::ensure_window_color_space;
+
+#[cfg(not(target_os = "macos"))]
+pub fn ensure_window_color_space(_ns_view: *mut std::ffi::c_void) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -669,6 +669,41 @@ fn collect_apps(directory: &Path, depth: usize, apps: &mut Vec<OpenWithApp>) {
     }
 }
 
+/// Tag the window's CAMetalLayer as Display P3 so the compositor treats the
+/// raw BGRA values GPUI uploads as wide-gamut instead of converting them a
+/// second time. `CGColorSpace` returns a CF pointer, not an ObjC object; the
+/// sends must be typed accordingly or objc2's signature verification rejects
+/// them at runtime.
+pub fn ensure_window_color_space(ns_view: *mut std::ffi::c_void) -> bool {
+    use objc2::runtime::AnyObject;
+    use objc2_core_graphics::CGColorSpace;
+
+    if ns_view.is_null() {
+        return false;
+    }
+    let ns_view = ns_view as *mut AnyObject;
+    unsafe {
+        let layer: *mut AnyObject = objc2::msg_send![ns_view, layer];
+        if layer.is_null() {
+            return false;
+        }
+        let ns_space: *mut AnyObject =
+            objc2::msg_send![objc2::class!(NSColorSpace), displayP3ColorSpace];
+        if ns_space.is_null() {
+            return false;
+        }
+        let space: *mut CGColorSpace = objc2::msg_send![ns_space, CGColorSpace];
+        if space.is_null() {
+            return false;
+        }
+        let current: *mut CGColorSpace = objc2::msg_send![layer, colorspace];
+        if current != space {
+            let _: () = objc2::msg_send![layer, setColorspace: space];
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
