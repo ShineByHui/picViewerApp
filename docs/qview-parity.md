@@ -152,4 +152,4 @@
 2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
    JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），其余格式接受全图峰值。
 3. **跨平台实机**：补验 Windows/Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
-4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi/dmg、签名/公证与自动发布。
+4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi、签名/公证与自动发布。
