@@ -751,6 +751,17 @@ impl MainWindow {
             .is_some_and(ImageDocument::is_proxy)
     }
 
+    /// Test-only observers for the transform orchestration.
+    #[doc(hidden)]
+    pub fn rotation_for_test(&self) -> u16 {
+        self.session.rotation
+    }
+
+    #[doc(hidden)]
+    pub fn image_size_for_test(&self) -> (u32, u32) {
+        (self.session.image_width, self.session.image_height)
+    }
+
     /// Test-only zoom entry point so integration tests can drive the proxy
     /// upgrade/downgrade without synthesising scroll events.
     #[doc(hidden)]

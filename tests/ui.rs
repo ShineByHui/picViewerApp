@@ -293,6 +293,67 @@ async fn reload_forces_a_folder_rescan(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[gpui::test]
+async fn rotation_updates_size_and_is_inherited_by_the_next_image(cx: &mut TestAppContext) {
+    let dir = temp_dir("rotate");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    ImageBuffer::from_pixel(8, 6, Rgba([255u8, 0, 0, 255]))
+        .save(&a)
+        .unwrap();
+    ImageBuffer::from_pixel(10, 4, Rgba([0u8, 0, 255, 255]))
+        .save(&b)
+        .unwrap();
+
+    // SAFETY: set before this app's state is initialised, matching the other
+    // UI tests; the test binary owns the environment for its own app.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, a.clone());
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
+    assert_eq!(cx.update(|cx| view.read(cx).image_size_for_test()), (8, 6));
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 0);
+
+    cx.dispatch_action(handle.into(), picviewer::actions::RotateRight);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).rotation_for_test() == 90)
+    });
+    assert_eq!(cx.update(|cx| view.read(cx).image_size_for_test()), (6, 8));
+
+    // Mirror is per-image: it must not disturb the inherited rotation.
+    cx.dispatch_action(handle.into(), picviewer::actions::Mirror);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 90);
+    assert_eq!(cx.update(|cx| view.read(cx).image_size_for_test()), (6, 8));
+
+    // The next image inherits the 90° rotation: a 10x4 file displays as 4x10.
+    cx.dispatch_action(handle.into(), picviewer::actions::NextFile);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_path_ref().map(PathBuf::from) == Some(b.clone())
+                && view.read(cx).image_ready()
+        })
+    });
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 90);
+    assert_eq!(cx.update(|cx| view.read(cx).image_size_for_test()), (4, 10));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..200 {
         cx.run_until_parked();
