@@ -104,6 +104,9 @@ cargo build --release --offline
   `settings`、`image_document` 里都有现成写法），只是**不主动执行**。
 - **确有必要才运行**：用户要求、排查已报告的问题、或改动落在高风险纯逻辑
   （`viewport`/`folder`/`image_document`/`settings`）且没有其他验证手段时，才跑 `cargo test --offline --workspace`。
+- **feature 门控代码也要过编译**：`examples/snapshot.rs` 带 `#![cfg(feature = "snapshot")]`，
+  不开 feature 时是空壳，`--all-targets` 抓不到它的签名落伍。改对话框/公开 API 签名后跑
+  `cargo check --offline --features snapshot --all-targets`（macOS/Linux）。
 - **完整测试的平台差异**：各测试文件的平台限制见 [docs/development.md](docs/development.md)「测试与 CI」。
   写 GPUI 窗口测试（`tests/ui.rs` 模式）需要先 `init` + `register_global_actions` + `rebind_keys`，
   并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。

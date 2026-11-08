@@ -70,7 +70,11 @@ cargo build
 cargo test --workspace --lib   # 200 例（含 7 例 ignored；平台用例按系统条件编译）
 cargo test --workspace         # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
+cargo check --features snapshot --all-targets   # feature 门控 example 的签名回归
 ```
+
+- `examples/snapshot.rs` 带 `#![cfg(feature = "snapshot")]`，不开 feature 时不参与编译，
+  普通 `--all-targets` 抓不到它对对话框/公开 API 签名的落伍；改签名后跑上面最后一条。
 
 - `tests/menu_bar.rs` 验证窗口内菜单栏，只在 Windows/Linux 有意义——macOS 走原生菜单栏、
   `visible()` 恒为 false，所以文件顶部加了 `#![cfg(not(target_os = "macos"))]`，macOS 上是 0 例。
