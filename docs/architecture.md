@@ -120,6 +120,25 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   同步自己的窗口标题（标题只在创建时设置，不像标签那样每帧重查）。
 - 对话框通过 `raise_existing` / 存储 handle 复用；显示统一走 `defer_show`。
 
+### 进程级状态与初始化顺序
+
+进程级全局各自有注入点与未注入回退；新增同类状态时登记到此表，注入点尽量放在
+`app_state::init`，保证 run / 集成测试 / snapshot 三个入口一致：
+
+| 状态 | 注入点 | 未注入回退 |
+| --- | --- | --- |
+| rayon 全局池（限核一半） | `windows::run()` 启动前 | 默认池（测试/snapshot 不限核） |
+| 帧工厂 `FrameFactory` | `app_state::init` → `frame_bridge::init`（OnceLock，重复 no-op） | 纯 CPU 帧（core 单测/fuzz） |
+| `AppState` | `app_state::init` | 无（取用即 panic，入口必须先 init） |
+| i18n 词表 | `run()` 在 app_state 之后 `i18n::init(language)`；切换语言重跑 | 英文源字符串（测试 harness 不 init） |
+| 工作色域标志 | 无头/像素测试 `use_srgb_working_space()`；真窗口逐窗口 `ensure_working_color_space` | sRGB |
+| proxy 预算覆盖 | 仅测试 `set_proxy_budget_override`，Drop 归零 | 按物理内存自适应 |
+
+入口顺序：`run()` = rayon → GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→
+`i18n::init` → actions/键位 → 窗口。测试/snapshot = GPUI init → fonts → `app_state::init`。
+应用侧 `gpu()` downcast 以「帧工厂已注入」为前提；绕过 `app_state::init` 的新入口会在
+渲染期 panic，务必走统一入口。
+
 ### 解码、动画与缓存
 
 - **扫描与加载**：`Folder::scan` 在后台执行，用 generation 丢弃过期结果；打开与预加载
@@ -145,9 +164,10 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   （snapshot 与像素测试）调用 `use_srgb_working_space()` 退回 sRGB。**不要**只给 CAMetalLayer
   标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
-  `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。静态图后台任务 +
-  generation 防竞态；动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
-  按实测重采样耗时与当前帧延迟/播放速度自适应）；50ms debounce。
+  `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。编排统一在
+  `ResampleController`（静图与动画两路径、50ms debounce、generation 防竞态）；
+  动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
+  按实测重采样耗时与当前帧延迟/播放速度自适应）。
 - **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
   i18n 表存 `Arc<str>`，core 的 `t()` 返回 `Arc<str>`，应用侧 `src/i18n.rs` 包装成 GPUI
   `SharedString`（同一套 SmolStr 转换，无额外每帧分配）；词表整体放在 `RwLock<Option<Arc<Catalog>>>`，
