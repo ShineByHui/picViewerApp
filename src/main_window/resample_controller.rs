@@ -1,5 +1,24 @@
 use super::*;
 
+/// Animations resample per frame on the render thread; keep that under a
+/// budget so playback stays smooth.
+const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
+
+/// Keep a few resampled frames around (current + lookahead) without pinning
+/// hundreds of megabytes: at the 4MP budget each frame is ~16 MiB. The cache
+/// grows with the adaptive lookahead, capped so it cannot pin more than ~96 MiB.
+const ANIMATION_RESAMPLE_CACHE_MIN: usize = 4;
+const ANIMATION_RESAMPLE_CACHE_MAX: usize = 6;
+/// How many frames ahead of the playhead to pre-resample. This is the floor;
+/// `animation_lookahead` grows it when a frame takes longer to resample than
+/// the frame delay, so slow frames are ready before the timer fires.
+const ANIMATION_RESAMPLE_LOOKAHEAD: usize = 2;
+const ANIMATION_RESAMPLE_LOOKAHEAD_MAX: usize = 4;
+
+fn animation_target_within_budget(width: u32, height: u32) -> bool {
+    (width as u64).saturating_mul(height as u64) <= ANIMATION_RESAMPLE_BUDGET
+}
+
 /// Adaptive prefetch window for animation frames.
 ///
 /// `delay_ms` is the frame's base delay and `speed` the playback percentage.

@@ -329,6 +329,61 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Apply a rotation/mirror/flip to the current document, keeping the
+    /// proxy backup, cache accounting and inherited rotation in sync.
+    pub(super) fn apply_transform(&mut self, transform: ImageTransform, cx: &mut Context<Self>) {
+        // Track the rotation that subsequent images inherit; mirror/flip are
+        // per-image only. Rotating with no image loaded is a no-op, like qView.
+        let next_rotation = match transform {
+            ImageTransform::Rotate90 => Some((self.session.rotation + 90) % 360),
+            ImageTransform::Rotate180 => Some((self.session.rotation + 180) % 360),
+            ImageTransform::Rotate270 => Some((self.session.rotation + 270) % 360),
+            ImageTransform::Mirror | ImageTransform::Flip => None,
+        };
+        let Some(document) = &self.session.document else {
+            return;
+        };
+        match document.transformed(transform) {
+            Ok(transformed) => {
+                let rotation_changed = next_rotation.is_some_and(|rotation| {
+                    let changed = rotation != self.session.rotation;
+                    self.session.rotation = rotation;
+                    changed
+                });
+                if rotation_changed {
+                    // Cached neighbours were decoded with the old orientation.
+                    self.service.clear_cache();
+                }
+                if let Some(previous) = self.session.document.replace(transformed.clone()) {
+                    release_images(gpu_all(previous.render_images()), cx);
+                }
+                self.service
+                    .set_current_document_bytes(transformed.memory_estimate());
+                if let Some(backup) = self.session.proxy_backup.take() {
+                    // Rotating rebuilds every pixel, so the old backup's
+                    // textures can go as soon as the new one is ready.
+                    let images = gpu_all(backup.render_images());
+                    let transformed_backup = backup.transformed(transform).ok();
+                    release_images(images, cx);
+                    self.set_proxy_backup(transformed_backup, cx);
+                }
+                self.session.image_width = transformed.meta.width;
+                self.session.image_height = transformed.meta.height;
+                self.reset_animation(cx);
+                if rotation_changed {
+                    self.schedule_preload(cx);
+                }
+                self.viewport.view = ViewState::default();
+                self.publish_menu_state(cx);
+                self.refresh_file_info(cx);
+                cx.notify();
+            }
+            Err(error) => {
+                crate::windows::open_alert(cx, crate::ui::error_text::image_message(&error))
+            }
+        }
+    }
+
     /// Replace the proxy kept for zoom-out and keep global memory accounting
     /// in sync. The previous backup's atlas entries are released here.
     pub(super) fn set_proxy_backup(
