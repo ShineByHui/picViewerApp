@@ -9,9 +9,11 @@
 //! background load, which hides real differences. `--large` additionally writes
 //! a 48 MP JPEG fixture and measures the DCT proxy path, the zoom-triggered
 //! full-resolution upgrade, and how JPEG decoding behaves when it shares the
-//! machine with resampling work. The bench does not go through the app startup
-//! path, so the rayon pool is uncapped here; set `RAYON_NUM_THREADS=N` to
-//! compare against the app's half-cores cap.
+//! machine with resampling work; a same-size PNG fixture compares the
+//! row-streaming proxy against full decode (proxy ≈ full time means latency is
+//! decode-bound and streaming's win is peak memory, not speed). The bench does
+//! not go through the app startup path, so the rayon pool is uncapped here; set
+//! `RAYON_NUM_THREADS=N` to compare against the app's half-cores cap.
 
 use std::{
     fs,
@@ -57,6 +59,7 @@ fn main() {
 
     if std::env::args().any(|arg| arg == "--large") {
         large_jpeg(&dir);
+        large_png(&dir);
     }
 
     let _ = fs::remove_dir_all(&dir);
@@ -172,6 +175,60 @@ fn large_jpeg(dir: &Path) {
     picviewer::image_document::set_proxy_budget_override(0);
 
     thread_pool_competition(&path, full_elapsed, cores);
+}
+
+fn large_png(dir: &Path) {
+    let path = dir.join("large.png");
+    let started = Instant::now();
+    // Same gradient + noise as the JPEG fixture: flat colour would make zlib
+    // trivially cheap and skew the decode-bound comparison.
+    let mut seed = 0x9e37_79b9_u32;
+    let pixels = ImageBuffer::from_fn(LARGE_WIDTH, LARGE_HEIGHT, |x, y| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = (seed >> 28) as u8;
+        Rgba([
+            ((x * 255) / LARGE_WIDTH) as u8,
+            ((y * 255) / LARGE_HEIGHT) as u8,
+            noise * 8,
+            255,
+        ])
+    });
+    pixels.save(&path).unwrap();
+    println!(
+        "fixture:     {:>10?}  wrote {}",
+        started.elapsed(),
+        path.display()
+    );
+
+    picviewer::image_document::set_proxy_budget_override(LARGE_PROXY_PIXELS);
+
+    let mut document = None;
+    let proxy_elapsed = measure(|| {
+        document = Some(ImageDocument::load(&path).unwrap());
+    });
+    let proxy = document.unwrap();
+    let proxy_mib = proxy.memory_estimate() as f64 / (1024.0 * 1024.0);
+    println!(
+        "png proxy:   {:>10?}  is_proxy={}  {:.1} MiB  (row-streaming)",
+        proxy_elapsed,
+        proxy.is_proxy(),
+        proxy_mib
+    );
+
+    let mut full_document = None;
+    let full_elapsed = measure(|| {
+        full_document = Some(ImageDocument::load_full(&path, ColorSpaceMode::Disabled).unwrap());
+    });
+    let full_mib = full_document.unwrap().memory_estimate() as f64 / (1024.0 * 1024.0);
+    println!(
+        "png full:    {:>10?}  {:.1} MiB  ({:.2}x proxy time, {:.1}x memory)",
+        full_elapsed,
+        full_mib,
+        full_elapsed.as_secs_f64() / proxy_elapsed.as_secs_f64().max(f64::EPSILON),
+        full_mib / proxy_mib.max(1.0)
+    );
+
+    picviewer::image_document::set_proxy_budget_override(0);
 }
 
 fn large_jpeg_fixture(dir: &Path) -> PathBuf {
