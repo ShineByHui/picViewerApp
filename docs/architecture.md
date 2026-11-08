@@ -19,6 +19,7 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
     settings.rs      qView 设置项与 JSON 持久化
     image_document/  门面、加载编排、元数据/探测/静态/动画/特殊格式解码
       apng.rs        APNG 分块解析/合成/按需解码
+      png_stream.rs  PNG 行流式 box 平均直产代理（非隔行、无旋转）
       color.rs       ICC 解析、Display P3 工作色域、qcms 变换链
     animation.rs     大动画按需解码（帧窗口 + 解码线程）
     resample.rs      缩放重采样双后端
