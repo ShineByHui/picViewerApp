@@ -177,6 +177,28 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、
   静态/动画 resample 的耗时。
 
+### 超大图降采样（分格式缩放解码）
+
+只需要代理时避免全分辨率解码峰值；按格式能力分矩阵：
+
+| 格式 | 缩放解码 | 解码峰值 |
+| --- | --- | --- |
+| JPEG | `jpeg-decoder` DCT 1/8–1/2 缩放 | 代理级 |
+| PNG（非隔行、无 EXIF 旋转） | `png` crate 行流式 + 整数 box 平均 | 一行 + 累加器 + 代理 |
+| PNG 隔行/带旋转 | 回退全图解码 | 全图 + 代理，受 `max_decoded_bytes` 约束 |
+| WebP/TIFF/BMP 等 | 不接：image 仅 BMP/farbfeld 实现 `ImageDecoderRect`，大图少见 | 全图 + 代理 |
+| JXL/HEIC/AVIF | 上游无缩放/行级 API | 全图 + 代理 |
+
+- **PNG 流式**：`read_info` 后逐行 `next_row`；`EXPAND | STRIP_16` 归一到
+  L8/La8/Rgb8/Rgba8 四种行布局；每个目标像素对其源矩形（行带 × 列带）做 u32
+  累加平均，直接产出代理尺寸，不持有全图。色彩管线在降采样后的代理上运行
+  （与 JPEG DCT 路径同类近似：先在源空间平均再转色）。APNG 不走该路径。
+- **限制跳过**：缩放路径（JPEG/PNG）可在 `max_decoded_bytes` 检查之前尝试；
+  缩放不可用回退全图时重新检查上限，超限仍拒绝。
+- **触发规则不变**：代理至少减半像素才做（`proxy_is_worthwhile`），避免
+  「全图 + 小Resize」双份峰值比单份全图更糟的边界情形。
+- **依赖**：`png` 0.17 提为 core 直依赖（锁文件已有、与 image 同版本，无新代码进树）。
+
 ### 已知风险与注意
 
 1. 解码在后台线程；切图靠 `load_token` 丢弃旧结果，不要去掉 token 检查。
