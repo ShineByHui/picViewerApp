@@ -41,10 +41,11 @@ pub(super) fn decode_limit_error(width: u32, height: u32, limit: u64) -> ImageEr
     .into()
 }
 
-/// Whether the scaled JPEG proxy path may run before enforcing the full-decode
-/// limit. The fallback path re-checks the limit if scaling is unavailable.
-pub(super) fn jpeg_proxy_skips_limit(allow_proxy: bool, format: ImageFormat) -> bool {
-    allow_proxy && format == ImageFormat::Jpeg
+/// Whether a scaled-decode proxy path (JPEG DCT, PNG row streaming) may run
+/// before enforcing the full-decode limit. The fallback path re-checks the
+/// limit if scaling is unavailable.
+pub(super) fn scaled_proxy_skips_limit(allow_proxy: bool, format: ImageFormat) -> bool {
+    allow_proxy && matches!(format, ImageFormat::Jpeg | ImageFormat::Png)
 }
 
 /// Static stills above this many pixels are downscaled to
@@ -119,12 +120,12 @@ fn proxy_dimensions(width: u32, height: u32, budget: u64) -> Option<(u32, u32)> 
 /// the smaller steady-state texture saves, and `jpeg-decoder` cannot use a
 /// reduced DCT scale for such a target anyway. Only proxy when the result at
 /// least halves the pixel count.
-fn proxy_is_worthwhile(width: u32, height: u32, target: (u32, u32)) -> bool {
+pub(super) fn proxy_is_worthwhile(width: u32, height: u32, target: (u32, u32)) -> bool {
     target.0 as u64 * target.1 as u64 * 2 <= width as u64 * height as u64
 }
 
 /// Dimensions that fit `pixels` into `budget`, preserving the aspect ratio.
-fn budget_dimensions(width: u32, height: u32, budget: u64) -> Option<(u32, u32)> {
+pub(super) fn budget_dimensions(width: u32, height: u32, budget: u64) -> Option<(u32, u32)> {
     let pixels = width as u64 * height as u64;
     if pixels <= budget {
         return None;
@@ -228,10 +229,11 @@ mod tests {
     }
 
     #[test]
-    fn jpeg_proxy_path_can_skip_the_full_decode_limit() {
-        assert!(jpeg_proxy_skips_limit(true, ImageFormat::Jpeg));
-        assert!(!jpeg_proxy_skips_limit(false, ImageFormat::Jpeg));
-        assert!(!jpeg_proxy_skips_limit(true, ImageFormat::Png));
+    fn scaled_proxy_paths_can_skip_the_full_decode_limit() {
+        assert!(scaled_proxy_skips_limit(true, ImageFormat::Jpeg));
+        assert!(scaled_proxy_skips_limit(true, ImageFormat::Png));
+        assert!(!scaled_proxy_skips_limit(false, ImageFormat::Jpeg));
+        assert!(!scaled_proxy_skips_limit(true, ImageFormat::WebP));
     }
 
     #[test]

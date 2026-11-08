@@ -20,6 +20,7 @@ mod color;
 mod detect;
 mod foreign;
 mod meta;
+mod png_stream;
 mod proxy;
 mod render;
 mod static_decode;
@@ -52,8 +53,8 @@ pub(crate) use foreign::*;
 pub use meta::ImageMeta;
 pub use proxy::set_proxy_budget_override;
 use proxy::{
-    apply_proxy, decode_jpeg_scaled, decode_limit_error, jpeg_proxy_skips_limit, max_decoded_bytes,
-    proxy_pixel_budget,
+    apply_proxy, decode_jpeg_scaled, decode_limit_error, max_decoded_bytes, proxy_pixel_budget,
+    scaled_proxy_skips_limit,
 };
 pub use render::render_image_from_rgba;
 pub(crate) use render::{DecodedFrame, render_decoded_frames, render_frames, swap_rgba_to_bgra};
@@ -330,7 +331,7 @@ impl ImageDocument {
         // JPEG proxies decode at a reduced DCT size, so they can safely handle a
         // source larger than the full-decode limit; the fallback below re-checks
         // when the scaled decode is not possible (CMYK/16-bit/corrupt).
-        if exceeds_limit && !jpeg_proxy_skips_limit(allow_proxy, meta.format) {
+        if exceeds_limit && !scaled_proxy_skips_limit(allow_proxy, meta.format) {
             return Err(decode_limit_error(meta.width, meta.height, decode_limit));
         }
         let name = path
@@ -379,6 +380,30 @@ impl ImageDocument {
         if allow_proxy
             && format == ImageFormat::Jpeg
             && let Some(mut frames) = decode_jpeg_scaled(bytes, proxy_pixel_budget())
+        {
+            apply_color_pipeline_decoded(&mut frames, &pipeline)?;
+            let (width, height) = frames[0].dimensions();
+            let full_dimensions = (meta.width, meta.height);
+            meta.format = format;
+            meta.frames = 1;
+            meta.mime_override = special_mime(path);
+            let mut document = Self::from_parts(
+                path.to_path_buf(),
+                name,
+                meta,
+                render_decoded_frames(frames),
+                vec![0],
+                mode,
+            );
+            document.is_proxy = (width, height) != full_dimensions;
+            return Ok(document);
+        }
+        // Large non-interlaced PNGs stream rows straight into the proxy, so the
+        // full-resolution buffer never exists (the PNG twin of the DCT path).
+        if allow_proxy
+            && format == ImageFormat::Png
+            && !is_apng(bytes)
+            && let Some(mut frames) = png_stream::decode_png_scaled(bytes, proxy_pixel_budget())
         {
             apply_color_pipeline_decoded(&mut frames, &pipeline)?;
             let (width, height) = frames[0].dimensions();
