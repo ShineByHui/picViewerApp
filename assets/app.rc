@@ -2,7 +2,7 @@
 // icon in Explorer and the taskbar; build.rs compiles this with rc.exe.
 //
 // The version block is what names the application outside its own window:
-// Explorer's "Open with" list shows FileDescription ("picViewerApp"), and
+// Explorer's "Open with" list shows FileDescription ("PicViewerApp"), and
 // without a VERSIONINFO resource Windows falls back to the file name, which is
 // why the menu used to list "picViewerApp.exe".
 #include "app_version.h"
@@ -23,12 +23,12 @@ BEGIN
         BLOCK "040904b0"    // U.S. English, Unicode
         BEGIN
             VALUE "CompanyName", "picViewerApp contributors"
-            VALUE "FileDescription", "picViewerApp"
+            VALUE "FileDescription", "PicViewerApp"
             VALUE "FileVersion", APP_VER_STRING
             VALUE "InternalName", "picViewerApp"
             VALUE "LegalCopyright", "Copyright (C) 2026 picViewerApp contributors"
             VALUE "OriginalFilename", "picViewerApp.exe"
-            VALUE "ProductName", "picViewerApp"
+            VALUE "ProductName", "PicViewerApp"
             VALUE "ProductVersion", APP_VER_STRING
         END
     END

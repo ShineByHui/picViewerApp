@@ -257,7 +257,7 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
         WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
-                title: Some(crate::theme::APP_NAME.into()),
+                title: Some(crate::theme::APP_DISPLAY_NAME.into()),
                 appears_transparent: false,
                 traffic_light_position: None,
             }),

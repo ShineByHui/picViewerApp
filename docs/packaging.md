@@ -5,6 +5,12 @@
 **不需要任何证书**，也不支持交叉打包；三平台各自在对应系统上用同一 commit 构建，
 产物落在 `dist/`（已 gitignore）。
 
+**显示名与身份分离**：用户可见名字是 `PicViewerApp`（标题/About/菜单/plist 显示字段/
+安装向导/桌面 entry），身份标识保持 `picViewerApp`（二进制名、.app 目录名、bundle ID、
+配置目录、注册表键路径、Inno `AppId`/ProgID、desktop Exec）。Open With 三平台自排除
+比较的是身份名或当前 exe 路径，改显示名不影响。开始菜单组文件夹保持身份名以避免
+升级时孤儿快捷方式。
+
 | 平台 | 命令 | 产物 |
 | --- | --- | --- |
 | macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app`、`picViewerApp-<版本>-macos.zip` |

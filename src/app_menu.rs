@@ -203,7 +203,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
 
     let mut menus = Vec::new();
     if macos {
-        let app_menu = menu(crate::theme::APP_NAME).items([
+        let app_menu = menu(crate::theme::APP_DISPLAY_NAME).items([
             menu_action("About", About),
             MenuItem::separator(),
             menu_action("Settings...", Settings),
@@ -240,7 +240,7 @@ fn window_list_menu(state: &AppState) -> Option<Vec<MenuItem>> {
             .window_titles
             .get(&window.entity_id())
             .cloned()
-            .unwrap_or_else(|| crate::theme::APP_NAME.to_string());
+            .unwrap_or_else(|| crate::theme::APP_DISPLAY_NAME.to_string());
         let label = format!("{}  {}", index + 1, title);
         let item = match index {
             0 => MenuItem::action(label, FocusWindow0),

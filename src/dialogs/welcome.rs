@@ -91,7 +91,7 @@ impl gpui_kit::Render for WelcomeDialog {
                         .text_color(rgb(0x8A8A8F))
                         .child(format!(
                             "{} {}",
-                            crate::theme::APP_NAME,
+                            crate::theme::APP_DISPLAY_NAME,
                             crate::theme::APP_VERSION
                         )),
                 )

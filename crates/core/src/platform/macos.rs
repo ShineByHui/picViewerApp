@@ -288,7 +288,7 @@ impl DesktopShell for MacPlatform {
             }
             None => {
                 window.setRepresentedURL(None);
-                window.setRepresentedFilename(&NSString::from_str(crate::consts::APP_NAME));
+                window.setRepresentedFilename(&NSString::from_str(crate::consts::APP_DISPLAY_NAME));
             }
         }
     }

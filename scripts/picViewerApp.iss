@@ -15,6 +15,7 @@
 ; shows up in Windows' "Default apps" list instead of stealing associations.
 
 #define MyAppName "picViewerApp"
+#define MyAppDisplayName "PicViewerApp"
 #define MyAppPublisher "picViewerApp contributors"
 #define MyAppURL "https://gitee.com/1099764422/picViewerApp"
 #define MyAppExeName "picViewerApp.exe"
@@ -43,9 +44,9 @@
 ; Never change AppId: it is the upgrade identity. A new GUID makes Windows
 ; install the package side by side with the previous one.
 AppId={{518E3881-2270-4A18-BA5B-28A9EA20EB27}
-AppName={#MyAppName}
+AppName={#MyAppDisplayName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} {#MyAppVersion}
+AppVerName={#MyAppDisplayName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
@@ -53,7 +54,7 @@ AppUpdatesURL={#MyAppURL}
 AppCopyright=Copyright (C) 2026, {#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription={#MyAppName} Setup
+VersionInfoDescription={#MyAppDisplayName} Setup
 ; Per project decision the default goes to D:\picViewerApp when a fixed D: volume
 ; exists, otherwise to the standard location for the chosen install mode. See
 ; GetDefaultDir in [Code]; the user can still change it on the directory page.
@@ -64,7 +65,7 @@ LicenseFile=..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename={#MyAppName}-{#MyAppVersion}-{#MyArch}
 SetupIconFile=..\assets\icon.ico
-UninstallDisplayName={#MyAppName}
+UninstallDisplayName={#MyAppDisplayName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 MinVersion=10.0
 ChangesAssociations=yes
@@ -101,8 +102,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; Everything user-visible that Inno does not already translate.
 chinesesimplified.CreateStartEntry=创建开始菜单快捷方式
 english.CreateStartEntry=Create a Start Menu shortcut
-chinesesimplified.CreateAssociations=将 {#MyAppName} 注册为图片文件的打开方式（不会更改当前的默认程序）
-english.CreateAssociations=Register {#MyAppName} as an option for image files (does not change current defaults)
+chinesesimplified.CreateAssociations=将 {#MyAppDisplayName} 注册为图片文件的打开方式（不会更改当前的默认程序）
+english.CreateAssociations=Register {#MyAppDisplayName} as an option for image files (does not change current defaults)
 chinesesimplified.IntegrationGroup=系统集成：
 english.IntegrationGroup=Integration:
 chinesesimplified.ProgIdDescription=图片文件
@@ -123,11 +124,11 @@ Name: "fileassociation"; Description: "{cm:CreateAssociations}"; GroupDescriptio
 Source: "..\dist\installer-stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: startentry
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppDisplayName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: startentry
+Name: "{autodesktop}\{#MyAppDisplayName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppDisplayName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Registry]
 ; --- ProgID: the open verb lives here ------------------------------------
@@ -176,7 +177,7 @@ Root: HKA; Subkey: "SOFTWARE\Classes\.avif\OpenWithProgids"; ValueType: string; 
 
 ; --- Capabilities: makes the app appear in "Default apps" / "Open with" ------
 Root: HKA; Subkey: "Software\{#MyAppName}"; Flags: uninsdeletekey; Tasks: fileassociation
-Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Tasks: fileassociation
+Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppDisplayName}"; Tasks: fileassociation
 Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{cm:AppDescription}"; Tasks: fileassociation
 Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "{#MyAppProgId}"; Tasks: fileassociation
 Root: HKA; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "{#MyAppProgId}"; Tasks: fileassociation

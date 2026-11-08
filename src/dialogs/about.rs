@@ -59,7 +59,7 @@ impl gpui_kit::Render for AboutDialog {
                         .font_weight(gpui_kit::FontWeight::LIGHT)
                         // Fit the longer product name on one line.
                         .text_size(px(48.))
-                        .child(crate::theme::APP_NAME),
+                        .child(crate::theme::APP_DISPLAY_NAME),
                 )
                 .child(div().font_family(LATO).text_size(px(21.)).child(format!(
                     "{} {}",

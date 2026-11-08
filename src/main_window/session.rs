@@ -55,7 +55,7 @@ impl Default for DocumentSession {
         Self {
             origin: None,
             pending_path: None,
-            title_text: crate::theme::APP_NAME.into(),
+            title_text: crate::theme::APP_DISPLAY_NAME.into(),
             image_width: 0,
             image_height: 0,
             image_size_bytes: 0,
@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn session_starts_with_app_name_and_recents_enabled() {
         let session = DocumentSession::default();
-        assert_eq!(&*session.title_text, crate::theme::APP_NAME);
+        assert_eq!(&*session.title_text, crate::theme::APP_DISPLAY_NAME);
         assert!(session.recording_recents());
         assert!(!session.loading);
         assert!(session.document.is_none());

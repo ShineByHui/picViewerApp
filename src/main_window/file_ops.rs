@@ -135,7 +135,7 @@ impl MainWindow {
             self.stop_slideshow(cx);
         }
         self.session.image_error = None;
-        self.session.title_text = crate::theme::APP_NAME.into();
+        self.session.title_text = crate::theme::APP_DISPLAY_NAME.into();
         self.session.image_width = 0;
         self.session.image_height = 0;
         self.session.image_size_bytes = 0;

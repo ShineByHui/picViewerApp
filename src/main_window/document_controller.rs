@@ -45,7 +45,7 @@ impl MainWindow {
             self.session.title_text = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .unwrap_or(crate::theme::APP_NAME)
+                .unwrap_or(crate::theme::APP_DISPLAY_NAME)
                 .to_string()
                 .into();
             self.session.image_width = 0;
@@ -787,7 +787,7 @@ impl MainWindow {
         self.session.title_text = path
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or(crate::theme::APP_NAME)
+            .unwrap_or(crate::theme::APP_DISPLAY_NAME)
             .to_string()
             .into();
         self.session.origin = Some(DocumentOrigin::File(path));

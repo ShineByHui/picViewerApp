@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=picViewerApp
+Name=PicViewerApp
 Comment=Image viewer
 Exec=@EXEC@ %F
 TryExec=picViewerApp
