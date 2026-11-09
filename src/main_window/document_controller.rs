@@ -174,6 +174,18 @@ impl MainWindow {
             self.session.folder = None;
         }
 
+        // The cache serves the folder being viewed; leaving the directory
+        // releases its decoded pixels instead of waiting for budget eviction.
+        if self
+            .session
+            .folder_scan_key
+            .as_ref()
+            .is_some_and(|previous| previous.dir != key.dir)
+        {
+            self.service.log_cache_stats("folder switch, clearing");
+            self.service.clear_cache();
+        }
+
         self.session.folder_scan_key = Some(key);
         self.session.folder_scan_inflight = true;
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -760,7 +772,9 @@ impl MainWindow {
             self.session.folder_scan_inflight = false;
             self.session.folder_scan_generation =
                 self.session.folder_scan_generation.wrapping_add(1);
+            self.service.clear_cache();
         }
+        self.service.log_cache_stats("image installed");
 
         if self.session.record_recents
             && let Some(path) = origin.file_path()

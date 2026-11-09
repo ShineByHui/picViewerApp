@@ -736,6 +736,12 @@ impl MainWindow {
         self.session.folder.as_ref().map(Folder::len)
     }
 
+    /// Number of decoded documents in the preload cache. Used by UI tests.
+    #[doc(hidden)]
+    pub fn cache_len_for_test(&self) -> usize {
+        self.service.cache.len()
+    }
+
     /// Whether a decoded document is installed and no load is in flight.
     #[doc(hidden)]
     pub fn image_ready(&self) -> bool {

@@ -136,6 +136,7 @@ impl MainWindow {
     pub(super) fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
         self.playback.active = false;
         self.playback.task = None;
+        self.service.log_cache_stats("slideshow stopped");
         self.publish_menu_state(cx);
         cx.notify();
     }

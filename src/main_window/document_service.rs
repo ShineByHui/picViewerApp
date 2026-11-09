@@ -326,6 +326,20 @@ impl DocumentService {
         }
     }
 
+    /// One-line cache snapshot for memory diagnosis (`PICVIEWER_LOG=debug`).
+    pub(super) fn log_cache_stats(&self, event: &str) {
+        crate::log_debug!(
+            "cache [{}]: {} entries, {:.1} MiB cached + {:.1} MiB current + {:.1} MiB backup; {:.1} MiB global, {:.0} MiB budget",
+            event,
+            self.cache.len(),
+            self.cache_bytes as f64 / 1_048_576.0,
+            self.current_bytes as f64 / 1_048_576.0,
+            self.backup_bytes as f64 / 1_048_576.0,
+            global_cache_bytes() as f64 / 1_048_576.0,
+            self.cache_budget as f64 / 1_048_576.0,
+        );
+    }
+
     pub(super) fn trim_cache(&mut self) {
         while self.cache_bytes > self.cache_budget
             || self.cache.len() > 32
@@ -428,12 +442,21 @@ impl DocumentService {
                     && mode == color_mode(cx)
                     && let Ok(document) = &result
                 {
-                    this.service.insert_cache(
-                        document.clone(),
-                        rotation,
-                        current_path.as_deref(),
-                        cx,
-                    );
+                    // A folder switch clears the cache; a preload still in
+                    // flight for the old folder must not slip back in.
+                    let in_current_folder =
+                        this.session.folder_scan_key.as_ref().is_some_and(|key| {
+                            document.origin.file_path().and_then(|path| path.parent())
+                                == Some(key.dir.as_path())
+                        });
+                    if in_current_folder {
+                        this.service.insert_cache(
+                            document.clone(),
+                            rotation,
+                            current_path.as_deref(),
+                            cx,
+                        );
+                    }
                 }
                 for waiter in job.waiters {
                     let _ = waiter.send(result.clone());
@@ -642,6 +665,27 @@ mod tests {
         };
         assert!(service.take_cached(&path, 0, other_mode).is_none());
         assert!(service.cache.is_empty());
+    }
+
+    #[test]
+    fn clear_cache_empties_entries_and_accounting() {
+        let (path, document) = demo_document();
+        let mut service = DocumentService::default();
+        service.cache_bytes = document.memory_estimate();
+        service.cache.insert(
+            path.clone(),
+            CachedDocument {
+                rotation: 0,
+                document,
+            },
+        );
+        service.cache_order.push_back(path);
+
+        service.clear_cache();
+
+        assert!(service.cache.is_empty());
+        assert!(service.cache_order.is_empty());
+        assert_eq!(service.cache_bytes, 0);
     }
 
     #[test]
