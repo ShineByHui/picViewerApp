@@ -6,12 +6,37 @@
 //! as before the core decoupling.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::RenderImage;
 use image::Frame;
 use picviewer_core::frame::{FrameFactory, FrameImage};
 
+/// Decoded frames currently alive anywhere in the process. Memory diagnostics
+/// compare it with RSS: a flat count while RSS climbs rules out CPU-side image
+/// buffers and points at the GPU texture atlas instead.
+static LIVE_FRAMES: AtomicUsize = AtomicUsize::new(0);
+
+pub fn live_frame_count() -> usize {
+    LIVE_FRAMES.load(Ordering::Relaxed)
+}
+
 pub struct GpuFrame(pub Arc<RenderImage>);
+
+impl GpuFrame {
+    /// Wrap a texture while keeping the live-frame counter balanced. Every
+    /// construction path must use this so `Drop`'s decrement never underflows.
+    pub fn new(image: Arc<RenderImage>) -> Self {
+        LIVE_FRAMES.fetch_add(1, Ordering::Relaxed);
+        Self(image)
+    }
+}
+
+impl Drop for GpuFrame {
+    fn drop(&mut self) {
+        LIVE_FRAMES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 impl FrameImage for GpuFrame {
     fn bgra(&self) -> &[u8] {
@@ -32,7 +57,7 @@ pub struct GpuFrameFactory;
 
 impl FrameFactory for GpuFrameFactory {
     fn wrap(&self, frame: Frame) -> Arc<dyn FrameImage> {
-        Arc::new(GpuFrame(Arc::new(RenderImage::new(vec![frame]))))
+        Arc::new(GpuFrame::new(Arc::new(RenderImage::new(vec![frame]))))
     }
 }
 

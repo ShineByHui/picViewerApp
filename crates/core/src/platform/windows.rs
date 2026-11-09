@@ -27,6 +27,28 @@ const DRIVE_REMOTE: u32 = 4;
 unsafe extern "system" {
     fn GetDriveTypeW(lp_root_path_name: *const u16) -> u32;
     fn GetPhysicallyInstalledSystemMemory(total_memory_in_kilobytes: *mut u64) -> i32;
+    fn GetCurrentProcess() -> isize;
+    fn K32GetProcessMemoryInfo(
+        process: isize,
+        counters: *mut ProcessMemoryCounters,
+        cb: u32,
+    ) -> i32;
+}
+
+/// `PROCESS_MEMORY_COUNTERS`; `working_set_size` is the resident set the OS
+/// charges the process (what Task Manager shows as memory).
+#[repr(C)]
+struct ProcessMemoryCounters {
+    cb: u32,
+    page_fault_count: u32,
+    peak_working_set_size: usize,
+    working_set_size: usize,
+    quota_peak_paged_pool_usage: usize,
+    quota_paged_pool_usage: usize,
+    quota_peak_non_paged_pool_usage: usize,
+    quota_non_paged_pool_usage: usize,
+    pagefile_usage: usize,
+    peak_pagefile_usage: usize,
 }
 
 #[repr(C)]
@@ -163,6 +185,16 @@ impl FileManager for WindowsPlatform {
         // SAFETY: the pointer is valid for one `u64` write.
         let ok = unsafe { GetPhysicallyInstalledSystemMemory(&mut kilobytes) } != 0;
         ok.then(|| kilobytes.saturating_mul(1024))
+    }
+    fn process_resident_bytes(&self) -> Option<u64> {
+        // SAFETY: zeroed is a valid bit pattern for this plain-data struct.
+        let mut counters: ProcessMemoryCounters = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+        // SAFETY: GetCurrentProcess returns a valid pseudo-handle; `counters`
+        // is valid for `cb` bytes and the API writes only within that struct.
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) }
+            != 0;
+        ok.then(|| counters.working_set_size as u64)
     }
     fn is_network_path(&self, path: &Path) -> bool {
         use std::path::{Component, Prefix};

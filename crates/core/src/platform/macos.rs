@@ -83,6 +83,42 @@ impl FileManager for MacPlatform {
         use objc2_foundation::NSProcessInfo;
         Some(NSProcessInfo::processInfo().physicalMemory())
     }
+    fn process_resident_bytes(&self) -> Option<u64> {
+        #[repr(C)]
+        struct MachTaskBasicInfo {
+            virtual_size: u64,
+            resident_size: u64,
+            resident_size_max: u64,
+            user_time: [u32; 2],
+            system_time: [u32; 2],
+            policy: i32,
+            suspend_count: i32,
+        }
+        unsafe extern "C" {
+            static mach_task_self_: u32;
+            fn task_info(
+                target_task: u32,
+                flavor: u32,
+                info: *mut MachTaskBasicInfo,
+                count: *mut u32,
+            ) -> i32;
+        }
+        const MACH_TASK_BASIC_INFO: u32 = 20;
+        // SAFETY: zeroed is valid for this plain-data struct.
+        let mut info: MachTaskBasicInfo = unsafe { std::mem::zeroed() };
+        let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / 4) as u32;
+        // SAFETY: mach_task_self_ is the current task port; `info` is valid for
+        // `count` natural_t words and task_info writes only within the struct.
+        let ok = unsafe {
+            task_info(
+                mach_task_self_,
+                MACH_TASK_BASIC_INFO,
+                &mut info,
+                &mut count,
+            )
+        } == 0;
+        ok.then_some(info.resident_size)
+    }
     fn folder_access_hint(&self) -> Option<&'static str> {
         Some(
             "If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.",

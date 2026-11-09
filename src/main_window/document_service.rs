@@ -328,15 +328,23 @@ impl DocumentService {
 
     /// One-line cache snapshot for memory diagnosis (`PICVIEWER_LOG=debug`).
     pub(super) fn log_cache_stats(&self, event: &str) {
+        // RSS is what the OS actually charges the process; comparing it with
+        // the tracked bytes tells allocator retention apart from a leak.
+        let rss_mib = crate::platform::current()
+            .process_resident_bytes()
+            .map(|bytes| bytes as f64 / 1_048_576.0)
+            .unwrap_or(-1.0);
         crate::log_debug!(
-            "cache [{}]: {} entries, {:.1} MiB cached + {:.1} MiB current + {:.1} MiB backup; {:.1} MiB global, {:.0} MiB budget",
+            "cache [{}]: {} entries, {:.1} MiB cached + {:.1} MiB current + {:.1} MiB backup; {} live frame(s), {:.1} MiB global, {:.0} MiB budget; RSS {:.1} MiB",
             event,
             self.cache.len(),
             self.cache_bytes as f64 / 1_048_576.0,
             self.current_bytes as f64 / 1_048_576.0,
             self.backup_bytes as f64 / 1_048_576.0,
+            crate::frame_bridge::live_frame_count(),
             global_cache_bytes() as f64 / 1_048_576.0,
             self.cache_budget as f64 / 1_048_576.0,
+            rss_mib,
         );
     }
 
@@ -442,21 +450,12 @@ impl DocumentService {
                     && mode == color_mode(cx)
                     && let Ok(document) = &result
                 {
-                    // A folder switch clears the cache; a preload still in
-                    // flight for the old folder must not slip back in.
-                    let in_current_folder =
-                        this.session.folder_scan_key.as_ref().is_some_and(|key| {
-                            document.origin.file_path().and_then(|path| path.parent())
-                                == Some(key.dir.as_path())
-                        });
-                    if in_current_folder {
-                        this.service.insert_cache(
-                            document.clone(),
-                            rotation,
-                            current_path.as_deref(),
-                            cx,
-                        );
-                    }
+                    this.service.insert_cache(
+                        document.clone(),
+                        rotation,
+                        current_path.as_deref(),
+                        cx,
+                    );
                 }
                 for waiter in job.waiters {
                     let _ = waiter.send(result.clone());

@@ -171,6 +171,13 @@ pub trait FileManager: Send + Sync {
         None
     }
 
+    /// Resident set size of this process in bytes, when the platform exposes
+    /// it. Memory diagnostics compare it against the tracked image bytes to
+    /// tell allocator retention apart from a genuine leak.
+    fn process_resident_bytes(&self) -> Option<u64> {
+        None
+    }
+
     /// Whether a plain file name is valid on this platform.
     fn is_valid_file_name(&self, name: &str) -> bool {
         common::is_valid_file_name(name)
@@ -535,6 +542,11 @@ mod tests {
     #[test]
     fn total_memory_is_reported() {
         assert!(current().total_memory().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn process_resident_bytes_is_reported() {
+        assert!(current().process_resident_bytes().unwrap_or(0) > 0);
     }
 
     #[cfg(windows)]

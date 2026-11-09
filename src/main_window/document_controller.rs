@@ -174,18 +174,6 @@ impl MainWindow {
             self.session.folder = None;
         }
 
-        // The cache serves the folder being viewed; leaving the directory
-        // releases its decoded pixels instead of waiting for budget eviction.
-        if self
-            .session
-            .folder_scan_key
-            .as_ref()
-            .is_some_and(|previous| previous.dir != key.dir)
-        {
-            self.service.log_cache_stats("folder switch, clearing");
-            self.service.clear_cache();
-        }
-
         self.session.folder_scan_key = Some(key);
         self.session.folder_scan_inflight = true;
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -737,9 +725,6 @@ impl MainWindow {
         self.session.pending_path = None;
         self.service.cache_budget = preload_budget(settings.preloading_mode);
         self.service.preload_mode = settings.preloading_mode;
-        if let Some(path) = origin.file_path() {
-            self.service.remove_cached(path);
-        }
         self.session.origin = Some(origin.clone());
         self.session.title_text = document.name.clone().into();
         self.session.image_width = document.meta.width;
@@ -754,7 +739,9 @@ impl MainWindow {
         self.service
             .set_current_document_bytes(document.memory_estimate());
         // The display-sized texture and its target belonged to the previous
-        // document, so rebuild them for this image on the next frame.
+        // document; the first render rebuilds them synchronously so the new
+        // image appears already scaled (the full-resolution frame is never
+        // painted / uploaded to the GPU).
         self.resample.target = None;
         self.resample.last_zoom = None;
         self.reset_animation(cx);
@@ -763,6 +750,10 @@ impl MainWindow {
         self.chrome.first_image_loaded = true;
         self.session.loading = false;
         self.trim_cache();
+        // qView adds the loaded image to its cache too, so the neighbour behind
+        // the cursor is a cache hit on the next step instead of a re-decode.
+        self.service
+            .insert_cache(document.clone(), self.session.rotation, None, cx);
 
         if origin.file_path().is_none() {
             // Memory images have no folder to navigate and any scan for the
@@ -772,7 +763,6 @@ impl MainWindow {
             self.session.folder_scan_inflight = false;
             self.session.folder_scan_generation =
                 self.session.folder_scan_generation.wrapping_add(1);
-            self.service.clear_cache();
         }
         self.service.log_cache_stats("image installed");
 

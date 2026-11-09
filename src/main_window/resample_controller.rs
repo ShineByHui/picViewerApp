@@ -116,6 +116,10 @@ impl ResampleController {
         }) else {
             return;
         };
+        // A new document installs with `target == None`; that first resample is
+        // done synchronously so the image appears already scaled. Zoom changes
+        // keep the old texture on screen and resample in the background.
+        let first = self.target.is_none();
         let settings = app_state::state(cx).settings().clone();
         let display = (
             image_width as f32 * zoom * scale_factor,
@@ -162,10 +166,11 @@ impl ResampleController {
         if self.resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
             return;
         }
-        // Drop the stale texture so the viewer keeps drawing the original while
-        // the new one is being produced.
-        self.set_resampled(None, cx);
-        let Some(source) = self.current_render(document, playback, cx) else {
+        // Built from the document's own pixels, always.
+        let Some(source) = document
+            .and_then(|document| document.first_render())
+            .map(|frame| gpu(&frame))
+        else {
             return;
         };
         let resample = if smooth {
@@ -173,13 +178,36 @@ impl ResampleController {
         } else {
             crate::resample::Resample::Nearest
         };
+        // First paint of a new document: scale now so the image appears already
+        // sized. The full-resolution frame is never painted, so it is never
+        // uploaded to the GPU (on integrated GPUs that was ~150 MiB per image).
+        if first {
+            let started = Instant::now();
+            let source = GpuFrame::new(source);
+            let result = crate::resample::resize_frame_image(&source, width, height, resample)
+                .map(|frame| gpu(&frame));
+            crate::log_debug!(
+                "resample still to {}x{} took {:?}",
+                width,
+                height,
+                started.elapsed()
+            );
+            if let Some(image) = result {
+                self.set_resampled(Some((key, image)), cx);
+                if let Some(document) = document {
+                    release_images(gpu_all(document.render_images()), cx);
+                }
+            }
+            return;
+        }
+        // Zoom: keep the old texture on screen and rebuild in the background.
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         let task = cx
             .background_executor()
             .spawn_with_priority(Priority::High, async move {
                 let started = Instant::now();
-                let source = GpuFrame(source);
+                let source = GpuFrame::new(source);
                 let result = crate::resample::resize_frame_image(&source, width, height, resample)
                     .map(|frame| gpu(&frame));
                 crate::log_debug!(

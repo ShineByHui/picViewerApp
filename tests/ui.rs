@@ -354,68 +354,6 @@ async fn rotation_updates_size_and_is_inherited_by_the_next_image(cx: &mut TestA
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The preload cache belongs to the folder being viewed: switching directories
-/// drops the old folder's decoded images, and preloads still in flight for the
-/// old folder must not re-enter the cache when their decode finishes.
-#[gpui::test]
-async fn switching_folders_clears_the_preload_cache(cx: &mut TestAppContext) {
-    let dir = temp_dir("cache-switch");
-    let folder_a = dir.join("a");
-    let folder_b = dir.join("b");
-    std::fs::create_dir_all(&folder_a).unwrap();
-    std::fs::create_dir_all(&folder_b).unwrap();
-    let a = folder_a.join("a.png");
-    let b = folder_a.join("b.png");
-    let c = folder_b.join("c.png");
-    write_png(&a, [255, 0, 0, 255]);
-    write_png(&b, [0, 255, 0, 255]);
-    write_png(&c, [0, 0, 255, 255]);
-
-    // SAFETY: set before this app's state is initialised, matching the other
-    // UI tests; the test binary owns the environment for its own app.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
-
-    let (handle, view) = open_window(cx, a.clone());
-    cx.update_window(handle.into(), |_, window, cx| {
-        let _ = window.draw(cx);
-    })
-    .unwrap();
-    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
-    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
-    // Adjacent preloading caches the one neighbour of the two-image folder.
-    wait_until(cx, |cx| cx.update(|cx| view.read(cx).cache_len_for_test() > 0));
-
-    // Folder B holds a single image, so nothing can be preloaded there: any
-    // entry appearing after the switch must have leaked from folder A.
-    view.update(cx, |main, cx| main.set_image(c.clone(), cx));
-    wait_until(cx, |cx| {
-        cx.update(|cx| {
-            view.read(cx).image_path_ref().map(PathBuf::from) == Some(c.clone())
-                && view.read(cx).image_ready()
-        })
-    });
-    cx.run_until_parked();
-    assert_eq!(cx.update(|cx| view.read(cx).cache_len_for_test()), 0);
-
-    // Back in folder A the neighbour is preloaded again: the in-flight guard
-    // must not block inserts for the folder actually being viewed.
-    view.update(cx, |main, cx| main.set_image(a.clone(), cx));
-    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
-    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
-    wait_until(cx, |cx| cx.update(|cx| view.read(cx).cache_len_for_test() > 0));
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
 fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..200 {
         cx.run_until_parked();

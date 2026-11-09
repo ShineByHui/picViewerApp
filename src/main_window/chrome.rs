@@ -157,8 +157,22 @@ impl MainWindow {
             self.maybe_downgrade_proxy(zoom, scale_factor, cx);
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
             if self.resample.last_zoom != Some(zoom_key) {
+                // A new document (last_zoom was reset) scales synchronously so
+                // the image is never painted at full resolution; later zoom
+                // changes debounce and resample in the background.
+                let first = self.resample.last_zoom.is_none();
                 self.resample.last_zoom = Some(zoom_key);
-                self.resample.schedule_resample(scale_factor, cx);
+                if first {
+                    self.resample.request_resample(
+                        scale_factor,
+                        zoom,
+                        self.session.document.as_ref(),
+                        &mut self.playback,
+                        cx,
+                    );
+                } else {
+                    self.resample.schedule_resample(scale_factor, cx);
+                }
             }
         }
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {
