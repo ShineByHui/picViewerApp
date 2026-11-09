@@ -330,12 +330,19 @@ impl MainWindow {
         }
         let settings = app_state::state(cx).settings().clone();
         let mode = color_mode(cx);
+        // A slideshow only moves one way; preloading the opposite side would
+        // re-decode the image just left. Manual browsing keeps both directions.
+        let slideshow_direction = self
+            .playback
+            .active
+            .then(|| if settings.slideshow_reversed { -1 } else { 1 });
         self.service.schedule_preload(
             self.session.folder.as_ref(),
             &settings,
             self.session.rotation,
             mode,
             self.session.file_path_owned(),
+            slideshow_direction,
             cx,
         );
     }

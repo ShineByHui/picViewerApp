@@ -752,8 +752,12 @@ impl MainWindow {
         self.trim_cache();
         // qView adds the loaded image to its cache too, so the neighbour behind
         // the cursor is a cache hit on the next step instead of a re-decode.
-        self.service
-            .insert_cache(document.clone(), self.session.rotation, None, cx);
+        // A running one-way slideshow never revisits the current image, so
+        // caching it there would only churn the budget; manual browsing keeps it.
+        if !self.playback.active {
+            self.service
+                .insert_cache(document.clone(), self.session.rotation, None, cx);
+        }
 
         if origin.file_path().is_none() {
             // Memory images have no folder to navigate and any scan for the

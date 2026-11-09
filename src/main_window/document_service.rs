@@ -155,23 +155,36 @@ impl PreloadPlan {
 ///
 /// Local folders use the configured distance on both sides. Network shares
 /// use the measured window, never wider than the configured distance.
-fn preload_offsets(network: bool, distance: isize, plan: PreloadPlan) -> Vec<isize> {
-    if !network {
-        return (-distance..=distance)
+/// `direction` restricts the result to one side while a slideshow runs: it only
+/// travels one way, and preloading the side it just left would re-decode images
+/// it will not revisit.
+fn preload_offsets(
+    network: bool,
+    distance: isize,
+    plan: PreloadPlan,
+    direction: Option<isize>,
+) -> Vec<isize> {
+    let mut offsets = if !network {
+        (-distance..=distance)
             .filter(|offset| *offset != 0)
-            .collect();
-    }
-    let limit = distance.max(0) as usize;
-    let ahead = plan.ahead.min(limit);
-    let behind = plan.behind.min(limit);
-    let mut offsets = Vec::with_capacity(ahead + behind);
-    for step in 1..=ahead.max(behind) as isize {
-        if step <= ahead as isize {
-            offsets.push(step);
+            .collect::<Vec<_>>()
+    } else {
+        let limit = distance.max(0) as usize;
+        let ahead = plan.ahead.min(limit);
+        let behind = plan.behind.min(limit);
+        let mut offsets = Vec::with_capacity(ahead + behind);
+        for step in 1..=ahead.max(behind) as isize {
+            if step <= ahead as isize {
+                offsets.push(step);
+            }
+            if step <= behind as isize {
+                offsets.push(-step);
+            }
         }
-        if step <= behind as isize {
-            offsets.push(-step);
-        }
+        offsets
+    };
+    if let Some(direction) = direction {
+        offsets.retain(|offset| offset.signum() == direction);
     }
     offsets
 }
@@ -553,6 +566,11 @@ impl DocumentService {
     }
 
     /// Preload neighbors around the current folder cursor.
+    ///
+    /// `slideshow_direction` is `Some(1)`/`Some(-1)` while a slideshow runs so
+    /// only the side it travels toward is preloaded; `None` preloads both ways
+    /// (manual browsing, where the user may step back).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn schedule_preload(
         &mut self,
         folder: Option<&Folder>,
@@ -560,6 +578,7 @@ impl DocumentService {
         rotation: u16,
         mode: ColorSpaceMode,
         current_path: Option<PathBuf>,
+        slideshow_direction: Option<isize>,
         cx: &mut Context<MainWindow>,
     ) {
         if settings.preloading_mode <= 0 {
@@ -581,7 +600,7 @@ impl DocumentService {
         } else {
             PreloadPlan::local(distance)
         };
-        for offset in preload_offsets(network, distance, plan) {
+        for offset in preload_offsets(network, distance, plan, slideshow_direction) {
             // A network share is a single link; keep the in-flight preload
             // count within the measured plan so it cannot compete with the
             // foreground load.
@@ -721,8 +740,8 @@ mod tests {
     fn network_plan_starts_conservative() {
         let plan = PreloadPlan::network(None, None);
         assert_eq!(plan, preload_plan(1, 0, 1));
-        assert_eq!(preload_offsets(true, 1, plan), vec![1]);
-        assert_eq!(preload_offsets(true, 4, plan), vec![1]);
+        assert_eq!(preload_offsets(true, 1, plan, None), vec![1]);
+        assert_eq!(preload_offsets(true, 4, plan, None), vec![1]);
     }
 
     #[test]
@@ -742,29 +761,51 @@ mod tests {
         let fast = PreloadPlan::network(Some(100.0), Some(300.0));
         assert_eq!(fast, preload_plan(2, 2, 3));
         // Extended mode looks two ahead each way, forward before backward.
-        assert_eq!(preload_offsets(true, 4, fast), vec![1, -1, 2, -2]);
+        assert_eq!(preload_offsets(true, 4, fast, None), vec![1, -1, 2, -2]);
         // Adjacent mode still only looks one image away.
-        assert_eq!(preload_offsets(true, 1, fast), vec![1, -1]);
+        assert_eq!(preload_offsets(true, 1, fast, None), vec![1, -1]);
 
         let moderate = PreloadPlan::network(Some(150.0), Some(600.0));
         assert_eq!(moderate, preload_plan(1, 1, 2));
-        assert_eq!(preload_offsets(true, 4, moderate), vec![1, -1]);
+        assert_eq!(preload_offsets(true, 4, moderate, None), vec![1, -1]);
 
         let slow = PreloadPlan::network(Some(300.0), Some(2_000.0));
         assert_eq!(slow, preload_plan(1, 0, 1));
-        assert_eq!(preload_offsets(true, 4, slow), vec![1]);
+        assert_eq!(preload_offsets(true, 4, slow, None), vec![1]);
     }
 
     #[test]
     fn local_preload_checks_both_directions() {
         assert_eq!(
-            preload_offsets(false, 1, PreloadPlan::local(1)),
+            preload_offsets(false, 1, PreloadPlan::local(1), None),
             vec![-1, 1]
         );
         assert_eq!(
-            preload_offsets(false, 4, PreloadPlan::local(4)),
+            preload_offsets(false, 4, PreloadPlan::local(4), None),
             vec![-4, -3, -2, -1, 1, 2, 3, 4]
         );
+    }
+
+    #[test]
+    fn slideshow_preloads_only_the_travel_direction() {
+        // Forward slideshow: keep the ahead side, drop the side just left.
+        assert_eq!(
+            preload_offsets(false, 1, PreloadPlan::local(1), Some(1)),
+            vec![1]
+        );
+        assert_eq!(
+            preload_offsets(false, 4, PreloadPlan::local(4), Some(1)),
+            vec![1, 2, 3, 4]
+        );
+        // Reversed slideshow mirrors it.
+        assert_eq!(
+            preload_offsets(false, 4, PreloadPlan::local(4), Some(-1)),
+            vec![-4, -3, -2, -1]
+        );
+        // Network shares are filtered the same way.
+        let fast = PreloadPlan::network(Some(100.0), Some(300.0));
+        assert_eq!(preload_offsets(true, 4, fast, Some(1)), vec![1, 2]);
+        assert_eq!(preload_offsets(true, 4, fast, Some(-1)), vec![-1, -2]);
     }
 
     #[test]

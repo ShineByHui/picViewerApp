@@ -137,6 +137,9 @@ impl MainWindow {
         self.playback.active = false;
         self.playback.task = None;
         self.service.log_cache_stats("slideshow stopped");
+        // Playback is over, so preload both neighbours again: stepping back
+        // right after stopping then hits the cache instead of re-decoding.
+        self.schedule_preload(cx);
         self.publish_menu_state(cx);
         cx.notify();
     }
