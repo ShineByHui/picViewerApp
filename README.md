@@ -34,7 +34,7 @@ cargo build --release --offline           # 发布构建
 ## 打包
 
 `./scripts/bundle.sh` 按系统自动分派，一条命令出三平台产物，**不需要证书**；
-Windows 另有 Inno Setup 安装包、Linux 另有 deb。详见 [docs/packaging.md](docs/packaging.md)。
+macOS 另有 dmg、Windows 另有 Inno Setup 安装包、Linux 另有 deb。详见 [docs/packaging.md](docs/packaging.md)。
 
 ## 文档
 

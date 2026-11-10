@@ -83,7 +83,7 @@
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
-| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows-installer.ps1`），Linux 有 deb（`bundle-deb.sh`）；macOS 仍只出 zip、Linux 仍缺 rpm | macOS 出 dmg、Linux 出 rpm |
+| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows-installer.ps1`），macOS 有 dmg（`bundle-dmg.sh`），Linux 有 deb（`bundle-deb.sh`）、仍缺 rpm | Linux 出 rpm |
 
 ### 行为不完全一致
 
@@ -146,7 +146,7 @@
 | 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
 | 跨平台实机 | Windows 已做亮色 150% DPI 视觉走查（2026-11-06），Open With 启动与 File Info 文案已真机确认（2026-11-07）；Linux Wayland 标题栏与 zenity 对话框已真机验证；回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
-| 自动发布 | 暂缓：安装包、签名/公证与发布流程尚未排期 |
+| 自动发布 | 暂缓：签名/公证与自动发布流程尚未排期；安装包脚本（Inno Setup/dmg/deb）已落地，仅本机手动运行 |
 
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
