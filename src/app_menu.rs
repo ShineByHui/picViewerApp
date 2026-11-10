@@ -33,6 +33,30 @@ fn open_with_action(index: usize, name: &str) -> MenuItem {
     }
 }
 
+/// Install the native menu bar, then decorate Open Recent with system file
+/// icons (GPUI menu items carry no image; platforms without a native menu bar
+/// draw icons themselves and no-op).
+pub fn install(cx: &App) {
+    let recents: Vec<String> = {
+        let state = app_state::state(cx);
+        if state.prefs.options.save_recents {
+            state
+                .prefs
+                .recents
+                .iter()
+                .take(10)
+                .map(|recent| recent.path.clone())
+                .collect()
+        } else {
+            Vec::new()
+        }
+    };
+    cx.set_menus(build(cx));
+    if !recents.is_empty() {
+        platform::current().set_recent_menu_icons(&crate::i18n::t("Open Recent"), &recents);
+    }
+}
+
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
     let has_image = state.commands.has_image;

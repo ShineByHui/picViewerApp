@@ -569,7 +569,7 @@ impl MainWindow {
         {
             return;
         }
-        cx.set_menus(crate::app_menu::build(cx));
+        crate::app_menu::install(cx);
     }
 
     fn refresh_file_info(&self, cx: &mut Context<Self>) {

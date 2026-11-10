@@ -56,7 +56,7 @@ pub fn run() {
             }
         })
         .detach();
-        cx.set_menus(app_menu::build(cx));
+        app_menu::install(cx);
         install_dock_menu(cx);
 
         let initial_files: Vec<PathBuf> = std::env::args()

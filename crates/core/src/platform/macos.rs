@@ -179,6 +179,35 @@ impl OpenWithService for MacPlatform {
     fn file_icon_rgba(&self, path: &Path) -> Option<AppIcon> {
         cached_file_icon(path)
     }
+    fn set_recent_menu_icons(&self, submenu_title: &str, paths: &[String]) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSWorkspace};
+        use objc2_foundation::{NSSize, NSString};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        let Some(main_menu) = app.mainMenu() else {
+            return;
+        };
+        let title = NSString::from_str(submenu_title);
+        let Some(submenu) = find_submenu(&main_menu, &title) else {
+            return;
+        };
+        let workspace = NSWorkspace::sharedWorkspace();
+        for (index, path) in paths.iter().enumerate() {
+            let Some(item) = submenu.itemAtIndex(index as _) else {
+                break;
+            };
+            if item.isSeparatorItem() {
+                continue;
+            }
+            let image = workspace.iconForFile(&NSString::from_str(path));
+            image.setSize(NSSize::new(16.0, 16.0));
+            item.setImage(Some(&image));
+        }
+    }
     fn open_with(&self, path: &Path, app: &Path) -> Result<(), FileOpError> {
         std::process::Command::new("open")
             .arg("-a")
@@ -190,6 +219,24 @@ impl OpenWithService for MacPlatform {
                 FileOpError::from(format!("could not open {}: {error}", app.display()))
             })
     }
+}
+
+/// Depth-first search for the submenu attached to the item titled `title`.
+fn find_submenu(
+    menu: &objc2_app_kit::NSMenu,
+    title: &objc2_foundation::NSString,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSMenu>> {
+    for item in menu.itemArray().iter() {
+        if let Some(submenu) = item.submenu() {
+            if item.title().isEqualToString(title) {
+                return Some(submenu);
+            }
+            if let Some(found) = find_submenu(&submenu, title) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn extension_array(

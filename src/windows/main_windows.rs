@@ -194,7 +194,7 @@ pub fn save_active_window_geometry(cx: &mut App) {
 pub fn refresh_menus(cx: &mut App) {
     prune_main_windows(cx);
     let audit = cx.global_mut::<AppState>().prefs.begin_recents_audit();
-    cx.set_menus(app_menu::build(cx));
+    app_menu::install(cx);
     if let Some(paths) = audit {
         spawn_recents_audit(cx, paths);
     }
@@ -216,7 +216,7 @@ fn spawn_recents_audit(cx: &mut App, paths: Vec<String>) {
                 state.prefs.finish_recents_audit(&existing)
             };
             if changed {
-                cx.set_menus(app_menu::build(cx));
+                app_menu::install(cx);
             }
         });
     })

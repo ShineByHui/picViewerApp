@@ -202,6 +202,12 @@ pub trait OpenWithService: Send + Sync {
         None
     }
 
+    /// Decorate the native menu bar's recent-files submenu with file icons.
+    /// `submenu_title` is the translated submenu name; `paths` line up with its
+    /// leading items. No-op where the menu bar is drawn by the app (its entries
+    /// already carry icons).
+    fn set_recent_menu_icons(&self, _submenu_title: &str, _paths: &[String]) {}
+
     /// Open `path` with a specific application.
     fn open_with(&self, path: &Path, app: &Path) -> Result<(), FileOpError> {
         common::open_with(path, app)
