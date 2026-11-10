@@ -11,7 +11,14 @@ fn active_window(cx: &mut App) -> Option<gpui_kit::AnyWindowHandle> {
     cx.active_window()
 }
 fn close_window(cx: &mut App) {
-    if let Some(handle) = active_window(cx) {
+    let Some(handle) = active_window(cx) else {
+        return;
+    };
+    if handle.root_entity_type_name().contains("MainWindow") {
+        let _ = handle.update(cx, |_, window, cx| {
+            crate::ui::window::close_main_window(window, cx);
+        });
+    } else {
         let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
     }
 }

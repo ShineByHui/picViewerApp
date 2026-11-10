@@ -69,6 +69,10 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 再打开 = `makeKeyAndOrderFront:`；对话框设置 `setExcludedFromWindowsMenu:`；
 主窗口按设置强制 `NSAppearanceNameDarkAqua`。
 
+主窗口关闭按 `quitonlastwindow` 处理：最后一个仍打开的主窗口（用 AppKit
+`isVisible`/`isMiniaturized` 判断，隐藏的同级窗口不算）关闭时 `cx.quit()`，否则只隐藏。
+系统红绿灯按钮与 ⌘W 走同一套 `close_main_window`，避免两条关闭路径行为分叉。
+
 ### 菜单
 
 File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`），

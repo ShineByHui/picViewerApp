@@ -73,6 +73,20 @@ mod platform {
         }
     }
 
+    /// Whether AppKit still counts the window as open. `orderOut:` (how we
+    /// hide closed windows) clears both flags; a miniaturized window stays
+    /// open even though it is off screen.
+    pub fn is_open(window: &Window) -> bool {
+        let Some(ns_window) = ns_window(window) else {
+            return false;
+        };
+        unsafe {
+            let visible: bool = objc2::msg_send![ns_window, isVisible];
+            let miniaturized: bool = objc2::msg_send![ns_window, isMiniaturized];
+            visible || miniaturized
+        }
+    }
+
     /// Tag the window's CAMetalLayer as Display P3 and report whether it
     /// succeeded. GPUI uploads every image and UI color as raw BGRA values and
     /// leaves the layer untagged; tagging it is what makes the compositor treat
@@ -128,26 +142,55 @@ pub fn install_hide_on_close(window: &mut Window, cx: &App) {
     let _ = (window, cx);
 }
 
+/// Close a main window: stop its work, then quit or hide according to
+/// "Quit on last window closed". Windows must not be destroyed (see the
+/// module docs), so a close that does not end the app hides the window.
+pub fn close_main_window(window: &mut Window, cx: &mut gpui_kit::App) {
+    let windows = cx
+        .global::<crate::app_state::AppState>()
+        .main_windows
+        .clone();
+    for view in windows {
+        view.update(cx, |main, cx| main.stop_slideshow_on_close(cx));
+    }
+    cx.global_mut::<crate::app_state::AppState>().save();
+
+    #[cfg(target_os = "macos")]
+    let quit = crate::app_state::state(cx).settings().quit_on_last_window
+        && !other_main_window_open(window, cx);
+    #[cfg(not(target_os = "macos"))]
+    let quit = false;
+
+    if quit {
+        crate::settings::Preferences::flush();
+        cx.quit();
+    } else {
+        hide_window(window);
+    }
+}
+
+/// macOS keeps closed windows alive, so a previously hidden window would
+/// still look present; ask AppKit whether each other main window is open.
+#[cfg(target_os = "macos")]
+fn other_main_window_open(window: &Window, cx: &mut gpui_kit::App) -> bool {
+    let closing = window.window_handle().window_id();
+    cx.windows()
+        .into_iter()
+        .filter(|handle| handle.window_id() != closing)
+        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        .any(|handle| {
+            handle
+                .update(cx, |_, window, _| platform::is_open(window))
+                .unwrap_or(false)
+        })
+}
+
 /// Main-window close behavior: honor "Quit on last window closed", otherwise
 /// hide the AppKit window and keep it alive (see the module docs).
 pub fn install_main_window_close(window: &mut Window, cx: &App) {
     #[cfg(target_os = "macos")]
     window.on_window_should_close(cx, |window, cx| {
-        let windows = cx
-            .global::<crate::app_state::AppState>()
-            .main_windows
-            .clone();
-        for view in windows {
-            view.update(cx, |main, cx| main.stop_slideshow_on_close(cx));
-        }
-        if crate::app_state::state(cx).settings().quit_on_last_window {
-            cx.global_mut::<crate::app_state::AppState>().save();
-            crate::settings::Preferences::flush();
-            cx.quit();
-        } else {
-            cx.global_mut::<crate::app_state::AppState>().save();
-            hide_window(window);
-        }
+        close_main_window(window, cx);
         false
     });
     #[cfg(not(target_os = "macos"))]

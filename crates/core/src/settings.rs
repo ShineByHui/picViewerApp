@@ -192,7 +192,7 @@ impl Default for Settings {
             max_window_resized_percentage: 70,
             hide_titlebar: false,
             force_dark_mode: true,
-            quit_on_last_window: false,
+            quit_on_last_window: true,
             menu_bar_enabled: false,
             fullscreen_details: false,
             ctrl_drag_window: false,
@@ -642,6 +642,13 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.titlebar_mode, 3);
         assert!(!settings.loop_folders_enabled);
+    }
+
+    #[test]
+    fn quits_when_the_last_window_closes_by_default() {
+        // Deliberate deviation from qView (false): closing the last window
+        // should end the app without digging into settings first.
+        assert!(Settings::default().quit_on_last_window);
     }
 
     #[test]
