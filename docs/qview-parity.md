@@ -102,7 +102,7 @@
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
 | 窗口尺寸上下限 | 百分比下拉选项（5% 步进；最大值按最小值过滤，反之亦然；旧配置的非 5 倍数或越界值作为额外选项保留） | 数值框（5% 步进） |
 | 幻灯片预载 | 仅播放时只朝行进方向预载（前进预前方、反向预后方），避免重解码刚离开的图、削减少量并发解码；手动浏览仍双向 | 恒双向预载 |
-| 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）、`quitonlastwindow`=true（最后一个窗口关闭即退出）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true、`quitonlastwindow`=false |
+| 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）、`quitonlastwindow`=true（最后一个窗口关闭即退出）、`forcedarkmode`=false（跟随系统外观）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true、`quitonlastwindow`=false、`forcedarkmode`=true |
 
 补充：
 

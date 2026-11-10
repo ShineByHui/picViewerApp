@@ -191,7 +191,7 @@ impl Default for Settings {
             min_window_resized_percentage: 20,
             max_window_resized_percentage: 70,
             hide_titlebar: false,
-            force_dark_mode: true,
+            force_dark_mode: false,
             quit_on_last_window: true,
             menu_bar_enabled: false,
             fullscreen_details: false,
@@ -649,6 +649,13 @@ mod tests {
         // Deliberate deviation from qView (false): closing the last window
         // should end the app without digging into settings first.
         assert!(Settings::default().quit_on_last_window);
+    }
+
+    #[test]
+    fn force_dark_mode_defaults_to_off() {
+        // Off follows the system appearance like qView; Restore Defaults
+        // rebuilds from this same default, so the checkbox clears there too.
+        assert!(!Settings::default().force_dark_mode);
     }
 
     #[test]

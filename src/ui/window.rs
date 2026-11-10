@@ -39,15 +39,16 @@ mod platform {
     pub fn set_dark_appearance(window: &Window, dark: bool) {
         if let Some(ns_window) = ns_window(window) {
             unsafe {
-                let name = if dark {
-                    c"NSAppearanceNameDarkAqua".as_ptr()
+                let appearance: *mut objc2::runtime::AnyObject = if dark {
+                    let ns_string: *mut objc2::runtime::AnyObject = objc2::msg_send![
+                        objc2::class!(NSString),
+                        stringWithUTF8String: c"NSAppearanceNameDarkAqua".as_ptr()
+                    ];
+                    objc2::msg_send![objc2::class!(NSAppearance), appearanceNamed: ns_string]
                 } else {
-                    c"NSAppearanceNameAqua".as_ptr()
+                    // Off means "follow the system", like qView's setAppearance:nil.
+                    std::ptr::null_mut()
                 };
-                let ns_string: *mut objc2::runtime::AnyObject =
-                    objc2::msg_send![objc2::class!(NSString), stringWithUTF8String: name];
-                let appearance: *mut objc2::runtime::AnyObject =
-                    objc2::msg_send![objc2::class!(NSAppearance), appearanceNamed: ns_string];
                 let _: () = objc2::msg_send![ns_window, setAppearance: appearance];
             }
         }
