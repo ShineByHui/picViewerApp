@@ -42,7 +42,7 @@ cargo test --offline -p picviewer-core       # 只跑核心 crate（不启用 GP
 cargo clippy --offline --all-targets         # 用户要求时再跑
 cargo build --release --offline
 ./scripts/bundle.sh                          # 三平台打包，不需要证书
-./scripts/bundle-dmg.sh                      # macOS DMG（SKIP_BUNDLE=1 复用现有 .app）
+./scripts/bundle-dmg.sh                      # macOS DMG（默认删除 dist 里的 .app，KEEP_APP=1 保留；SKIP_BUNDLE=1 复用现有 .app）
 .\scripts\bundle-windows-installer.ps1       # Windows 安装包（需本机装 Inno Setup 6/7）
 ```
 

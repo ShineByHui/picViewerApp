@@ -10,8 +10,12 @@ set -euo pipefail
 #   SKIP_BUNDLE=1 ./scripts/bundle-dmg.sh    # reuse dist/picViewerApp.app as-is
 #   PROFILE=debug ./scripts/bundle-dmg.sh    # debug build (forwarded)
 #   SIGN=0 ./scripts/bundle-dmg.sh           # unsigned app (forwarded)
+#   KEEP_APP=1 ./scripts/bundle-dmg.sh       # keep dist/picViewerApp.app afterwards
 #
 # Output: dist/picViewerApp-<version>-macos.dmg
+#
+# The staging bundle is removed after the DMG is written so Spotlight does not
+# list a second copy of the app next to the one installed in /Applications.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -44,5 +48,12 @@ ln -s /Applications "$STAGE/Applications"
 
 rm -f "$DMG"
 hdiutil create -volname "picViewerApp" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+
+if [[ "${KEEP_APP:-0}" == "1" ]]; then
+  echo "Kept    $APP (KEEP_APP=1)"
+else
+  rm -rf "$APP"
+  echo "Removed $APP (KEEP_APP=1 keeps it)"
+fi
 
 echo "DMG     $DMG"

@@ -25,7 +25,9 @@ ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
 
 DMG 用系统自带 `hdiutil`/`ditto`，不需要第三方工具：默认先跑 `bundle-macos.sh`
 再封装（含 Applications 拖拽安装快捷方式，只读压缩 UDZO）；`SKIP_BUNDLE=1` 复用
-现有 `dist/picViewerApp.app`。`ditto` 拷贝保留签名与扩展属性。
+现有 `dist/picViewerApp.app`。`ditto` 拷贝保留签名与扩展属性。DMG 写好后默认删除
+`dist/picViewerApp.app`，避免 Spotlight 搜到一份和 `/Applications` 里重复的 App
+（`KEEP_APP=1` 保留，方便再次 `SKIP_BUNDLE=1`）。
 
 ## Windows 安装包
 
