@@ -144,7 +144,7 @@
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
-| 跨平台实机 | Windows 已做亮色 150% DPI 视觉走查（2026-11-06），Open With 启动与 File Info 文案已真机确认（2026-11-07）；Linux Wayland 标题栏与 zenity 对话框已真机验证；回收站、窗口内菜单栏、暗色主题仍待补验 |
+| 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
 | 自动发布 | 暂缓：签名/公证与自动发布流程尚未排期；安装包脚本（Inno Setup/dmg/deb）已落地，仅本机手动运行 |
 
@@ -153,5 +153,5 @@
 1. **功能与体验收尾**：最近文件系统图标、右键菜单辅助功能、暗色主题走查等。
 2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
    JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），其余格式接受全图峰值。
-3. **跨平台实机**：补验 Windows/Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
+3. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
 4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi、签名/公证与自动发布。

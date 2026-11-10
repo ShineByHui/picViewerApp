@@ -4,7 +4,7 @@
 的图片查看器，功能面已基本追平上游。默认界面语言简体中文。
 
 - 程序名 / Cargo 包名 / 二进制：`picViewerApp`；lib crate：`picviewer`
-- 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；Windows/Linux 功能面已追平，真机验证仍在补
+- 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；Windows/Linux 功能面已追平，Windows 已真机走查，Linux 验证仍在补
 - 技术栈：`gpui-kit 0.9.0`、Rust edition 2024；Cargo workspace（界面 crate + `crates/core` 纯逻辑 crate）
 - 上游参考源码与基线对照方法见 [AGENTS.md](AGENTS.md) §9
 
@@ -48,8 +48,8 @@ macOS 另有 dmg、Windows 另有 Inno Setup 安装包、Linux 另有 deb。详�
 
 ## 状态
 
-功能与体验收尾阶段（2026-11），CI 与自动发布暂不排期。跨平台真机验证、暗色主题走查等
-仍在补；具体待办见 [docs/qview-parity.md](docs/qview-parity.md) 的「工程债与待办」。
+功能与体验收尾阶段（2026-11），CI 与自动发布暂不排期。Windows 真机走查已完成（2026-11-10），
+Linux 验证与体验收尾仍在补；具体待办见 [docs/qview-parity.md](docs/qview-parity.md) 的「工程债与待办」。
 
 ## 致谢与许可
 

@@ -20,7 +20,7 @@
   界面与窗口编排；`crates/core`（lib 名 `picviewer_core`，约 40 个文件）是纯逻辑：解码、视口、
   目录、设置、平台层、i18n。根 `lib.rs` 用 `pub use` 保持 `crate::settings` 等历史路径。
   `main_window/mod.rs` 仍是编排核心，状态、视图与重采样/加载已拆到子模块。
-- **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `crates/core/src/platform/` 适配，功能面已追平，但**真机验证仍在补**。
+- **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows/Linux 通过 `crates/core/src/platform/` 适配，功能面已追平；Windows 真机走查已完成（2026-11-10），Linux 验证仍在补。
 - **图形/界面语言**：界面源字符串用英文，运行时走 `i18n::t()` 查 qView 翻译表；默认简体中文。
 
 > **当前阶段（2026-11）**：只做功能与体验，**不排期 CI、自动发布与签名/公证**。

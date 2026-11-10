@@ -96,8 +96,9 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - `tests/i18n.rs` 扫描源码中的 `t("…")` 等字面量，守护简中翻译表不缺词条；
   `tests/viewer_flow.rs` 做目录扫描 → 解码 → 变换 → 动画的跨模块集成检查。
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
-  Windows 已完成亮色 150% DPI 的真实窗口视觉走查（2026-11-06），Linux Wayland 自绘标题栏
-  与 zenity 对话框已真机验证（2026-11）；回收站、窗口内菜单栏与暗色主题仍待补验。
+  Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏与暗色主题；此前 11-06
+  已做亮色 150% DPI 视觉走查），Linux Wayland 自绘标题栏与 zenity 对话框已真机验证
+  （2026-11）；Linux 回收站、窗口内菜单栏与暗色主题仍待补验。
 - 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
   GPUI 交互仍需真机验证。
 - 色彩：用 sRGB 色块图与 Display P3 色块图分别对比 qView 截图，P3 层标记后同一张图的
