@@ -364,3 +364,83 @@ fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppCon
     }
     assert!(predicate(cx), "timed out waiting for the UI state");
 }
+
+#[gpui::test]
+async fn context_menu_keyboard_navigation(cx: &mut TestAppContext) {
+    let dir = temp_dir("menu-keys");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 0, 255, 255]);
+
+    // SAFETY: this test binary runs a single test, so nothing else reads the
+    // environment while it is being mutated.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, a.clone());
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
+
+    // Root rows: 0 Open..., 1 Open URL..., 2 Open Recent (submenu), ...
+    view.update(cx, |main, cx| {
+        main.open_context_menu_at(gpui_kit::point(px(120.), px(120.)), cx);
+    });
+    cx.simulate_keystrokes(handle.into(), "down");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).context_menu_highlight()),
+        Some(0)
+    );
+    cx.simulate_keystrokes(handle.into(), "down");
+    cx.simulate_keystrokes(handle.into(), "down");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).context_menu_highlight()),
+        Some(2)
+    );
+
+    // Right opens the submenu; the loaded image is the first recent entry, so
+    // the highlight lands on row 0 (separators/disabled rows are skipped).
+    cx.simulate_keystrokes(handle.into(), "right");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).context_menu_open_submenu()),
+        Some(2)
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).context_menu_highlight()),
+        Some(0)
+    );
+
+    // Left closes just the submenu and restores the parent row highlight.
+    cx.simulate_keystrokes(handle.into(), "left");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).context_menu_open_submenu()),
+        None
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).context_menu_highlight()),
+        Some(2)
+    );
+
+    // Arrows belong to the menu: no file navigation underneath it.
+    assert_eq!(
+        cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from)),
+        Some(a.clone())
+    );
+
+    cx.simulate_keystrokes(handle.into(), "escape");
+    assert!(!cx.update(|cx| view.read(cx).context_menu_is_open()));
+
+    let _ = std::fs::remove_dir_all(dir);
+}

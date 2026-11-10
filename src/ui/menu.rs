@@ -8,7 +8,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     Action, Anchor, AnyElement, Context, ElementId, MouseButton, MouseDownEvent, Pixels, Point,
-    RenderImage, ScrollHandle, SharedString, Window, anchored, deferred, div, img, point,
+    RenderImage, Role, ScrollHandle, SharedString, Window, anchored, deferred, div, img, point,
     prelude::*, px, rgb,
 };
 
@@ -108,6 +108,38 @@ impl MenuEntry {
     }
 }
 
+/// First row keyboard navigation can land on: enabled and not a separator.
+pub fn first_highlight(entries: &[MenuEntry]) -> Option<usize> {
+    entries
+        .iter()
+        .position(|entry| !entry.separator && entry.enabled)
+}
+
+/// Move the highlight one row, skipping separators/disabled rows and wrapping.
+/// `current` may point at a row that became a separator or disabled when the
+/// entries were rebuilt (or past the end); it is then treated as no highlight.
+pub fn step_highlight(
+    entries: &[MenuEntry],
+    current: Option<usize>,
+    forward: bool,
+) -> Option<usize> {
+    let len = entries.len();
+    if len == 0 {
+        return None;
+    }
+    let navigable = |index: usize| !entries[index].separator && entries[index].enabled;
+    let start = current.filter(|&index| index < len && navigable(index));
+    let delta = if forward { 1 } else { len - 1 };
+    let mut index = start.unwrap_or(if forward { len - 1 } else { 0 });
+    for _ in 0..len {
+        index = (index + delta) % len;
+        if navigable(index) {
+            return Some(index);
+        }
+    }
+    None
+}
+
 pub type MenuClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 pub type MenuHover<T> = Rc<dyn Fn(&mut T, Option<usize>, &mut Window, &mut Context<T>)>;
 pub type MenuSelect<T> = Rc<dyn Fn(&mut T, Box<dyn Action>, &mut Window, &mut Context<T>)>;
@@ -151,22 +183,31 @@ pub fn backdrop<T: 'static>(
     .into_any_element()
 }
 
+/// `highlight` is the highlighted row of the active panel: the open submenu
+/// when there is one, the root panel otherwise.
 #[allow(clippy::too_many_arguments)]
 pub fn context_menu<T: 'static>(
     cx: &mut Context<T>,
     entries: Vec<MenuEntry>,
     position: Point<Pixels>,
     open_submenu: Option<usize>,
+    highlight: Option<usize>,
     viewport_width: Pixels,
     palette: Palette,
     on_hover: MenuHover<T>,
     on_select: MenuSelect<T>,
     on_close: MenuClose<T>,
 ) -> AnyElement {
+    let (highlight, submenu_highlight) = match open_submenu {
+        Some(_) => (None, highlight),
+        None => (highlight, None),
+    };
     let panel = menu_panel(
         cx,
         entries,
         open_submenu,
+        highlight,
+        submenu_highlight,
         position,
         viewport_width,
         0,
@@ -191,6 +232,8 @@ fn menu_panel<T: 'static>(
     cx: &mut Context<T>,
     entries: Vec<MenuEntry>,
     open_submenu: Option<usize>,
+    highlight: Option<usize>,
+    submenu_highlight: Option<usize>,
     origin: Point<Pixels>,
     viewport_width: Pixels,
     level: usize,
@@ -228,6 +271,7 @@ fn menu_panel<T: 'static>(
 
         let has_submenu = submenus[index].is_some();
         let is_open = open_submenu == Some(index) && has_submenu;
+        let is_highlighted = highlight == Some(index);
         let enabled = entry.enabled;
 
         let icon_slot: AnyElement = if let Some(image) = entry.icon_image.clone() {
@@ -279,6 +323,12 @@ fn menu_panel<T: 'static>(
 
         let mut row = div()
             .id(("context-menu-row", index as u64 + level as u64 * 1000))
+            .role(Role::MenuItem)
+            .aria_label(entry.label.clone())
+            .when(is_highlighted, |this| this.aria_active_descendant())
+            .when_some(entry.shortcut.clone(), |this, shortcut| {
+                this.aria_keyshortcuts(shortcut)
+            })
             .flex()
             .items_center()
             .h(px(MENU_ROW_HEIGHT))
@@ -293,6 +343,8 @@ fn menu_panel<T: 'static>(
             }))
             .bg(if is_open {
                 rgb(palette.accent)
+            } else if is_highlighted {
+                rgb(palette.hover)
             } else {
                 rgb(palette.menu_bg)
             })
@@ -362,6 +414,7 @@ fn menu_panel<T: 'static>(
 
     let panel = div()
         .id(("context-menu-panel", level as u64))
+        .role(Role::Menu)
         .flex()
         .flex_col()
         .w(px(MENU_WIDTH))
@@ -410,6 +463,8 @@ fn menu_panel<T: 'static>(
         let submenu_element = menu_panel(
             cx,
             submenu,
+            None,
+            submenu_highlight,
             None,
             submenu_position,
             viewport_width,
@@ -568,5 +623,68 @@ mod tests {
         assert_eq!(hover_submenu_state(0, false, 3), Some(None));
         assert_eq!(hover_submenu_state(1, false, 0), None);
         assert_eq!(hover_submenu_state(1, true, 0), None);
+    }
+
+    fn entries() -> Vec<MenuEntry> {
+        vec![
+            MenuEntry::action("Open...", crate::actions::Noop),
+            MenuEntry::separator(),
+            MenuEntry::action("Copy", crate::actions::Noop).enabled(false),
+            MenuEntry::action("Paste", crate::actions::Noop),
+            MenuEntry::action("Zoom In", crate::actions::Noop),
+        ]
+    }
+
+    #[test]
+    fn highlight_skips_separators_and_disabled_rows() {
+        let entries = entries();
+        assert_eq!(first_highlight(&entries), Some(0));
+        assert_eq!(step_highlight(&entries, Some(0), true), Some(3));
+        assert_eq!(step_highlight(&entries, Some(3), false), Some(0));
+    }
+
+    #[test]
+    fn highlight_wraps_both_directions() {
+        let entries = entries();
+        assert_eq!(step_highlight(&entries, Some(4), true), Some(0));
+        assert_eq!(step_highlight(&entries, Some(0), false), Some(4));
+    }
+
+    #[test]
+    fn highlight_from_none_starts_at_the_edges() {
+        let entries = entries();
+        assert_eq!(step_highlight(&entries, None, true), Some(0));
+        assert_eq!(step_highlight(&entries, None, false), Some(4));
+    }
+
+    #[test]
+    fn stale_highlight_restarts_from_the_edges() {
+        let entries = entries();
+        // Separator, disabled row, and out-of-bounds all count as no highlight.
+        assert_eq!(step_highlight(&entries, Some(1), true), Some(0));
+        assert_eq!(step_highlight(&entries, Some(2), false), Some(4));
+        assert_eq!(step_highlight(&entries, Some(99), true), Some(0));
+    }
+
+    #[test]
+    fn highlight_without_navigable_rows_is_none() {
+        let entries = vec![
+            MenuEntry::separator(),
+            MenuEntry::action("Copy", crate::actions::Noop).enabled(false),
+        ];
+        assert_eq!(first_highlight(&entries), None);
+        assert_eq!(step_highlight(&entries, None, true), None);
+        assert_eq!(step_highlight(&entries, Some(0), false), None);
+        assert_eq!(step_highlight(&[], None, true), None);
+    }
+
+    #[test]
+    fn single_navigable_row_stays_highlighted() {
+        let entries = vec![
+            MenuEntry::separator(),
+            MenuEntry::action("Open...", crate::actions::Noop),
+        ];
+        assert_eq!(step_highlight(&entries, Some(1), true), Some(1));
+        assert_eq!(step_highlight(&entries, Some(1), false), Some(1));
     }
 }

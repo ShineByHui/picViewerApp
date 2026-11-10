@@ -20,6 +20,9 @@ const LABEL_PADDING: f32 = 10.;
 pub(super) struct MenuBarState {
     pub(super) index: usize,
     pub(super) open_submenu: Option<usize>,
+    /// Keyboard-highlighted row of the active panel (the open submenu when
+    /// there is one, the dropdown root otherwise).
+    pub(super) highlight: Option<usize>,
 }
 
 /// Whether `menu_bar_enabled` asks for the in-window menu bar.
@@ -60,6 +63,7 @@ impl MainWindow {
             _ => Some(MenuBarState {
                 index,
                 open_submenu: None,
+                highlight: None,
             }),
         };
         // Only one popup is ever on screen.
@@ -78,6 +82,7 @@ impl MainWindow {
         }
         state.index = index;
         state.open_submenu = None;
+        state.highlight = None;
         cx.notify();
     }
 

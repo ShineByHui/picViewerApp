@@ -130,6 +130,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 | --- | --- | --- |
 | rayon 全局池（限核一半） | `windows::run()` 启动前 | 默认池（测试/snapshot 不限核） |
 | 帧工厂 `FrameFactory` | `app_state::init` → `frame_bridge::init`（OnceLock，重复 no-op） | 纯 CPU 帧（core 单测/fuzz） |
+| 菜单键盘拦截器 | `app_state::init` → `intercept_keystrokes`（Subscription detach）；keymap 绑定先于 key-down 监听器解析，弹窗菜单的方向键/Enter 必须在这里拦截 | 无拦截（菜单不可键盘导航） |
 | `AppState` | `app_state::init` | 无（取用即 panic，入口必须先 init） |
 | i18n 词表 | `run()` 在 app_state 之后 `i18n::init(language)`；切换语言重跑 | 英文源字符串（测试 harness 不 init） |
 | 工作色域标志 | 无头/像素测试 `use_srgb_working_space()`；真窗口逐窗口 `ensure_working_color_space` | sRGB |

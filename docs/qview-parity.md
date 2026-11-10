@@ -59,7 +59,10 @@
 - **原生 macOS 菜单栏**：picViewerApp / File / Edit / View / Go / Tools / Window / Help，
   菜单项、分隔线、enablement 与 qView `ActionManager` 对齐。
 - **右键菜单**：自绘（GPUI 无原生 context menu API），带 Material 图标、快捷键提示、
-  子菜单、悬停高亮、边缘翻转。Open Recent / Open With 的系统图标直接画进 32×32 位图，
+  子菜单、悬停高亮、边缘翻转。键盘导航：↑↓ 移动（跳过禁用/分隔、循环）、→/Enter 进子菜单、
+  ← 退子菜单、Enter 激活、Esc 关闭；菜单打开时方向键不再触发图片导航。菜单经 AccessKit
+  暴露 Menu/MenuItem 角色、标签与快捷键，高亮行以 aria-activedescendant 上报焦点。
+  Open Recent / Open With 的系统图标直接画进 32×32 位图，
   渲染后的 `RenderImage` 按路径缓存；菜单每帧重建条目时不会重复转色或上传纹理。
 - **Settings**：顶部标签页 Window / Image / Miscellaneous / Shortcuts，选项、顺序、
   默认值、控件联动对齐 qView；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
@@ -104,7 +107,8 @@
 
 - i18n：简/繁中文已补齐代码引用的界面文案；其他语言缺词条时回退英文，MIME/技术错误/部分应用名仍可能英文；语言在 Apply/OK 后即时生效。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
-- 右键菜单不参与系统辅助功能菜单树；原生菜单栏可正常键盘/辅助功能访问。
+- 右键菜单经 AccessKit 进入辅助功能树（VoiceOver 可读可激活），但不是原生 NSMenu；
+  原生菜单栏可正常键盘/辅助功能访问。
 - 网络卷扫描：按文件名排序时不为隐藏标记逐条 `stat`（网络卷上隐藏判断退化为文件名），
   避免 SMB/NFS 冷缓存下每项数毫秒、大目录累计数秒的延迟；日期/大小排序仍读取元数据。
   扫描期间标题显示「Scanning...（已完成/总数）」，Esc 可取消；同目录再次打开且目录 mtime
@@ -149,7 +153,7 @@
 
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
-1. **功能与体验收尾**：右键菜单辅助功能、暗色主题走查等。
+1. **功能与体验收尾**：暗色主题走查等。
 2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
    JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），其余格式接受全图峰值。
 3. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。

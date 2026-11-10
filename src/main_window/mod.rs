@@ -89,6 +89,9 @@ struct ResampleKey {
 struct ContextMenuState {
     position: Point<Pixels>,
     open_submenu: Option<usize>,
+    /// Keyboard-highlighted row of the active panel (the open submenu when
+    /// there is one, the root otherwise). Cleared when the mouse takes over.
+    highlight: Option<usize>,
 }
 
 /// Everything a background folder scan depends on. While this stays equal,

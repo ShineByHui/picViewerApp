@@ -390,6 +390,8 @@ impl MainWindow {
             let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
                 if let Some(menu) = &mut this.context_menu {
                     menu.open_submenu = index;
+                    // The mouse takes over from the keyboard highlight.
+                    menu.highlight = None;
                 }
                 cx.notify();
             });
@@ -406,6 +408,7 @@ impl MainWindow {
                 entries,
                 menu_state.position,
                 menu_state.open_submenu,
+                menu_state.highlight,
                 window.viewport_size().width,
                 palette,
                 hover,
@@ -425,6 +428,7 @@ impl MainWindow {
             let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
                 if let Some(state) = &mut this.chrome.menu_bar {
                     state.open_submenu = index;
+                    state.highlight = None;
                 }
                 cx.notify();
             });
@@ -447,6 +451,7 @@ impl MainWindow {
                 entries,
                 position,
                 state.open_submenu,
+                state.highlight,
                 window.viewport_size().width,
                 palette,
                 hover,

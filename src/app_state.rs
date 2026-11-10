@@ -160,6 +160,28 @@ impl AppState {
 pub fn init(cx: &mut App) {
     crate::frame_bridge::init();
     cx.set_global(AppState::new());
+    // Popup menus are drawn inside the window; their navigation keys must win
+    // over the viewer's action bindings, which resolve before key-down events.
+    cx.intercept_keystrokes(|event, window, cx| {
+        let Some(root) = window.root::<gpui_kit::base::Root>().flatten() else {
+            return;
+        };
+        let Ok(view) = root
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<crate::main_window::MainWindow>()
+        else {
+            return;
+        };
+        let handled = view.update(cx, |main, cx| {
+            main.handle_menu_key(&event.keystroke, window, cx)
+        });
+        if handled {
+            cx.stop_propagation();
+        }
+    })
+    .detach();
 }
 
 pub fn state(cx: &App) -> &AppState {

@@ -49,6 +49,65 @@ fn shortcut_hint(cx: &Context<MainWindow>, key: &str) -> Option<SharedString> {
         .map(SharedString::from)
 }
 
+/// Apply one navigation key to an open popup. `highlight` indexes the active
+/// panel: the open submenu when there is one, the root otherwise. Returns the
+/// action to dispatch when Enter activated a plain row; the caller then closes
+/// the popup.
+fn navigate_popup(
+    key: &str,
+    entries: &[MenuEntry],
+    open_submenu: &mut Option<usize>,
+    highlight: &mut Option<usize>,
+) -> Option<Box<dyn gpui_kit::Action>> {
+    let active: &[MenuEntry] = match *open_submenu {
+        Some(index) => entries
+            .get(index)
+            .and_then(|entry| entry.submenu.as_deref())
+            .unwrap_or(&[]),
+        None => entries,
+    };
+    match key {
+        "down" | "up" => {
+            *highlight = menu::step_highlight(active, *highlight, key == "down");
+        }
+        "right" => {
+            if open_submenu.is_none()
+                && let Some(index) = *highlight
+                && let Some(entry) = entries.get(index)
+                && entry.enabled
+                && let Some(submenu) = &entry.submenu
+                && !submenu.is_empty()
+            {
+                *open_submenu = Some(index);
+                *highlight = menu::first_highlight(submenu);
+            }
+        }
+        "left" => {
+            if let Some(index) = open_submenu.take() {
+                *highlight = Some(index);
+            }
+        }
+        "enter" => {
+            if let Some(index) = *highlight
+                && let Some(entry) = active.get(index)
+                && entry.enabled
+                && !entry.separator
+            {
+                if let Some(submenu) = &entry.submenu {
+                    if open_submenu.is_none() && !submenu.is_empty() {
+                        *open_submenu = Some(index);
+                        *highlight = menu::first_highlight(submenu);
+                    }
+                } else if let Some(action) = &entry.action {
+                    return Some(action.boxed_clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
 impl MainWindow {
     /// Used by UI tests to assert menu labels and enablement without rendering.
     #[doc(hidden)]
@@ -72,6 +131,7 @@ impl MainWindow {
         self.context_menu = Some(ContextMenuState {
             position,
             open_submenu: None,
+            highlight: None,
         });
         cx.notify();
     }
@@ -79,6 +139,79 @@ impl MainWindow {
     pub(super) fn close_context_menu(&mut self, cx: &mut Context<Self>) {
         self.context_menu = None;
         cx.notify();
+    }
+
+    /// Keyboard highlight of the open context menu, for tests and automation.
+    pub fn context_menu_highlight(&self) -> Option<usize> {
+        self.context_menu.and_then(|menu| menu.highlight)
+    }
+
+    /// Index of the open submenu inside the context menu, for tests.
+    pub fn context_menu_open_submenu(&self) -> Option<usize> {
+        self.context_menu.and_then(|menu| menu.open_submenu)
+    }
+
+    pub fn context_menu_is_open(&self) -> bool {
+        self.context_menu.is_some()
+    }
+
+    /// Arrow/Enter navigation for the open context menu or menu-bar dropdown.
+    /// Called from the app-level keystroke interceptor (keymap bindings resolve
+    /// before key-down listeners, so this must run ahead of them). Returns true
+    /// when the key was consumed and propagation should stop.
+    pub(crate) fn handle_menu_key(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if keystroke.modifiers.modified() {
+            return false;
+        }
+        let key = keystroke.key.as_str();
+        if !matches!(key, "up" | "down" | "left" | "right" | "enter") {
+            return false;
+        }
+        if let Some(mut menu) = self.context_menu {
+            let entries = self.context_menu_entries(cx);
+            let action = navigate_popup(key, &entries, &mut menu.open_submenu, &mut menu.highlight);
+            if let Some(action) = action {
+                self.context_menu = None;
+                window.dispatch_action(action, cx);
+            } else {
+                self.context_menu = Some(menu);
+            }
+            cx.notify();
+            return true;
+        }
+        if let Some(mut state) = self.chrome.menu_bar {
+            let menus = self.menu_bar_menus(cx);
+            // Native menu bars move between top-level menus with Left/Right
+            // while no nested submenu is open.
+            if state.open_submenu.is_none() && matches!(key, "left" | "right") {
+                let len = menus.len();
+                state.index = if key == "right" {
+                    (state.index + 1) % len
+                } else {
+                    (state.index + len - 1) % len
+                };
+                state.highlight = None;
+                self.chrome.menu_bar = Some(state);
+                cx.notify();
+                return true;
+            }
+            let entries = menus[state.index].1.as_slice();
+            let action = navigate_popup(key, entries, &mut state.open_submenu, &mut state.highlight);
+            if let Some(action) = action {
+                self.chrome.menu_bar = None;
+                window.dispatch_action(action, cx);
+            } else {
+                self.chrome.menu_bar = Some(state);
+            }
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     pub(super) fn open_with_entry(
