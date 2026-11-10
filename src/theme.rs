@@ -14,6 +14,16 @@ pub use picviewer_core::consts::{APP_DISPLAY_NAME, APP_NAME, APP_VERSION, VIEWER
 /// its icon and file associations.
 pub const APP_ID: &str = "com.picviewerapp.PicViewerApp";
 
+/// Snapshot-only dark override; see [`Palette::for_window`].
+#[cfg(feature = "snapshot")]
+static DARK_APPEARANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Force every window's palette dark (or back to auto) in headless captures.
+#[cfg(feature = "snapshot")]
+pub fn set_dark_appearance_override(dark: bool) {
+    DARK_APPEARANCE.store(dark, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// App name as the window title shows it: `PicViewerApp 7.0.100`.
 pub fn app_title() -> String {
     format!("{APP_DISPLAY_NAME} {APP_VERSION}")
@@ -115,6 +125,12 @@ impl Palette {
     }
 
     pub fn for_window(window: &Window) -> Self {
+        // Headless captures run on GPUI's test platform, whose windows never
+        // deliver appearance changes; the snapshot walkthrough forces dark.
+        #[cfg(feature = "snapshot")]
+        if DARK_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed) {
+            return working_palette(window, Self::dark());
+        }
         let base = match window.appearance() {
             WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
             _ => Self::light(),

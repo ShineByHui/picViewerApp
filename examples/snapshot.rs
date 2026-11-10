@@ -44,7 +44,7 @@ fn main() {
     // `--check` renders every screen and fails on a blank/missing frame. This is
     // the mode CI runs; without it the PNGs are written for manual inspection.
     let check = std::env::args().any(|arg| arg == "--check");
-    let save = |cx: &mut snapshot::HeadlessContext, handle, name: &str, logical: (f32, f32)| {
+    let shoot = |cx: &mut snapshot::HeadlessContext, handle, name: &str, logical: (f32, f32)| {
         if !check {
             snapshot::capture(cx, handle, &shots.join(name).to_string_lossy());
             return;
@@ -81,6 +81,16 @@ fn main() {
             image.width(),
             image.height()
         );
+    };
+    // Every screen is captured twice: as opened (the test platform's windows
+    // are always light), then with the dark palette forced for the dark-theme
+    // walkthrough.
+    let save = |cx: &mut snapshot::HeadlessContext, handle, name: &str, logical: (f32, f32)| {
+        picviewer::theme::set_dark_appearance_override(false);
+        shoot(cx, handle, name, logical);
+        picviewer::theme::set_dark_appearance_override(true);
+        shoot(cx, handle, &name.replace(".png", "-dark.png"), logical);
+        picviewer::theme::set_dark_appearance_override(false);
     };
 
     // Main window, context menu and submenu.

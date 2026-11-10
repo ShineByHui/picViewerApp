@@ -64,6 +64,8 @@ cargo run --offline --example snapshot --features snapshot
 ```
 
 用 GPUI 的无头渲染器（macOS 走 Metal）把每个界面输出到 `target/screenshots/`（已 gitignore）。
+每屏出两张：默认亮色 + `-dark` 暗色——无头测试平台的窗口恒为亮色且不走 AppKit 外观通知，
+暗色经 `theme::set_dark_appearance_override` 强制（仅 snapshot feature 编译）。
 `snapshot` feature 不进入正式二进制；截图不含原生标题栏，改 UI 后需重跑并肉眼检查。
 
 加 `-- --check` 时不写文件，改为逐屏断言"非空、不是纯色、截图尺寸等于窗口逻辑尺寸 × 缩放因子"

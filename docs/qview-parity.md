@@ -153,8 +153,7 @@
 
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
-1. **功能与体验收尾**：暗色主题走查等。
-2. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
+1. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
    JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），其余格式接受全图峰值。
-3. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
-4. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi、签名/公证与自动发布。
+2. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
+3. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi、签名/公证与自动发布。

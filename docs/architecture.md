@@ -134,6 +134,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 | `AppState` | `app_state::init` | 无（取用即 panic，入口必须先 init） |
 | i18n 词表 | `run()` 在 app_state 之后 `i18n::init(language)`；切换语言重跑 | 英文源字符串（测试 harness 不 init） |
 | 工作色域标志 | 无头/像素测试 `use_srgb_working_space()`；真窗口逐窗口 `ensure_working_color_space` | sRGB |
+| 暗色覆盖 | 仅 snapshot feature：`theme::set_dark_appearance_override`（无头测试平台窗口恒亮且无 AppKit 外观通知，走查强制暗色） | 关（按窗口外观） |
 | proxy 预算覆盖 | 仅测试 `set_proxy_budget_override`，Drop 归零 | 按物理内存自适应 |
 
 入口顺序：`run()` = rayon → GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→
