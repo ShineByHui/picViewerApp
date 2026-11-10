@@ -119,7 +119,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - Settings 持久化为 JSON，修改后调用 `AppState::save()`；保存只把快照交给后台 writer 线程，
   连续写入会合并，退出前 `Preferences::flush()` 等待落盘。
 - 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；
-  隐藏标题栏、Dock 最近文件、窗口几何已接入。
+  隐藏标题栏、窗口几何已接入；Dock / Apple 菜单的系统最近项目按 `systemrecents`
+  （macOS 专用，默认关）决定是否登记，关闭时启动与 Apply 都会清空系统列表。
 - 语言切换：`OptionsDialog::apply` 调用 `i18n::init` 换表，重建原生菜单并
   `refresh_windows()`；所有标签在下一帧按新语言重新查表，各对话框在 render 里检测语言变化后
   同步自己的窗口标题（标题只在创建时设置，不像标签那样每帧重查）。

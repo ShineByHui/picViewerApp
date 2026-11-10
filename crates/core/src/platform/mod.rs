@@ -251,6 +251,11 @@ pub trait DesktopShell: Send + Sync {
     /// Add a file to the platform's recent-documents list (Dock menu, etc.).
     fn note_recent_document(&self, _path: &Path) {}
 
+    /// Remove every entry this app added to the platform's recent-documents
+    /// list. Used by "Clear Recent" and when the user turns the system
+    /// recent-items option off.
+    fn clear_recent_documents(&self) {}
+
     /// Set the represented file of the active window, which drives the titlebar
     /// proxy icon on macOS.
     fn set_represented_file(&self, _path: Option<&Path>) {}
@@ -350,6 +355,13 @@ pub trait SettingsVisibility: Send + Sync {
 
     /// Whether the hidden-titlebar setting is supported by this platform.
     fn show_hide_titlebar_setting(&self) -> bool {
+        false
+    }
+
+    /// Whether the "Add opened files to system recents" setting is exposed.
+    /// Only macOS has a system-wide recent-documents list (Dock menu and the
+    /// Apple menu).
+    fn show_system_recents_setting(&self) -> bool {
         false
     }
 

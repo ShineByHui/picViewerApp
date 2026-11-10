@@ -206,6 +206,7 @@
 "Detect supported files in folder even if extension isn't recognized (may be slow with larger/network folders)": "根据内容识别文件，忽略扩展名（对于较大的/网络文件夹可能会很慢）",
 "Allow MIME content detection": "允许检测 MIME 内容",
 "Save recent files": "保存最近的文件",
+"Add opened files to system recents": "将打开的文件加入系统最近使用",
 "Update notifications on startup": "启动时更新通知",
 "Language:": "语言:",
 "Skip hidden files when browsing to the next/previous file": "浏览到下一个/上一个文件时跳过隐藏文件",

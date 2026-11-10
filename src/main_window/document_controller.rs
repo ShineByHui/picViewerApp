@@ -776,7 +776,9 @@ impl MainWindow {
             cx.global_mut::<AppState>()
                 .prefs
                 .add_recent(&path.display().to_string());
-            crate::platform::current().note_recent_document(path);
+            if settings.save_recents && settings.system_recents {
+                crate::platform::current().note_recent_document(path);
+            }
             self.schedule_recents_save(cx);
         }
 

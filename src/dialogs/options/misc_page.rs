@@ -174,6 +174,20 @@ impl super::OptionsDialog {
                 cx.notify();
             },
         )));
+        if crate::platform::current().show_system_recents_setting() {
+            page = page.child(widgets::form_row_control(widgets::checkbox(
+                cx,
+                "options-system-recents",
+                "Add opened files to system recents",
+                self.draft.system_recents,
+                self.draft.save_recents,
+                palette,
+                |this, _window, cx| {
+                    this.draft.system_recents = !this.draft.system_recents;
+                    cx.notify();
+                },
+            )));
+        }
         page = page.child(widgets::form_row_control(widgets::checkbox(
             cx,
             "options-skip-hidden",

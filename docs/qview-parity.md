@@ -48,8 +48,9 @@
   枚举系统推荐应用（含 UWP，默认应用置顶），启动走 `IAssocHandler::Invoke`，
   直接选可执行文件时回退为普通启动；最多 8 个 + Other…。应用图标目前仅 macOS 提供。
 - 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。
-- 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、Dock 菜单与最近文件、
-  标题栏 proxy icon、Window 菜单窗口列表、CLI `--help/--version`。
+- 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、标题栏 proxy icon、Window 菜单窗口列表、
+  CLI `--help/--version`；Dock 右键 / Apple 菜单的系统最近项目在 macOS 上默认关闭
+  （`systemrecents`，Settings → Miscellaneous 可开）。
 - 多窗口：active-window 路由；设置实时应用到所有主窗口。
 
 ### 界面与设置
@@ -75,7 +76,8 @@
 对照上游 `main@b436dff`（2026-11-07 复核）：
 
 - 设置项：上游 `settingsmanager.cpp` 共 35 个 JSON key，`crates/core/src/settings.rs` 实现其中 34 个；
-  唯一差异是 `updatenotifications`（更新检查功能已整体移除，不做）。
+  唯一缺失是 `updatenotifications`（更新检查功能已整体移除，不做）。本项目额外增加 macOS 专用的
+  `systemrecents`（是否写入 Dock / Apple 菜单的系统最近项目，默认关）。
 - 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
@@ -102,7 +104,7 @@
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
 | 窗口尺寸上下限 | 百分比下拉选项（5% 步进；最大值按最小值过滤，反之亦然；旧配置的非 5 倍数或越界值作为额外选项保留） | 数值框（5% 步进） |
 | 幻灯片预载 | 仅播放时只朝行进方向预载（前进预前方、反向预后方），避免重解码刚离开的图、削减少量并发解码；手动浏览仍双向 | 恒双向预载 |
-| 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）、`quitonlastwindow`=true（最后一个窗口关闭即退出）、`forcedarkmode`=false（跟随系统外观）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true、`quitonlastwindow`=false、`forcedarkmode`=true |
+| 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）、`quitonlastwindow`=true（最后一个窗口关闭即退出）、`forcedarkmode`=false（跟随系统外观）、`systemrecents`=false（不写入系统最近项目）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true、`quitonlastwindow`=false、`forcedarkmode`=true |
 
 补充：
 

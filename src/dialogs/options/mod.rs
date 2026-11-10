@@ -138,6 +138,9 @@ impl OptionsDialog {
             state.prefs.shortcuts = self.draft_shortcuts.clone();
             state.save();
         }
+        if !self.draft.save_recents || !self.draft.system_recents {
+            crate::platform::current().clear_recent_documents();
+        }
         if language_changed {
             // Every label is looked up during render, so swapping the table
             // before menus are rebuilt is enough to change language live.

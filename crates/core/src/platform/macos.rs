@@ -351,6 +351,17 @@ impl DesktopShell for MacPlatform {
         let url = NSURL::fileURLWithPath(&ns_path);
         controller.noteNewRecentDocumentURL(&url);
     }
+    fn clear_recent_documents(&self) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSDocumentController;
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let controller = NSDocumentController::sharedDocumentController(mtm);
+        // SAFETY: nil is the documented way to invoke this action programmatically.
+        unsafe { controller.clearRecentDocuments(None) };
+    }
     fn set_represented_file(&self, path: Option<&Path>) {
         use objc2::MainThreadMarker;
         use objc2_app_kit::NSApplication;
@@ -527,6 +538,9 @@ impl SettingsVisibility for MacPlatform {
         true
     }
     fn show_quit_on_last_window_setting(&self) -> bool {
+        true
+    }
+    fn show_system_recents_setting(&self) -> bool {
         true
     }
 }

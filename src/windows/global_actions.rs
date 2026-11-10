@@ -32,6 +32,7 @@ fn clear_recents(cx: &mut App) {
     let state = cx.global_mut::<AppState>();
     state.prefs.recents.clear();
     state.save();
+    crate::platform::current().clear_recent_documents();
     refresh_menus(cx);
 }
 pub fn register_global_actions(cx: &mut App) {

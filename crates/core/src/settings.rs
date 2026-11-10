@@ -177,6 +177,10 @@ pub struct Settings {
     pub allow_mime_content_detection: bool,
     #[serde(rename = "saverecents")]
     pub save_recents: bool,
+    // Extra key (not in qView): feeds the macOS Dock / Apple menu recent
+    // documents list.
+    #[serde(rename = "systemrecents")]
+    pub system_recents: bool,
     #[serde(rename = "skiphidden")]
     pub skip_hidden: bool,
 }
@@ -219,6 +223,7 @@ impl Default for Settings {
             ask_delete: true,
             allow_mime_content_detection: false,
             save_recents: true,
+            system_recents: false,
             skip_hidden: true,
         }
     }
@@ -656,6 +661,21 @@ mod tests {
         // Off follows the system appearance like qView; Restore Defaults
         // rebuilds from this same default, so the checkbox clears there too.
         assert!(!Settings::default().force_dark_mode);
+    }
+
+    #[test]
+    fn system_recents_defaults_off_and_round_trips() {
+        assert!(!Settings::default().system_recents);
+        let missing: Settings = serde_json::from_str(r#"{"saverecents":true}"#).unwrap();
+        assert!(!missing.system_recents);
+        let json = serde_json::to_string(&Settings {
+            system_recents: true,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""systemrecents":true"#));
+        let parsed: Settings = serde_json::from_str(&json).unwrap();
+        assert!(parsed.system_recents);
     }
 
     #[test]

@@ -41,6 +41,12 @@ pub fn run() {
         crate::load_fonts(cx);
         app_state::init(cx);
         crate::i18n::init(&app_state::state(cx).prefs.options.language);
+        // Older builds registered every opened file with the system; clear the
+        // leftovers while the feature is off so the Dock menu stays empty.
+        let settings = &app_state::state(cx).prefs.options;
+        if !settings.save_recents || !settings.system_recents {
+            crate::platform::current().clear_recent_documents();
+        }
 
         register_global_actions(cx);
         let quit_subscription = cx.on_app_quit(|cx| {
