@@ -65,7 +65,7 @@
   Open Recent / Open With 的系统图标直接画进 32×32 位图，
   渲染后的 `RenderImage` 按路径缓存；菜单每帧重建条目时不会重复转色或上传纹理。
 - **Settings**：顶部标签页 Window / Image / Miscellaneous / Shortcuts，选项、顺序、
-  默认值、控件联动对齐 qView；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
+  控件联动对齐 qView（默认值两项有意偏离，见差异表）；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
   36 条快捷键表（双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。
 - **其他窗口**：Welcome、About、File Info、Rename…、Open URL…、删除确认、Open With、
   Export Image、下载进度。对话框配色跟随系统亮/暗外观（Welcome/About 恒深色）。
@@ -102,6 +102,7 @@
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
 | 窗口尺寸上下限 | 百分比下拉选项（5% 步进；最大值按最小值过滤，反之亦然；旧配置的非 5 倍数或越界值作为额外选项保留） | 数值框（5% 步进） |
 | 幻灯片预载 | 仅播放时只朝行进方向预载（前进预前方、反向预后方），避免重解码刚离开的图、削减少量并发解码；手动浏览仍双向 | 恒双向预载 |
+| 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true |
 
 补充：
 

@@ -186,7 +186,7 @@ impl Default for Settings {
         Self {
             bg_color_enabled: true,
             bg_color: "#212121".to_string(),
-            titlebar_mode: 1,
+            titlebar_mode: 3,
             window_resize_mode: 1,
             min_window_resized_percentage: 20,
             max_window_resized_percentage: 70,
@@ -212,7 +212,7 @@ impl Default for Settings {
             sort_mode: 0,
             sort_descending: false,
             preloading_mode: 1,
-            loop_folders_enabled: true,
+            loop_folders_enabled: false,
             slideshow_reversed: false,
             slideshow_timer: 5.0,
             after_delete: 2,
@@ -634,6 +634,14 @@ mod tests {
     #[test]
     fn defaults_to_simplified_chinese() {
         assert_eq!(Settings::default().language, "zh_Hans");
+    }
+
+    #[test]
+    fn defaults_to_verbose_titlebar_and_no_folder_loop() {
+        // Deliberate deviation from qView (1 / true): own product defaults.
+        let settings = Settings::default();
+        assert_eq!(settings.titlebar_mode, 3);
+        assert!(!settings.loop_folders_enabled);
     }
 
     #[test]
