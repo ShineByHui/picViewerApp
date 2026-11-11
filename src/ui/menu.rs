@@ -29,6 +29,8 @@ pub struct MenuEntry {
     pub icon_image: Option<Arc<RenderImage>>,
     pub shortcut: Option<SharedString>,
     pub enabled: bool,
+    /// Checkable entries draw a check mark instead of their icon while on.
+    pub checked: bool,
     pub separator: bool,
     pub submenu: Option<Vec<MenuEntry>>,
     pub action: Option<Box<dyn Action>>,
@@ -52,6 +54,7 @@ impl MenuEntry {
             icon_image: None,
             shortcut: None,
             enabled: true,
+            checked: false,
             separator: false,
             submenu: None,
             action: Some(Box::new(action)),
@@ -65,6 +68,7 @@ impl MenuEntry {
             icon_image: None,
             shortcut: None,
             enabled: true,
+            checked: false,
             separator: false,
             submenu: Some(entries),
             action: None,
@@ -78,6 +82,7 @@ impl MenuEntry {
             icon_image: None,
             shortcut: None,
             enabled: true,
+            checked: false,
             separator: true,
             submenu: None,
             action: None,
@@ -104,6 +109,11 @@ impl MenuEntry {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
         self
     }
 }
@@ -274,7 +284,15 @@ fn menu_panel<T: 'static>(
         let is_highlighted = highlight == Some(index);
         let enabled = entry.enabled;
 
-        let icon_slot: AnyElement = if let Some(image) = entry.icon_image.clone() {
+        let icon_slot: AnyElement = if entry.checked {
+            div()
+                .w(px(17.))
+                .flex_none()
+                .font_family(MATERIAL_ICONS)
+                .text_size(px(15.))
+                .child(icons::CHECK)
+                .into_any_element()
+        } else if let Some(image) = entry.icon_image.clone() {
             div()
                 .w(px(17.))
                 .h(px(17.))

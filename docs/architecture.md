@@ -46,7 +46,8 @@ src/
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
-                     Wayland 自绘标题栏（title_bar）
+                     自绘标题栏（title_bar：Wayland 全部窗口 + macOS 主窗口，
+                     主窗口栏尾带幻灯片/置顶按钮）
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
 examples/snapshot.rs 全界面截图
 fuzz/                解码器模糊测试（独立 crate，cargo-fuzz + nightly）

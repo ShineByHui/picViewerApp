@@ -386,9 +386,9 @@ impl DesktopShell for MacPlatform {
             }
         }
     }
-    fn set_titlebar_hidden(&self, hidden: bool) {
+    fn set_always_on_top(&self, on_top: bool) {
         use objc2::MainThreadMarker;
-        use objc2_app_kit::{NSApplication, NSWindowStyleMask, NSWindowTitleVisibility};
+        use objc2_app_kit::NSApplication;
 
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -397,19 +397,9 @@ impl DesktopShell for MacPlatform {
         let Some(window) = app.mainWindow().or_else(|| app.keyWindow()) else {
             return;
         };
-        let mut mask = window.styleMask();
-        if hidden {
-            mask |= NSWindowStyleMask::FullSizeContentView;
-        } else {
-            mask &= !NSWindowStyleMask::FullSizeContentView;
-        }
-        window.setStyleMask(mask);
-        window.setTitlebarAppearsTransparent(hidden);
-        window.setTitleVisibility(if hidden {
-            NSWindowTitleVisibility::Hidden
-        } else {
-            NSWindowTitleVisibility::Visible
-        });
+        // NSFloatingWindowLevel keeps the window above normal windows;
+        // NSNormalWindowLevel restores the default stacking.
+        window.setLevel(if on_top { 3 } else { 0 });
     }
 }
 

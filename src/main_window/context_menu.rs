@@ -235,6 +235,7 @@ impl MainWindow {
             icon_image: icon,
             shortcut: None,
             enabled: true,
+            checked: false,
             separator: false,
             submenu: None,
             action: Some(action),
@@ -254,6 +255,7 @@ impl MainWindow {
                     icon_image: None,
                     shortcut: None,
                     enabled: false,
+                    checked: false,
                     separator: false,
                     submenu: None,
                     action: None,
@@ -286,6 +288,7 @@ impl MainWindow {
                 icon_image: icon,
                 shortcut: None,
                 enabled: true,
+                checked: false,
                 separator: false,
                 submenu: None,
                 action: Some(action),
@@ -436,6 +439,10 @@ impl MainWindow {
             MenuEntry::action("Flip", Flip)
                 .shortcut(sc("flip").unwrap_or_default())
                 .enabled(has_image),
+            MenuEntry::separator(),
+            MenuEntry::action("Always on Top", ToggleAlwaysOnTop)
+                .icon(icons::PUSH_PIN)
+                .checked(self.always_on_top),
             MenuEntry::separator(),
             MenuEntry::action(
                 if fullscreen {

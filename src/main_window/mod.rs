@@ -194,6 +194,9 @@ pub struct MainWindow {
     viewport: ViewportController,
     resample: ResampleController,
     playback: SlideshowController,
+    /// Per-window "keep above other windows" state; session-only, the native
+    /// window level is applied on toggle.
+    always_on_top: bool,
     chrome: WindowChrome,
 }
 
@@ -209,6 +212,7 @@ impl MainWindow {
             viewport: ViewportController::default(),
             resample: ResampleController::default(),
             playback: SlideshowController::default(),
+            always_on_top: false,
             chrome: WindowChrome::default(),
         }
     }
@@ -261,7 +265,7 @@ impl MainWindow {
         let Some(fit) = self.fit_scale(&settings, window) else {
             return;
         };
-        let viewport = viewer_size(settings.menu_bar_enabled, window);
+        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         let ratio = window.scale_factor();
         self.viewport.view.zoom_to(
             fit * factor,
@@ -402,7 +406,7 @@ impl MainWindow {
             };
             let width = document.meta.width as f32;
             let height = document.meta.height as f32;
-            let viewport = viewer_size(settings.menu_bar_enabled, window);
+            let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
             self.viewport.view.pan_by(
                 dx,
                 dy,
@@ -521,6 +525,7 @@ impl MainWindow {
             has_undo: !self.session.deleted_files.is_empty(),
             fullscreen: self.commands.fullscreen,
             active_slideshow: self.playback.active,
+            always_on_top: self.always_on_top,
             active_image_path: self.session.file_path_owned(),
         }
     }
@@ -805,9 +810,10 @@ fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindo
 /// bar. qView's viewer widget sits below its `QMenuBar`, so every fit, pan and
 /// zoom calculation has to use that same area or the image drifts by the bar's
 /// height.
-fn viewer_size(menu_bar_enabled: bool, window: &Window) -> Size<Pixels> {
+fn viewer_size(menu_bar_enabled: bool, hide_titlebar: bool, window: &Window) -> Size<Pixels> {
     let viewport = window.viewport_size();
-    let inset = px(menu_bar::inset(menu_bar_enabled) + crate::ui::title_bar::inset(window));
+    let inset = px(menu_bar::inset(menu_bar_enabled)
+        + crate::ui::title_bar::main_inset(window, hide_titlebar));
     if viewport.height.as_f32() <= inset.as_f32() {
         return viewport;
     }

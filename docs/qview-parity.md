@@ -48,15 +48,20 @@
   枚举系统推荐应用（含 UWP，默认应用置顶），启动走 `IAssocHandler::Invoke`，
   直接选可执行文件时回退为普通启动；最多 8 个 + Other…。应用图标目前仅 macOS 提供。
 - 首次启动迁移：检测到 macOS 上 qView 的偏好设置时导入 options/shortcuts/recents。
-- 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、标题栏 proxy icon、Window 菜单窗口列表、
+- 系统集成：隐藏标题栏、窗口几何持久化、Finder 打开事件、Window 菜单窗口列表、
   CLI `--help/--version`；Dock 右键 / Apple 菜单的系统最近项目在 macOS 上默认关闭
-  （`systemrecents`，Settings → Miscellaneous 可开）。
+  （`systemrecents`，Settings → Miscellaneous 可开）。标题栏 proxy icon 仅保留在
+  Windows/Linux 与 macOS 对话框（macOS 主窗口标题栏自绘后不再显示）。
 - 多窗口：active-window 路由；设置实时应用到所有主窗口。
 
 ### 界面与设置
 
 - **主窗口**：深色画布（默认 `#212121`）、4 种标题栏模式、全屏详情栏、
   标题栏 `当前位置/总数`、双击切换全屏、ESC 关闭浮层、⌘W 关闭窗口（按设置隐藏或退出）、⌘Q 退出。
+  标题栏右端两个动作按钮（Picview 式交互）：幻灯片播放/停止（复用 Tools 菜单的
+  ToggleSlideshow，无文件夹时禁用）、窗口置顶（ToggleAlwaysOnTop，会话级状态，不持久化）；
+  按钮图标用内嵌 Lucide SVG（ISC 许可，`theme::lucide`，gpui `svg().data()` 渲染），
+  View 菜单另有可勾选的 Always on Top，三平台可用。
 - **原生 macOS 菜单栏**：picViewerApp / File / Edit / View / Go / Tools / Window / Help，
   菜单项、分隔线、enablement 与 qView `ActionManager` 对齐。
 - **右键菜单**：自绘（GPUI 无原生 context menu API），带 Material 图标、快捷键提示、
@@ -81,6 +86,7 @@
 - 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
+  本项目另多一个 `ToggleAlwaysOnTop`（标题栏按钮 + View 菜单勾选项，同样不进快捷键表）。
 - `randomfile`（上游 2026-07 加入）已实现，不是差异。
 
 ### 仍未实现
@@ -132,11 +138,19 @@
   被拒时，错误框会附带「系统设置 → 隐私与安全性 → 文件与文件夹」的授权路径。
 - Linux Wayland：GNOME 不提供服务端窗口装饰，GPUI 也不绘制客户端装饰，因此 Wayland 会话下
   应用显式请求客户端装饰，主窗口与所有对话框自绘标题栏（标题、关闭、拖动、边缘缩放；主窗口
-  另有最小化/最大化按钮与双击最大化，对话框只有关闭），全屏时自动隐藏；X11/Windows/macOS
+  另有最小化/最大化按钮与双击最大化，对话框只有关闭），全屏时自动隐藏；X11/Windows
   仍使用系统标题栏。窗口控件为 Firefox 风格 24px 圆形按钮，带无障碍角色/标签与本地化 tooltip；
   标题栏激活时用强调底色、失焦恢复相邻表面色（对齐 Adwaita 的 active/backdrop），与菜单栏
   合并为同一表面、只保留细分隔线；视口、菜单锚点、状态浮层与按图片调整窗口尺寸都会扣除
   标题栏高度，对话框高度按标题栏补偿。
+- macOS 主窗口标题栏：为在标题栏右端放幻灯片/置顶按钮（GPUI 会隐藏原生 titlebar accessory
+  view，原生按钮方案不可行），主窗口改用透明 full-size-content 标题栏 + 自绘栏
+  （`app_owns_titlebar_drag`，锁定版 gpui 支持的自绘路径），只保留原生红绿灯。与 qView 的
+  原生标题栏相比：标题左对齐（红绿灯后）、不再显示 proxy icon、双击最大化（不跟随系统
+  「双击标题栏最小化」偏好）、右键仍弹窗口菜单；对话框保持原生标题栏。「隐藏标题栏」设置
+  改为控制自绘栏是否绘制（隐藏后图片铺满到红绿灯下，与原先一致）。置顶实现：macOS
+  `NSWindow.setLevel`（floating/normal）、Windows `SetWindowPos`（TOPMOST/NOTOPMOST）、
+  Linux X11 `_NET_WM_STATE_ABOVE`（Wayland 无通用协议，不生效）。
 
 ## 工程债与待办
 

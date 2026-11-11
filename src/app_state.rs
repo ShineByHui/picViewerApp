@@ -53,6 +53,7 @@ pub struct CommandState {
     pub has_undo: bool,
     pub fullscreen: bool,
     pub active_slideshow: bool,
+    pub always_on_top: bool,
     pub active_image_path: Option<std::path::PathBuf>,
 }
 
@@ -66,6 +67,7 @@ impl CommandState {
             && self.has_undo == other.has_undo
             && self.fullscreen == other.fullscreen
             && self.active_slideshow == other.active_slideshow
+            && self.always_on_top == other.always_on_top
     }
 
     /// The Open With submenu is built from the file's extension, so moving
@@ -207,6 +209,7 @@ mod tests {
         assert!(!state.has_undo);
         assert!(!state.fullscreen);
         assert!(!state.active_slideshow);
+        assert!(!state.always_on_top);
         assert!(state.active_image_path.is_none());
     }
 

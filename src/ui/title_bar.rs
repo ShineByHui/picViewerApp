@@ -1,21 +1,33 @@
-//! Client-side title bar for Wayland sessions.
+//! Self-drawn title bars.
 //!
-//! GPUI asks the compositor for server-side decorations, but GNOME never draws
-//! them and GPUI does not implement client-side decorations either, so windows
-//! opened on a Wayland session have no title bar and cannot be moved or
-//! resized. This module draws that strip (title, window controls, drag area)
-//! and the invisible edge handles used to resize the window. X11, Windows and
-//! macOS keep their native decorations.
+//! Wayland: GPUI asks the compositor for server-side decorations, but GNOME
+//! never draws them and GPUI does not implement client-side decorations
+//! either, so windows opened on a Wayland session have no title bar and cannot
+//! be moved or resized. This module draws that strip (title, window controls,
+//! drag area) and the invisible edge handles used to resize the window. X11
+//! and Windows keep their native decorations.
+//!
+//! macOS: the main window draws its own bar as well, so it can carry action
+//! buttons (slideshow, always on top) at the trailing end like Picview. GPUI
+//! hides native titlebar accessory views, so the buttons cannot be AppKit
+//! views; instead the window is created with a transparent full-size-content
+//! titlebar (`main_titlebar_options`) and app-owned dragging
+//! (`main_owns_drag`), keeping only the native traffic lights. Dialogs keep
+//! their native title bars.
 
 use gpui_kit::{
     AnyElement, App, CursorStyle, Decorations, MouseButton, MouseDownEvent, ResizeEdge,
-    SharedString, Window, WindowDecorations, div, prelude::*, px, rgb,
+    SharedString, TitlebarOptions, Window, WindowDecorations, div, point, prelude::*, px, rgb,
 };
 
-use crate::theme::{Palette, icons};
+use crate::theme::{Palette, icons, lucide};
 
-/// Height of the title bar strip.
+/// Height of the Wayland title bar strip.
 pub const HEIGHT: f32 = 36.;
+/// macOS title bar height, matching the native traffic-light container.
+const MAC_HEIGHT: f32 = 28.;
+/// Left inset that clears the native traffic lights on macOS.
+const MAC_TRAFFIC_LIGHT_INSET: f32 = 76.;
 
 /// Width of the invisible resize handles along the window edges.
 const RESIZE_EDGE: f32 = 5.;
@@ -29,6 +41,13 @@ const CONTROL_END_INSET: f32 = 10.;
 /// The circles are tinted with the text color: 10% at rest, 15% on hover.
 const CONTROL_TINT: u32 = 0x1A;
 const CONTROL_HOVER_TINT: u32 = 0x26;
+
+/// Trailing action buttons of the main window bar.
+const ACTION_SIZE: f32 = 26.;
+const ACTION_ICON: f32 = 16.;
+const ACTION_GAP: f32 = 4.;
+const ACTION_ACTIVE_TINT: u32 = 0x2E;
+const ACTION_ACTIVE_HOVER_TINT: u32 = 0x40;
 
 /// Which window-control buttons a title bar shows.
 #[derive(Clone, Copy)]
@@ -50,7 +69,15 @@ pub const DIALOG_CONTROLS: Controls = Controls {
     maximize: false,
 };
 
-/// Whether windows need a self-drawn title bar.
+/// State of the main window bar's action buttons.
+#[derive(Clone, Copy)]
+pub struct MainActions {
+    pub slideshow_active: bool,
+    pub slideshow_enabled: bool,
+    pub pin_active: bool,
+}
+
+/// Whether Wayland windows need a self-drawn title bar.
 pub fn enabled() -> bool {
     needs_title_bar(
         cfg!(target_os = "linux"),
@@ -60,6 +87,46 @@ pub fn enabled() -> bool {
 
 fn needs_title_bar(linux: bool, wayland_display: Option<&std::ffi::OsStr>) -> bool {
     linux && wayland_display.is_some_and(|value| !value.is_empty())
+}
+
+/// Whether the main window draws its own bar: macOS always (the native
+/// titlebar is transparent), Wayland when the compositor draws none. Hidden
+/// while full screen or when the user hides the titlebar.
+pub fn main_visible(window: &Window, hide_titlebar: bool) -> bool {
+    !hide_titlebar
+        && !window.is_fullscreen()
+        && (cfg!(target_os = "macos") || visible(window))
+}
+
+/// Vertical space the main window bar takes away from the content.
+pub fn main_inset(window: &Window, hide_titlebar: bool) -> f32 {
+    if main_visible(window, hide_titlebar) {
+        if cfg!(target_os = "macos") {
+            MAC_HEIGHT
+        } else {
+            HEIGHT
+        }
+    } else {
+        0.
+    }
+}
+
+/// Titlebar options for the main window. On macOS the native titlebar turns
+/// transparent and the content extends beneath it so the self-drawn bar can
+/// carry the action buttons; other platforms keep the native titlebar.
+pub fn main_titlebar_options() -> TitlebarOptions {
+    let macos = cfg!(target_os = "macos");
+    TitlebarOptions {
+        title: Some(crate::theme::APP_DISPLAY_NAME.into()),
+        appears_transparent: macos,
+        traffic_light_position: macos.then_some(point(px(12.), px(8.))),
+    }
+}
+
+/// Whether the main window moves itself via `start_window_move` instead of
+/// letting AppKit drag from the native titlebar (macOS only).
+pub fn main_owns_drag() -> bool {
+    cfg!(target_os = "macos")
 }
 
 /// Decorations to request when the window is created. Asking for client-side
@@ -88,7 +155,7 @@ pub fn close_window(window: &mut Window, _cx: &mut App) {
     crate::ui::window::hide_window(window);
 }
 
-/// Build the title bar strip. The active window tints the bar; inactive
+/// Build a dialog title bar strip. The active window tints the bar; inactive
 /// windows keep `background`, i.e. the colour the bar had before it gained
 /// focus, like Adwaita's backdrop header bars.
 pub fn render(
@@ -99,20 +166,143 @@ pub fn render(
     controls: Controls,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let title: SharedString = title.into();
     let background = if window.is_window_active() {
         palette.header_bg
     } else {
         background
     };
 
-    let drag_area = div()
+    let control_row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .gap(px(CONTROL_GAP))
+        .pr(px(CONTROL_END_INSET));
+    let control_row = window_controls(control_row, window, palette, controls, on_close);
+
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .w_full()
+        .h(px(HEIGHT))
+        .bg(rgb(background))
+        // A hairline on top of the colour step; the colour difference carries
+        // most of the separation, like GNOME's header bar above content.
+        .border_b(px(1.))
+        .border_color(rgb(palette.separator))
+        .child(drag_area(title.into(), palette, 12., controls.maximize))
+        .child(control_row)
+        .into_any_element()
+}
+
+/// Build the main window bar: title, the slideshow/pin action buttons at the
+/// trailing end, and (Wayland only) the window controls. macOS keeps the
+/// native traffic lights at the leading end instead.
+pub fn render_main(
+    window: &Window,
+    title: impl Into<SharedString>,
+    palette: Palette,
+    background: u32,
+    actions: MainActions,
+    on_slideshow: impl Fn(&mut Window, &mut App) + 'static,
+    on_pin: impl Fn(&mut Window, &mut App) + 'static,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let macos = cfg!(target_os = "macos");
+    let height = if macos { MAC_HEIGHT } else { HEIGHT };
+    let background = if window.is_window_active() {
+        palette.header_bg
+    } else {
+        background
+    };
+
+    let (slideshow_label, slideshow_glyph) = if actions.slideshow_active {
+        ("Stop Slideshow", lucide::SQUARE)
+    } else {
+        ("Start Slideshow", lucide::PLAY)
+    };
+    let action_row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .gap(px(ACTION_GAP))
+        .pr(px(if macos { ACTION_SIZE / 2. } else { ACTION_GAP }))
+        .child(action_button(
+            "title-bar-slideshow",
+            slideshow_label,
+            slideshow_glyph,
+            actions.slideshow_enabled,
+            actions.slideshow_active,
+            palette,
+            on_slideshow,
+        ))
+        .child(action_button(
+            "title-bar-pin",
+            "Always on Top",
+            lucide::PIN,
+            true,
+            actions.pin_active,
+            palette,
+            on_pin,
+        ));
+
+    let mut bar = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .w_full()
+        .h(px(height))
+        .bg(rgb(background))
+        .border_b(px(1.))
+        .border_color(rgb(palette.separator))
+        .child(drag_area(
+            title.into(),
+            palette,
+            if macos {
+                MAC_TRAFFIC_LIGHT_INSET
+            } else {
+                12.
+            },
+            true,
+        ))
+        .child(action_row);
+    if !macos {
+        let control_row = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h_full()
+            .gap(px(CONTROL_GAP))
+            .pr(px(CONTROL_END_INSET));
+        bar = bar.child(window_controls(
+            control_row,
+            window,
+            palette,
+            MAIN_CONTROLS,
+            on_close,
+        ));
+    }
+    bar.into_any_element()
+}
+
+/// The drag-to-move strip carrying the title. Double-click zooms when the
+/// window is resizable; right-click opens the window menu.
+fn drag_area(
+    title: SharedString,
+    palette: Palette,
+    left_pad: f32,
+    allow_zoom: bool,
+) -> gpui_kit::Div {
+    div()
         .flex()
         .items_center()
         .flex_1()
         .h_full()
         .min_w(px(0.))
-        .pl(px(12.))
+        .pl(px(left_pad))
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
             // Keep the click away from the viewer, whose double-click
@@ -120,7 +310,7 @@ pub fn render(
             cx.stop_propagation();
             if event.click_count == 2 {
                 // Non-resizable dialogs ignore the maximize gesture.
-                if controls.maximize {
+                if allow_zoom {
                     window.zoom_window();
                 }
             } else {
@@ -138,17 +328,19 @@ pub fn render(
                 .text_color(rgb(palette.text))
                 .whitespace_nowrap()
                 .child(title),
-        );
+        )
+}
 
-    let mut control_row = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h_full()
-        .gap(px(CONTROL_GAP))
-        .pr(px(CONTROL_END_INSET));
+/// Minimize/maximize/close circles for bars that own their window controls.
+fn window_controls(
+    mut row: gpui_kit::Div,
+    window: &Window,
+    palette: Palette,
+    controls: Controls,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui_kit::Div {
     if controls.minimize {
-        control_row = control_row.child(control_button(
+        row = row.child(control_button(
             "title-bar-minimize",
             "Minimize",
             icons::MINIMIZE,
@@ -162,7 +354,7 @@ pub fn render(
         } else {
             ("Maximize", icons::MAXIMIZE)
         };
-        control_row = control_row.child(control_button(
+        row = row.child(control_button(
             "title-bar-zoom",
             label,
             glyph,
@@ -170,28 +362,13 @@ pub fn render(
             |window, _cx| window.zoom_window(),
         ));
     }
-    control_row = control_row.child(control_button(
+    row.child(control_button(
         "title-bar-close",
         "Close",
         icons::CLOSE,
         palette,
         on_close,
-    ));
-
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .w_full()
-        .h(px(HEIGHT))
-        .bg(rgb(background))
-        // A hairline on top of the colour step; the colour difference carries
-        // most of the separation, like GNOME's header bar above content.
-        .border_b(px(1.))
-        .border_color(rgb(palette.separator))
-        .child(drag_area)
-        .child(control_row)
-        .into_any_element()
+    ))
 }
 
 fn control_button(
@@ -231,6 +408,74 @@ fn control_button(
             },
         )
         .child(crate::ui::widgets::icon(glyph, CONTROL_ICON, palette.text))
+        .into_any_element()
+}
+
+/// A rounded-square action button. Active state (slideshow running, window
+/// pinned) tints the button with the accent colour so it reads at a glance.
+/// The icon is an inline Lucide SVG, tinted through GPUI's alpha-mask path.
+fn action_button(
+    id: &'static str,
+    label: &'static str,
+    icon: &'static str,
+    enabled: bool,
+    active: bool,
+    palette: Palette,
+    on_press: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let idle = if active {
+        gpui_kit::rgba((palette.accent << 8) | ACTION_ACTIVE_TINT)
+    } else {
+        gpui_kit::rgba(0x00000000)
+    };
+    let hover = if active {
+        gpui_kit::rgba((palette.accent << 8) | ACTION_ACTIVE_HOVER_TINT)
+    } else {
+        gpui_kit::rgba((palette.text << 8) | CONTROL_TINT)
+    };
+    let icon_color = if !enabled {
+        palette.disabled_text
+    } else if active {
+        palette.accent
+    } else {
+        palette.text
+    };
+    let label: SharedString = crate::i18n::t(label).into();
+    let tooltip_label = label.clone();
+    let mut button = div()
+        .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .tooltip(move |_, cx| {
+            cx.new(|_| ControlTooltip {
+                text: tooltip_label.clone(),
+            })
+            .into()
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(ACTION_SIZE))
+        .rounded(px(6.))
+        .bg(idle);
+    if enabled {
+        button = button
+            .hover(move |style| style.bg(hover))
+            .on_mouse_down(
+                MouseButton::Left,
+                move |_event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    on_press(window, cx);
+                },
+            );
+    }
+    button
+        .child(
+            gpui_kit::svg()
+                .data(icon.as_bytes())
+                .size(px(ACTION_ICON))
+                .text_color(rgb(icon_color)),
+        )
         .into_any_element()
 }
 

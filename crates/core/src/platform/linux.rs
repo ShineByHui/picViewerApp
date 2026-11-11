@@ -81,7 +81,111 @@ impl OpenWithService for LinuxPlatform {
         super::linux_open_with::open_with(path, app)
     }
 }
-impl DesktopShell for LinuxPlatform {}
+impl DesktopShell for LinuxPlatform {
+    fn set_always_on_top(&self, on_top: bool) {
+        // Wayland has no portable always-on-top protocol; the EWMH request
+        // below only applies to X11 sessions.
+        if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
+            return;
+        }
+        x11_set_always_on_top(on_top);
+    }
+}
+
+/// Ask the window manager to keep the focused window above normal windows
+/// (`_NET_WM_STATE_ABOVE`), the same request `wmctrl -r :ACTIVE: -b add,above`
+/// sends. The caller runs while our window is active, so `XGetInputFocus`
+/// names it.
+fn x11_set_always_on_top(on_top: bool) {
+    use std::ffi::c_void;
+
+    #[link(name = "X11")]
+    unsafe extern "C" {
+        fn XOpenDisplay(name: *const i8) -> *mut c_void;
+        fn XCloseDisplay(display: *mut c_void) -> i32;
+        fn XDefaultRootWindow(display: *mut c_void) -> u64;
+        fn XInternAtom(display: *mut c_void, name: *const i8, only_if_exists: i32) -> u64;
+        fn XGetInputFocus(
+            display: *mut c_void,
+            focus_return: *mut u64,
+            revert_to_return: *mut i32,
+        ) -> i32;
+        fn XSendEvent(
+            display: *mut c_void,
+            window: u64,
+            propagate: i32,
+            event_mask: i64,
+            event: *mut XClientMessageEvent,
+        ) -> i32;
+        fn XFlush(display: *mut c_void) -> i32;
+    }
+
+    /// `XClientMessageEvent`; `data` is the `long l[5]` arm of the union.
+    #[repr(C)]
+    struct XClientMessageEvent {
+        kind: i32,
+        serial: u64,
+        send_event: i32,
+        display: *mut c_void,
+        window: u64,
+        message_type: u64,
+        format: i32,
+        data: [i64; 5],
+    }
+
+    const CLIENT_MESSAGE: i32 = 33;
+    const NET_WM_STATE_ADD: i64 = 1;
+    const NET_WM_STATE_REMOVE: i64 = 0;
+    const SUBSTRUCTURE_NOTIFY_MASK: i64 = 1 << 19;
+    const SUBSTRUCTURE_REDIRECT_MASK: i64 = 1 << 20;
+
+    // SAFETY: a short-lived connection to the running X server; every pointer
+    // comes from XOpenDisplay/XGetInputFocus and stays valid until XCloseDisplay.
+    unsafe {
+        let display = XOpenDisplay(std::ptr::null());
+        if display.is_null() {
+            return;
+        }
+        let mut window: u64 = 0;
+        let mut revert_to: i32 = 0;
+        XGetInputFocus(display, &mut window, &mut revert_to);
+        if window != 0 {
+            let wm_state = XInternAtom(display, c"_NET_WM_STATE".as_ptr(), 0);
+            let above = XInternAtom(display, c"_NET_WM_STATE_ABOVE".as_ptr(), 0);
+            if wm_state != 0 && above != 0 {
+                let mut event = XClientMessageEvent {
+                    kind: CLIENT_MESSAGE,
+                    serial: 0,
+                    send_event: 1,
+                    display,
+                    window,
+                    message_type: wm_state,
+                    format: 32,
+                    data: [
+                        if on_top {
+                            NET_WM_STATE_ADD
+                        } else {
+                            NET_WM_STATE_REMOVE
+                        },
+                        above as i64,
+                        0,
+                        1, // source: application
+                        0,
+                    ],
+                };
+                XSendEvent(
+                    display,
+                    XDefaultRootWindow(display),
+                    0,
+                    SUBSTRUCTURE_NOTIFY_MASK | SUBSTRUCTURE_REDIRECT_MASK,
+                    &mut event,
+                );
+                XFlush(display);
+            }
+        }
+        XCloseDisplay(display);
+    }
+}
 impl Locale for LinuxPlatform {}
 impl Shortcuts for LinuxPlatform {}
 impl PlatformLabels for LinuxPlatform {}

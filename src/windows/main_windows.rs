@@ -256,11 +256,8 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
     let (_handle, view) = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(bounds),
-            titlebar: Some(TitlebarOptions {
-                title: Some(crate::theme::APP_DISPLAY_NAME.into()),
-                appears_transparent: false,
-                traffic_light_position: None,
-            }),
+            titlebar: Some(crate::ui::title_bar::main_titlebar_options()),
+            app_owns_titlebar_drag: crate::ui::title_bar::main_owns_drag(),
             focus: true,
             is_resizable: true,
             is_minimizable: true,

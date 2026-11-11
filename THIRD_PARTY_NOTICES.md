@@ -29,6 +29,16 @@ The fonts are used by the Welcome and About screens, matching qView.
 
 Used for the settings category icons and the custom context-menu icons.
 
+## Lucide
+
+- Source: https://lucide.dev (lucide-static v0.462.0)
+- License: ISC
+- Full license text: `licenses/ISC.txt`
+
+The `play`, `square` and `pin` icons are embedded as inline SVG in
+`src/theme.rs` (`theme::lucide`) and drawn by the main window's title bar
+action buttons (slideshow, always on top).
+
 ## Rust crates
 
 The application depends on `gpui-kit` (which brings in GPUI/GPUI Base), `serde`,

@@ -6,7 +6,6 @@ pub(super) struct WindowChrome {
     pub(super) menu_bar: Option<menu_bar::MenuBarState>,
     /// Laid-out bounds of the menu bar labels, captured during prepaint.
     pub(super) menu_bar_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    pub(super) applied_hide_titlebar: Option<bool>,
     pub(super) applied_represented: Option<Option<PathBuf>>,
     pub(super) pending_geometry: Option<crate::settings::WindowGeometry>,
     pub(super) geometry_save_task: Option<Task<()>>,
@@ -25,7 +24,6 @@ impl Default for WindowChrome {
         Self {
             menu_bar: None,
             menu_bar_bounds: Rc::new(RefCell::new(Vec::new())),
-            applied_hide_titlebar: None,
             applied_represented: None,
             pending_geometry: None,
             geometry_save_task: None,
@@ -42,6 +40,14 @@ impl Default for WindowChrome {
 }
 
 impl MainWindow {
+    /// Flip the window's keep-above state. The platform call addresses the
+    /// active native window, which is this one whenever the action fires.
+    pub(super) fn toggle_always_on_top(&mut self, cx: &mut Context<Self>) {
+        self.always_on_top = !self.always_on_top;
+        crate::platform::current().set_always_on_top(self.always_on_top);
+        cx.notify();
+    }
+
     /// Apply the window-level side effects for this frame (chrome, geometry,
     /// title, viewport fit) and return the settings snapshot and fullscreen
     /// state the element tree needs.
@@ -64,12 +70,6 @@ impl MainWindow {
         }
 
         let settings = RenderSettings::from_settings(app_state::state(cx).settings());
-        if window.is_window_active()
-            && self.chrome.applied_hide_titlebar != Some(settings.hide_titlebar)
-        {
-            crate::platform::current().set_titlebar_hidden(settings.hide_titlebar);
-            self.chrome.applied_hide_titlebar = Some(settings.hide_titlebar);
-        }
         let current_file = self.session.file_path().map(Path::to_path_buf);
         let represented_matches = match (&self.chrome.applied_represented, &current_file) {
             (Some(Some(applied)), Some(current)) => applied == current,
@@ -112,14 +112,14 @@ impl MainWindow {
                     screen_size,
                     available_size,
                     frame_inset,
-                    crate::ui::title_bar::inset(window),
+                    crate::ui::title_bar::main_inset(window, settings.hide_titlebar),
                 ) {
                     window.resize(window_size);
                 }
             }
         }
 
-        let viewport_size = viewer_size(settings.menu_bar_enabled, window);
+        let viewport_size = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         if let Some((image_width, image_height)) = self
             .session
             .document

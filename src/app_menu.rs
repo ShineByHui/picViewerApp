@@ -143,6 +143,8 @@ pub fn build(cx: &App) -> Vec<Menu> {
         MenuItem::separator(),
         menu_action("Mirror", Mirror).disabled(!has_image),
         menu_action("Flip", Flip).disabled(!has_image),
+        MenuItem::separator(),
+        menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.commands.always_on_top),
     ];
     if macos {
         // AppKit appends the standard Enter/Exit Full Screen item to the View

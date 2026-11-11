@@ -280,6 +280,7 @@ pub mod icons {
     pub const PLAY: &str = "\u{e037}";
     pub const PAUSE: &str = "\u{e034}";
     pub const STOP: &str = "\u{e047}";
+    pub const PUSH_PIN: &str = "\u{e8f1}";
     pub const SKIP_NEXT: &str = "\u{e044}";
     pub const SAVE: &str = "\u{e161}";
     pub const FIRST: &str = "\u{e5dc}";
@@ -299,6 +300,16 @@ pub mod icons {
     pub const ARROW_DROP_UP: &str = "\u{e5c7}";
     pub const ADD: &str = "\u{e145}";
     pub const REMOVE: &str = "\u{e15b}";
+}
+
+/// Lucide icons (ISC, see `THIRD_PARTY_NOTICES.md`) as inline SVG, rendered
+/// through GPUI's `svg().data()` alpha-mask path and tinted by `text_color`.
+/// Used by the title bar action buttons, where the Material font glyphs read
+/// too thin at 16px.
+pub mod lucide {
+    pub const PLAY: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"6 3 20 12 6 21 6 3\"/></svg>";
+    pub const SQUARE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/></svg>";
+    pub const PIN: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 17v5\"/><path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\"/></svg>";
 }
 
 #[cfg(test)]

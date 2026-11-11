@@ -245,8 +245,10 @@ pub trait FileDialogs: Send + Sync {
 
 /// Native window and desktop integration.
 pub trait DesktopShell: Send + Sync {
-    /// Apply the "hide titlebar" setting to the active native window.
-    fn set_titlebar_hidden(&self, _hidden: bool) {}
+    /// Keep the active window above normal windows (or release it). Called
+    /// while the window is active, so platforms may address the focused
+    /// window directly.
+    fn set_always_on_top(&self, _on_top: bool) {}
 
     /// Add a file to the platform's recent-documents list (Dock menu, etc.).
     fn note_recent_document(&self, _path: &Path) {}

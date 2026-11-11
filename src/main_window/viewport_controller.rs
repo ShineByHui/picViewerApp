@@ -10,7 +10,7 @@ pub(super) struct ViewportController {
 impl MainWindow {
     pub(super) fn fit_scale(&self, settings: &Settings, window: &Window) -> Option<f32> {
         let document = self.session.document.as_ref()?;
-        let viewport = viewer_size(settings.menu_bar_enabled, window);
+        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         Some(viewport::fit_scale(
             viewport.width.as_f32(),
             viewport.height.as_f32(),
@@ -41,7 +41,7 @@ impl MainWindow {
         let Some(fit) = self.fit_scale(&settings, window) else {
             return;
         };
-        let viewport = viewer_size(settings.menu_bar_enabled, window);
+        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         let ratio = window.scale_factor();
         let min = viewport::min_scale(ratio);
         let max = viewport::max_scale(ratio, fit, settings.scaling_two_enabled);

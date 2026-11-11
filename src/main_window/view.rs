@@ -27,7 +27,7 @@ impl MainWindow {
             0xFFFFFF
         };
         let painted_background = crate::theme::display_color(window, background);
-        let viewport_size = viewer_size(settings.menu_bar_enabled, window);
+        let viewport_size = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         let mut root = div()
             .id("main-window")
             .relative()
@@ -112,7 +112,7 @@ impl MainWindow {
                     return;
                 };
                 let settings = app_state::state(cx).settings().clone();
-                let viewport = viewer_size(settings.menu_bar_enabled, window);
+                let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
                 this.viewport.view.pan_by(
                     dx,
                     dy,
@@ -178,8 +178,11 @@ impl MainWindow {
         root = Self::attach_actions(root, cx);
 
         // GNOME on Wayland refuses server-side decorations and GPUI draws no
-        // client-side ones, so the window carries its own title bar.
-        let title_bar_visible = crate::ui::title_bar::visible(window);
+        // client-side ones; macOS draws its own bar to carry the action
+        // buttons. Both hide it while full screen or when the user hides the
+        // titlebar.
+        let title_bar_visible =
+            crate::ui::title_bar::main_visible(window, settings.hide_titlebar);
 
         // qView shows its menu bar only while `menubarenabled` is set; when the
         // setting is switched off while a menu is open, drop it too.
@@ -312,12 +315,18 @@ impl MainWindow {
 
         let mut content = div().flex().flex_col().size_full();
         if title_bar_visible {
-            content = content.child(crate::ui::title_bar::render(
+            content = content.child(crate::ui::title_bar::render_main(
                 window,
                 self.window_title(&settings),
                 palette,
                 palette.menu_bg,
-                crate::ui::title_bar::MAIN_CONTROLS,
+                crate::ui::title_bar::MainActions {
+                    slideshow_active: self.playback.active,
+                    slideshow_enabled: self.commands.has_folder,
+                    pin_active: self.always_on_top,
+                },
+                |window, cx| window.dispatch_action(Box::new(ToggleSlideshow), cx),
+                |window, cx| window.dispatch_action(Box::new(ToggleAlwaysOnTop), cx),
                 crate::ui::title_bar::close_window,
             ));
         }
@@ -331,7 +340,7 @@ impl MainWindow {
             root = root.child(
                 div()
                     .absolute()
-                    .top(px(crate::ui::title_bar::inset(window)
+                    .top(px(crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
                         + menu_bar::inset(settings.menu_bar_enabled)
                         + 8.))
                     .right(px(8.))
@@ -423,7 +432,7 @@ impl MainWindow {
             && let Some((_, mut entries)) = self.menu_bar_menus(cx).into_iter().nth(state.index)
         {
             crate::ui::menu::translate_entries(&mut entries);
-            let position = self.menu_bar_anchor(state.index, crate::ui::title_bar::inset(window));
+            let position = self.menu_bar_anchor(state.index, crate::ui::title_bar::main_inset(window, settings.hide_titlebar));
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));
             let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
                 if let Some(state) = &mut this.chrome.menu_bar {
@@ -443,7 +452,7 @@ impl MainWindow {
                 cx,
                 close_for_backdrop,
                 // The bar sits below the client-side title bar when one is drawn.
-                px(crate::ui::title_bar::inset(window) + menu_bar::MENU_BAR_HEIGHT),
+                px(crate::ui::title_bar::main_inset(window, settings.hide_titlebar) + menu_bar::MENU_BAR_HEIGHT),
                 90,
             ));
             overlays.push(menu::context_menu(

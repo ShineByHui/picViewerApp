@@ -226,7 +226,51 @@ impl OpenWithService for WindowsPlatform {
         super::windows_open_with::open_with(path, app)
     }
 }
-impl DesktopShell for WindowsPlatform {}
+impl DesktopShell for WindowsPlatform {
+    fn set_always_on_top(&self, on_top: bool) {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetForegroundWindow() -> *mut core::ffi::c_void;
+            fn SetWindowPos(
+                window: *mut core::ffi::c_void,
+                insert_after: *mut core::ffi::c_void,
+                x: i32,
+                y: i32,
+                width: i32,
+                height: i32,
+                flags: u32,
+            ) -> i32;
+        }
+
+        const HWND_TOPMOST: isize = -1;
+        const HWND_NOTOPMOST: isize = -2;
+        const SWP_NOSIZE: u32 = 0x1;
+        const SWP_NOMOVE: u32 = 0x2;
+        const SWP_NOACTIVATE: u32 = 0x10;
+
+        // SAFETY: the foreground window is this app's active main window (the
+        // caller only runs while it is active); the flags leave its size,
+        // position and activation untouched.
+        unsafe {
+            let window = GetForegroundWindow();
+            if !window.is_null() {
+                SetWindowPos(
+                    window,
+                    if on_top {
+                        HWND_TOPMOST as *mut core::ffi::c_void
+                    } else {
+                        HWND_NOTOPMOST as *mut core::ffi::c_void
+                    },
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
 impl Locale for WindowsPlatform {}
 impl Shortcuts for WindowsPlatform {}
 impl SettingsVisibility for WindowsPlatform {}
