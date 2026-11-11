@@ -197,6 +197,7 @@
 "Forward": "前進",
 "Backward": "後退",
 "Slideshow timer:": "幻燈片計時器:",
+"Default slideshow seconds:": "幻燈片預設秒數:",
 "sec": "秒",
 "Detect supported files in folder even if extension isn't recognized (may be slow with larger/network folders)": "根據內容識別檔案，忽略副檔名（對於較大的/網路資料夾可能會很慢）",
 "Allow MIME content detection": "允許檢測 MIME 內容",

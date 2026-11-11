@@ -84,6 +84,7 @@ pub struct OptionsDialog {
     first_frame: bool,
     /// Inline editors for the numeric spin boxes.
     timer_edit: NumericEdit,
+    timer_default_edit: NumericEdit,
     zoom_edit: NumericEdit,
 }
 
@@ -105,6 +106,7 @@ impl OptionsDialog {
             viewport_height: 530.,
             first_frame: true,
             timer_edit: NumericEdit::new(cx),
+            timer_default_edit: NumericEdit::new(cx),
             zoom_edit: NumericEdit::new(cx),
         }
     }
@@ -117,6 +119,7 @@ impl OptionsDialog {
         self.overlay = None;
         self.selected_shortcut = None;
         self.timer_edit.reset();
+        self.timer_default_edit.reset();
         self.zoom_edit.reset();
         self.restore_bindings(cx);
         cx.notify();
@@ -126,10 +129,21 @@ impl OptionsDialog {
         self.draft != state.prefs.options || self.draft_shortcuts != state.prefs.shortcuts
     }
     fn can_restore_defaults(&self) -> bool {
-        self.draft != Settings::default() || self.draft_shortcuts != shortcuts::default_map()
+        self.draft != self.restored_defaults() || self.draft_shortcuts != shortcuts::default_map()
+    }
+
+    /// The state Restore Defaults produces: factory defaults, except the
+    /// slideshow timer resets to the user-configured default seconds (which
+    /// itself survives the reset).
+    fn restored_defaults(&self) -> Settings {
+        let mut settings = Settings::default();
+        settings.slideshow_timer_default = self.draft.slideshow_timer_default;
+        settings.slideshow_timer = self.draft.slideshow_timer_default;
+        settings
     }
     fn apply(&mut self, cx: &mut Context<Self>) {
         self.numeric_commit(NumericTarget::Timer);
+        self.numeric_commit(NumericTarget::TimerDefault);
         self.numeric_commit(NumericTarget::Zoom);
         let language_changed = cx.global::<AppState>().settings().language != self.draft.language;
         {
@@ -174,11 +188,12 @@ impl OptionsDialog {
         }
     }
     fn restore_defaults(&mut self, cx: &mut Context<Self>) {
-        self.draft = Settings::default();
+        self.draft = self.restored_defaults();
         self.draft_shortcuts = shortcuts::default_map();
         self.open_select = None;
         self.select_scroll = None;
         self.timer_edit.cancel();
+        self.timer_default_edit.cancel();
         self.zoom_edit.cancel();
         cx.notify();
     }
@@ -315,6 +330,7 @@ impl OptionsDialog {
                     this.select_scroll = None;
                     this.overlay = None;
                     this.timer_edit.cancel();
+                    this.timer_default_edit.cancel();
                     this.zoom_edit.cancel();
                     cx.notify();
                 }));

@@ -93,6 +93,16 @@ impl super::OptionsDialog {
             82.,
             true,
         );
+        let timer_default_spin = self.numeric_spin(
+            cx,
+            palette,
+            NumericTarget::TimerDefault,
+            "options-slideshow-timer-default",
+            "options-slideshow-timer-default-value",
+            "sec",
+            82.,
+            true,
+        );
 
         let after_delete = self.draft.after_delete as usize;
         let after_delete_combo = self.combo(
@@ -131,6 +141,11 @@ impl super::OptionsDialog {
             palette,
         ));
         page = page.child(widgets::form_row("Slideshow timer:", timer_spin, palette));
+        page = page.child(widgets::form_row(
+            "Default slideshow seconds:",
+            timer_default_spin,
+            palette,
+        ));
         page = page.child(widgets::v_space(6.));
         page = page.child(widgets::form_row(
             "After deletion:",

@@ -169,6 +169,11 @@ pub struct Settings {
     pub slideshow_reversed: bool,
     #[serde(rename = "slideshowtimer")]
     pub slideshow_timer: f64,
+    /// Project-specific: the seconds Restore Defaults resets the slideshow
+    /// timer to. Kept separate from `slideshowtimer` so the reset target is
+    /// user-configurable.
+    #[serde(rename = "slideshowtimerdefault")]
+    pub slideshow_timer_default: f64,
     #[serde(rename = "afterdelete")]
     pub after_delete: i32,
     #[serde(rename = "askdelete")]
@@ -218,7 +223,8 @@ impl Default for Settings {
             preloading_mode: 1,
             loop_folders_enabled: false,
             slideshow_reversed: false,
-            slideshow_timer: 5.0,
+            slideshow_timer: 1.0,
+            slideshow_timer_default: 1.0,
             after_delete: 2,
             ask_delete: true,
             allow_mime_content_detection: false,
@@ -676,6 +682,25 @@ mod tests {
         assert!(json.contains(r#""systemrecents":true"#));
         let parsed: Settings = serde_json::from_str(&json).unwrap();
         assert!(parsed.system_recents);
+    }
+
+    #[test]
+    fn slideshow_defaults_to_one_second_and_round_trips() {
+        // Deliberate deviation from qView (5s): own product default.
+        let settings = Settings::default();
+        assert_eq!(settings.slideshow_timer, 1.0);
+        assert_eq!(settings.slideshow_timer_default, 1.0);
+        let missing: Settings = serde_json::from_str(r#"{"slideshowtimer":3.5}"#).unwrap();
+        assert_eq!(missing.slideshow_timer, 3.5);
+        assert_eq!(missing.slideshow_timer_default, 1.0);
+        let json = serde_json::to_string(&Settings {
+            slideshow_timer_default: 2.5,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""slideshowtimerdefault":2.5"#));
+        let parsed: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.slideshow_timer_default, 2.5);
     }
 
     #[test]

@@ -16,27 +16,28 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(super) enum NumericTarget {
     Timer,
+    TimerDefault,
     Zoom,
 }
 
 impl NumericTarget {
     fn decimals(self) -> usize {
         match self {
-            Self::Timer => 1,
+            Self::Timer | Self::TimerDefault => 1,
             Self::Zoom => 0,
         }
     }
 
     fn step(self) -> f64 {
         match self {
-            Self::Timer => 0.1,
+            Self::Timer | Self::TimerDefault => 0.1,
             Self::Zoom => 5.0,
         }
     }
 
     fn clamp(self, value: f64) -> f64 {
         match self {
-            Self::Timer => ((value * 10.0).round() / 10.0).clamp(0.1, 999.9),
+            Self::Timer | Self::TimerDefault => ((value * 10.0).round() / 10.0).clamp(0.1, 999.9),
             Self::Zoom => value.round().clamp(1.0, 200.0),
         }
     }
@@ -44,6 +45,7 @@ impl NumericTarget {
     fn get(self, settings: &Settings) -> f64 {
         match self {
             Self::Timer => settings.slideshow_timer,
+            Self::TimerDefault => settings.slideshow_timer_default,
             Self::Zoom => settings.scale_factor as f64,
         }
     }
@@ -51,6 +53,7 @@ impl NumericTarget {
     fn set(self, settings: &mut Settings, value: f64) {
         match self {
             Self::Timer => settings.slideshow_timer = value,
+            Self::TimerDefault => settings.slideshow_timer_default = value,
             Self::Zoom => settings.scale_factor = value.round() as i32,
         }
     }
@@ -64,6 +67,7 @@ impl OptionsDialog {
     fn numeric_edit(&mut self, target: NumericTarget) -> &mut NumericEdit {
         match target {
             NumericTarget::Timer => &mut self.timer_edit,
+            NumericTarget::TimerDefault => &mut self.timer_default_edit,
             NumericTarget::Zoom => &mut self.zoom_edit,
         }
     }
@@ -206,6 +210,8 @@ mod tests {
         assert_eq!(NumericTarget::Timer.clamp(5.04), 5.0);
         assert_eq!(NumericTarget::Timer.clamp(5.06), 5.1);
         assert_eq!(NumericTarget::Timer.clamp(9999.0), 999.9);
+        assert_eq!(NumericTarget::TimerDefault.clamp(0.0), 0.1);
+        assert_eq!(NumericTarget::TimerDefault.clamp(9999.0), 999.9);
     }
 
     #[test]
@@ -220,6 +226,10 @@ mod tests {
         let mut settings = Settings::default();
         NumericTarget::Timer.set(&mut settings, 2.5);
         assert_eq!(NumericTarget::Timer.get(&settings), 2.5);
+
+        NumericTarget::TimerDefault.set(&mut settings, 3.5);
+        assert_eq!(NumericTarget::TimerDefault.get(&settings), 3.5);
+        assert_eq!(settings.slideshow_timer, 2.5);
 
         NumericTarget::Zoom.set(&mut settings, 33.0);
         assert_eq!(settings.scale_factor, 33);

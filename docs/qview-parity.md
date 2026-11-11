@@ -82,7 +82,8 @@
 
 - 设置项：上游 `settingsmanager.cpp` 共 35 个 JSON key，`crates/core/src/settings.rs` 实现其中 34 个；
   唯一缺失是 `updatenotifications`（更新检查功能已整体移除，不做）。本项目额外增加 macOS 专用的
-  `systemrecents`（是否写入 Dock / Apple 菜单的系统最近项目，默认关）。
+  `systemrecents`（是否写入 Dock / Apple 菜单的系统最近项目，默认关）和 `slideshowtimerdefault`
+  （幻灯片默认秒数，默认 1 秒；「恢复默认」把幻灯片计时器重置为该配置的值，该配置本身不被重置）。
 - 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
@@ -110,7 +111,7 @@
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
 | 窗口尺寸上下限 | 百分比下拉选项（5% 步进；最大值按最小值过滤，反之亦然；旧配置的非 5 倍数或越界值作为额外选项保留） | 数值框（5% 步进） |
 | 幻灯片预载 | 仅播放时只朝行进方向预载（前进预前方、反向预后方），避免重解码刚离开的图、削减少量并发解码；手动浏览仍双向 | 恒双向预载 |
-| 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）、`quitonlastwindow`=true（最后一个窗口关闭即退出）、`forcedarkmode`=false（跟随系统外观）、`systemrecents`=false（不写入系统最近项目）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true、`quitonlastwindow`=false、`forcedarkmode`=true |
+| 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）、`quitonlastwindow`=true（最后一个窗口关闭即退出）、`forcedarkmode`=false（跟随系统外观）、`systemrecents`=false（不写入系统最近项目）、`slideshowtimer`=1（1 秒，另设 `slideshowtimerdefault` 供恢复默认读取）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true、`quitonlastwindow`=false、`forcedarkmode`=true、`slideshowtimer`=5 |
 
 补充：
 
