@@ -49,6 +49,9 @@ const ACTION_GAP: f32 = 4.;
 const ACTION_ACTIVE_TINT: u32 = 0x2E;
 const ACTION_ACTIVE_HOVER_TINT: u32 = 0x40;
 
+/// Opacity of the bar's tint over the image/canvas beneath it on macOS.
+const GLASS_TINT: u32 = 0x80;
+
 /// Which window-control buttons a title bar shows.
 #[derive(Clone, Copy)]
 pub struct Controls {
@@ -127,6 +130,13 @@ pub fn main_titlebar_options() -> TitlebarOptions {
 /// letting AppKit drag from the native titlebar (macOS only).
 pub fn main_owns_drag() -> bool {
     cfg!(target_os = "macos")
+}
+
+/// Whether the bar floats over the full-bleed image with a semi-transparent
+/// tint (macOS only): the image colours show through the bar while the canvas
+/// keeps its opaque background.
+pub fn glass_enabled(window: &Window, hide_titlebar: bool) -> bool {
+    cfg!(target_os = "macos") && main_visible(window, hide_titlebar)
 }
 
 /// Decorations to request when the window is created. Asking for client-side
@@ -212,10 +222,17 @@ pub fn render_main(
 ) -> AnyElement {
     let macos = cfg!(target_os = "macos");
     let height = if macos { MAC_HEIGHT } else { HEIGHT };
-    let background = if window.is_window_active() {
+    let tint = if window.is_window_active() {
         palette.header_bg
     } else {
         background
+    };
+    // Over the behind-window blur the tint stays semi-transparent so the
+    // glass shows through; elsewhere the bar is a plain opaque surface.
+    let bar_bg = if macos {
+        gpui_kit::rgba((tint << 8) | GLASS_TINT)
+    } else {
+        rgb(tint)
     };
 
     let (slideshow_label, slideshow_glyph) = if actions.slideshow_active {
@@ -255,7 +272,7 @@ pub fn render_main(
         .items_center()
         .w_full()
         .h(px(height))
-        .bg(rgb(background))
+        .bg(bar_bg)
         .border_b(px(1.))
         .border_color(rgb(palette.separator))
         .child(drag_area(

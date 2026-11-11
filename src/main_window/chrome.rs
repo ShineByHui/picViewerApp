@@ -112,7 +112,11 @@ impl MainWindow {
                     screen_size,
                     available_size,
                     frame_inset,
-                    crate::ui::title_bar::main_inset(window, settings.hide_titlebar),
+                    if crate::ui::title_bar::glass_enabled(window, settings.hide_titlebar) {
+                        0.
+                    } else {
+                        crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
+                    },
                 ) {
                     window.resize(window_size);
                 }

@@ -812,8 +812,14 @@ fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindo
 /// height.
 fn viewer_size(menu_bar_enabled: bool, hide_titlebar: bool, window: &Window) -> Size<Pixels> {
     let viewport = window.viewport_size();
-    let inset = px(menu_bar::inset(menu_bar_enabled)
-        + crate::ui::title_bar::main_inset(window, hide_titlebar));
+    // In glass mode the image runs full-bleed under the floating bar so its
+    // colours show through the tint.
+    let bar_inset = if crate::ui::title_bar::glass_enabled(window, hide_titlebar) {
+        0.
+    } else {
+        crate::ui::title_bar::main_inset(window, hide_titlebar)
+    };
+    let inset = px(menu_bar::inset(menu_bar_enabled) + bar_inset);
     if viewport.height.as_f32() <= inset.as_f32() {
         return viewport;
     }

@@ -27,6 +27,9 @@ impl MainWindow {
             0xFFFFFF
         };
         let painted_background = crate::theme::display_color(window, background);
+        // In glass mode the bar floats over the full-bleed image with a
+        // semi-transparent tint; the canvas keeps its opaque background.
+        let glass = crate::ui::title_bar::glass_enabled(window, settings.hide_titlebar);
         let viewport_size = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         let mut root = div()
             .id("main-window")
@@ -313,9 +316,8 @@ impl MainWindow {
             );
         }
 
-        let mut content = div().flex().flex_col().size_full();
-        if title_bar_visible {
-            content = content.child(crate::ui::title_bar::render_main(
+        let bar = if title_bar_visible {
+            Some(crate::ui::title_bar::render_main(
                 window,
                 self.window_title(&settings),
                 palette,
@@ -328,12 +330,40 @@ impl MainWindow {
                 |window, cx| window.dispatch_action(Box::new(ToggleSlideshow), cx),
                 |window, cx| window.dispatch_action(Box::new(ToggleAlwaysOnTop), cx),
                 crate::ui::title_bar::close_window,
-            ));
+            ))
+        } else {
+            None
+        };
+        let mut lower = div().flex().flex_col().flex_1().min_h(px(0.));
+        if glass {
+            lower = lower.bg(rgb(painted_background));
         }
         if menu_bar_visible {
-            content = content.child(self.render_menu_bar(cx, palette));
+            lower = lower.child(self.render_menu_bar(cx, palette));
         }
-        content = content.child(viewport);
+        lower = lower.child(viewport);
+        let mut content = div().flex().flex_col().size_full();
+        if glass {
+            // Full-bleed viewer with the bar floating above it, so the image
+            // colours show through the tint; the canvas keeps its opaque
+            // background where the image does not cover it.
+            content = content.child(lower);
+            if let Some(bar) = bar {
+                content = content.child(
+                    div()
+                        .absolute()
+                        .top(px(0.))
+                        .left(px(0.))
+                        .w_full()
+                        .child(bar),
+                );
+            }
+        } else {
+            if let Some(bar) = bar {
+                content = content.child(bar);
+            }
+            content = content.child(lower);
+        }
         let mut root = root.child(content);
 
         if self.playback.animation_buffering {

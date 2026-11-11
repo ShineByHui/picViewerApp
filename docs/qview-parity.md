@@ -152,6 +152,9 @@
   改为控制自绘栏是否绘制（隐藏后图片铺满到红绿灯下，与原先一致）。置顶实现：macOS
   `NSWindow.setLevel`（floating/normal）、Windows `SetWindowPos`（TOPMOST/NOTOPMOST）、
   Linux X11 `_NET_WM_STATE_ABOVE`（Wayland 无通用协议，不生效）。
+  macOS 标题栏带玻璃效果：图片铺满整窗、标题栏悬浮其上并以半透明色调（`GLASS_TINT`）
+  透出图片颜色；空白画布保持不透明背景色，按图片调整窗口尺寸按整窗高度计算；
+  其他平台与对话框不受影响。gpui 无 backdrop-filter，栏下图片不做模糊。
 
 ## 工程债与待办
 
