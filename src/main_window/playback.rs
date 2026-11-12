@@ -4,6 +4,9 @@ use super::*;
 pub(super) struct SlideshowController {
     pub(super) active: bool,
     pub(super) task: Option<Task<()>>,
+    /// Load token of the last slideshow step, so stopping can cancel a step
+    /// load that is still decoding instead of letting it land after the stop.
+    pub(super) step_token: Option<u64>,
     pub(super) animation_frame: usize,
     pub(super) animation_paused: bool,
     pub(super) animation_speed: i32,
@@ -17,6 +20,7 @@ impl Default for SlideshowController {
         Self {
             active: false,
             task: None,
+            step_token: None,
             animation_frame: 0,
             animation_paused: false,
             animation_speed: 100,
@@ -110,7 +114,9 @@ impl MainWindow {
                         }
                         let reversed = app_state::state(cx).settings().slideshow_reversed;
                         let advanced = this.step_file(if reversed { -1 } else { 1 }, cx);
-                        if !advanced {
+                        if advanced {
+                            this.playback.step_token = Some(this.session.load_token);
+                        } else {
                             // End of the folder without looping: stop instead of
                             // idling, like qView's cancelSlideshow().
                             this.playback.active = false;
@@ -136,6 +142,18 @@ impl MainWindow {
     pub(super) fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
         self.playback.active = false;
         self.playback.task = None;
+        // A step load still decoding would install its image after the stop
+        // and block the UI thread with the new document's first, synchronous
+        // resample — the stop then feels delayed by a whole decode. Drop it
+        // (and any proxy upgrade it triggered) instead of waiting it out.
+        if self.session.loading && self.playback.step_token == Some(self.session.load_token) {
+            self.session.load_task = None;
+            self.session.loading = false;
+            self.session.pending_path = None;
+            self.session.proxy_upgrade = None;
+            self.session.load_token = self.session.load_token.wrapping_add(1);
+        }
+        self.playback.step_token = None;
         self.service.log_cache_stats("slideshow stopped");
         // Playback is over, so preload both neighbours again: stepping back
         // right after stopping then hits the cache instead of re-decoding.
