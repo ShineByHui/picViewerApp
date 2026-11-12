@@ -84,7 +84,9 @@
   唯一缺失是 `updatenotifications`（更新检查功能已整体移除，不做）。本项目额外增加 macOS 专用的
   `systemrecents`（是否写入 Dock / Apple 菜单的系统最近项目，默认关）、`slideshowtimerdefault`
   （幻灯片默认秒数，默认 1 秒；「恢复默认」把幻灯片计时器重置为该配置的值，该配置本身不被重置）
-  和 `navigatorenabled`（放大导航缩略图开关，默认开）。
+  和 `navigatorenabled`（放大导航缩略图开关，默认开）、`titlebartransparency`
+  （macOS 磨砂玻璃标题栏透明度百分比下拉，5% 步进，默认 20；0 不透明、100 全透明，
+  旧配置的非 5 倍数作为额外选项保留；设置项仅在 macOS 且未隐藏标题栏时显示）。
 - 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。

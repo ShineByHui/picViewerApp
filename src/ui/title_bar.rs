@@ -49,9 +49,6 @@ const ACTION_GAP: f32 = 4.;
 const ACTION_ACTIVE_TINT: u32 = 0x2E;
 const ACTION_ACTIVE_HOVER_TINT: u32 = 0x40;
 
-/// Opacity of the bar's tint over the image/canvas beneath it on macOS.
-const GLASS_TINT: u32 = 0x80;
-
 /// Which window-control buttons a title bar shows.
 #[derive(Clone, Copy)]
 pub struct Controls {
@@ -215,6 +212,7 @@ pub fn render_main(
     title: impl Into<SharedString>,
     palette: Palette,
     background: u32,
+    glass_alpha: u32,
     actions: MainActions,
     on_slideshow: impl Fn(&mut Window, &mut App) + 'static,
     on_pin: impl Fn(&mut Window, &mut App) + 'static,
@@ -227,10 +225,10 @@ pub fn render_main(
     } else {
         background
     };
-    // Over the behind-window blur the tint stays semi-transparent so the
-    // glass shows through; elsewhere the bar is a plain opaque surface.
+    // The glass tint stays semi-transparent so the image shows through;
+    // elsewhere the bar is a plain opaque surface.
     let bar_bg = if macos {
-        gpui_kit::rgba((tint << 8) | GLASS_TINT)
+        gpui_kit::rgba((tint << 8) | glass_alpha)
     } else {
         rgb(tint)
     };

@@ -367,6 +367,12 @@ pub trait SettingsVisibility: Send + Sync {
         false
     }
 
+    /// Whether the glass title bar transparency setting is exposed. Only the
+    /// macOS main window draws a semi-transparent bar over the image.
+    fn show_titlebar_transparency_setting(&self) -> bool {
+        false
+    }
+
     /// Whether "Quit on last window closed" is exposed.
     fn show_quit_on_last_window_setting(&self) -> bool {
         false

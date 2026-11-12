@@ -387,5 +387,6 @@
 "Unsupported image format.": "不支持的图片格式。",
 "Could not read the current image.": "无法读取当前图片。",
 "Could not save image: {}": "无法保存图片：{}",
-"Show navigator when zoomed": "放大时显示导航缩略图"
+"Show navigator when zoomed": "放大时显示导航缩略图",
+"Title bar transparency:": "标题栏透明度："
 }

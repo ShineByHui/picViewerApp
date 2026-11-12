@@ -331,6 +331,7 @@ impl MainWindow {
                 self.window_title(&settings),
                 palette,
                 palette.menu_bg,
+                settings.titlebar_glass_alpha,
                 crate::ui::title_bar::MainActions {
                     slideshow_active: self.playback.active,
                     slideshow_enabled: self.commands.has_folder,

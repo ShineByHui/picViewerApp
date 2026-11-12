@@ -47,6 +47,7 @@ enum SelectId {
     Preloading,
     SlideshowDirection,
     AfterDelete,
+    TitlebarTransparency,
 }
 
 struct ShortcutEditor {
@@ -237,6 +238,13 @@ impl OptionsDialog {
             SelectId::Preloading => self.draft.preloading_mode = index as i32,
             SelectId::SlideshowDirection => self.draft.slideshow_reversed = index == 1,
             SelectId::AfterDelete => self.draft.after_delete = index as i32,
+            SelectId::TitlebarTransparency => {
+                if let Some(value) =
+                    percent_values(self.draft.titlebar_transparency, 0, 100).get(index)
+                {
+                    self.draft.titlebar_transparency = *value;
+                }
+            }
         }
         self.open_select = None;
         self.select_scroll = None;

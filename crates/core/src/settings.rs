@@ -121,6 +121,10 @@ pub struct Settings {
     pub max_window_resized_percentage: i32,
     #[serde(rename = "hidetitlebar")]
     pub hide_titlebar: bool,
+    // Extra key (not in qView): see-through percent of the macOS glass title
+    // bar tint; 0 = opaque, 100 = fully transparent.
+    #[serde(rename = "titlebartransparency")]
+    pub titlebar_transparency: i32,
     #[serde(rename = "forcedarkmode")]
     pub force_dark_mode: bool,
     #[serde(rename = "quitonlastwindow")]
@@ -204,6 +208,7 @@ impl Default for Settings {
             min_window_resized_percentage: 20,
             max_window_resized_percentage: 70,
             hide_titlebar: false,
+            titlebar_transparency: 20,
             force_dark_mode: false,
             quit_on_last_window: true,
             menu_bar_enabled: false,
@@ -249,6 +254,13 @@ impl Settings {
         } else {
             crate::consts::VIEWER_BG
         }
+    }
+
+    /// Alpha byte for the macOS glass title bar tint. `titlebar_transparency`
+    /// is a see-through percent: 0 keeps the bar opaque, 100 fully clear.
+    pub fn titlebar_glass_alpha(&self) -> u32 {
+        let transparency = self.titlebar_transparency.clamp(0, 100);
+        ((100 - transparency) as u32 * 255 + 50) / 100
     }
 
     pub fn titlebar_mode_name(&self) -> &'static str {
@@ -702,6 +714,47 @@ mod tests {
         assert!(json.contains(r#""navigatorenabled":false"#));
         let parsed: Settings = serde_json::from_str(&json).unwrap();
         assert!(!parsed.navigator_enabled);
+    }
+
+    #[test]
+    fn titlebar_transparency_defaults_twenty_and_maps_to_alpha() {
+        let settings = Settings::default();
+        assert_eq!(settings.titlebar_transparency, 20);
+        assert_eq!(settings.titlebar_glass_alpha(), 204);
+        assert_eq!(
+            Settings {
+                titlebar_transparency: 0,
+                ..Settings::default()
+            }
+            .titlebar_glass_alpha(),
+            255
+        );
+        assert_eq!(
+            Settings {
+                titlebar_transparency: 100,
+                ..Settings::default()
+            }
+            .titlebar_glass_alpha(),
+            0
+        );
+        assert_eq!(
+            Settings {
+                titlebar_transparency: 500,
+                ..Settings::default()
+            }
+            .titlebar_glass_alpha(),
+            0
+        );
+        let missing: Settings = serde_json::from_str(r#"{"hidetitlebar":false}"#).unwrap();
+        assert_eq!(missing.titlebar_transparency, 20);
+        let json = serde_json::to_string(&Settings {
+            titlebar_transparency: 20,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""titlebartransparency":20"#));
+        let parsed: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.titlebar_transparency, 20);
     }
 
     #[test]

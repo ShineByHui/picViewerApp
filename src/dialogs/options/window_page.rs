@@ -201,6 +201,27 @@ impl super::OptionsDialog {
                     cx.notify();
                 },
             )));
+            // The tint only exists while the macOS glass bar is drawn; with
+            // the titlebar hidden there is nothing to adjust.
+            if platform.show_titlebar_transparency_setting() && !self.draft.hide_titlebar {
+                let (transparency_labels, transparency_index) =
+                    Self::percent_labels(self.draft.titlebar_transparency, 0, 100);
+                let transparency_combo = self.combo(
+                    cx,
+                    palette,
+                    "titlebar-transparency",
+                    SelectId::TitlebarTransparency,
+                    transparency_labels,
+                    transparency_index,
+                    true,
+                    152.,
+                );
+                page = page.child(widgets::form_row(
+                    "Title bar transparency:",
+                    transparency_combo,
+                    palette,
+                ));
+            }
             page = page.child(widgets::form_row_control(widgets::checkbox(
                 cx,
                 "options-force-dark",

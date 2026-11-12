@@ -533,6 +533,9 @@ impl SettingsVisibility for MacPlatform {
     fn show_system_recents_setting(&self) -> bool {
         true
     }
+    fn show_titlebar_transparency_setting(&self) -> bool {
+        true
+    }
 }
 
 impl AppPaths for MacPlatform {
