@@ -494,9 +494,9 @@ fn action_button(
         .into_any_element()
 }
 
-/// Tooltip body for the window controls.
-struct ControlTooltip {
-    text: SharedString,
+/// Tooltip body for the window controls and the quick action bar.
+pub(crate) struct ControlTooltip {
+    pub(crate) text: SharedString,
 }
 
 impl gpui_kit::Render for ControlTooltip {

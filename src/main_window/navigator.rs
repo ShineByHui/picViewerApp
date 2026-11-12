@@ -11,8 +11,8 @@ use super::*;
 
 /// Longest edge of the thumbnail in logical pixels (Picview's size).
 const NAV_MAX_EDGE: f32 = 100.0;
-/// Distance from the viewer's bottom-right corner.
-const NAV_MARGIN: f32 = 16.0;
+/// Distance from the viewer's bottom-right corner, matching the quick bar.
+const NAV_MARGIN: f32 = 12.0;
 /// Black veil over the thumbnail outside the visible rectangle.
 const NAV_DIM: u32 = 0x00000059;
 /// White visible-region outline, in logical pixels.

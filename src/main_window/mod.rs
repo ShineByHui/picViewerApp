@@ -42,6 +42,7 @@ mod navigator;
 mod playback;
 mod resample_controller;
 mod session;
+mod tool_bar;
 mod view;
 mod viewport_controller;
 
@@ -128,6 +129,7 @@ struct RenderSettings {
     fullscreen_details: bool,
     menu_bar_enabled: bool,
     navigator_enabled: bool,
+    quick_bar_enabled: bool,
     titlebar_mode: i32,
     titlebar_glass_alpha: u32,
     background: u32,
@@ -145,6 +147,7 @@ impl RenderSettings {
             fullscreen_details: settings.fullscreen_details,
             menu_bar_enabled: settings.menu_bar_enabled,
             navigator_enabled: settings.navigator_enabled,
+            quick_bar_enabled: settings.quick_bar_enabled,
             titlebar_mode: settings.titlebar_mode,
             titlebar_glass_alpha: settings.titlebar_glass_alpha(),
             background: settings.background_rgb(),

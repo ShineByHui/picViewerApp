@@ -265,6 +265,18 @@ impl super::OptionsDialog {
         }
         page = page.child(widgets::form_row_control(widgets::checkbox(
             cx,
+            "options-quick-bar",
+            "Show quick action bar",
+            self.draft.quick_bar_enabled,
+            true,
+            palette,
+            |this, _window, cx| {
+                this.draft.quick_bar_enabled = !this.draft.quick_bar_enabled;
+                cx.notify();
+            },
+        )));
+        page = page.child(widgets::form_row_control(widgets::checkbox(
+            cx,
             "options-ctrl-drag",
             i18n::tf(
                 "{} + drag to move window",

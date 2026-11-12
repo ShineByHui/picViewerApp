@@ -325,6 +325,10 @@ impl MainWindow {
             viewport = viewport.child(navigator);
         }
 
+        if let Some(tool_bar) = self.render_tool_bar(&settings, window, cx) {
+            viewport = viewport.child(tool_bar);
+        }
+
         let bar = if title_bar_visible {
             Some(crate::ui::title_bar::render_main(
                 window,

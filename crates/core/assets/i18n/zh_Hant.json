@@ -319,5 +319,7 @@
 "A file named {} already exists.": "名為 {} 的檔案已存在。",
 "Could not open file dialog: {}": "無法開啟檔案對話框：{}",
 "Show navigator when zoomed": "放大時顯示導覽縮圖",
-"Title bar transparency:": "標題欄透明度："
+"Title bar transparency:": "標題欄透明度：",
+"Show quick action bar": "顯示底部快捷操作欄",
+"More": "更多"
 }
