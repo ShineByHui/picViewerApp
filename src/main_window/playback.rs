@@ -41,6 +41,10 @@ impl MainWindow {
         }
         self.playback.active = true;
         self.publish_menu_state(cx);
+        // publish_menu_state only refreshes menus; without a repaint the bar
+        // button and the running badge keep their old state until the first
+        // step lands a whole interval later.
+        cx.notify();
         self.playback.task = Some(cx.spawn(async move |this, cx| {
             // The interval is measured from the previous step, not from the end
             // of the decode: qView's QTimer keeps ticking while the next file
@@ -121,6 +125,7 @@ impl MainWindow {
                             // idling, like qView's cancelSlideshow().
                             this.playback.active = false;
                             this.publish_menu_state(cx);
+                            cx.notify();
                         }
                         advanced
                     })
