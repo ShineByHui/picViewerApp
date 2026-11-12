@@ -38,6 +38,7 @@ mod export;
 mod file_ops;
 mod menu_bar;
 mod navigation;
+mod navigator;
 mod playback;
 mod resample_controller;
 mod session;
@@ -46,6 +47,7 @@ mod viewport_controller;
 
 use chrome::*;
 use document_service::*;
+use navigator::*;
 use playback::*;
 use resample_controller::*;
 use session::*;
@@ -125,6 +127,7 @@ struct RenderSettings {
     force_dark_mode: bool,
     fullscreen_details: bool,
     menu_bar_enabled: bool,
+    navigator_enabled: bool,
     titlebar_mode: i32,
     background: u32,
     crop_mode: i32,
@@ -140,6 +143,7 @@ impl RenderSettings {
             force_dark_mode: settings.force_dark_mode,
             fullscreen_details: settings.fullscreen_details,
             menu_bar_enabled: settings.menu_bar_enabled,
+            navigator_enabled: settings.navigator_enabled,
             titlebar_mode: settings.titlebar_mode,
             background: settings.background_rgb(),
             crop_mode: settings.crop_mode,
@@ -193,6 +197,7 @@ pub struct MainWindow {
     service: DocumentService,
     viewport: ViewportController,
     resample: ResampleController,
+    navigator: NavigatorController,
     playback: SlideshowController,
     /// Per-window "keep above other windows" state; session-only, the native
     /// window level is applied on toggle.
@@ -211,6 +216,7 @@ impl MainWindow {
             service: DocumentService::default(),
             viewport: ViewportController::default(),
             resample: ResampleController::default(),
+            navigator: NavigatorController::default(),
             playback: SlideshowController::default(),
             always_on_top: false,
             chrome: WindowChrome::default(),

@@ -82,13 +82,18 @@
 
 - 设置项：上游 `settingsmanager.cpp` 共 35 个 JSON key，`crates/core/src/settings.rs` 实现其中 34 个；
   唯一缺失是 `updatenotifications`（更新检查功能已整体移除，不做）。本项目额外增加 macOS 专用的
-  `systemrecents`（是否写入 Dock / Apple 菜单的系统最近项目，默认关）和 `slideshowtimerdefault`
-  （幻灯片默认秒数，默认 1 秒；「恢复默认」把幻灯片计时器重置为该配置的值，该配置本身不被重置）。
+  `systemrecents`（是否写入 Dock / Apple 菜单的系统最近项目，默认关）、`slideshowtimerdefault`
+  （幻灯片默认秒数，默认 1 秒；「恢复默认」把幻灯片计时器重置为该配置的值，该配置本身不被重置）
+  和 `navigatorenabled`（放大导航缩略图开关，默认开）。
 - 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
   本项目另多一个 `ToggleAlwaysOnTop`（标题栏按钮 + View 菜单勾选项，同样不进快捷键表）。
 - `randomfile`（上游 2026-07 加入）已实现，不是差异。
+- 导航缩略图：上游无此功能，按 Picview 实机样式做（2026-11-12 截屏对照）：放大超出窗口时右下角
+  出现整图缩略图（最长边 100 逻辑像素、直角、无面板边框），白直角框标出可视区域、框外罩 35% 黑；
+  拖白框或点击缩略图任意处平移主图，适应窗口时自动隐藏，幻灯片播放期间让位给右下角徽标。
+  缩略图在后台按文档自身像素重采样缓存，不随缩放重建；开关在 Settings → Image。
 
 ### 仍未实现
 

@@ -43,6 +43,7 @@ src/
   shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
   main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
                      session/service/document_controller/viewport/resample/playback/chrome 控制器；
+                     navigator（Picview 式放大导航缩略图：后台缩略图缓存 + 白框拖拽/点击平移）；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、

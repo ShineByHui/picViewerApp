@@ -153,6 +153,10 @@ pub struct Settings {
     pub past_actual_size_enabled: bool,
     #[serde(rename = "colorspaceconversion")]
     pub color_space_conversion: i32,
+    // Extra key (not in qView): Picview-style overview thumbnail while the
+    // image is zoomed past the window.
+    #[serde(rename = "navigatorenabled")]
+    pub navigator_enabled: bool,
 
     // Miscellaneous
     #[serde(rename = "language")]
@@ -216,6 +220,7 @@ impl Default for Settings {
             crop_mode: 0,
             past_actual_size_enabled: true,
             color_space_conversion: 1,
+            navigator_enabled: true,
 
             language: "zh_Hans".to_string(),
             sort_mode: 0,
@@ -682,6 +687,21 @@ mod tests {
         assert!(json.contains(r#""systemrecents":true"#));
         let parsed: Settings = serde_json::from_str(&json).unwrap();
         assert!(parsed.system_recents);
+    }
+
+    #[test]
+    fn navigator_defaults_on_and_round_trips() {
+        assert!(Settings::default().navigator_enabled);
+        let missing: Settings = serde_json::from_str(r#"{"filteringenabled":true}"#).unwrap();
+        assert!(missing.navigator_enabled);
+        let json = serde_json::to_string(&Settings {
+            navigator_enabled: false,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""navigatorenabled":false"#));
+        let parsed: Settings = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.navigator_enabled);
     }
 
     #[test]

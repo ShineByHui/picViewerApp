@@ -66,6 +66,43 @@ impl ViewState {
         )
     }
 
+    /// The part of the source image currently inside the viewport, in image
+    /// pixels: `(x, y, width, height)`, clamped to the image bounds.
+    pub fn visible_rect(
+        &self,
+        view_width: f32,
+        view_height: f32,
+        image_width: f32,
+        image_height: f32,
+    ) -> (f32, f32, f32, f32) {
+        let (display_width, display_height) = self.display_size(image_width, image_height);
+        let (origin_x, origin_y) =
+            self.origin(view_width, view_height, display_width, display_height);
+        let x0 = (-origin_x / self.scale).clamp(0.0, image_width);
+        let y0 = (-origin_y / self.scale).clamp(0.0, image_height);
+        let x1 = ((view_width - origin_x) / self.scale).clamp(0.0, image_width);
+        let y1 = ((view_height - origin_y) / self.scale).clamp(0.0, image_height);
+        (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+    }
+
+    /// Pan so an image-space point lands at the viewport centre (navigator
+    /// click-to-jump), then clamp like a manual pan.
+    pub fn center_on(
+        &mut self,
+        x: f32,
+        y: f32,
+        view_width: f32,
+        view_height: f32,
+        image_width: f32,
+        image_height: f32,
+    ) {
+        let (display_width, display_height) = self.display_size(image_width, image_height);
+        self.pan_x = view_width / 2.0 - x * self.scale - (view_width - display_width) / 2.0;
+        self.pan_y = view_height / 2.0 - y * self.scale - (view_height - display_height) / 2.0;
+        self.auto_fit = false;
+        self.clamp_pan(view_width, view_height, image_width, image_height);
+    }
+
     /// Clamp the pan so the image cannot be dragged completely away from the
     /// viewport. Images smaller than the viewport stay centred.
     pub fn clamp_pan(
@@ -344,6 +381,64 @@ mod tests {
         view.pan_by(100.0, 100.0, 800.0, 600.0, 500.0, 300.0);
         approx(view.pan_x, 0.0);
         approx(view.pan_y, 0.0);
+    }
+
+    #[test]
+    fn visible_rect_covers_the_whole_image_when_fitted() {
+        let mut view = ViewState::default();
+        view.reset_fit(0.5);
+        let (x, y, width, height) = view.visible_rect(500.0, 500.0, 1000.0, 500.0);
+        approx(x, 0.0);
+        approx(y, 0.0);
+        approx(width, 1000.0);
+        approx(height, 500.0);
+    }
+
+    #[test]
+    fn visible_rect_is_the_centred_quarter_at_double_zoom() {
+        let mut view = ViewState::default();
+        view.reset_fit(1.0);
+        view.scale = 2.0;
+        view.auto_fit = false;
+        let (x, y, width, height) = view.visible_rect(500.0, 400.0, 500.0, 300.0);
+        approx(x, 125.0);
+        approx(y, 50.0);
+        approx(width, 250.0);
+        approx(height, 200.0);
+    }
+
+    #[test]
+    fn visible_rect_follows_the_pan_and_clamps_at_edges() {
+        let mut view = ViewState::default();
+        view.reset_fit(1.0);
+        view.scale = 2.0;
+        view.auto_fit = false;
+        view.pan_by(10_000.0, 0.0, 500.0, 400.0, 500.0, 300.0);
+        let (x, _, width, _) = view.visible_rect(500.0, 400.0, 500.0, 300.0);
+        approx(x, 0.0);
+        approx(width, 250.0);
+    }
+
+    #[test]
+    fn center_on_puts_the_point_at_the_viewport_centre() {
+        let mut view = ViewState::default();
+        view.reset_fit(1.0);
+        view.scale = 2.0;
+        view.center_on(300.0, 150.0, 500.0, 400.0, 500.0, 300.0);
+        let (x, y, width, height) = view.visible_rect(500.0, 400.0, 500.0, 300.0);
+        approx(x + width / 2.0, 300.0);
+        approx(y + height / 2.0, 150.0);
+        assert!(!view.auto_fit);
+    }
+
+    #[test]
+    fn center_on_clamps_like_a_manual_pan() {
+        let mut view = ViewState::default();
+        view.reset_fit(1.0);
+        view.scale = 2.0;
+        view.center_on(0.0, 0.0, 500.0, 400.0, 500.0, 300.0);
+        approx(view.pan_x, 250.0);
+        approx(view.pan_y, 100.0);
     }
 
     #[test]

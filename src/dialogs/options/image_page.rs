@@ -150,6 +150,18 @@ impl super::OptionsDialog {
                 cx.notify();
             },
         )));
+        page = page.child(widgets::form_row_control(widgets::checkbox(
+            cx,
+            "options-navigator",
+            "Show navigator when zoomed",
+            self.draft.navigator_enabled,
+            true,
+            palette,
+            |this, _window, cx| {
+                this.draft.navigator_enabled = !this.draft.navigator_enabled;
+                cx.notify();
+            },
+        )));
         page = page.child(widgets::v_space(6.));
         page = page.child(widgets::form_row(
             "Color space conversion:",

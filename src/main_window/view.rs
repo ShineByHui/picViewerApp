@@ -91,6 +91,9 @@ impl MainWindow {
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.navigator_drag_move(event, window, cx) {
+                    return;
+                }
                 let Some(drag) = this.viewport.drag else {
                     return;
                 };
@@ -130,12 +133,14 @@ impl MainWindow {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
                     this.viewport.drag = None;
+                    this.navigator.drag = None;
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
                     this.viewport.drag = None;
+                    this.navigator.drag = None;
                 }),
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
@@ -314,6 +319,10 @@ impl MainWindow {
                     .text_color(rgb(0xFFFFFF))
                     .child(crate::i18n::t("Loading full resolution…")),
             );
+        }
+
+        if let Some(navigator) = self.render_navigator(&settings, viewport_size, window, cx) {
+            viewport = viewport.child(navigator);
         }
 
         let bar = if title_bar_visible {

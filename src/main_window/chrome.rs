@@ -179,6 +179,7 @@ impl MainWindow {
                 }
             }
         }
+        self.sync_navigator(window, cx);
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {
             self.chrome.applied_dark_mode = Some(settings.force_dark_mode);
             crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);
