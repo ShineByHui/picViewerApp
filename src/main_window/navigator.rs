@@ -109,21 +109,12 @@ impl MainWindow {
         } else {
             0
         };
-        // Lazily decoded animations may not have the current frame yet; fall
-        // back to the newest ready one so the thumbnail never stalls blank.
-        let mut frame = wanted;
-        let source = loop {
-            if let Some(source) = document.frame_image(frame) {
-                break Some(source);
-            }
-            if frame == 0 {
-                break document.first_render();
-            }
-            frame -= 1;
-        };
-        let Some(source) = source else {
+        // Lazily decoded animations: wait until the wanted frame is in the
+        // decode window. Asking `frame_image` earlier would schedule extra
+        // lookahead decodes on every frame just to feed the thumbnail.
+        if document.is_lazily_decoded() && !document.frame_ready(wanted) {
             return;
-        };
+        }
         let (device_width, device_height) =
             device_size(document.meta.width, document.meta.height, window.scale_factor());
         let key = ThumbKey {
@@ -131,7 +122,7 @@ impl MainWindow {
             rotation: self.session.rotation,
             width: document.meta.width,
             height: document.meta.height,
-            frame,
+            frame: wanted,
             device_width,
             device_height,
         };
@@ -156,6 +147,12 @@ impl MainWindow {
         {
             self.navigator.set_thumb(None, cx);
         }
+        let Some(source) = document
+            .frame_image(wanted)
+            .or_else(|| document.first_render())
+        else {
+            return;
+        };
         self.navigator.pending = Some(key);
         self.navigator.generation = self.navigator.generation.wrapping_add(1);
         let generation = self.navigator.generation;
