@@ -46,6 +46,7 @@ gpui_kit::actions!(
         IncreaseSpeed,
         ToggleSlideshow,
         ToggleAlwaysOnTop,
+        ToggleSidebar,
         Settings,
         About,
         Welcome,

@@ -34,6 +34,7 @@ mod clipboard;
 mod context_menu;
 mod document_controller;
 mod document_service;
+mod empty_state;
 mod export;
 mod file_ops;
 mod menu_bar;
@@ -42,16 +43,19 @@ mod navigator;
 mod playback;
 mod resample_controller;
 mod session;
+mod sidebar;
 mod tool_bar;
 mod view;
 mod viewport_controller;
 
 use chrome::*;
 use document_service::*;
+use empty_state::*;
 use navigator::*;
 use playback::*;
 use resample_controller::*;
 use session::*;
+use sidebar::*;
 use viewport_controller::*;
 
 use crate::{
@@ -130,6 +134,7 @@ struct RenderSettings {
     menu_bar_enabled: bool,
     navigator_enabled: bool,
     quick_bar_enabled: bool,
+    sidebar_enabled: bool,
     titlebar_mode: i32,
     titlebar_glass_alpha: u32,
     background: u32,
@@ -148,6 +153,7 @@ impl RenderSettings {
             menu_bar_enabled: settings.menu_bar_enabled,
             navigator_enabled: settings.navigator_enabled,
             quick_bar_enabled: settings.quick_bar_enabled,
+            sidebar_enabled: settings.sidebar_enabled,
             titlebar_mode: settings.titlebar_mode,
             titlebar_glass_alpha: settings.titlebar_glass_alpha(),
             background: settings.background_rgb(),
@@ -203,6 +209,8 @@ pub struct MainWindow {
     viewport: ViewportController,
     resample: ResampleController,
     navigator: NavigatorController,
+    empty_state: EmptyStateController,
+    sidebar: SidebarController,
     playback: SlideshowController,
     /// Per-window "keep above other windows" state; session-only, the native
     /// window level is applied on toggle.
@@ -222,6 +230,8 @@ impl MainWindow {
             viewport: ViewportController::default(),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
+            empty_state: EmptyStateController::default(),
+            sidebar: SidebarController::default(),
             playback: SlideshowController::default(),
             always_on_top: false,
             chrome: WindowChrome::default(),

@@ -93,14 +93,17 @@ fn main() {
         picviewer::theme::set_dark_appearance_override(false);
     };
 
-    // Main window, context menu and submenu.
+    // Main window, context menu and submenu. The idle main window sits in the
+    // fixed-size guide mode, so open it at the guide size directly.
     let (main_handle, main_view) =
-        snapshot::open(&mut cx, 953., 685., |_, cx| cx.new(MainWindow::new));
+        snapshot::open(&mut cx, 544., 500., |_, cx| cx.new(MainWindow::new));
+    save(&mut cx, main_handle, "main-empty.png", (544., 500.));
     snapshot::update(
         &mut cx,
         main_handle,
         main_view.clone(),
-        |this: &mut MainWindow, _window: &mut Window, cx: &mut Context<MainWindow>| {
+        |this: &mut MainWindow, window: &mut Window, cx: &mut Context<MainWindow>| {
+            window.resize(gpui_kit::size(px(953.), px(685.)));
             this.open_context_menu_at(point(px(560.), px(90.)), cx);
         },
     );

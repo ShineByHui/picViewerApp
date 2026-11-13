@@ -45,6 +45,8 @@ src/
                      session/service/document_controller/viewport/resample/playback/chrome 控制器；
                      navigator（Picview 式放大导航缩略图：后台缩略图缓存 + 白框拖拽/点击平移）；
                      tool_bar（Picview 式底部悬浮快捷操作栏）；
+                     sidebar（Picview 式左侧缩略图侧边栏：虚拟化滚动 + 可见范围后台缩略图缓存）；
+                     empty_state（Picview 式无图引导页：图标/拖放提示/最近缩略图）；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、

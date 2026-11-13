@@ -443,6 +443,9 @@ impl MainWindow {
             MenuEntry::action("Always on Top", ToggleAlwaysOnTop)
                 .icon(icons::PUSH_PIN)
                 .checked(self.always_on_top),
+            MenuEntry::action("Sidebar", ToggleSidebar)
+                .icon(icons::VIEW_SIDEBAR)
+                .checked(app_state::state(cx).settings().sidebar_enabled),
             MenuEntry::separator(),
             MenuEntry::action(
                 if fullscreen {

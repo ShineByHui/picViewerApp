@@ -303,6 +303,8 @@ impl MainWindow {
                     .text_color(rgb(0x9A9A9F))
                     .child(crate::i18n::t("Loading…")),
             );
+        } else {
+            viewport = viewport.child(self.render_empty_state(window, cx));
         }
 
         if self.session.proxy_upgrade.is_some() {
@@ -323,6 +325,10 @@ impl MainWindow {
 
         if let Some(navigator) = self.render_navigator(&settings, viewport_size, window, cx) {
             viewport = viewport.child(navigator);
+        }
+
+        if let Some(sidebar) = self.render_sidebar(&settings, window, cx) {
+            viewport = viewport.child(sidebar);
         }
 
         if let Some(tool_bar) = self.render_tool_bar(&settings, window, cx) {
@@ -513,7 +519,7 @@ impl MainWindow {
             ));
         }
 
-        if title_bar_visible {
+        if title_bar_visible && !self.chrome.guide_active {
             for handle in crate::ui::title_bar::resize_handles(window) {
                 root = root.child(handle);
             }

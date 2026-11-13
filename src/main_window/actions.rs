@@ -48,6 +48,9 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, _window, cx| {
                 this.toggle_always_on_top(cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _window, cx| {
+                this.toggle_sidebar(cx);
+            }))
             .on_action(cx.listener(|this, _: &SaveImageAs, _window, cx| {
                 this.save_image_as(cx);
             }))

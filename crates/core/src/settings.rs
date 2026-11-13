@@ -165,6 +165,10 @@ pub struct Settings {
     // the bottom of the viewer.
     #[serde(rename = "quickbarenabled")]
     pub quick_bar_enabled: bool,
+    // Extra key (not in qView): Picview-style thumbnail sidebar along the left
+    // edge of the viewer.
+    #[serde(rename = "sidebarenabled")]
+    pub sidebar_enabled: bool,
 
     // Miscellaneous
     #[serde(rename = "language")]
@@ -231,6 +235,7 @@ impl Default for Settings {
             color_space_conversion: 1,
             navigator_enabled: true,
             quick_bar_enabled: true,
+            sidebar_enabled: true,
 
             language: "zh_Hans".to_string(),
             sort_mode: 0,
@@ -775,6 +780,21 @@ mod tests {
         assert!(json.contains(r#""quickbarenabled":false"#));
         let parsed: Settings = serde_json::from_str(&json).unwrap();
         assert!(!parsed.quick_bar_enabled);
+    }
+
+    #[test]
+    fn sidebar_defaults_on_and_round_trips() {
+        assert!(Settings::default().sidebar_enabled);
+        let missing: Settings = serde_json::from_str(r#"{"quickbarenabled":true}"#).unwrap();
+        assert!(missing.sidebar_enabled);
+        let json = serde_json::to_string(&Settings {
+            sidebar_enabled: false,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""sidebarenabled":false"#));
+        let parsed: Settings = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.sidebar_enabled);
     }
 
     #[test]

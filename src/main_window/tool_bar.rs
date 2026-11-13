@@ -1,8 +1,8 @@
 //! Picview-style floating quick action bar along the bottom of the viewer:
 //! zoom buttons around a live percent, the folder position between step
-//! buttons, then transform / delete / info shortcuts and a "more" menu.
-//! Picview's crop, contact sheet and filmstrip buttons are omitted — this app
-//! has no such features yet.
+//! buttons, then transform / delete / sidebar / info shortcuts and a "more"
+//! menu. Picview's crop and contact sheet buttons are omitted — this app has
+//! no such features; its filmstrip button is the sidebar toggle.
 
 use super::*;
 use crate::theme::lucide;
@@ -17,6 +17,8 @@ const HOVER_TINT: u32 = 0x24;
 const SEPARATOR: u32 = 0xFFFFFF33;
 const LABEL_COLOR: u32 = 0xFFFFFF;
 const DISABLED_COLOR: u32 = 0x8A8A8F;
+/// Picview lights the sidebar toggle cyan-blue while the strip is visible.
+const SIDEBAR_ACTIVE: u32 = 0x29B3E7;
 
 impl MainWindow {
     /// The bottom quick action bar, or None without an image / when disabled.
@@ -130,6 +132,7 @@ impl MainWindow {
                     .mx(px(6.))
                     .bg(gpui_kit::rgba(SEPARATOR)),
             )
+            .child(sidebar_toggle_button(settings.sidebar_enabled))
             .child(tool_button(
                 "tool-info",
                 "Show File Info",
@@ -235,6 +238,44 @@ fn tool_button(
                 .data(icon.as_bytes())
                 .size(px(ICON_SIZE))
                 .text_color(rgb(if enabled { LABEL_COLOR } else { DISABLED_COLOR })),
+        )
+        .into_any_element()
+}
+
+/// The sidebar toggle: same footprint as the other tool buttons, but the
+/// icon stays lit cyan-blue while the strip is visible (Picview's behaviour).
+fn sidebar_toggle_button(active: bool) -> AnyElement {
+    let label: SharedString = crate::i18n::t("Sidebar").into();
+    let tooltip_label = label.clone();
+    div()
+        .id("tool-sidebar")
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .tooltip(move |_, cx| {
+            cx.new(|_| crate::ui::title_bar::ControlTooltip {
+                text: tooltip_label.clone(),
+            })
+            .into()
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(BUTTON_SIZE))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|style| style.bg(gpui_kit::rgba((LABEL_COLOR << 8) | HOVER_TINT)))
+        .on_mouse_down(
+            MouseButton::Left,
+            |_: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(ToggleSidebar), cx);
+            },
+        )
+        .child(
+            gpui_kit::svg()
+                .data(lucide::PANEL_LEFT.as_bytes())
+                .size(px(ICON_SIZE))
+                .text_color(rgb(if active { SIDEBAR_ACTIVE } else { LABEL_COLOR })),
         )
         .into_any_element()
 }

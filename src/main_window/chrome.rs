@@ -1,5 +1,9 @@
 use super::*;
 
+/// Picview's guide window size; the idle empty state fixes the window to it.
+const GUIDE_WIDTH: f32 = 544.;
+const GUIDE_HEIGHT: f32 = 500.;
+
 /// Native window chrome: titlebar, represented file, geometry and menu bar.
 pub(super) struct WindowChrome {
     /// The menu bar dropdown that is open, if any (Windows/Linux only).
@@ -14,6 +18,9 @@ pub(super) struct WindowChrome {
     pub(super) first_image_loaded: bool,
     pub(super) launched_with_image: bool,
     pub(super) resize_suppressed: bool,
+    /// Guide page mode: fixed-size, non-resizable window while idle empty.
+    pub(super) guide_active: bool,
+    pub(super) guide_saved_bounds: Option<Bounds<Pixels>>,
     pub(super) first_frame: bool,
     pub(super) applied_dark_mode: Option<bool>,
     pub(super) window_title_key: Option<WindowTitleKey>,
@@ -32,6 +39,8 @@ impl Default for WindowChrome {
             first_image_loaded: false,
             launched_with_image: false,
             resize_suppressed: false,
+            guide_active: false,
+            guide_saved_bounds: None,
             first_frame: true,
             applied_dark_mode: None,
             window_title_key: None,
@@ -87,7 +96,7 @@ impl MainWindow {
             bounds.size.width.as_f32(),
             bounds.size.height.as_f32(),
         );
-        if self.chrome.last_window_bounds != Some(key) {
+        if self.chrome.last_window_bounds != Some(key) && !self.chrome.guide_active {
             self.chrome.last_window_bounds = Some(key);
             self.schedule_geometry_save(bounds, cx);
         }
@@ -180,6 +189,26 @@ impl MainWindow {
             }
         }
         self.sync_navigator(window, cx);
+        self.sync_empty_state(window, cx);
+        self.sync_sidebar(window, cx);
+        // Picview's guide window is fixed-size and cannot be dragged; opening
+        // an image restores the window size the user had before. The guide
+        // size is never written to the saved geometry.
+        let idle_empty = self.session.document.is_none()
+            && !self.session.loading
+            && self.session.image_error.is_none();
+        if idle_empty && !self.chrome.guide_active {
+            self.chrome.guide_active = true;
+            self.chrome.guide_saved_bounds = Some(window.bounds());
+            crate::ui::window::set_resizable(window, false);
+            window.resize(size(px(GUIDE_WIDTH), px(GUIDE_HEIGHT)));
+        } else if !idle_empty && self.chrome.guide_active {
+            self.chrome.guide_active = false;
+            crate::ui::window::set_resizable(window, true);
+            if let Some(bounds) = self.chrome.guide_saved_bounds.take() {
+                window.resize(bounds.size);
+            }
+        }
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {
             self.chrome.applied_dark_mode = Some(settings.force_dark_mode);
             crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);

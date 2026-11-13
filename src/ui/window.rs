@@ -74,6 +74,23 @@ mod platform {
         }
     }
 
+    /// NSWindowStyleMaskResizable; the guide page fixes the window size like
+    /// Picview's guide window, GPUI has no runtime resizable setter.
+    pub fn set_resizable(window: &Window, resizable: bool) {
+        const RESIZABLE_MASK: usize = 1 << 3;
+        if let Some(ns_window) = ns_window(window) {
+            unsafe {
+                let mask: usize = objc2::msg_send![ns_window, styleMask];
+                let mask = if resizable {
+                    mask | RESIZABLE_MASK
+                } else {
+                    mask & !RESIZABLE_MASK
+                };
+                let _: () = objc2::msg_send![ns_window, setStyleMask: mask];
+            }
+        }
+    }
+
     /// Whether AppKit still counts the window as open. `orderOut:` (how we
     /// hide closed windows) clears both flags; a miniaturized window stays
     /// open even though it is off screen.
@@ -94,8 +111,6 @@ mod platform {
     /// those values as wide-gamut instead of assuming sRGB and converting them
     /// a second time.
     pub fn ensure_working_color_space(window: &Window) -> bool {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
         let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return false;
         };
@@ -120,6 +135,60 @@ mod platform {
 
     pub fn set_dark_appearance(_window: &Window, _dark: bool) {}
 
+    #[cfg(target_os = "windows")]
+    pub fn set_resizable(window: &Window, resizable: bool) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        extern "system" {
+            fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+            fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+            fn SetWindowPos(
+                hwnd: isize,
+                after: isize,
+                x: i32,
+                y: i32,
+                cx: i32,
+                cy: i32,
+                flags: u32,
+            ) -> i32;
+        }
+        const GWL_STYLE: i32 = -16;
+        const WS_THICKFRAME: isize = 0x0004_0000;
+        const SWP_NOMOVE: u32 = 0x0002;
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_FRAMECHANGED: u32 = 0x0020;
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = win32.hwnd.get() as isize;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let style = if resizable {
+                style | WS_THICKFRAME
+            } else {
+                style & !WS_THICKFRAME
+            };
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+            SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    /// Wayland has no portable runtime resize toggle; the guide page still
+    /// hides the self-drawn resize handles there.
+    #[cfg(not(target_os = "windows"))]
+    pub fn set_resizable(_window: &Window, _resizable: bool) {}
+
     /// GPUI's non-macOS surfaces are untagged sRGB, so there is nothing to tag.
     pub fn ensure_working_color_space(_window: &Window) -> bool {
         false
@@ -128,7 +197,7 @@ mod platform {
 
 pub use platform::{
     configure_dialog as configure_dialog_window, ensure_working_color_space, hide as hide_window,
-    set_dark_appearance, show as show_window,
+    set_dark_appearance, set_resizable, show as show_window,
 };
 
 /// Make the native close button hide the window instead of destroying it.

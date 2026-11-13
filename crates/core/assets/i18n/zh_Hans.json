@@ -390,5 +390,11 @@
 "Show navigator when zoomed": "放大时显示导航缩略图",
 "Title bar transparency:": "标题栏透明度：",
 "Show quick action bar": "显示底部快捷操作栏",
-"More": "更多"
+"Show thumbnail sidebar": "显示缩略图侧边栏",
+"Sidebar": "侧边栏",
+"More": "更多",
+"Drop files here": "拖放文件到这里",
+"Supports JPG, PNG, GIF, WEBP, SVG, HEIC, AVIF and more.": "支持 JPG、PNG、GIF、WEBP、SVG、HEIC、AVIF 等格式文件。",
+"Choose File to Open": "选择文件打开",
+"Clear Recents": "清除最近打开"
 }

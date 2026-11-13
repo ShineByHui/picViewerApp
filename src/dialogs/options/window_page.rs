@@ -277,6 +277,18 @@ impl super::OptionsDialog {
         )));
         page = page.child(widgets::form_row_control(widgets::checkbox(
             cx,
+            "options-sidebar",
+            "Show thumbnail sidebar",
+            self.draft.sidebar_enabled,
+            true,
+            palette,
+            |this, _window, cx| {
+                this.draft.sidebar_enabled = !this.draft.sidebar_enabled;
+                cx.notify();
+            },
+        )));
+        page = page.child(widgets::form_row_control(widgets::checkbox(
+            cx,
             "options-ctrl-drag",
             i18n::tf(
                 "{} + drag to move window",
