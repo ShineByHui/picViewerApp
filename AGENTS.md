@@ -113,6 +113,9 @@ cargo build --release --offline
 - **界面改动**：不做像素基线比对；需要目视确认时按用户要求跑
   `--example snapshot`（macOS/Linux），Windows 上由用户真机查看。
   空窗口冒烟检查用 `--example snapshot --features snapshot -- --check`（CI 的 macOS job 会跑）。
+- **尽量不截图**：截屏与读图消耗大量 token。行为对照优先读源码；复刻外部应用外观、
+  确需视觉规格时才截一次参考窗口；本项目界面的目视确认交给用户真机 / `cargo run`，
+  不为验证反复截图。
 
 ## 7. 提交与协作
 
