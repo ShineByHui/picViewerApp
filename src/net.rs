@@ -15,14 +15,13 @@ use std::{
     time::Duration,
 };
 
+use anyhow::{Result, anyhow};
 use futures::{
     AsyncRead, AsyncReadExt, SinkExt, StreamExt,
     channel::{mpsc, oneshot},
     future::BoxFuture,
 };
-use gpui_kit::http_client::{
-    AsyncBody, HttpClient, RedirectPolicy, RequestTimeout, Result, Url, http,
-};
+use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, RequestTimeout, Url, http};
 
 /// Largest read the worker does at once, and roughly how much can sit between
 /// the worker and the GUI before the worker blocks on backpressure.
@@ -84,14 +83,14 @@ impl HttpClient for UreqHttpClient {
                 .name("picviewer-http".to_string())
                 .spawn(move || run_request(agent, parts, body, headers_tx, body_tx))
                 .map_err(|error| {
-                    gpui_kit::http_client::anyhow!("could not start the HTTP worker: {error}")
+                    anyhow!("could not start the HTTP worker: {error}")
                 })?;
 
             let (status, headers) = match headers_rx.await {
                 Ok(Ok(response)) => response,
-                Ok(Err(message)) => return Err(gpui_kit::http_client::anyhow!(message)),
+                Ok(Err(message)) => return Err(anyhow!(message)),
                 Err(_) => {
-                    return Err(gpui_kit::http_client::anyhow!(
+                    return Err(anyhow!(
                         "the HTTP worker stopped before responding"
                     ));
                 }
