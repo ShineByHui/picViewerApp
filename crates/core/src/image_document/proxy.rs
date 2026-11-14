@@ -84,11 +84,24 @@ pub(super) fn apply_proxy(
     height: u32,
     allow: bool,
 ) -> bool {
-    if !allow || frames.len() != 1 {
+    allow && downscale_to_budget(frames, width, height, proxy_pixel_budget())
+}
+
+/// Downscale a still frame to an explicit pixel budget.
+///
+/// The large-still proxy and the thumbnail path differ only in the budget they
+/// pass: a thumbnail is a few hundred pixels wide, so decoding the full image
+/// first would cost orders of magnitude more than the result is worth.
+pub(super) fn downscale_to_budget(
+    frames: &mut [DecodedFrame],
+    width: u32,
+    height: u32,
+    budget: u64,
+) -> bool {
+    if frames.len() != 1 {
         return false;
     }
-    let Some((proxy_width, proxy_height)) = proxy_dimensions(width, height, proxy_pixel_budget())
-    else {
+    let Some((proxy_width, proxy_height)) = proxy_dimensions(width, height, budget) else {
         return false;
     };
     let Some(resized) = frames[0].resized(proxy_width, proxy_height) else {

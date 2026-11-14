@@ -118,7 +118,9 @@
   选中为同心圆角金框，点击缩略图跳转、滚轮浏览、
   自动滚动跟随当前图；uniform_list 虚拟化滚动，只后台低优先级解码可见范围的缩略图
   （按 path+mtime 缓存，滚出范围释放纹理；隐藏时保留缓存、重开即现并定位回当前图，
-  仅空态与换文件夹释放）；自绘细滚动条。开关三处同步：底部快捷栏 panel-left
+  仅空态与换文件夹释放）；缩略图按磁贴尺寸解码（`ImageDocument::load_thumbnail`：JPEG DCT、
+  非隔行 PNG 行流式，预算 = 4× 设备边长平方），不整图解码；动画只取第一帧；
+  自绘细滚动条。开关三处同步：底部快捷栏 panel-left
   按钮（激活亮青蓝）、View 菜单可勾选 Sidebar、Settings → Window，`sidebarenabled` 持久化。
 
 ### 仍未实现
@@ -195,7 +197,7 @@
 | i18n 细节 | 简/繁中文已补齐代码引用的文案；项目新增文案未翻译其他语言，缺词条回退英文；MIME 类型与 Open With 应用名按 qView 保留原文，底层解码细节仍可能英文 |
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 2 GiB 全局上限 + 每窗口预算；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
-| 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 仍全图（后三者无缩放 API），受上限约束 |
+| 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；缩略图（侧边栏、引导页最近文件）按磁贴预算解码，不再整图解码；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 的主图仍全图（后三者无缩放 API），受上限约束 |
 | 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见 [development.md](development.md) 的 bench 数据） |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
@@ -207,6 +209,7 @@
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
 1. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
-   JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），其余格式接受全图峰值。
+   JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），缩略图按磁贴预算解码，
+   其余格式接受全图峰值。
 2. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
 3. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi、签名/公证与自动发布。

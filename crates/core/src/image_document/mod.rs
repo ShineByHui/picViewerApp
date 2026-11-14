@@ -53,8 +53,8 @@ pub(crate) use foreign::*;
 pub use meta::ImageMeta;
 pub use proxy::set_proxy_budget_override;
 use proxy::{
-    apply_proxy, decode_jpeg_scaled, decode_limit_error, max_decoded_bytes, proxy_pixel_budget,
-    scaled_proxy_skips_limit,
+    apply_proxy, decode_jpeg_scaled, decode_limit_error, downscale_to_budget, max_decoded_bytes,
+    proxy_pixel_budget, scaled_proxy_skips_limit,
 };
 pub use render::render_image_from_rgba;
 pub(crate) use render::{DecodedFrame, render_decoded_frames, render_frames, swap_rgba_to_bgra};
@@ -68,6 +68,17 @@ const MAX_ANIMATION_FRAMES: usize = 10_000;
 /// 2 GiB matches the extended preload cache budget and leaves headroom on
 /// machines that also hold still images and textures.
 const MAX_ANIMATION_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Pixel budget for a thumbnail tile whose device edge is `edge` pixels.
+///
+/// Cover-cropping a panorama into a square tile needs the source to be wider
+/// than the tile, so ask for four times the tile edge. The decoders never
+/// produce more than that: a 40 px tile on a 2x display costs at most 320×320,
+/// two orders of magnitude below a camera original.
+pub fn thumbnail_budget(edge: u32) -> u64 {
+    let edge = u64::from(edge.max(1)) * 4;
+    edge * edge
+}
 
 /// Byte source for a decode. `Bytes` is for images already in memory
 /// (clipboard, downloads, tests); `path` is still used for the display name,
@@ -229,6 +240,30 @@ impl ImageDocument {
             .map_err(|error| error.or_kind(ImageErrorKind::Decode))
     }
 
+    /// Decode only what a thumbnail tile needs.
+    ///
+    /// `max_pixels` is the pixel budget of the tile (see
+    /// [`thumbnail_budget`]). JPEG goes through reduced DCT scaling and PNG
+    /// through row streaming, so the full-resolution buffer never exists;
+    /// other formats decode their first frame and are then downscaled.
+    /// Animated files produce a single still frame — a strip of tiles never
+    /// plays them.
+    pub fn load_thumbnail(
+        path: &Path,
+        mode: ColorSpaceMode,
+        max_pixels: u64,
+    ) -> Result<Self, ImageError> {
+        Self::load_from_source(
+            ImageSource::File { path },
+            mode,
+            DEFAULT_LAZY_THRESHOLD,
+            None,
+            true,
+            Some(max_pixels.max(1)),
+        )
+        .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
     /// `lazy_threshold` is the decoded size above which an animated GIF/WebP is
     /// decoded on demand instead of fully materialised. Tests lower it to
     /// exercise the lazy path with tiny fixtures.
@@ -265,6 +300,7 @@ impl ImageDocument {
             DEFAULT_LAZY_THRESHOLD,
             None,
             false,
+            None,
         )
         .map_err(|error| error.or_kind(ImageErrorKind::Decode))
         .map(|document| {
@@ -286,6 +322,7 @@ impl ImageDocument {
             lazy_threshold,
             known_meta,
             allow_proxy,
+            None,
         )
     }
 
@@ -295,6 +332,7 @@ impl ImageDocument {
         lazy_threshold: u64,
         known_meta: Option<ImageMeta>,
         allow_proxy: bool,
+        thumbnail_pixels: Option<u64>,
     ) -> Result<Self, ImageError> {
         // Map the file instead of reading a second copy into the heap; lazy
         // animations copy the bytes into their worker only when needed.
@@ -341,33 +379,70 @@ impl ImageDocument {
             .to_string();
 
         register_decoder_hooks();
+        // Thumbnails ride the same scaled-decode paths with the tile's own
+        // budget; the large-still proxy budget would still decode far more
+        // pixels than a 40 px tile can show.
+        let scaled_budget = thumbnail_pixels.unwrap_or_else(proxy_pixel_budget);
         if is_heic(path) {
             let (mut frames, icc) = decode_heic(bytes)?;
             let steps = resolve_color_pipeline(icc.as_deref(), mode);
             apply_color_pipeline_decoded(&mut frames, &steps)?;
-            return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
+            return finish_single_frame(
+                path,
+                name,
+                meta,
+                frames,
+                mode,
+                allow_proxy,
+                thumbnail_pixels,
+            );
         }
         if is_avif(path) {
             let mut frames = decode_avif(bytes)?;
             let steps = resolve_color_pipeline(None, mode);
             apply_color_pipeline_decoded(&mut frames, &steps)?;
-            return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
+            return finish_single_frame(
+                path,
+                name,
+                meta,
+                frames,
+                mode,
+                allow_proxy,
+                thumbnail_pixels,
+            );
         }
         if is_jxl(path) || is_jp2(path) {
             let frames = decode_hooked(bytes)?;
-            return finish_single_frame(path, name, meta, frames, mode, allow_proxy);
+            return finish_single_frame(
+                path,
+                name,
+                meta,
+                frames,
+                mode,
+                allow_proxy,
+                thumbnail_pixels,
+            );
         }
         if meta.is_svg {
-            let frame = decode_svg(bytes)?;
+            // A thumbnail rasterises at its tile budget; the viewer keeps the
+            // fixed 4096 px target.
+            let frame = match thumbnail_pixels {
+                Some(budget) => decode_svg_scaled(bytes, (budget as f64).sqrt() as f32)?,
+                None => decode_svg(bytes)?,
+            };
+            let full_dimensions = (meta.width, meta.height);
+            let frame_dimensions = frame.dimensions();
             meta.frames = 1;
-            return Ok(Self::from_parts(
+            let mut document = Self::from_parts(
                 path.to_path_buf(),
                 name,
                 meta,
                 render_decoded_frames(vec![frame]),
                 vec![0],
                 mode,
-            ));
+            );
+            document.is_proxy = frame_dimensions != full_dimensions;
+            return Ok(document);
         }
 
         let format =
@@ -379,7 +454,7 @@ impl ImageDocument {
         // allocation of decoding the full image before downscaling.
         if allow_proxy
             && format == ImageFormat::Jpeg
-            && let Some(mut frames) = decode_jpeg_scaled(bytes, proxy_pixel_budget())
+            && let Some(mut frames) = decode_jpeg_scaled(bytes, scaled_budget)
         {
             apply_color_pipeline_decoded(&mut frames, &pipeline)?;
             let (width, height) = frames[0].dimensions();
@@ -403,7 +478,7 @@ impl ImageDocument {
         if allow_proxy
             && format == ImageFormat::Png
             && !is_apng(bytes)
-            && let Some(mut frames) = png_stream::decode_png_scaled(bytes, proxy_pixel_budget())
+            && let Some(mut frames) = png_stream::decode_png_scaled(bytes, scaled_budget)
         {
             apply_color_pipeline_decoded(&mut frames, &pipeline)?;
             let (width, height) = frames[0].dimensions();
@@ -428,8 +503,11 @@ impl ImageDocument {
 
         // GIF and animated WebP are streamed here; APNG is handled by its own
         // lazy path further down because its frames must be composited first.
-        let streamed_animation = matches!(format, ImageFormat::Gif)
-            || (format == ImageFormat::WebP && webp_is_animated(bytes));
+        // A thumbnail strip never plays animations, so thumbnails skip the
+        // frame/delay machinery and let the static path decode frame one.
+        let streamed_animation = thumbnail_pixels.is_none()
+            && (matches!(format, ImageFormat::Gif)
+                || (format == ImageFormat::WebP && webp_is_animated(bytes)));
         if streamed_animation {
             // Large animations can learn frame count/delays by walking the
             // container instead of decoding every pixel. Only the first window
@@ -533,7 +611,7 @@ impl ImageDocument {
         // APNG: frame controls are parsed up front (delays/frame count need no
         // pixels); oversized animations decode only the first window and let
         // the worker produce the rest.
-        if format == ImageFormat::Png && is_apng(bytes) {
+        if thumbnail_pixels.is_none() && format == ImageFormat::Png && is_apng(bytes) {
             let source = parse_apng(bytes)?;
             let frame_count = source.frames.len();
             let (width, height) = (source.header.width, source.header.height);
@@ -622,7 +700,10 @@ impl ImageDocument {
         meta.frames = frame_count as u32;
         meta.mime_override = special_mime(path);
 
-        let proxied = apply_proxy(&mut frames, width, height, allow_proxy);
+        let proxied = match thumbnail_pixels {
+            Some(budget) => downscale_to_budget(&mut frames, width, height, budget),
+            None => apply_proxy(&mut frames, width, height, allow_proxy),
+        };
         let mut document = Self::from_parts(
             path.to_path_buf(),
             name,
@@ -1824,6 +1905,71 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_budget_scales_with_the_tile() {
+        assert_eq!(thumbnail_budget(1), 16);
+        assert_eq!(thumbnail_budget(80), 320 * 320);
+        // A 24 MP camera original is two orders of magnitude away from the
+        // budget a 40 px tile (80 px on a 2x display) asks for.
+        let camera_original = 24_000_000u64;
+        assert!(camera_original / thumbnail_budget(80) > 200);
+    }
+
+    #[test]
+    fn thumbnail_decode_downscales_jpeg_to_the_tile_budget() {
+        let path = temp_path("jpg");
+        image::RgbImage::from_fn(1200, 800, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8])
+        })
+        .save(&path)
+        .unwrap();
+
+        let budget = thumbnail_budget(40);
+        let document =
+            ImageDocument::load_thumbnail(&path, ColorSpaceMode::Disabled, budget).unwrap();
+        let (width, height) = document.first_render().unwrap().size();
+        assert!(width < 1200 && height < 800, "decoded {width}x{height}");
+        assert!(width as u64 * height as u64 <= budget + 2 * 1200);
+        // The document still reports the source dimensions, like a proxy.
+        assert_eq!((document.meta.width, document.meta.height), (1200, 800));
+        assert!(document.is_proxy());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumbnail_decode_streams_png_to_the_tile_budget() {
+        let path = temp_path("png");
+        ImageBuffer::from_pixel(900, 600, Rgba([10u8, 20, 30, 255]))
+            .save(&path)
+            .unwrap();
+
+        let budget = thumbnail_budget(40);
+        let document =
+            ImageDocument::load_thumbnail(&path, ColorSpaceMode::Disabled, budget).unwrap();
+        let (width, height) = document.first_render().unwrap().size();
+        assert!(width < 900 && height < 600, "decoded {width}x{height}");
+        assert!(width as u64 * height as u64 <= budget + 2 * 900);
+        assert_eq!((document.meta.width, document.meta.height), (900, 600));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumbnail_decode_leaves_small_images_alone() {
+        let path = temp_path("png");
+        ImageBuffer::from_pixel(7, 3, Rgba([10u8, 20, 30, 255]))
+            .save(&path)
+            .unwrap();
+
+        let document =
+            ImageDocument::load_thumbnail(&path, ColorSpaceMode::Disabled, thumbnail_budget(40))
+                .unwrap();
+        let (width, height) = document.first_render().unwrap().size();
+        // No upscaling: a 7x3 source stays 7x3 even though the budget is larger.
+        assert_eq!((width, height), (7, 3));
+        assert!(!document.is_proxy());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn proxy_documents_upgrade_and_transform() {
         let path = temp_path("png");
         let image = ImageBuffer::from_pixel(4, 3, Rgba([10u8, 20, 30, 255]));
@@ -1852,6 +1998,26 @@ mod tests {
         let full = document.full_resolution(0).unwrap();
         assert!(!full.is_proxy());
         assert_eq!((full.meta.width, full.meta.height), (4, 3));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumbnail_decode_rasterises_svg_at_the_tile_budget() {
+        let path = temp_path("svg");
+        fs::write(
+            &path,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        // thumbnail_budget(40) is 160x160, so the 64x32 source lands at 160x80
+        // instead of the viewer's 4096 px rasterisation.
+        let document =
+            ImageDocument::load_thumbnail(&path, ColorSpaceMode::Disabled, thumbnail_budget(40))
+                .unwrap();
+        let (width, height) = document.first_render().unwrap().size();
+        assert_eq!((width, height), (160, 80));
+        assert_eq!((document.meta.width, document.meta.height), (64, 32));
+        assert!(document.is_proxy());
         let _ = fs::remove_file(path);
     }
 

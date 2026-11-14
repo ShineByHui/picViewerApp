@@ -91,6 +91,8 @@ impl MainWindow {
         }
         let mode = color_mode(cx);
         let device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
+        // Same rule as the sidebar strip: decode at tile size, not full size.
+        let thumb_pixels = crate::image_document::thumbnail_budget(device);
         for recent in grouped_recents(&recents) {
             let path = PathBuf::from(&recent.path);
             let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
@@ -111,7 +113,8 @@ impl MainWindow {
             let task = cx
                 .background_executor()
                 .spawn_with_priority(Priority::Low, async move {
-                    let document = ImageDocument::load_with(&background_path, mode).ok()?;
+                    let document =
+                        ImageDocument::load_thumbnail(&background_path, mode, thumb_pixels).ok()?;
                     let frame = document.first_render()?;
                     // Cover-size at the source aspect; the tile centre-crops
                     // it, so non-square photos are never stretched.

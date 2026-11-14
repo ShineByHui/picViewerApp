@@ -205,6 +205,10 @@ impl MainWindow {
         let ratio = window.scale_factor();
         let device_width = (TILE_SIZE * ratio).round().max(1.0) as u32;
         let device_height = (TILE_SIZE * ratio).round().max(1.0) as u32;
+        // Decode straight to the tile, not to a full-screen proxy: a folder of
+        // camera originals would otherwise decode hundreds of megapixels just
+        // to fill a strip of 40 px squares.
+        let thumb_pixels = crate::image_document::thumbnail_budget(device_width.max(device_height));
         for index in top..bottom {
             if self.sidebar.pending.len() >= MAX_INFLIGHT {
                 break;
@@ -228,7 +232,8 @@ impl MainWindow {
             let task = cx
                 .background_executor()
                 .spawn_with_priority(Priority::Low, async move {
-                    let document = ImageDocument::load_with(&background_path, mode).ok()?;
+                    let document =
+                        ImageDocument::load_thumbnail(&background_path, mode, thumb_pixels).ok()?;
                     let frame = document.first_render()?;
                     // Cover-size at the source aspect; the tile centre-crops
                     // it, so non-matching photos are never stretched.

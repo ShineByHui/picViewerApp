@@ -22,6 +22,16 @@ fn font_db() -> Arc<usvg::fontdb::Database> {
 }
 
 pub(crate) fn decode_svg(bytes: &[u8]) -> Result<DecodedFrame, ImageError> {
+    decode_svg_scaled(bytes, SVG_TARGET_LONGEST_SIDE)
+}
+
+/// Rasterise an SVG with an explicit longest side. Thumbnails pass their tile
+/// budget instead of the viewer's 4096 px, which for a strip of icons is the
+/// difference between a few hundred kilopixels and sixteen megapixels.
+pub(crate) fn decode_svg_scaled(
+    bytes: &[u8],
+    longest_side: f32,
+) -> Result<DecodedFrame, ImageError> {
     let options = usvg::Options {
         fontdb: font_db(),
         ..Default::default()
@@ -32,7 +42,7 @@ pub(crate) fn decode_svg(bytes: &[u8]) -> Result<DecodedFrame, ImageError> {
     let width = svg_size.width().round().max(1.0) as u32;
     let height = svg_size.height().round().max(1.0) as u32;
     let longest = width.max(height) as f32;
-    let scale = (SVG_TARGET_LONGEST_SIDE / longest).clamp(0.01, SVG_MAX_UPSCALE);
+    let scale = (longest_side.max(1.0) / longest).clamp(0.01, SVG_MAX_UPSCALE);
     let target_width = ((width as f32 * scale).round() as u32).max(1);
     let target_height = ((height as f32 * scale).round() as u32).max(1);
 

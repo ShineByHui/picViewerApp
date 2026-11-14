@@ -34,6 +34,7 @@ pub(crate) fn finish_single_frame(
     mut frames: Vec<DecodedFrame>,
     color_mode: ColorSpaceMode,
     allow_proxy: bool,
+    thumbnail_pixels: Option<u64>,
 ) -> Result<ImageDocument, ImageError> {
     let Some(first) = frames.first() else {
         return Err("image contained no frames".to_string().into());
@@ -51,7 +52,13 @@ pub(crate) fn finish_single_frame(
     meta.height = height;
     meta.frames = frame_count as u32;
     meta.mime_override = special_mime(path);
-    let proxied = super::proxy::apply_proxy(&mut frames, width, height, allow_proxy);
+    let proxied = match thumbnail_pixels {
+        // Thumbnails want a tiny frame; the caller's budget replaces the
+        // large-still proxy budget so the resize target is the tile, not a
+        // full-screen stand-in.
+        Some(budget) => super::proxy::downscale_to_budget(&mut frames, width, height, budget),
+        None => super::proxy::apply_proxy(&mut frames, width, height, allow_proxy),
+    };
     let mut document = ImageDocument::from_parts(
         path.to_path_buf(),
         name,

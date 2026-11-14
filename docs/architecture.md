@@ -176,6 +176,12 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   （`theme::working_palette`）、查看器背景色、系统文件/应用图标也统一转 P3；无头渲染
   （snapshot 与像素测试）调用 `use_srgb_working_space()` 退回 sRGB。**不要**只给 CAMetalLayer
   标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
+- **缩略图解码**：侧边栏与引导页最近文件的缩略图走 `ImageDocument::load_thumbnail`，
+  预算由 `thumbnail_budget(device_edge)` 给出（4× 边长，给 Cover 裁切留余量；40 px 磁贴
+  在 2x 屏上是 320×320）。JPEG 走 DCT 缩放、非隔行 PNG 走行流式，和不存在的「整图解码再缩到
+  40 px」相比少了两个数量级的像素；GIF/WebP/APNG 只解第一帧，不进动画/懒解码机制；SVG 按预算
+  边长栅格化（不是查看器的 4096 px）。其它格式仍整帧解码后缩到预算（上游缺缩放 API），
+  但落地的文档只有磁贴大小。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。编排统一在
   `ResampleController`（静图与动画两路径、50ms debounce、generation 防竞态）；
