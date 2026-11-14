@@ -143,6 +143,14 @@ cargo build --release --offline
 - **不要中途打断构建**：损坏的增量缓存会让 MSVC 报 `LNK2001 anon.llvm...`；
   处理办法是删掉 `target/debug/incremental/picviewer-*` 后重编。
 - `cargo test` 会启用 `gpui-pre/test-support`，与 `cargo run` 的产物是两套，来回切换会各自重编。
+- **`error deleting lock file ... .lock: 拒绝访问 (os error 5)` 是杀毒软件的句柄竞争，不是代码问题**：
+  rustc 结束增量会话时会删除 `target/debug/incremental/<crate>-<hash>/s-<hash>.lock`，
+  Windows 上若该文件正被杀软扫描（本机装有腾讯电脑管家与 360）则删除失败，rustc 把这次失败
+  计为该编译单元的 1 条 warning，于是控制台出现「`picViewerApp` (lib) generated 1 warning」
+  而没有任何 lint 正文。**不需要改代码**：把项目的 `target/` 加入两家安全软件的信任/白名单
+  即可消除，同时能明显加快构建；无法加白时清理残留（`find target/debug/incremental -name "*.lock" -delete`，
+  不要删整个 `incremental` 目录），或在该环境的运行配置里设 `CARGO_INCREMENTAL=0` 彻底不产生会话锁
+  （代价是每次全量重编本 crate）。若真的存在代码警告，console 里会有 lint 正文，可按正文处理。
 - `target/` 可达 10 GB 量级，`cargo clean` 后首次构建很慢，属正常现象。
 
 ## 9. 对照上游 qView（行为对齐的第一手资料）
