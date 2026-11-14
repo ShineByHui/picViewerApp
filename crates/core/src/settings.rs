@@ -135,6 +135,11 @@ pub struct Settings {
     pub fullscreen_details: bool,
     #[serde(rename = "ctrldragwindow")]
     pub ctrl_drag_window: bool,
+    // Extra key (not in qView): Picview-style guide page fixing the window to
+    // its designed size while no image is open. Off means the guide page fills
+    // whatever window size the user has.
+    #[serde(rename = "guidefixedsizeenabled")]
+    pub guide_fixed_size_enabled: bool,
 
     // Image
     #[serde(rename = "filteringenabled")]
@@ -222,6 +227,7 @@ impl Default for Settings {
             menu_bar_enabled: false,
             fullscreen_details: false,
             ctrl_drag_window: false,
+            guide_fixed_size_enabled: false,
 
             filtering_enabled: true,
             scaling_enabled: true,
@@ -795,6 +801,21 @@ mod tests {
         assert!(json.contains(r#""sidebarenabled":false"#));
         let parsed: Settings = serde_json::from_str(&json).unwrap();
         assert!(!parsed.sidebar_enabled);
+    }
+
+    #[test]
+    fn guide_fixed_size_defaults_off_and_round_trips() {
+        assert!(!Settings::default().guide_fixed_size_enabled);
+        let missing: Settings = serde_json::from_str(r#"{"sidebarenabled":true}"#).unwrap();
+        assert!(!missing.guide_fixed_size_enabled);
+        let json = serde_json::to_string(&Settings {
+            guide_fixed_size_enabled: true,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""guidefixedsizeenabled":true"#));
+        let parsed: Settings = serde_json::from_str(&json).unwrap();
+        assert!(parsed.guide_fixed_size_enabled);
     }
 
     #[test]

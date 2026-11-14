@@ -289,6 +289,18 @@ impl super::OptionsDialog {
         )));
         page = page.child(widgets::form_row_control(widgets::checkbox(
             cx,
+            "options-guide-fixed-size",
+            "Fixed-size guide page",
+            self.draft.guide_fixed_size_enabled,
+            true,
+            palette,
+            |this, _window, cx| {
+                this.draft.guide_fixed_size_enabled = !this.draft.guide_fixed_size_enabled;
+                cx.notify();
+            },
+        )));
+        page = page.child(widgets::form_row_control(widgets::checkbox(
+            cx,
             "options-ctrl-drag",
             i18n::tf(
                 "{} + drag to move window",

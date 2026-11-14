@@ -18,7 +18,8 @@ pub(super) struct WindowChrome {
     pub(super) first_image_loaded: bool,
     pub(super) launched_with_image: bool,
     pub(super) resize_suppressed: bool,
-    /// Guide page mode: fixed-size, non-resizable window while idle empty.
+    /// Guide page mode: fixed-size, non-resizable window while idle empty
+    /// (only when the "Fixed-size guide page" setting is on).
     pub(super) guide_active: bool,
     pub(super) guide_saved_bounds: Option<Bounds<Pixels>>,
     pub(super) first_frame: bool,
@@ -191,18 +192,20 @@ impl MainWindow {
         self.sync_navigator(window, cx);
         self.sync_empty_state(window, cx);
         self.sync_sidebar(window, cx);
-        // Picview's guide window is fixed-size and cannot be dragged; opening
-        // an image restores the window size the user had before. The guide
-        // size is never written to the saved geometry.
+        // Optional Picview-style guide window: fixed-size and not resizable
+        // while idle empty; opening an image restores the size the user had
+        // before. Its size is never written to the saved geometry. With the
+        // setting off the guide page simply fills the current window.
         let idle_empty = self.session.document.is_none()
             && !self.session.loading
             && self.session.image_error.is_none();
-        if idle_empty && !self.chrome.guide_active {
+        let guide_fixed = settings.guide_fixed_size_enabled && idle_empty;
+        if guide_fixed && !self.chrome.guide_active {
             self.chrome.guide_active = true;
             self.chrome.guide_saved_bounds = Some(window.bounds());
             crate::ui::window::set_resizable(window, false);
             window.resize(size(px(GUIDE_WIDTH), px(GUIDE_HEIGHT)));
-        } else if !idle_empty && self.chrome.guide_active {
+        } else if !guide_fixed && self.chrome.guide_active {
             self.chrome.guide_active = false;
             crate::ui::window::set_resizable(window, true);
             if let Some(bounds) = self.chrome.guide_saved_bounds.take() {

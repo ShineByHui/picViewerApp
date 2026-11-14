@@ -87,8 +87,9 @@
   和 `navigatorenabled`（放大导航缩略图开关，默认开）、`titlebartransparency`
   （macOS 磨砂玻璃标题栏透明度百分比下拉，5% 步进，默认 20；0 不透明、100 全透明，
   旧配置的非 5 倍数作为额外选项保留；设置项仅在 macOS 且未隐藏标题栏时显示）、
-  `quickbarenabled`（底部快捷操作栏开关，默认开）和 `sidebarenabled`
-  （缩略图侧边栏开关，默认开）。
+  `quickbarenabled`（底部快捷操作栏开关，默认开）、`sidebarenabled`
+  （缩略图侧边栏开关，默认开）和 `guidefixedsizeenabled`
+  （空态引导页固定 544×500 窗口，默认关；关时引导页铺满当前窗口）。
 - 空态引导页：上游无图时只是空背景；本项目按 Picview 实机样式做（2026-11-13 截屏对照）：
   应用图标 + 「拖放文件到这里」+ 支持格式说明、
   「选择文件打开」「设置默认打开」按钮、右上「设置」、底部最近打开缩略图横排 + 「清除最近打开」。
@@ -96,7 +97,9 @@
   上限 10 组，不按逐文件打开顺序铺满）。「设置默认打开」按钮已移除：macOS LaunchServices
   逐 UTI 弹系统确认框，一次点击连弹多个且无批量 API；默认打开交给系统设置与安装器文件关联。
   引导窗固定 544×500、禁止拖拽缩放（macOS styleMask / Windows WS_THICKFRAME，Linux 仅隐藏自绘resize把手），
-  打开图片即恢复进入引导前的窗口尺寸；引导尺寸不写入几何配置。
+  打开图片即恢复进入引导前的窗口尺寸；引导尺寸不写入几何配置。该固定尺寸行为改由
+  `guidefixedsizeenabled`（Settings → Window「首屏页固定大小」，默认关）控制：不勾选时引导页
+  用当前窗口大小铺满、窗口照常可缩放；勾选后才是上述固定引导窗。
 - 快捷键表：上游 36 条，本项目 36 条，**key 完全相同**。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
