@@ -138,7 +138,7 @@ mod platform {
     #[cfg(target_os = "windows")]
     pub fn set_resizable(window: &Window, resizable: bool) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        extern "system" {
+        unsafe extern "system" {
             fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
             fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
             fn SetWindowPos(
