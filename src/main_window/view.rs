@@ -479,8 +479,12 @@ impl MainWindow {
         // The menu bar dropdown. Its backdrop starts below the bar, so the
         // other top-level labels stay hoverable and switch the open menu.
         if let Some(state) = self.chrome.menu_bar
-            && let Some((_, mut entries)) = self.menu_bar_menus(cx).into_iter().nth(state.index)
+            && state.index < menu_bar::MENU_LABELS.len()
         {
+            // Only the open menu is built: it is rebuilt every frame while the
+            // dropdown is up, and the other five would cost their shortcut
+            // hints and Open With enumeration for nothing.
+            let mut entries = self.menu_entries_at(state.index, cx);
             crate::ui::menu::translate_entries(&mut entries);
             let position = self.menu_bar_anchor(state.index, crate::ui::title_bar::main_inset(window, settings.hide_titlebar));
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));

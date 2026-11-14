@@ -185,11 +185,10 @@ impl MainWindow {
             return true;
         }
         if let Some(mut state) = self.chrome.menu_bar {
-            let menus = self.menu_bar_menus(cx);
             // Native menu bars move between top-level menus with Left/Right
             // while no nested submenu is open.
             if state.open_submenu.is_none() && matches!(key, "left" | "right") {
-                let len = menus.len();
+                let len = menu_bar::MENU_LABELS.len();
                 state.index = if key == "right" {
                     (state.index + 1) % len
                 } else {
@@ -200,8 +199,10 @@ impl MainWindow {
                 cx.notify();
                 return true;
             }
-            let entries = menus[state.index].1.as_slice();
-            let action = navigate_popup(key, entries, &mut state.open_submenu, &mut state.highlight);
+            // Only the open menu is built; see `menu_entries_at`.
+            let entries = self.menu_entries_at(state.index, cx);
+            let action =
+                navigate_popup(key, &entries, &mut state.open_submenu, &mut state.highlight);
             if let Some(action) = action {
                 self.chrome.menu_bar = None;
                 window.dispatch_action(action, cx);

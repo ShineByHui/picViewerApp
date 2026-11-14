@@ -14,6 +14,14 @@ pub const MENU_BAR_HEIGHT: f32 = 26.;
 /// Horizontal padding of a top-level label.
 const LABEL_PADDING: f32 = 10.;
 
+/// Top-level menu labels, in qView's order.
+///
+/// Drawing the bar only needs the labels. Building all six menus (shortcut
+/// hints, Open Recent icons, Open With enumeration) just to read their names
+/// was pure per-frame work, so the labels live here and the entries are built
+/// on demand by `menu_entries_at`.
+pub(super) const MENU_LABELS: [&str; 6] = ["File", "Edit", "View", "Go", "Tools", "Help"];
+
 /// Which menu the bar currently has open. `open_submenu` is the index of the
 /// nested submenu (Open Recent, Open With, ...) shown inside it.
 #[derive(Clone, Copy)]
@@ -44,16 +52,21 @@ pub(super) fn inset(menu_bar_enabled: bool) -> f32 {
 }
 
 impl MainWindow {
-    /// The menu bar's top-level menus, in qView's order.
-    pub(super) fn menu_bar_menus(&self, cx: &Context<Self>) -> Vec<(&'static str, Vec<MenuEntry>)> {
-        vec![
-            ("File", self.file_menu_entries(cx)),
-            ("Edit", self.edit_menu_entries(cx)),
-            ("View", self.view_menu_entries(cx)),
-            ("Go", self.go_menu_entries(cx)),
-            ("Tools", self.tools_menu_entries(cx)),
-            ("Help", self.help_menu_entries()),
-        ]
+    /// Entries for one top-level menu, without building the other five.
+    ///
+    /// The open dropdown is rebuilt on every frame, so building all six menus
+    /// would format ~40 shortcut hints and enumerate Open With five times for
+    /// nothing. Out-of-range indices yield an empty menu.
+    pub(super) fn menu_entries_at(&self, index: usize, cx: &Context<Self>) -> Vec<MenuEntry> {
+        match index {
+            0 => self.file_menu_entries(cx),
+            1 => self.edit_menu_entries(cx),
+            2 => self.view_menu_entries(cx),
+            3 => self.go_menu_entries(cx),
+            4 => self.tools_menu_entries(cx),
+            5 => self.help_menu_entries(),
+            _ => Vec::new(),
+        }
     }
 
     /// Open the menu at `index`, or close it when it is already open.
@@ -117,12 +130,11 @@ impl MainWindow {
     }
 
     pub(super) fn render_menu_bar(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
-        let menus = self.menu_bar_menus(cx);
         let open = self.chrome.menu_bar.map(|state| state.index);
         let bounds_sink = self.chrome.menu_bar_bounds.clone();
 
-        let mut items: Vec<AnyElement> = Vec::with_capacity(menus.len());
-        for (index, (label, _)) in menus.iter().enumerate() {
+        let mut items: Vec<AnyElement> = Vec::with_capacity(MENU_LABELS.len());
+        for (index, label) in MENU_LABELS.iter().enumerate() {
             let is_open = open == Some(index);
             let mut item = div()
                 .id(("menu-bar-item", index as u64))
@@ -153,7 +165,7 @@ impl MainWindow {
                         this.toggle_menu_bar_menu(index, cx);
                     }),
                 )
-                .child(crate::i18n::t(label));
+                .child(crate::i18n::t(*label));
             if is_open {
                 item = item
                     .bg(rgb(palette.accent))
