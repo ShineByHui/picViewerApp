@@ -11,8 +11,9 @@ const SIDEBAR_WIDTH: f32 = 64.;
 /// Square thumbnails, like Picview's filmstrip tiles.
 const TILE_SIZE: f32 = 40.;
 const TILE_GAP: f32 = 6.;
-/// Slight rounding on the unselected image itself.
-const TILE_RADIUS: f32 = 6.;
+/// Slight rounding on the unselected image itself; the guide page's recent
+/// strip uses the same radius.
+pub(super) const TILE_RADIUS: f32 = 6.;
 const CURRENT_BORDER: f32 = 2.;
 const FRAME_SIZE: f32 = TILE_SIZE + CURRENT_BORDER * 2.;
 const ITEM_HEIGHT: f32 = FRAME_SIZE + TILE_GAP;

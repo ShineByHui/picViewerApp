@@ -2,6 +2,7 @@
 //! hint, supported formats, open / default-viewer actions, a preferences
 //! entry and a strip of recent-file thumbnails.
 
+use super::sidebar::TILE_RADIUS;
 use super::*;
 
 const ICON_SIZE: f32 = 128.;
@@ -284,8 +285,7 @@ impl MainWindow {
                     .id(("empty-recent", index as u64))
                     .size(px(THUMB_SIZE))
                     .flex_none()
-                    .rounded(px(8.))
-                    .overflow_hidden()
+                    .rounded(px(TILE_RADIUS))
                     .cursor_pointer()
                     .bg(rgb(palette.control_bg))
                     .on_mouse_down(
@@ -296,26 +296,14 @@ impl MainWindow {
                         }),
                     );
                 if let Some((_, image)) = self.empty_state.thumbs.get(&path) {
-                    // Centre-crop by hand: size the img to cover the tile at
-                    // its own aspect and round the img itself, so the thumb
-                    // is neither stretched nor square-cornered.
-                    let size = image.size(0);
-                    let iw = size.width.0 as f32;
-                    let ih = size.height.0 as f32;
-                    if iw > 0.0 && ih > 0.0 {
-                        let scale = (THUMB_SIZE / iw).max(THUMB_SIZE / ih);
-                        let w = iw * scale;
-                        let h = ih * scale;
-                        tile = tile.child(
-                            img(image.clone())
-                                .absolute()
-                                .left(px((THUMB_SIZE - w) / 2.))
-                                .top(px((THUMB_SIZE - h) / 2.))
-                                .w(px(w))
-                                .h(px(h))
-                                .rounded(px(8.)),
-                        );
-                    }
+                    // Same as the sidebar: cover crops inside the img's own
+                    // bounds and the corner radii apply to the visible sprite.
+                    tile = tile.child(
+                        img(image.clone())
+                            .size(px(THUMB_SIZE))
+                            .object_fit(ObjectFit::Cover)
+                            .rounded(px(TILE_RADIUS)),
+                    );
                 }
                 row = row.child(tile);
             }
