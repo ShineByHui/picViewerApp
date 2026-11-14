@@ -41,6 +41,9 @@ pub(super) struct DocumentSession {
     pub(super) loading: bool,
     pub(super) load_token: u64,
     pub(super) load_task: Option<Task<()>>,
+    /// Background resize that prepares the incoming document's display-sized
+    /// texture before it is installed. Dropped when a newer load starts.
+    pub(super) prescale_task: Option<Task<()>>,
     pub(super) record_recents: bool,
     pub(super) deleted_files: Vec<DeletedFile>,
     pub(super) recents_dirty: bool,
@@ -76,6 +79,7 @@ impl Default for DocumentSession {
             loading: false,
             load_token: 0,
             load_task: None,
+            prescale_task: None,
             record_recents: true,
             deleted_files: Vec::new(),
             recents_dirty: false,

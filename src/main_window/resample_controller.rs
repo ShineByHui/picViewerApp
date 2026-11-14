@@ -58,6 +58,10 @@ pub(super) struct ResampleController {
     pub(super) debounce: Option<Task<()>>,
     pub(super) generation: u64,
     pub(super) last_zoom: Option<(u32, u32)>,
+    /// A new document's first display-sized texture is being built on the
+    /// background executor. Until it lands there is nothing to paint but the
+    /// full-resolution frame, which must stay off the GPU atlas.
+    pub(super) awaiting_first: bool,
 }
 
 impl ResampleController {
@@ -116,9 +120,11 @@ impl ResampleController {
         }) else {
             return;
         };
-        // A new document installs with `target == None`; that first resample is
-        // done synchronously so the image appears already scaled. Zoom changes
-        // keep the old texture on screen and resample in the background.
+        // A new document installs with `target == None`. Loads usually prescale
+        // it before the swap; this fallback builds the first texture in the
+        // background while the viewer shows its loading state, so the render
+        // thread never blocks on it. Zoom changes keep the old texture on
+        // screen and resample in the background.
         let first = self.target.is_none();
         let settings = app_state::state(cx).settings().clone();
         let display = (
@@ -136,6 +142,9 @@ impl ResampleController {
             self.set_resampled(None, cx);
             self.clear_animation_resamples(cx);
             self.target = None;
+            // Nothing to scale; paint the document frame directly instead of
+            // keeping the viewer on its loading state.
+            self.awaiting_first = false;
             return;
         };
         let smooth = crate::resample::Resample::from_filtering_enabled(settings.filtering_enabled)
@@ -147,6 +156,7 @@ impl ResampleController {
             self.set_resampled(None, cx);
             self.clear_animation_resamples(cx);
             self.target = None;
+            self.awaiting_first = false;
             return;
         }
         self.target = Some((width, height, smooth));
@@ -178,30 +188,61 @@ impl ResampleController {
         } else {
             crate::resample::Resample::Nearest
         };
-        // First paint of a new document: scale now so the image appears already
-        // sized. The full-resolution frame is never painted, so it is never
-        // uploaded to the GPU (on integrated GPUs that was ~150 MiB per image).
+        // First paint of a new document: build the display-sized texture on the
+        // background executor instead of the render thread. The full-resolution
+        // frame is still never painted, so it is never uploaded to the GPU (on
+        // integrated GPUs that was ~150 MiB per image); the viewer shows its
+        // loading state until the texture lands.
         if first {
-            let started = Instant::now();
-            let source = GpuFrame::new(source);
-            let result = crate::resample::resize_frame_image(&source, width, height, resample)
-                .map(|frame| gpu(&frame));
-            crate::log_debug!(
-                "resample still to {}x{} took {:?}",
-                width,
-                height,
-                started.elapsed()
-            );
-            if let Some(image) = result {
-                self.set_resampled(Some((key, image)), cx);
-                if let Some(document) = document {
-                    release_images(gpu_all(document.render_images()), cx);
-                }
-            }
+            self.generation = self.generation.wrapping_add(1);
+            let generation = self.generation;
+            self.awaiting_first = true;
+            let task = cx
+                .background_executor()
+                .spawn_with_priority(Priority::High, async move {
+                    let started = Instant::now();
+                    let source = GpuFrame::new(source);
+                    let result =
+                        crate::resample::resize_frame_image(&source, width, height, resample)
+                            .map(|frame| gpu(&frame));
+                    crate::log_debug!(
+                        "resample still to {}x{} took {:?}",
+                        width,
+                        height,
+                        started.elapsed()
+                    );
+                    result
+                });
+            self.task = Some(cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.resample.generation != generation {
+                        return;
+                    }
+                    this.resample.task = None;
+                    this.resample.awaiting_first = false;
+                    if let Some(image) = result {
+                        this.resample.set_resampled(Some((key, image)), cx);
+                        // The display-sized texture is what `img()` paints from
+                        // now on; the document's full-resolution texture can leave
+                        // the sprite atlas until a zoom falls back to it.
+                        if let Some(document) = this.session.document.as_ref() {
+                            release_images(gpu_all(document.render_images()), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }));
             return;
         }
         // Zoom: keep the old texture on screen and rebuild in the background.
+        // If the new document's first texture is still being built there is no
+        // old texture to keep, so stay on the loading state until one exists —
+        // painting the full-resolution frame would upload it to the atlas.
         self.generation = self.generation.wrapping_add(1);
+        if self.resampled.is_some() {
+            self.awaiting_first = false;
+        }
         let generation = self.generation;
         let task = cx
             .background_executor()
@@ -225,6 +266,7 @@ impl ResampleController {
                     return;
                 }
                 this.resample.task = None;
+                this.resample.awaiting_first = false;
                 if let Some(image) = result {
                     this.resample.set_resampled(Some((key, image)), cx);
                     // The display-sized texture is what `img()` paints from
@@ -233,8 +275,8 @@ impl ResampleController {
                     if let Some(document) = this.session.document.as_ref() {
                         release_images(gpu_all(document.render_images()), cx);
                     }
-                    cx.notify();
                 }
+                cx.notify();
             });
         }));
     }
@@ -252,6 +294,12 @@ impl ResampleController {
             if !evicted.is_empty() {
                 release_images(gpu_all(evicted), cx);
             }
+        }
+        // The first texture of a new document is being scaled in the
+        // background; painting the full-resolution frame meanwhile would upload
+        // it to the sprite atlas, which is exactly what the resample avoids.
+        if self.awaiting_first {
+            return None;
         }
         let (frame, animated, frame_index) = {
             let document = document?;
@@ -515,6 +563,7 @@ mod tests {
         assert!(resample.target.is_none());
         assert!(resample.animation.is_empty());
         assert_eq!(resample.generation, 0);
+        assert!(!resample.awaiting_first);
     }
 
     #[test]

@@ -292,7 +292,7 @@ impl MainWindow {
                 ));
             }
             viewport = viewport.child(error_view);
-        } else if self.session.loading {
+        } else if self.session.loading || self.resample.awaiting_first {
             viewport = viewport.child(
                 div()
                     .size_full()

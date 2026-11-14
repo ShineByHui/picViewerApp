@@ -185,6 +185,10 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。编排统一在
   `ResampleController`（静图与动画两路径、50ms debounce、generation 防竞态）；
+  新文档先在后台把首帧缩到显示尺寸（`install_document` 的 prescale），落地后才换图，
+  因此切换与幻灯片不会阻塞渲染线程；窗口尺寸未知或中途变化时退回后台首帧缩放
+  （`awaiting_first` 期间渲染层显示 Loading，全尺寸纹理仍不上传）。换图与代理升降级会递增
+  generation 丢弃在途结果。
   动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
   按实测重采样耗时与当前帧延迟/播放速度自适应）。
 - **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；

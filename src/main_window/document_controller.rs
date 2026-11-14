@@ -8,6 +8,23 @@ enum ScanWork {
     Scanned(Option<Folder>),
 }
 
+/// Display-sized texture built before its document is swapped in, so the
+/// previous image stays on screen until the new one is ready to paint.
+struct Prescaled {
+    key: ResampleKey,
+    target: (u32, u32, bool),
+    zoom: (u32, u32),
+    image: Arc<RenderImage>,
+}
+
+/// What [`MainWindow::first_frame_plan`] decided to build ahead of install.
+#[derive(Clone, Copy)]
+struct FirstFramePlan {
+    key: ResampleKey,
+    target: (u32, u32, bool),
+    zoom: (u32, u32),
+}
+
 impl MainWindow {
     /// Synchronously load an image. Used when opening a window so the first
     /// frame already has its image; navigation reloads in the background.
@@ -39,6 +56,8 @@ impl MainWindow {
         self.session.pending_path = Some(path.clone());
         self.session.proxy_upgrade = None;
         self.session.proxy_upgrade_failed = false;
+        // A prescale for the previous image must not land after this load.
+        self.session.prescale_task = None;
         self.set_proxy_backup(None, cx);
         if self.session.document.is_none() {
             self.session.origin = Some(DocumentOrigin::File(path.clone()));
@@ -461,9 +480,7 @@ impl MainWindow {
                         this.session.document = Some(document.clone());
                         this.service
                             .set_current_document_bytes(document.memory_estimate());
-                        this.resample.target = None;
-                        this.resample.set_resampled(None, cx);
-                        this.resample.last_zoom = None;
+                        this.reset_display_texture(cx);
                         this.resample.clear_animation_resamples(cx);
                         crate::log_debug!(
                             "full-resolution upgrade {} took {:?}",
@@ -517,9 +534,7 @@ impl MainWindow {
             release_images(gpu_all(previous.render_images()), cx);
         }
         self.service.set_current_document_bytes(bytes);
-        self.resample.target = None;
-        self.resample.set_resampled(None, cx);
-        self.resample.last_zoom = None;
+        self.reset_display_texture(cx);
         self.resample.clear_animation_resamples(cx);
         crate::log_debug!("released full-resolution pixels; back to proxy");
         cx.notify();
@@ -615,6 +630,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.session.pending_path = None;
+        self.session.prescale_task = None;
         self.session.origin = Some(DocumentOrigin::Memory {
             name: name.clone(),
             source,
@@ -697,7 +713,9 @@ impl MainWindow {
         {
             return;
         }
-        self.session.loading = false;
+        // `loading` stays set until the document is committed: the prescale
+        // step may run first, and the viewer must not fall through to the guide
+        // page while the first image is being sized.
         match result {
             Ok(document) => {
                 // The user may have rotated while the background load ran; the
@@ -717,7 +735,153 @@ impl MainWindow {
         }
     }
 
+    /// Forget the display-sized texture of the document being replaced.
+    ///
+    /// The generation bump discards a background scale still in flight for the
+    /// old document; `awaiting_first` must go with it so the next document does
+    /// not inherit a loading state it never entered.
+    fn reset_display_texture(&mut self, cx: &mut Context<Self>) {
+        self.resample.target = None;
+        self.resample.last_zoom = None;
+        self.resample.awaiting_first = false;
+        self.resample.generation = self.resample.generation.wrapping_add(1);
+        self.resample.task = None;
+        self.resample.debounce = None;
+        self.resample.set_resampled(None, cx);
+    }
+
+    /// Install a decoded document, building its display-sized texture first
+    /// when the window geometry is known.
+    ///
+    /// The resize is the step that used to block the render thread for ~90 ms
+    /// on a large photo. Running it before the swap keeps the previous image on
+    /// screen until the new one can be painted at the right size; if the window
+    /// changed meanwhile the texture is dropped and the first render rebuilds
+    /// it in the background behind the loading state.
     fn install_document(&mut self, document: ImageDocument, cx: &mut Context<Self>) {
+        let Some(plan) = self.first_frame_plan(&document, cx) else {
+            self.commit_document(document, None, cx);
+            return;
+        };
+        let Some(source) = document.first_render().map(|frame| gpu(&frame)) else {
+            self.commit_document(document, None, cx);
+            return;
+        };
+        let token = self.session.load_token;
+        let (width, height, smooth) = plan.target;
+        let resample = if smooth {
+            crate::resample::Resample::Smooth
+        } else {
+            crate::resample::Resample::Nearest
+        };
+        let started = Instant::now();
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::High, async move {
+                let source = GpuFrame::new(source);
+                let result = crate::resample::resize_frame_image(&source, width, height, resample)
+                    .map(|frame| gpu(&frame));
+                crate::log_debug!(
+                    "prescale to {}x{} took {:?}",
+                    width,
+                    height,
+                    started.elapsed()
+                );
+                result
+            });
+        self.session.prescale_task = Some(cx.spawn(async move |this, cx| {
+            let image = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.session.load_token != token {
+                    return;
+                }
+                this.session.prescale_task = None;
+                // Only reuse the texture when the fit still matches; otherwise
+                // the first render rebuilds it in the background.
+                let prescaled = image.and_then(|image| {
+                    let zoom =
+                        this.current_fit_key(document.meta.width, document.meta.height, cx)?;
+                    (zoom == plan.zoom).then_some(Prescaled {
+                        key: plan.key,
+                        target: plan.target,
+                        zoom: plan.zoom,
+                        image,
+                    })
+                });
+                this.commit_document(document, prescaled, cx);
+            });
+        }));
+    }
+
+    /// Fit key the next render will compute for a document of this size.
+    fn current_fit_key(&self, width: u32, height: u32, cx: &Context<Self>) -> Option<(u32, u32)> {
+        let (view_width, view_height) = self.chrome.last_viewport_size?;
+        let scale_factor = self.chrome.last_scale_factor;
+        let settings = app_state::state(cx).settings();
+        let fit = crate::viewport::fit_scale(
+            view_width,
+            view_height,
+            width as f32,
+            height as f32,
+            settings.crop_mode,
+            settings.past_actual_size_enabled,
+            scale_factor,
+        );
+        Some((fit.to_bits(), scale_factor.to_bits()))
+    }
+
+    /// Display-sized texture to build before installing `document`, if the
+    /// current window geometry allows it.
+    fn first_frame_plan(
+        &self,
+        document: &ImageDocument,
+        cx: &Context<Self>,
+    ) -> Option<FirstFramePlan> {
+        // Animations pre-resample frames on their own path, and a window that
+        // is about to resize would make the texture stale immediately.
+        if document.meta.frames > 1 || self.should_resize_window(cx) {
+            return None;
+        }
+        let settings = app_state::state(cx).settings();
+        let zoom = self.current_fit_key(document.meta.width, document.meta.height, cx)?;
+        let fit = f32::from_bits(zoom.0);
+        let scale_factor = f32::from_bits(zoom.1);
+        let (width, height) = crate::resample::target_size(
+            document.meta.width,
+            document.meta.height,
+            (
+                document.meta.width as f32 * fit * scale_factor,
+                document.meta.height as f32 * fit * scale_factor,
+            ),
+            settings.scaling_enabled,
+            settings.scaling_two_enabled,
+            fit,
+        )?;
+        let smooth = crate::resample::Resample::from_filtering_enabled(settings.filtering_enabled)
+            == crate::resample::Resample::Smooth;
+        // Magnifying with the smooth kernel only double-blurs what the GPU
+        // already interpolates; the first render skips it for the same reason.
+        if width > document.meta.width && height > document.meta.height && smooth {
+            return None;
+        }
+        Some(FirstFramePlan {
+            key: ResampleKey {
+                frame: 0,
+                width,
+                height,
+                smooth,
+            },
+            target: (width, height, smooth),
+            zoom,
+        })
+    }
+
+    fn commit_document(
+        &mut self,
+        document: ImageDocument,
+        prescaled: Option<Prescaled>,
+        cx: &mut Context<Self>,
+    ) {
         // Loaders apply the persisted rotation before handing the document over
         // (see `open_path` / `set_image`), so no pixel work happens here.
         let settings = app_state::state(cx).settings().clone();
@@ -739,11 +903,18 @@ impl MainWindow {
         self.service
             .set_current_document_bytes(document.memory_estimate());
         // The display-sized texture and its target belonged to the previous
-        // document; the first render rebuilds them synchronously so the new
-        // image appears already scaled (the full-resolution frame is never
-        // painted / uploaded to the GPU).
-        self.resample.target = None;
-        self.resample.last_zoom = None;
+        // document. The first render starts a background resize (the viewer
+        // shows its loading state until the texture lands).
+        self.reset_display_texture(cx);
+        if let Some(prescaled) = prescaled {
+            // Built while the previous document was still on screen, so the
+            // swap below paints the new image directly instead of a loading
+            // gap. The full-resolution frames were never painted.
+            self.resample.target = Some(prescaled.target);
+            self.resample.resampled = Some((prescaled.key, prescaled.image));
+            self.resample.last_zoom = Some(prescaled.zoom);
+            release_images(gpu_all(document.render_images()), cx);
+        }
         self.reset_animation(cx);
         self.viewport.view = ViewState::default();
         self.chrome.pending_window_resize = self.should_resize_window(cx);
@@ -828,6 +999,9 @@ impl MainWindow {
         }
         self.set_proxy_backup(None, cx);
         self.service.set_current_document_bytes(0);
+        // Nothing will paint the new document, so drop a resize still in
+        // flight for it instead of letting it land after the error screen.
+        self.reset_display_texture(cx);
         self.stop_animation(cx);
         self.playback.animation_buffering = false;
         self.session.image_error = Some(error);

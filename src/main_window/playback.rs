@@ -148,11 +148,12 @@ impl MainWindow {
         self.playback.active = false;
         self.playback.task = None;
         // A step load still decoding would install its image after the stop
-        // and block the UI thread with the new document's first, synchronous
-        // resample — the stop then feels delayed by a whole decode. Drop it
-        // (and any proxy upgrade it triggered) instead of waiting it out.
+        // and hold the viewer in the new document's loading state — the stop
+        // then feels delayed by a whole decode. Drop it (and any proxy upgrade
+        // it triggered) instead of waiting it out.
         if self.session.loading && self.playback.step_token == Some(self.session.load_token) {
             self.session.load_task = None;
+            self.session.prescale_task = None;
             self.session.loading = false;
             self.session.pending_path = None;
             self.session.proxy_upgrade = None;

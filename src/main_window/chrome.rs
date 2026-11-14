@@ -14,6 +14,12 @@ pub(super) struct WindowChrome {
     pub(super) pending_geometry: Option<crate::settings::WindowGeometry>,
     pub(super) geometry_save_task: Option<Task<()>>,
     pub(super) last_window_bounds: Option<(f32, f32, f32, f32)>,
+    /// Content area of the last rendered frame (logical pixels) and its scale
+    /// factor. A load uses these to build its display-sized texture before the
+    /// document is swapped in, so the previous image stays on screen until the
+    /// new one is ready.
+    pub(super) last_viewport_size: Option<(f32, f32)>,
+    pub(super) last_scale_factor: f32,
     pub(super) pending_window_resize: bool,
     pub(super) first_image_loaded: bool,
     pub(super) launched_with_image: bool,
@@ -36,6 +42,8 @@ impl Default for WindowChrome {
             pending_geometry: None,
             geometry_save_task: None,
             last_window_bounds: None,
+            last_viewport_size: None,
+            last_scale_factor: 1.0,
             pending_window_resize: false,
             first_image_loaded: false,
             launched_with_image: false,
@@ -134,6 +142,11 @@ impl MainWindow {
         }
 
         let viewport_size = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        self.chrome.last_viewport_size = Some((
+            viewport_size.width.as_f32(),
+            viewport_size.height.as_f32(),
+        ));
+        self.chrome.last_scale_factor = window.scale_factor();
         if let Some((image_width, image_height)) = self
             .session
             .document
@@ -171,9 +184,10 @@ impl MainWindow {
             self.maybe_downgrade_proxy(zoom, scale_factor, cx);
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
             if self.resample.last_zoom != Some(zoom_key) {
-                // A new document (last_zoom was reset) scales synchronously so
-                // the image is never painted at full resolution; later zoom
-                // changes debounce and resample in the background.
+                // A new document (last_zoom was reset) builds its first texture
+                // in the background; loads normally prescale it before the
+                // swap, so this only runs when the window changed meanwhile.
+                // Later zoom changes debounce and resample in the background.
                 let first = self.resample.last_zoom.is_none();
                 self.resample.last_zoom = Some(zoom_key);
                 if first {
