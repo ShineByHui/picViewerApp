@@ -181,7 +181,10 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   在 2x 屏上是 320×320）。JPEG 走 DCT 缩放、非隔行 PNG 走行流式，和不存在的「整图解码再缩到
   40 px」相比少了两个数量级的像素；GIF/WebP/APNG 只解第一帧，不进动画/懒解码机制；SVG 按预算
   边长栅格化（不是查看器的 4096 px）。其它格式仍整帧解码后缩到预算（上游缺缩放 API），
-  但落地的文档只有磁贴大小。
+  但落地的文档只有磁贴大小。缓存采用「命中即信任」：本地目录只在窗口重新聚焦或 2 秒定时器
+  触发时批量校验 mtime，网络卷跳过定时校验（由 Reload 兜底），新进入可视范围的项在入队时
+  校验一次；稳定浏览/动画播放时每帧零系统调用。缓存本体用 `Rc<RefCell>` 共享，
+  渲染不再每帧深拷贝 `PathBuf`。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。编排统一在
   `ResampleController`（静图与动画两路径、50ms debounce、generation 防竞态）；

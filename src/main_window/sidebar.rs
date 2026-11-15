@@ -26,11 +26,17 @@ const KEEP_MARGIN: usize = 60;
 /// Concurrent thumbnail decodes; full-resolution decodes of large photos are
 /// memory-hungry, so the strip feeds itself a few at a time.
 const MAX_INFLIGHT: usize = 4;
+/// How often cached tiles are re-checked against the filesystem. Between
+/// ticks (and while the window is inactive) a cache hit needs no `stat`, so
+/// the steady state does no disk I/O at all.
+const REVALIDATE_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Per-window thumbnail cache and scroll state for the sidebar.
 #[derive(Default)]
 pub(super) struct SidebarController {
-    thumbs: HashMap<PathBuf, (std::time::SystemTime, Arc<RenderImage>)>,
+    /// Shared with the render closure: cloning the map every frame would copy
+    /// one `PathBuf` per cached tile.
+    thumbs: Rc<RefCell<HashMap<PathBuf, (std::time::SystemTime, Arc<RenderImage>)>>>,
     pending: HashSet<PathBuf>,
     /// Snapshot of the folder order the tiles are rendered in.
     entries: Rc<Vec<PathBuf>>,
@@ -41,13 +47,25 @@ pub(super) struct SidebarController {
     scroll: gpui_kit::UniformListScrollHandle,
     last_index: Option<usize>,
     last_range: Option<(usize, usize)>,
+    /// Last time cached mtimes were checked against the filesystem.
+    last_validation: Option<Instant>,
+    /// Whether the window was active on the previous sync, so regaining focus
+    /// revalidates once instead of waiting for the timer.
+    was_active: bool,
+    /// Folder lives on a network volume: skip periodic revalidation, where a
+    /// burst of stats would stall the UI thread for hundreds of milliseconds.
+    network: bool,
 }
 
 impl SidebarController {
     fn clear(&mut self, cx: &mut Context<MainWindow>) {
-        if !self.thumbs.is_empty() {
-            let images: Vec<Arc<RenderImage>> =
-                self.thumbs.drain().map(|(_, (_, image))| image).collect();
+        let images: Vec<Arc<RenderImage>> = self
+            .thumbs
+            .borrow_mut()
+            .drain()
+            .map(|(_, (_, image))| image)
+            .collect();
+        if !images.is_empty() {
             release_images(images, cx);
         }
         self.pending.clear();
@@ -57,7 +75,20 @@ impl SidebarController {
         self.enabled = false;
         self.last_index = None;
         self.last_range = None;
+        self.last_validation = None;
+        self.was_active = false;
+        self.network = false;
     }
+}
+
+/// Whether cached tile mtimes should be checked against the filesystem again.
+///
+/// Cache hits are trusted between ticks: a steady viewer, a slideshow or an
+/// animation playing at 60 fps otherwise issues one `stat` per visible tile per
+/// frame, which on SMB/NFS can stall the whole window.
+fn revalidation_due(focus_gained: bool, last: Option<Instant>, now: Instant) -> bool {
+    focus_gained
+        || last.is_none_or(|checked| now.saturating_duration_since(checked) >= REVALIDATE_INTERVAL)
 }
 
 /// The plain scroll handle inside a uniform list handle, for offset/bounds.
@@ -111,8 +142,9 @@ impl MainWindow {
         }
         if !self.sidebar.enabled {
             self.sidebar.enabled = true;
-            // Re-show: land back on the current image.
+            // Re-show: land back on the current image and re-check mtimes once.
             self.sidebar.last_index = None;
+            self.sidebar.last_validation = None;
         }
 
         let identity_changed = self.sidebar.dir != dir
@@ -122,13 +154,14 @@ impl MainWindow {
         if identity_changed {
             if self.sidebar.dir != dir {
                 // Another folder: the old tiles are useless, free them.
-                if !self.sidebar.thumbs.is_empty() {
-                    let images: Vec<Arc<RenderImage>> = self
-                        .sidebar
-                        .thumbs
-                        .drain()
-                        .map(|(_, (_, image))| image)
-                        .collect();
+                let images: Vec<Arc<RenderImage>> = self
+                    .sidebar
+                    .thumbs
+                    .borrow_mut()
+                    .drain()
+                    .map(|(_, (_, image))| image)
+                    .collect();
+                if !images.is_empty() {
                     release_images(images, cx);
                 }
                 self.sidebar.pending.clear();
@@ -144,6 +177,11 @@ impl MainWindow {
                 .collect();
             self.sidebar.entries = Rc::new(entries);
             self.sidebar.dir = dir;
+            self.sidebar.network = self
+                .sidebar
+                .dir
+                .as_ref()
+                .is_some_and(|dir| crate::platform::current().is_network_path(dir));
             self.sidebar.generation = generation;
             self.sidebar.last_index = None;
             self.sidebar.last_range = None;
@@ -170,23 +208,23 @@ impl MainWindow {
             self.sidebar.last_range = Some((top, bottom));
             let keep_from = top.saturating_sub(KEEP_MARGIN);
             let keep_to = (bottom + KEEP_MARGIN).min(len);
-            let stale: Vec<PathBuf> = self
-                .sidebar
-                .thumbs
+            let index_of = &self.sidebar.index_of;
+            let mut thumbs = self.sidebar.thumbs.borrow_mut();
+            let stale: Vec<PathBuf> = thumbs
                 .keys()
                 .filter(|path| {
-                    self.sidebar
-                        .index_of
-                        .get(*path)
-                        .is_some_and(|index| (*index < keep_from || *index >= keep_to) && *index != current)
+                    index_of.get(*path).is_some_and(|index| {
+                        (*index < keep_from || *index >= keep_to) && *index != current
+                    })
                 })
                 .cloned()
                 .collect();
-            if !stale.is_empty() {
-                let images: Vec<Arc<RenderImage>> = stale
-                    .iter()
-                    .filter_map(|path| self.sidebar.thumbs.remove(path).map(|(_, image)| image))
-                    .collect();
+            let images: Vec<Arc<RenderImage>> = stale
+                .iter()
+                .filter_map(|path| thumbs.remove(path).map(|(_, image)| image))
+                .collect();
+            drop(thumbs);
+            if !images.is_empty() {
                 release_images(images, cx);
             }
         }
@@ -209,20 +247,54 @@ impl MainWindow {
         // camera originals would otherwise decode hundreds of megapixels just
         // to fill a strip of 40 px squares.
         let thumb_pixels = crate::image_document::thumbnail_budget(device_width.max(device_height));
+        // A cache hit needs no filesystem check: revalidate only when the
+        // window regains focus or the timer ticks, so a steady viewer (or an
+        // animation playing at 60 fps) does no `stat` at all. New tiles are
+        // always validated because they are not cached yet. Network shares skip
+        // periodic revalidation entirely: a burst of stats there is slow enough
+        // to freeze the window, and Reload re-reads the folder on demand.
+        let active = window.is_window_active();
+        let focus_gained = active && !self.sidebar.was_active;
+        self.sidebar.was_active = active;
+        let now = Instant::now();
+        let revalidate = !self.sidebar.network
+            && revalidation_due(focus_gained, self.sidebar.last_validation, now);
+        if revalidate {
+            self.sidebar.last_validation = Some(now);
+        }
         for index in top..bottom {
             if self.sidebar.pending.len() >= MAX_INFLIGHT {
                 break;
             }
+            if self.sidebar.pending.contains(&self.sidebar.entries[index]) {
+                continue;
+            }
+            if !revalidate
+                && self
+                    .sidebar
+                    .thumbs
+                    .borrow()
+                    .contains_key(&self.sidebar.entries[index])
+            {
+                continue;
+            }
             let path = self.sidebar.entries[index].clone();
             let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
+                // The file vanished (or became unreadable) while cached: drop
+                // the tile instead of keeping a thumbnail for a missing file.
+                let previous = self.sidebar.thumbs.borrow_mut().remove(&path);
+                if let Some((_, previous)) = previous {
+                    release_images(vec![previous], cx);
+                }
                 continue;
             };
-            if self
+            let cached = self
                 .sidebar
                 .thumbs
+                .borrow()
                 .get(&path)
-                .is_some_and(|(mtime, _)| *mtime == modified)
-            {
+                .is_some_and(|(mtime, _)| *mtime == modified);
+            if cached {
                 continue;
             }
             if !self.sidebar.pending.insert(path.clone()) {
@@ -258,9 +330,12 @@ impl MainWindow {
                 let _ = this.update(cx, |this, cx| {
                     this.sidebar.pending.remove(&path);
                     if let Some(image) = result {
-                        if let Some((_, previous)) =
-                            this.sidebar.thumbs.insert(path, (modified, image))
-                        {
+                        let previous = this
+                            .sidebar
+                            .thumbs
+                            .borrow_mut()
+                            .insert(path, (modified, image));
+                        if let Some((_, previous)) = previous {
                             release_images(vec![previous], cx);
                         }
                         cx.notify();
@@ -334,12 +409,13 @@ impl MainWindow {
                     if !is_current {
                         tile = tile.hover(move |style| style.bg(gpui_kit::rgba(hover_border)));
                     }
-                    if let Some((_, image)) = thumbs.get(path) {
+                    let thumb = thumbs.borrow().get(path).map(|(_, image)| image.clone());
+                    if let Some(image) = thumb {
                         // Cover crops inside the img's own bounds and the
                         // corner radii apply to the visible sprite, so the
                         // rounding survives the crop.
                         tile = tile.child(
-                            img(image.clone())
+                            img(image)
                                 .size(px(TILE_SIZE))
                                 .object_fit(ObjectFit::Cover)
                                 .rounded(px(TILE_RADIUS)),
@@ -478,5 +554,23 @@ mod tests {
         assert_eq!(mix(0x000000, 0xFFFFFF, 0.0), 0x000000);
         assert_eq!(mix(0x000000, 0xFFFFFF, 1.0), 0xFFFFFF);
         assert_eq!(mix(0x212121, 0xFFFFFF, 0.04), 0x2A2A2A);
+    }
+
+    #[test]
+    fn cached_tiles_revalidate_on_focus_or_interval_only() {
+        let now = Instant::now();
+        assert!(revalidation_due(false, None, now));
+        assert!(revalidation_due(true, Some(now), now));
+        assert!(!revalidation_due(false, Some(now), now));
+        assert!(!revalidation_due(
+            false,
+            Some(now),
+            now + REVALIDATE_INTERVAL / 2
+        ));
+        assert!(revalidation_due(
+            false,
+            Some(now),
+            now + REVALIDATE_INTERVAL
+        ));
     }
 }

@@ -120,6 +120,8 @@
   （按 path+mtime 缓存，滚出范围释放纹理；隐藏时保留缓存、重开即现并定位回当前图，
   仅空态与换文件夹释放）；缩略图按磁贴尺寸解码（`ImageDocument::load_thumbnail`：JPEG DCT、
   非隔行 PNG 行流式，预算 = 4× 设备边长平方），不整图解码；动画只取第一帧；
+  缓存命中不再逐帧 `stat`（本地目录只在窗口聚焦、2 秒定时或新进入可视范围时校验，
+  网络卷跳过定时校验、由 Reload 兜底），`thumbs` 用 `Rc<RefCell>` 与渲染共享、不再每帧深拷贝；
   自绘细滚动条。开关三处同步：底部快捷栏 panel-left
   按钮（激活亮青蓝）、View 菜单可勾选 Sidebar、Settings → Window，`sidebarenabled` 持久化。
 
