@@ -41,6 +41,15 @@ pub(super) struct SidebarController {
     /// one `PathBuf` per cached tile.
     thumbs: ThumbCache,
     pending: HashSet<PathBuf>,
+    /// Files whose thumbnail decode failed (or that could not be read), keyed
+    /// by the mtime at the failure. `None` means stat itself failed. Skipped
+    /// until the mtime changes or the folder is re-read, so one corrupt file
+    /// cannot trigger a decode attempt on every frame.
+    failed: HashMap<PathBuf, Option<std::time::SystemTime>>,
+    /// Thumbnail decode attempts so far, for the failure-retry regression
+    /// test. Intentionally a lifetime counter: `clear()` does not reset it,
+    /// tests compare before/after readings.
+    thumb_attempts: u64,
     /// Snapshot of the folder order the tiles are rendered in.
     entries: Rc<Vec<PathBuf>>,
     index_of: HashMap<PathBuf, usize>,
@@ -72,6 +81,7 @@ impl SidebarController {
             release_images(images, cx);
         }
         self.pending.clear();
+        self.failed.clear();
         self.entries = Rc::new(Vec::new());
         self.index_of.clear();
         self.dir = None;
@@ -178,6 +188,7 @@ impl MainWindow {
                 .enumerate()
                 .map(|(index, path)| (path.clone(), index))
                 .collect();
+            self.sidebar.failed.clear();
             self.sidebar.entries = Rc::new(entries);
             self.sidebar.dir = dir;
             self.sidebar.network = self
@@ -227,6 +238,11 @@ impl MainWindow {
                 .filter_map(|path| thumbs.remove(path).map(|(_, image)| image))
                 .collect();
             drop(thumbs);
+            self.sidebar.failed.retain(|path, _| {
+                index_of.get(path).is_some_and(|index| {
+                    *index == current || (*index >= keep_from && *index < keep_to)
+                })
+            });
             if !images.is_empty() {
                 release_images(images, cx);
             }
@@ -269,19 +285,22 @@ impl MainWindow {
             if self.sidebar.pending.len() >= MAX_INFLIGHT {
                 break;
             }
-            if self.sidebar.pending.contains(&self.sidebar.entries[index]) {
+            let path_ref = &self.sidebar.entries[index];
+            if self.sidebar.pending.contains(path_ref) {
                 continue;
             }
+            // A file that failed to decode (or disappeared) is not retried on
+            // every frame: the failure is remembered until its mtime changes
+            // or the folder is re-read. A revalidation tick only re-stats the
+            // file so a changed mtime can lift the block; it never retries a
+            // decode while the mtime is unchanged.
             if !revalidate
-                && self
-                    .sidebar
-                    .thumbs
-                    .borrow()
-                    .contains_key(&self.sidebar.entries[index])
+                && (self.sidebar.thumbs.borrow().contains_key(path_ref)
+                    || self.sidebar.failed.contains_key(path_ref))
             {
                 continue;
             }
-            let path = self.sidebar.entries[index].clone();
+            let path = path_ref.clone();
             let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
                 // The file vanished (or became unreadable) while cached: drop
                 // the tile instead of keeping a thumbnail for a missing file.
@@ -289,8 +308,12 @@ impl MainWindow {
                 if let Some((_, previous)) = previous {
                     release_images(vec![previous], cx);
                 }
+                self.sidebar.failed.insert(path, None);
                 continue;
             };
+            if self.sidebar.failed.get(&path) == Some(&Some(modified)) {
+                continue;
+            }
             let cached = self
                 .sidebar
                 .thumbs
@@ -303,6 +326,11 @@ impl MainWindow {
             if !self.sidebar.pending.insert(path.clone()) {
                 continue;
             }
+            // The old failure record is void now: a decode is in flight and
+            // its callback will either remove the record or overwrite it with
+            // the new mtime.
+            self.sidebar.failed.remove(&path);
+            self.sidebar.thumb_attempts = self.sidebar.thumb_attempts.wrapping_add(1);
             let background_path = path.clone();
             let task = cx
                 .background_executor()
@@ -333,6 +361,7 @@ impl MainWindow {
                 let _ = this.update(cx, |this, cx| {
                     this.sidebar.pending.remove(&path);
                     if let Some(image) = result {
+                        this.sidebar.failed.remove(&path);
                         let previous = this
                             .sidebar
                             .thumbs
@@ -342,11 +371,28 @@ impl MainWindow {
                             release_images(vec![previous], cx);
                         }
                         cx.notify();
+                    } else {
+                        // Remember the failure so the next frames skip it.
+                        this.sidebar.failed.insert(path, Some(modified));
                     }
                 });
             })
             .detach();
         }
+    }
+
+    /// Thumbnail decode attempts so far. Used by UI tests to assert that a
+    /// corrupt file is not retried on every frame.
+    #[doc(hidden)]
+    pub fn sidebar_thumbnail_attempts(&self) -> u64 {
+        self.sidebar.thumb_attempts
+    }
+
+    /// Files whose thumbnail decode is currently marked as failed. Used by UI
+    /// tests together with [`Self::sidebar_thumbnail_attempts`].
+    #[doc(hidden)]
+    pub fn sidebar_thumbnail_failures(&self) -> usize {
+        self.sidebar.failed.len()
     }
 
     /// The left thumbnail strip, or None while disabled / without a folder.

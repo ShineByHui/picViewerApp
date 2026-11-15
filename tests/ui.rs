@@ -186,6 +186,70 @@ async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn corrupt_thumbnail_is_not_retried_every_frame(cx: &mut TestAppContext) {
+    let dir = temp_dir("thumb-fail");
+    let good = dir.join("good.png");
+    let broken = dir.join("broken.png");
+    write_png(&good, [200, 20, 20, 255]);
+    write_png(&broken, [20, 200, 20, 255]);
+    // Keep a valid PNG header but truncate the pixel data: the folder scan
+    // accepts it, the thumbnail decode fails.
+    let bytes = std::fs::read(&broken).unwrap();
+    std::fs::write(&broken, &bytes[..bytes.len().min(40)]).unwrap();
+
+    // SAFETY: set before any state reads the config dir, like every other
+    // test in this file; they must not run in parallel.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, good.clone());
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
+    // The sidebar only decodes while a frame is drawn: pump frames until the
+    // corrupt file's decode has failed and been remembered. `wait_until`
+    // parks the executor between draws so background failures land.
+    wait_until(cx, |cx| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| view.read(cx).sidebar_thumbnail_failures()) >= 1
+    });
+    // Both tiles were really scheduled (good decoded, broken failed): this
+    // proves the corrupt file was attempted once, not silently skipped.
+    let attempts = cx.update(|cx| view.read(cx).sidebar_thumbnail_attempts());
+    assert!(attempts >= 2, "both tiles should be attempted ({attempts})");
+
+    // Further frames must reuse the remembered failure instead of starting a
+    // new decode for the corrupt file every time.
+    for _ in 0..6 {
+        cx.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).sidebar_thumbnail_attempts()),
+        attempts,
+        "a failed thumbnail must not be retried on every frame"
+    );
+}
+
+#[gpui::test]
 async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     let dir = temp_dir("next");
     let a = dir.join("a.png");

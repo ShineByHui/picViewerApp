@@ -14,6 +14,12 @@ const RECENT_LIMIT: usize = 10;
 pub(super) struct EmptyStateController {
     thumbs: HashMap<PathBuf, (std::time::SystemTime, Arc<RenderImage>)>,
     pending: HashSet<PathBuf>,
+    /// Recent files whose thumbnail failed to decode, keyed by the mtime at
+    /// the failure. Not retried until the file changes or the recent list
+    /// changes, so one corrupt file cannot trigger a decode every frame.
+    failed: HashMap<PathBuf, std::time::SystemTime>,
+    /// Recent paths seen on the previous sync; a change resets `failed`.
+    last_paths: Vec<PathBuf>,
 }
 
 /// The bundled app icon, decoded and downscaled once per process and color
@@ -77,7 +83,11 @@ impl MainWindow {
             return;
         }
         let recents = app_state::state(cx).prefs.recents.clone();
-        if recents.is_empty() {
+        let paths: Vec<PathBuf> = grouped_recents(&recents)
+            .into_iter()
+            .map(|recent| PathBuf::from(&recent.path))
+            .collect();
+        if paths.is_empty() {
             if !self.empty_state.thumbs.is_empty() {
                 let images: Vec<Arc<RenderImage>> = self
                     .empty_state
@@ -87,17 +97,34 @@ impl MainWindow {
                     .collect();
                 release_images(images, cx);
             }
+            self.empty_state.failed.clear();
+            self.empty_state.last_paths.clear();
             return;
+        }
+        if paths != self.empty_state.last_paths {
+            self.empty_state.last_paths = paths.clone();
+            self.empty_state.failed.clear();
         }
         let mode = color_mode(cx);
         let device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
         // Same rule as the sidebar strip: decode at tile size, not full size.
         let thumb_pixels = crate::image_document::thumbnail_budget(device);
-        for recent in grouped_recents(&recents) {
-            let path = PathBuf::from(&recent.path);
+        for path in paths {
+            // The guide page lists at most ten local paths, so a per-frame
+            // stat is cheap; the expensive part is the decode, which the
+            // mtime checks below keep from repeating for cached files and
+            // corrupt files alike.
             let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
+                // Missing or unreadable: the recent list points at history,
+                // so keep showing the cached tile (opening it reports the
+                // error). The sidebar drops its tile instead, but it mirrors
+                // a live directory listing.
                 continue;
             };
+            if self.empty_state.failed.get(&path) == Some(&modified) {
+                // Failed to decode at this mtime: skip until the file changes.
+                continue;
+            }
             if self
                 .empty_state
                 .thumbs
@@ -138,12 +165,17 @@ impl MainWindow {
                 let _ = this.update(cx, |this, cx| {
                     this.empty_state.pending.remove(&path);
                     if let Some(image) = result {
+                        this.empty_state.failed.remove(&path);
                         if let Some((_, previous)) =
                             this.empty_state.thumbs.insert(path, (modified, image))
                         {
                             release_images(vec![previous], cx);
                         }
                         cx.notify();
+                    } else {
+                        // Remember the failure at this mtime so later frames
+                        // skip the file until it changes.
+                        this.empty_state.failed.insert(path, modified);
                     }
                 });
             })
