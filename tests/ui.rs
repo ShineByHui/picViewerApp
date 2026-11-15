@@ -258,8 +258,8 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     write_png(&b, [0, 0, 255, 255]);
 
     // Keep the global preferences away from the real user config.
-    // SAFETY: this test binary runs a single test, so nothing else reads the
-    // environment while it is being mutated.
+    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
+    // to 1), so nothing else reads the environment while it is being mutated.
     unsafe {
         std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
     }
@@ -484,8 +484,8 @@ async fn context_menu_keyboard_navigation(cx: &mut TestAppContext) {
     write_png(&a, [255, 0, 0, 255]);
     write_png(&b, [0, 0, 255, 255]);
 
-    // SAFETY: this test binary runs a single test, so nothing else reads the
-    // environment while it is being mutated.
+    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
+    // to 1), so nothing else reads the environment while it is being mutated.
     unsafe {
         std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
     }

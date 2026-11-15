@@ -1,0 +1,5 @@
+# Test binaries set process-global environment variables
+# (PICVIEWER_CONFIG_DIR in tests/ui.rs), so tests must not run in parallel
+# within one process. CLI `--test-threads` overrides this value if ever needed.
+[env]
+RUST_TEST_THREADS = "1"
