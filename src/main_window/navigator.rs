@@ -198,6 +198,14 @@ impl MainWindow {
             self.navigator.set_thumb(None, cx);
             return;
         }
+        if self.playback.active {
+            // The navigator is hidden while a slideshow runs; rebuilding its
+            // thumbnail would only resample frames for an invisible image.
+            // Dropping the stale thumb also frees its texture; the first sync
+            // after the slideshow stops rebuilds it.
+            self.navigator.set_thumb(None, cx);
+            return;
+        }
         let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         let (display_width, display_height) = self
             .viewport
