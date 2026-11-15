@@ -210,7 +210,8 @@
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
 | 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
-| 安全 | 剪贴板/下载已改为内存解码；`fuzz/` 已有解码目标，但尚未纳入 CI 长跑 |
+| 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
+| 安全 | 剪贴板/下载已改为内存解码；`fuzz/decode` 覆盖各解码路径，`fuzz/README.md` 有长跑命令；因 CI 不排期，目前只能手动跑，建议发版前跑一轮 |
 | 自动发布 | 暂缓：签名/公证与自动发布流程尚未排期；安装包脚本（Inno Setup/dmg/deb）已落地，仅本机手动运行 |
 
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：

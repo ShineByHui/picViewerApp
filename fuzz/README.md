@@ -17,6 +17,7 @@ Useful seeds:
 cargo +nightly fuzz run decode -- docs/demo.jpg
 ```
 
-Longer campaigns can run in a nightly CI job. Findings are saved under
+Longer campaigns are manual (CI is not scheduled): run an overnight
+`-max_total_time` locally before a release. Findings are saved under
 `fuzz/artifacts/decode/`; add a minimized input as a normal regression test in
 `crates/core/src/image_document/` before deleting it.

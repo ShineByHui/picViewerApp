@@ -18,6 +18,9 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
     shortcuts.rs     36 条快捷键表与 Settings 显示名（键位格式化在应用侧 shortcut_format）
     settings.rs      qView 设置项与 JSON 持久化
     image_document/  门面、加载编排、元数据/探测/静态/动画/特殊格式解码
+      mod.rs         ImageDocument 门面、变换与对外 API
+      load.rs        文件/内存解码编排（代理、动画、缩略图预算、颜色管线）
+      tests.rs       解码/变换/代理/缩略图单测
       apng.rs        APNG 分块解析/合成/按需解码
       png_stream.rs  PNG 行流式 box 平均直产代理（非隔行、无旋转）
       color.rs       ICC 解析、Display P3 工作色域、qcms 变换链
@@ -25,7 +28,7 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
     resample.rs      缩放重采样双后端
     i18n.rs          翻译表加载与查找，返回 Arc<str>（词表在 crates/core/assets/i18n/*.json）
     viewport.rs      适配/缩放/平移数学
-    folder.rs        目录扫描、排序、前后导航
+    folder.rs        目录扫描、排序、前后导航（单测在 folder/tests.rs）
     platform/        Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框/Open With
     migration.rs     macOS qView 偏好首次启动迁移
     logging.rs       PICVIEWER_LOG 分级日志与 log_* 宏

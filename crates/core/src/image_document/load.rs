@@ -1,0 +1,523 @@
+//! Decode orchestration: metadata probe, proxy / animation / special-format
+//! paths, thumbnail sizing and the color pipeline.
+//!
+//! Split out of `mod.rs` so the document facade stays readable; per-format
+//! decoding lives in the sibling modules.
+
+use super::*;
+
+/// Byte source for a decode. `Bytes` is for images already in memory
+/// (clipboard, downloads, tests); `path` is still used for the display name,
+/// format hints and the document path.
+enum ImageSource<'a> {
+    File { path: &'a Path },
+    Bytes { path: &'a Path, bytes: &'a [u8] },
+}
+
+impl ImageDocument {
+    /// Decode an image with color conversion disabled.
+    pub fn load(path: &Path) -> Result<Self, ImageError> {
+        Self::load_with(path, ColorSpaceMode::Disabled)
+    }
+
+    /// Decode an image, converting into `mode`'s target color space when the
+    /// decoder exposes an ICC profile.
+    pub fn load_with(path: &Path, mode: ColorSpaceMode) -> Result<Self, ImageError> {
+        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, None, true)
+            .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
+    /// Same as [`ImageDocument::load_with`], but reuses a header probe the
+    /// caller already performed (preloading probes for size before decoding).
+    pub fn load_with_known_meta(
+        path: &Path,
+        mode: ColorSpaceMode,
+        meta: ImageMeta,
+    ) -> Result<Self, ImageError> {
+        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, Some(meta), true)
+            .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
+    /// Decode without the proxy path; used to restore full detail for export,
+    /// copy and the zoom-triggered upgrade.
+    pub fn load_full(path: &Path, mode: ColorSpaceMode) -> Result<Self, ImageError> {
+        Self::load_with_inner(path, mode, DEFAULT_LAZY_THRESHOLD, None, false)
+            .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
+    /// Decode only what a thumbnail tile needs.
+    ///
+    /// `max_pixels` is the pixel budget of the tile (see
+    /// [`thumbnail_budget`]). JPEG goes through reduced DCT scaling and PNG
+    /// through row streaming, so the full-resolution buffer never exists;
+    /// other formats decode their first frame and are then downscaled.
+    /// Animated files produce a single still frame — a strip of tiles never
+    /// plays them.
+    pub fn load_thumbnail(
+        path: &Path,
+        mode: ColorSpaceMode,
+        max_pixels: u64,
+    ) -> Result<Self, ImageError> {
+        Self::load_from_source(
+            ImageSource::File { path },
+            mode,
+            DEFAULT_LAZY_THRESHOLD,
+            None,
+            true,
+            Some(max_pixels.max(1)),
+        )
+        .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
+    /// `lazy_threshold` is the decoded size above which an animated GIF/WebP is
+    /// decoded on demand instead of fully materialised. Tests lower it to
+    /// exercise the lazy path with tiny fixtures.
+    #[cfg(test)]
+    pub(super) fn load_with_threshold(
+        path: &Path,
+        mode: ColorSpaceMode,
+        lazy_threshold: u64,
+    ) -> Result<Self, ImageError> {
+        Self::load_with_inner(path, mode, lazy_threshold, None, true)
+    }
+
+    /// Decode bytes that are already in memory. The file at `path` is never
+    /// opened; the path only supplies the name and format hints.
+    pub fn load_from_bytes(
+        path: &Path,
+        bytes: &[u8],
+        mode: ColorSpaceMode,
+    ) -> Result<Self, ImageError> {
+        Self::load_from_bytes_with_source(path, bytes, mode, MemorySource::Other)
+    }
+
+    /// Same as [`ImageDocument::load_from_bytes`], but records which in-memory
+    /// source the bytes came from for File Info.
+    pub fn load_from_bytes_with_source(
+        path: &Path,
+        bytes: &[u8],
+        mode: ColorSpaceMode,
+        source: MemorySource,
+    ) -> Result<Self, ImageError> {
+        Self::load_from_source(
+            ImageSource::Bytes { path, bytes },
+            mode,
+            DEFAULT_LAZY_THRESHOLD,
+            None,
+            false,
+            None,
+        )
+        .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+        .map(|document| {
+            let name = document.name.clone();
+            document.with_origin(DocumentOrigin::Memory { name, source })
+        })
+    }
+
+    fn load_with_inner(
+        path: &Path,
+        mode: ColorSpaceMode,
+        lazy_threshold: u64,
+        known_meta: Option<ImageMeta>,
+        allow_proxy: bool,
+    ) -> Result<Self, ImageError> {
+        Self::load_from_source(
+            ImageSource::File { path },
+            mode,
+            lazy_threshold,
+            known_meta,
+            allow_proxy,
+            None,
+        )
+    }
+
+    fn load_from_source(
+        source: ImageSource<'_>,
+        mode: ColorSpaceMode,
+        lazy_threshold: u64,
+        known_meta: Option<ImageMeta>,
+        allow_proxy: bool,
+        thumbnail_pixels: Option<u64>,
+    ) -> Result<Self, ImageError> {
+        // Map the file instead of reading a second copy into the heap; lazy
+        // animations copy the bytes into their worker only when needed.
+        let mapping;
+        let fallback;
+        let (path, bytes, in_memory) = match source {
+            ImageSource::File { path } => {
+                let file = fs::File::open(path).map_err(|err| {
+                    ImageError::new(ImageErrorKind::Io, format!("could not read file: {err}"))
+                })?;
+                mapping = unsafe { memmap2::Mmap::map(&file).ok() };
+                match &mapping {
+                    Some(mapping) => (path, &mapping[..], false),
+                    None => {
+                        fallback = fs::read(path).map_err(|err| {
+                            ImageError::new(
+                                ImageErrorKind::Io,
+                                format!("could not read file: {err}"),
+                            )
+                        })?;
+                        (path, &fallback[..], false)
+                    }
+                }
+            }
+            ImageSource::Bytes { path, bytes } => (path, bytes, true),
+        };
+        let mut meta = match known_meta {
+            Some(meta) => meta,
+            None if in_memory => ImageMeta::read_bytes(path, bytes)?,
+            None => ImageMeta::read_with_bytes(path, bytes)?,
+        };
+        let decode_limit = max_decoded_bytes();
+        let exceeds_limit = meta.width as u64 * meta.height as u64 * 4 > decode_limit;
+        // JPEG proxies decode at a reduced DCT size, so they can safely handle a
+        // source larger than the full-decode limit; the fallback below re-checks
+        // when the scaled decode is not possible (CMYK/16-bit/corrupt).
+        if exceeds_limit && !scaled_proxy_skips_limit(allow_proxy, meta.format) {
+            return Err(decode_limit_error(meta.width, meta.height, decode_limit));
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+
+        register_decoder_hooks();
+        // Thumbnails ride the same scaled-decode paths with the tile's own
+        // budget; the large-still proxy budget would still decode far more
+        // pixels than a 40 px tile can show.
+        let scaled_budget = thumbnail_pixels.unwrap_or_else(proxy_pixel_budget);
+        if is_heic(path) {
+            let (mut frames, icc) = decode_heic(bytes)?;
+            let steps = resolve_color_pipeline(icc.as_deref(), mode);
+            apply_color_pipeline_decoded(&mut frames, &steps)?;
+            return finish_single_frame(
+                path,
+                name,
+                meta,
+                frames,
+                mode,
+                allow_proxy,
+                thumbnail_pixels,
+            );
+        }
+        if is_avif(path) {
+            let mut frames = decode_avif(bytes)?;
+            let steps = resolve_color_pipeline(None, mode);
+            apply_color_pipeline_decoded(&mut frames, &steps)?;
+            return finish_single_frame(
+                path,
+                name,
+                meta,
+                frames,
+                mode,
+                allow_proxy,
+                thumbnail_pixels,
+            );
+        }
+        if is_jxl(path) || is_jp2(path) {
+            let frames = decode_hooked(bytes)?;
+            return finish_single_frame(
+                path,
+                name,
+                meta,
+                frames,
+                mode,
+                allow_proxy,
+                thumbnail_pixels,
+            );
+        }
+        if meta.is_svg {
+            // A thumbnail rasterises at its tile budget; the viewer keeps the
+            // fixed 4096 px target.
+            let frame = match thumbnail_pixels {
+                Some(budget) => decode_svg_scaled(bytes, (budget as f64).sqrt() as f32)?,
+                None => decode_svg(bytes)?,
+            };
+            let full_dimensions = (meta.width, meta.height);
+            let frame_dimensions = frame.dimensions();
+            meta.frames = 1;
+            let mut document = Self::from_parts(
+                path.to_path_buf(),
+                name,
+                meta,
+                render_decoded_frames(vec![frame]),
+                vec![0],
+                mode,
+            );
+            document.is_proxy = frame_dimensions != full_dimensions;
+            return Ok(document);
+        }
+
+        let format =
+            image::guess_format(bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
+        let icc = embedded_icc(bytes, format);
+        let pipeline = resolve_color_pipeline(icc.as_deref(), mode);
+
+        // Large JPEGs can decode at a reduced DCT size; this avoids the peak
+        // allocation of decoding the full image before downscaling.
+        if allow_proxy
+            && format == ImageFormat::Jpeg
+            && let Some(mut frames) = decode_jpeg_scaled(bytes, scaled_budget)
+        {
+            apply_color_pipeline_decoded(&mut frames, &pipeline)?;
+            let (width, height) = frames[0].dimensions();
+            let full_dimensions = (meta.width, meta.height);
+            meta.format = format;
+            meta.frames = 1;
+            meta.mime_override = special_mime(path);
+            let mut document = Self::from_parts(
+                path.to_path_buf(),
+                name,
+                meta,
+                render_decoded_frames(frames),
+                vec![0],
+                mode,
+            );
+            document.is_proxy = (width, height) != full_dimensions;
+            return Ok(document);
+        }
+        // Large non-interlaced PNGs stream rows straight into the proxy, so the
+        // full-resolution buffer never exists (the PNG twin of the DCT path).
+        if allow_proxy
+            && format == ImageFormat::Png
+            && !is_apng(bytes)
+            && let Some(mut frames) = png_stream::decode_png_scaled(bytes, scaled_budget)
+        {
+            apply_color_pipeline_decoded(&mut frames, &pipeline)?;
+            let (width, height) = frames[0].dimensions();
+            let full_dimensions = (meta.width, meta.height);
+            meta.format = format;
+            meta.frames = 1;
+            meta.mime_override = special_mime(path);
+            let mut document = Self::from_parts(
+                path.to_path_buf(),
+                name,
+                meta,
+                render_decoded_frames(frames),
+                vec![0],
+                mode,
+            );
+            document.is_proxy = (width, height) != full_dimensions;
+            return Ok(document);
+        }
+        if exceeds_limit {
+            return Err(decode_limit_error(meta.width, meta.height, decode_limit));
+        }
+
+        // GIF and animated WebP are streamed here; APNG is handled by its own
+        // lazy path further down because its frames must be composited first.
+        // A thumbnail strip never plays animations, so thumbnails skip the
+        // frame/delay machinery and let the static path decode frame one.
+        let streamed_animation = thumbnail_pixels.is_none()
+            && (matches!(format, ImageFormat::Gif)
+                || (format == ImageFormat::WebP && webp_is_animated(bytes)));
+        if streamed_animation {
+            // Large animations can learn frame count/delays by walking the
+            // container instead of decoding every pixel. Only the first window
+            // is decoded for the seed.
+            if let Some(info) = animation_metadata(bytes, format) {
+                let decoded_bytes = (info.width as u64)
+                    .saturating_mul(info.height as u64)
+                    .saturating_mul(4)
+                    .saturating_mul(info.frame_count as u64);
+                if decoded_bytes > MAX_ANIMATION_BYTES {
+                    return Err(format!(
+                        "animated image is too large to decode safely ({} frames, {} MiB, limit {} MiB)",
+                        info.frame_count,
+                        decoded_bytes / (1024 * 1024),
+                        MAX_ANIMATION_BYTES / (1024 * 1024)
+                    ).into());
+                }
+                if decoded_bytes > lazy_threshold {
+                    let frame_count = info.frame_count;
+                    let seed = decode_animation_prefix(
+                        bytes,
+                        format,
+                        crate::animation::WINDOW.min(frame_count),
+                        &pipeline,
+                    )?;
+                    meta.format = format;
+                    meta.width = info.width;
+                    meta.height = info.height;
+                    meta.frames = frame_count as u32;
+                    meta.mime_override = special_mime(path);
+                    let lazy = LazyAnimation::new(
+                        Arc::<[u8]>::from(bytes),
+                        format,
+                        make_frame_processor(pipeline.clone()),
+                        frame_count as u32,
+                        seed,
+                    );
+                    return Ok(Self::from_parts(
+                        path.to_path_buf(),
+                        name,
+                        meta,
+                        FrameStore::Lazy(lazy),
+                        info.delays,
+                        mode,
+                    ));
+                }
+            }
+
+            let scan = scan_image_animation(bytes, format, lazy_threshold, &pipeline)?;
+            let (width, height) = (scan.width, scan.height);
+            let frame_count = scan.frame_count;
+            let decoded_bytes = (width as u64)
+                .saturating_mul(height as u64)
+                .saturating_mul(4)
+                .saturating_mul(frame_count as u64);
+            if decoded_bytes > MAX_ANIMATION_BYTES {
+                return Err(format!(
+                    "animated image is too large to decode safely ({} frames, {} MiB, limit {} MiB)",
+                    frame_count,
+                    decoded_bytes / (1024 * 1024),
+                    MAX_ANIMATION_BYTES / (1024 * 1024)
+                ).into());
+            }
+
+            meta.format = format;
+            meta.width = width;
+            meta.height = height;
+            meta.frames = frame_count as u32;
+            meta.mime_override = special_mime(path);
+            let delays = scan.delays;
+
+            if scan.lazy {
+                let lazy = LazyAnimation::new(
+                    Arc::<[u8]>::from(bytes),
+                    format,
+                    make_frame_processor(pipeline.clone()),
+                    frame_count as u32,
+                    scan.frames,
+                );
+                return Ok(Self::from_parts(
+                    path.to_path_buf(),
+                    name,
+                    meta,
+                    FrameStore::Lazy(lazy),
+                    delays,
+                    mode,
+                ));
+            }
+
+            // `scan_image_animation` already produced BGRA frames.
+            return Ok(Self::from_parts(
+                path.to_path_buf(),
+                name,
+                meta,
+                render_frames(scan.frames),
+                delays,
+                mode,
+            ));
+        }
+
+        // APNG: frame controls are parsed up front (delays/frame count need no
+        // pixels); oversized animations decode only the first window and let
+        // the worker produce the rest.
+        if thumbnail_pixels.is_none() && format == ImageFormat::Png && is_apng(bytes) {
+            let source = parse_apng(bytes)?;
+            let frame_count = source.frames.len();
+            let (width, height) = (source.header.width, source.header.height);
+            let canvas_bytes = (width as u64)
+                .saturating_mul(height as u64)
+                .saturating_mul(4);
+            let lazy = canvas_bytes.saturating_mul(frame_count as u64) > lazy_threshold;
+            let delays: Vec<u32> = source.frames.iter().map(|frame| frame.delay_ms).collect();
+
+            let decode_count = if lazy {
+                crate::animation::WINDOW.min(frame_count)
+            } else {
+                frame_count
+            };
+            let mut canvas = image::RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 0]));
+            let mut frames = Vec::with_capacity(decode_count);
+            for index in 0..decode_count {
+                let control = source.frames[index].clone();
+                let mut frame = compose_apng_frame(bytes, &source, &control, &mut canvas)?;
+                // Composed frames are RGBA; qcms expects BGRA.
+                swap_rgba_to_bgra(frame.buffer_mut());
+                apply_pipeline_to_buffer(&pipeline, frame.buffer_mut().as_mut());
+                frames.push(frame);
+            }
+
+            meta.format = format;
+            meta.width = width;
+            meta.height = height;
+            meta.frames = frame_count as u32;
+            meta.mime_override = special_mime(path);
+
+            if lazy {
+                let lazy = LazyAnimation::new(
+                    Arc::<[u8]>::from(bytes),
+                    format,
+                    make_frame_processor(pipeline.clone()),
+                    frame_count as u32,
+                    frames,
+                );
+                return Ok(Self::from_parts(
+                    path.to_path_buf(),
+                    name,
+                    meta,
+                    FrameStore::Lazy(lazy),
+                    delays,
+                    mode,
+                ));
+            }
+            return Ok(Self::from_parts(
+                path.to_path_buf(),
+                name,
+                meta,
+                render_frames(frames),
+                delays,
+                mode,
+            ));
+        }
+
+        let mut frames = decode_static(bytes, format)?;
+        apply_color_pipeline_decoded(&mut frames, &pipeline)?;
+        let Some(first) = frames.first() else {
+            return Err("image contained no frames".to_string().into());
+        };
+        let (width, height) = first.dimensions();
+        let decoded_bytes = (width as u64)
+            .saturating_mul(height as u64)
+            .saturating_mul(4)
+            .saturating_mul(frames.len() as u64);
+        let decode_limit = max_decoded_bytes();
+        if decoded_bytes > decode_limit {
+            return Err(format!(
+                "image is too large to decode safely ({}x{}, limit {} MiB)",
+                width,
+                height,
+                decode_limit / (1024 * 1024)
+            )
+            .into());
+        }
+
+        let frame_count = frames.len();
+        let delays = vec![0; frame_count];
+
+        meta.format = format;
+        meta.width = width;
+        meta.height = height;
+        meta.frames = frame_count as u32;
+        meta.mime_override = special_mime(path);
+
+        let proxied = match thumbnail_pixels {
+            Some(budget) => downscale_to_budget(&mut frames, width, height, budget),
+            None => apply_proxy(&mut frames, width, height, allow_proxy),
+        };
+        let mut document = Self::from_parts(
+            path.to_path_buf(),
+            name,
+            meta,
+            render_decoded_frames(frames),
+            delays,
+            mode,
+        );
+        document.is_proxy = proxied;
+        Ok(document)
+    }
+}
