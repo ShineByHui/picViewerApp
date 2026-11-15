@@ -82,17 +82,13 @@ impl HttpClient for UreqHttpClient {
             std::thread::Builder::new()
                 .name("picviewer-http".to_string())
                 .spawn(move || run_request(agent, parts, body, headers_tx, body_tx))
-                .map_err(|error| {
-                    anyhow!("could not start the HTTP worker: {error}")
-                })?;
+                .map_err(|error| anyhow!("could not start the HTTP worker: {error}"))?;
 
             let (status, headers) = match headers_rx.await {
                 Ok(Ok(response)) => response,
                 Ok(Err(message)) => return Err(anyhow!(message)),
                 Err(_) => {
-                    return Err(anyhow!(
-                        "the HTTP worker stopped before responding"
-                    ));
+                    return Err(anyhow!("the HTTP worker stopped before responding"));
                 }
             };
             let mut response =

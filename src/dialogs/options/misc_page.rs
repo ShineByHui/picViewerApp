@@ -217,5 +217,4 @@ impl super::OptionsDialog {
         )));
         page.into_any_element()
     }
-
 }

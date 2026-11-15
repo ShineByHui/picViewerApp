@@ -68,8 +68,7 @@ fn loads_from_memory_and_preserves_channel_order() {
         output.into_inner()
     };
     let path = temp_path("png");
-    let document =
-        ImageDocument::load_from_bytes(&path, &bytes, ColorSpaceMode::Disabled).unwrap();
+    let document = ImageDocument::load_from_bytes(&path, &bytes, ColorSpaceMode::Disabled).unwrap();
     assert_eq!((document.meta.width, document.meta.height), (2, 1));
     assert!(matches!(document.origin, DocumentOrigin::Memory { .. }));
     assert_eq!(document.origin.file_path(), None);

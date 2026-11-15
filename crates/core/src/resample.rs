@@ -167,7 +167,11 @@ pub(crate) fn resize_bytes(
         };
         let options = ResizeOptions::new().resize_alg(algorithm);
         RESIZER
-            .with(|resizer| resizer.borrow_mut().resize(&source_view, &mut destination, &options))
+            .with(|resizer| {
+                resizer
+                    .borrow_mut()
+                    .resize(&source_view, &mut destination, &options)
+            })
             .ok()?;
         RgbaImage::from_raw(width, height, destination.into_vec())
     }

@@ -98,10 +98,7 @@ mod tests {
         let texture = gpu(&frame);
         assert!(Arc::ptr_eq(&texture, &gpu(&frame)));
         // The trait view and the texture read one buffer: no boundary copy.
-        assert_eq!(
-            frame.bgra().as_ptr(),
-            texture.as_bytes(0).unwrap().as_ptr()
-        );
+        assert_eq!(frame.bgra().as_ptr(), texture.as_bytes(0).unwrap().as_ptr());
     }
 
     #[test]

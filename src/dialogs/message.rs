@@ -20,8 +20,11 @@ pub struct MessageDialog {
     link: Option<String>,
     delete_action: Option<(PathBuf, bool)>,
     /// Runs when a non-delete confirmation is accepted (e.g. replace a file).
-    confirm_action: Option<Box<dyn FnOnce(&mut gpui_kit::App)>>,
+    confirm_action: Option<ConfirmAction>,
 }
+
+/// Callback run when a non-delete confirmation is accepted.
+type ConfirmAction = Box<dyn FnOnce(&mut gpui_kit::App)>;
 
 impl MessageDialog {
     pub fn new(

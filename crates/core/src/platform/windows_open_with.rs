@@ -224,9 +224,8 @@ fn enumerate_handlers(extension: &str) -> Vec<HandlerEntry> {
     let _com = ComInit::new();
     let wide = wide_null(extension);
     let mut enumerator: *mut EnumAssocHandlers = null_mut();
-    let result = unsafe {
-        SHAssocEnumHandlers(wide.as_ptr(), ASSOC_FILTER_RECOMMENDED, &mut enumerator)
-    };
+    let result =
+        unsafe { SHAssocEnumHandlers(wide.as_ptr(), ASSOC_FILTER_RECOMMENDED, &mut enumerator) };
     if result != S_OK || enumerator.is_null() {
         return Vec::new();
     }
@@ -490,7 +489,10 @@ mod tests {
 
     #[test]
     fn extensions_keep_the_leading_dot() {
-        assert_eq!(extension_of(Path::new("a/b/photo.JPG")).as_deref(), Some(".JPG"));
+        assert_eq!(
+            extension_of(Path::new("a/b/photo.JPG")).as_deref(),
+            Some(".JPG")
+        );
         assert_eq!(extension_of(Path::new("no-extension")), None);
     }
 

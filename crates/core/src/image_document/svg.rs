@@ -57,7 +57,7 @@ pub(crate) fn decode_svg_scaled(
     // tiny-skia outputs premultiplied RGBA; the viewer's frames are straight
     // BGRA. Swap red/blue and un-premultiply, matching the previous renderer.
     let mut buffer = pixmap.take();
-    for pixel in buffer.chunks_exact_mut(4) {
+    for pixel in buffer.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         if pixel[3] > 0 {
             let alpha = pixel[3] as f32 / 255.0;

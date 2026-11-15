@@ -25,10 +25,10 @@ fn app_icon(mode: ColorSpaceMode) -> Option<Arc<RenderImage>> {
         static ICON: RefCell<Option<(ColorSpaceMode, Arc<RenderImage>)>> = const { RefCell::new(None) };
     }
     ICON.with(|cell| {
-        if let Some((cached_mode, icon)) = cell.borrow().as_ref() {
-            if *cached_mode == mode {
-                return Some(icon.clone());
-            }
+        if let Some((cached_mode, icon)) = cell.borrow().as_ref()
+            && *cached_mode == mode
+        {
+            return Some(icon.clone());
         }
         let document = ImageDocument::load_from_bytes(
             Path::new("icon.png"),
@@ -173,11 +173,7 @@ impl MainWindow {
             .gap(px(10.))
             .px(px(24.));
         if let Some(icon) = app_icon(color_mode(cx)) {
-            center = center.child(
-                img(icon)
-                    .size(px(ICON_SIZE))
-                    .object_fit(ObjectFit::Contain),
-            );
+            center = center.child(img(icon).size(px(ICON_SIZE)).object_fit(ObjectFit::Contain));
         }
         center = center
             .child(

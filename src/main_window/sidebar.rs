@@ -31,12 +31,15 @@ const MAX_INFLIGHT: usize = 4;
 /// the steady state does no disk I/O at all.
 const REVALIDATE_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Cached cover-cropped tiles, keyed by path and validated by mtime.
+type ThumbCache = Rc<RefCell<HashMap<PathBuf, (std::time::SystemTime, Arc<RenderImage>)>>>;
+
 /// Per-window thumbnail cache and scroll state for the sidebar.
 #[derive(Default)]
 pub(super) struct SidebarController {
     /// Shared with the render closure: cloning the map every frame would copy
     /// one `PathBuf` per cached tile.
-    thumbs: Rc<RefCell<HashMap<PathBuf, (std::time::SystemTime, Arc<RenderImage>)>>>,
+    thumbs: ThumbCache,
     pending: HashSet<PathBuf>,
     /// Snapshot of the folder order the tiles are rendered in.
     entries: Rc<Vec<PathBuf>>,
@@ -390,7 +393,7 @@ impl MainWindow {
                         .size(px(FRAME_SIZE))
                         .rounded(px(TILE_RADIUS + CURRENT_BORDER))
                         .bg(if is_current {
-                            rgb(CURRENT_COLOR).into()
+                            rgb(CURRENT_COLOR)
                         } else {
                             gpui_kit::rgba(0x00000000)
                         })
@@ -494,8 +497,7 @@ impl MainWindow {
         let max_offset = base.max_offset().y.as_f32();
         if viewport_height > 0.0 && max_offset > 0.5 {
             let content_height = viewport_height + max_offset;
-            let thumb_height =
-                (viewport_height * viewport_height / content_height).max(24.0);
+            let thumb_height = (viewport_height * viewport_height / content_height).max(24.0);
             let progress = ((-base.offset().y.as_f32()) / max_offset).clamp(0.0, 1.0);
             strip = strip.child(
                 div()

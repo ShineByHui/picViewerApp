@@ -137,10 +137,11 @@ impl OptionsDialog {
     /// slideshow timer resets to the user-configured default seconds (which
     /// itself survives the reset).
     fn restored_defaults(&self) -> Settings {
-        let mut settings = Settings::default();
-        settings.slideshow_timer_default = self.draft.slideshow_timer_default;
-        settings.slideshow_timer = self.draft.slideshow_timer_default;
-        settings
+        Settings {
+            slideshow_timer_default: self.draft.slideshow_timer_default,
+            slideshow_timer: self.draft.slideshow_timer_default,
+            ..Settings::default()
+        }
     }
     fn apply(&mut self, cx: &mut Context<Self>) {
         self.numeric_commit(NumericTarget::Timer);

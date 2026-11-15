@@ -93,9 +93,7 @@ fn needs_title_bar(linux: bool, wayland_display: Option<&std::ffi::OsStr>) -> bo
 /// titlebar is transparent), Wayland when the compositor draws none. Hidden
 /// while full screen or when the user hides the titlebar.
 pub fn main_visible(window: &Window, hide_titlebar: bool) -> bool {
-    !hide_titlebar
-        && !window.is_fullscreen()
-        && (cfg!(target_os = "macos") || visible(window))
+    !hide_titlebar && !window.is_fullscreen() && (cfg!(target_os = "macos") || visible(window))
 }
 
 /// Vertical space the main window bar takes away from the content.
@@ -207,6 +205,7 @@ pub fn render(
 /// Build the main window bar: title, the slideshow/pin action buttons at the
 /// trailing end, and (Wayland only) the window controls. macOS keeps the
 /// native traffic lights at the leading end instead.
+#[allow(clippy::too_many_arguments)]
 pub fn render_main(
     window: &Window,
     title: impl Into<SharedString>,
@@ -276,11 +275,7 @@ pub fn render_main(
         .child(drag_area(
             title.into(),
             palette,
-            if macos {
-                MAC_TRAFFIC_LIGHT_INSET
-            } else {
-                12.
-            },
+            if macos { MAC_TRAFFIC_LIGHT_INSET } else { 12. },
             true,
         ))
         .child(action_row);
@@ -319,19 +314,22 @@ fn drag_area(
         .min_w(px(0.))
         .pl(px(left_pad))
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-            // Keep the click away from the viewer, whose double-click
-            // toggles full screen.
-            cx.stop_propagation();
-            if event.click_count == 2 {
-                // Non-resizable dialogs ignore the maximize gesture.
-                if allow_zoom {
-                    window.zoom_window();
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, cx| {
+                // Keep the click away from the viewer, whose double-click
+                // toggles full screen.
+                cx.stop_propagation();
+                if event.click_count == 2 {
+                    // Non-resizable dialogs ignore the maximize gesture.
+                    if allow_zoom {
+                        window.zoom_window();
+                    }
+                } else {
+                    window.start_window_move();
                 }
-            } else {
-                window.start_window_move();
-            }
-        })
+            },
+        )
         .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
             window.show_window_menu(event.position);
@@ -395,7 +393,7 @@ fn control_button(
 ) -> AnyElement {
     let idle = gpui_kit::rgba((palette.text << 8) | CONTROL_TINT);
     let hover = gpui_kit::rgba((palette.text << 8) | CONTROL_HOVER_TINT);
-    let label: SharedString = crate::i18n::t(label).into();
+    let label: SharedString = crate::i18n::t(label);
     let tooltip_label = label.clone();
     div()
         .id(id)
@@ -455,7 +453,7 @@ fn action_button(
     } else {
         palette.text
     };
-    let label: SharedString = crate::i18n::t(label).into();
+    let label: SharedString = crate::i18n::t(label);
     let tooltip_label = label.clone();
     let mut button = div()
         .id(id)
@@ -474,15 +472,13 @@ fn action_button(
         .rounded(px(6.))
         .bg(idle);
     if enabled {
-        button = button
-            .hover(move |style| style.bg(hover))
-            .on_mouse_down(
-                MouseButton::Left,
-                move |_event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    on_press(window, cx);
-                },
-            );
+        button = button.hover(move |style| style.bg(hover)).on_mouse_down(
+            MouseButton::Left,
+            move |_event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                on_press(window, cx);
+            },
+        );
     }
     button
         .child(
@@ -524,11 +520,15 @@ pub fn resize_handles(window: &Window) -> Vec<AnyElement> {
         return Vec::new();
     }
     vec![
-        edge_handle("title-bar-resize-top", ResizeEdge::Top, CursorStyle::ResizeUpDown)
-            .top(px(0.))
-            .left(px(0.))
-            .right(px(0.))
-            .h(px(RESIZE_EDGE)),
+        edge_handle(
+            "title-bar-resize-top",
+            ResizeEdge::Top,
+            CursorStyle::ResizeUpDown,
+        )
+        .top(px(0.))
+        .left(px(0.))
+        .right(px(0.))
+        .h(px(RESIZE_EDGE)),
         edge_handle(
             "title-bar-resize-bottom",
             ResizeEdge::Bottom,

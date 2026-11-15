@@ -33,7 +33,10 @@ pub(crate) fn list_open_with_apps(path: &Path, limit: Option<usize>) -> Vec<Open
     let Some(file_mime) = mime_for_path(path) else {
         return Vec::new();
     };
-    let category = file_mime.split_once('/').map(|(kind, _)| kind).unwrap_or("");
+    let category = file_mime
+        .split_once('/')
+        .map(|(kind, _)| kind)
+        .unwrap_or("");
     let wildcard = format!("{category}/*");
 
     let mut matches: Vec<OpenWithApp> = apps()
@@ -70,17 +73,24 @@ pub(crate) fn open_with(path: &Path, app: &Path) -> Result<(), FileOpError> {
             .arg(path)
             .spawn()
             .map(|_| ())
-            .map_err(|error| FileOpError::from(format!("could not launch {}: {error}", app.display())));
+            .map_err(|error| {
+                FileOpError::from(format!("could not launch {}: {error}", app.display()))
+            });
     }
     let desktop = app;
     // `gio` handles Exec field codes, D-Bus activation and Terminal=true.
-    if let Ok(status) = Command::new("gio").arg("launch").arg(desktop).arg(path).status()
+    if let Ok(status) = Command::new("gio")
+        .arg("launch")
+        .arg(desktop)
+        .arg(path)
+        .status()
         && status.success()
     {
         return Ok(());
     }
-    let text = fs::read_to_string(desktop)
-        .map_err(|error| FileOpError::from(format!("could not read {}: {error}", desktop.display())))?;
+    let text = fs::read_to_string(desktop).map_err(|error| {
+        FileOpError::from(format!("could not read {}: {error}", desktop.display()))
+    })?;
     let Some(app) = parse_entry_with_names(desktop, &text, &[]) else {
         return Err(FileOpError::from(format!(
             "{} is not a launchable desktop entry",
@@ -104,15 +114,17 @@ pub(crate) fn open_with(path: &Path, app: &Path) -> Result<(), FileOpError> {
 }
 
 fn app_matches(app: &DesktopApp, file_mime: &str, wildcard: &str) -> bool {
-    app.mime_types
-        .iter()
-        .any(|mime| mime == file_mime || mime == "*/*" || (!wildcard.is_empty() && mime == wildcard))
+    app.mime_types.iter().any(|mime| {
+        mime == file_mime || mime == "*/*" || (!wildcard.is_empty() && mime == wildcard)
+    })
 }
 
 fn apps() -> Vec<DesktopApp> {
     let language = crate::i18n::language();
     let cache = CACHE.get_or_init(|| std::sync::RwLock::new((None, Vec::new())));
-    let mut guard = cache.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = cache
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.0.as_deref() != Some(language.as_str()) {
         let names = name_candidates(&language);
         *guard = (Some(language), discover(&names));
@@ -242,8 +254,7 @@ fn parse_entry_with_names(
                     .collect();
             }
             key if key.starts_with("Name[") && key.ends_with(']') => {
-                localized_names
-                    .push((key[5..key.len() - 1].to_string(), value.to_string()));
+                localized_names.push((key[5..key.len() - 1].to_string(), value.to_string()));
             }
             _ => {}
         }
@@ -253,7 +264,10 @@ fn parse_entry_with_names(
     if !is_application || hidden || terminal || mime_types.is_empty() {
         return None;
     }
-    if try_exec.as_deref().is_some_and(|program| !command_exists(program)) {
+    if try_exec
+        .as_deref()
+        .is_some_and(|program| !command_exists(program))
+    {
         return None;
     }
     runnable_command(&exec)?;
@@ -430,12 +444,17 @@ mod tests {
     use super::*;
 
     fn entry(text: &str) -> Option<DesktopApp> {
-        parse_entry_with_names(Path::new("/usr/share/applications/test.desktop"), text, &["zh_CN".into()])
+        parse_entry_with_names(
+            Path::new("/usr/share/applications/test.desktop"),
+            text,
+            &["zh_CN".into()],
+        )
     }
 
     #[test]
     fn filters_hidden_and_terminal_entries() {
-        let base = "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer %f\nMimeType=image/png;\n";
+        let base =
+            "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer %f\nMimeType=image/png;\n";
         assert!(entry(base).is_some());
         assert!(entry(&base.replace("Name=Viewer", "Name=Viewer\nNoDisplay=true")).is_none());
         assert!(entry(&base.replace("Name=Viewer", "Name=Viewer\nTerminal=true")).is_none());

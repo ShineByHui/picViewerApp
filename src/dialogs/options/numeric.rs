@@ -7,7 +7,7 @@ use crate::{
     settings::Settings,
     theme::Palette,
     ui::{
-        numeric::{clipboard_number, NumericEdit, NumericKey},
+        numeric::{NumericEdit, NumericKey, clipboard_number},
         widgets,
     },
 };
@@ -162,7 +162,8 @@ impl OptionsDialog {
         suffix: &'static str,
         width: f32,
         enabled: bool,
-    ) -> AnyElement {        let fallback = format_value(target.get(&self.draft), target.decimals());
+    ) -> AnyElement {
+        let fallback = format_value(target.get(&self.draft), target.decimals());
         let edit = self.numeric_edit(target);
         let text = edit.display(fallback);
         let caret = edit.caret();

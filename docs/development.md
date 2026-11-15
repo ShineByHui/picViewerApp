@@ -80,11 +80,17 @@ cargo run --offline --example snapshot --features snapshot
 
 ```bash
 cargo build
-cargo test --workspace --lib   # 200 例（含 7 例 ignored；平台用例按系统条件编译）
+cargo test --workspace --lib   # 单元测试（平台用例按系统条件编译）
 cargo test --workspace         # macOS 上 tests/menu_bar.rs 为 0 例（见下）
 cargo clippy --all-targets
 cargo check --features snapshot --all-targets   # feature 门控 example 的签名回归
+
+./scripts/check.sh             # 本地门禁：以上 fmt/clippy/测试/feature 检查一次跑完
+./scripts/install-hooks.sh     # 可选：把 check.sh 装成 pre-push 钩子
 ```
+
+- CI 不排期，`scripts/check.sh` 就是提交前的门禁：fmt 必须干净、clippy 用
+  `-D warnings`、snapshot feature 能编译、全量测试通过。推送前手动跑或装成 pre-push。
 
 - `examples/snapshot.rs` 带 `#![cfg(feature = "snapshot")]`，不开 feature 时不参与编译，
   普通 `--all-targets` 抓不到它对对话框/公开 API 签名的落伍；改签名后跑上面最后一条。

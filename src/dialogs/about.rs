@@ -83,9 +83,7 @@ impl gpui_kit::Render for AboutDialog {
                         .text_color(rgb(0xE8E8E8))
                         .child(i18n::t("Built with Rust + GPUI"))
                         .child(div().child(i18n::t("Open source under GPLv3")))
-                        .child(div().child(i18n::t(
-                            "Copyright © 2026 picViewerApp contributors",
-                        ))),
+                        .child(div().child(i18n::t("Copyright © 2026 picViewerApp contributors"))),
                 )
                 .into_any_element(),
             i18n::t("About"),

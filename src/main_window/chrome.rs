@@ -142,10 +142,8 @@ impl MainWindow {
         }
 
         let viewport_size = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
-        self.chrome.last_viewport_size = Some((
-            viewport_size.width.as_f32(),
-            viewport_size.height.as_f32(),
-        ));
+        self.chrome.last_viewport_size =
+            Some((viewport_size.width.as_f32(), viewport_size.height.as_f32()));
         self.chrome.last_scale_factor = window.scale_factor();
         if let Some((image_width, image_height)) = self
             .session

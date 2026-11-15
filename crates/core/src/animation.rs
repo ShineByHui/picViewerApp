@@ -196,7 +196,9 @@ fn swap_to_bgra(buffer: &mut RgbaImage) {
 
 fn render_bytes(frame: &Arc<dyn FrameImage>) -> u64 {
     let (width, height) = frame.size();
-    (width as u64).saturating_mul(height as u64).saturating_mul(4)
+    (width as u64)
+        .saturating_mul(height as u64)
+        .saturating_mul(4)
 }
 
 fn render_to_rgba(frame: &Arc<dyn FrameImage>) -> Option<RgbaImage> {

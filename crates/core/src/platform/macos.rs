@@ -109,14 +109,8 @@ impl FileManager for MacPlatform {
         let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / 4) as u32;
         // SAFETY: mach_task_self_ is the current task port; `info` is valid for
         // `count` natural_t words and task_info writes only within the struct.
-        let ok = unsafe {
-            task_info(
-                mach_task_self_,
-                MACH_TASK_BASIC_INFO,
-                &mut info,
-                &mut count,
-            )
-        } == 0;
+        let ok =
+            unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, &mut info, &mut count) } == 0;
         ok.then_some(info.resident_size)
     }
     fn folder_access_hint(&self) -> Option<&'static str> {
@@ -701,7 +695,7 @@ fn load_file_icon(app: &Path) -> Option<AppIcon> {
         // written unchanged; callers convert it to the window space later.
         let mut bytes =
             unsafe { std::slice::from_raw_parts(data, (SIZE * SIZE * 4) as usize) }.to_vec();
-        for pixel in bytes.chunks_exact_mut(4) {
+        for pixel in bytes.as_chunks_mut::<4>().0 {
             let alpha = pixel[3] as u32;
             if alpha == 0 {
                 pixel[..3].fill(0);
@@ -801,7 +795,10 @@ mod tests {
     #[test]
     #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
     fn launch_services_provides_app_icons() {
-        let apps = PLATFORM.list_open_with_apps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), Some(1));
+        let apps = PLATFORM.list_open_with_apps(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"),
+            Some(1),
+        );
         let app = apps.first().expect("expected at least one handler");
         let (width, height, rgba) = PLATFORM.app_icon_rgba(&app.path).expect("app icon");
         assert!(width > 0 && height > 0);
@@ -811,7 +808,10 @@ mod tests {
     #[test]
     #[ignore = "queries LaunchServices, which needs a logged-in desktop session"]
     fn launch_services_lists_apps_for_jpeg() {
-        let apps = PLATFORM.list_open_with_apps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"), None);
+        let apps = PLATFORM.list_open_with_apps(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg"),
+            None,
+        );
         println!(
             "{} apps, first: {:?}",
             apps.len(),

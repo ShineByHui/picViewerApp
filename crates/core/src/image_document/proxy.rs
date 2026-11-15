@@ -183,7 +183,7 @@ pub(super) fn decode_jpeg_scaled(bytes: &[u8], budget: u64) -> Option<Vec<Decode
         }
         PixelFormat::RGB24 => {
             let mut rgba = Vec::with_capacity((data.len() / 3) * 4);
-            for pixel in data.chunks_exact(3) {
+            for pixel in data.as_chunks::<3>().0 {
                 rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
             }
             image::RgbaImage::from_raw(scaled_width.into(), scaled_height.into(), rgba)?
@@ -259,10 +259,8 @@ mod tests {
 
     #[test]
     fn jpeg_scaled_decode_respects_the_budget() {
-        let path = std::env::temp_dir().join(format!(
-            "picviewer-proxy-test-{}.jpg",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("picviewer-proxy-test-{}.jpg", std::process::id()));
         image::RgbImage::from_pixel(200, 100, image::Rgb([10, 20, 30]))
             .save(&path)
             .unwrap();

@@ -145,10 +145,8 @@ impl Folder {
         if total > 0 {
             progress(0, total);
         }
-        if needs_metadata {
-            if !read_metadata_parallel(&mut candidates, cancelled, progress) {
-                return None;
-            }
+        if needs_metadata && !read_metadata_parallel(&mut candidates, cancelled, progress) {
+            return None;
         }
         let mut entries: Vec<ScanEntry> = Vec::with_capacity(candidates.len() + 1);
         for (index, candidate) in candidates.into_iter().enumerate() {

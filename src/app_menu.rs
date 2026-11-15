@@ -207,10 +207,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let help_menu = if macos {
         menu("Help").items([menu_action("Welcome", Welcome)])
     } else {
-        menu("Help").items([
-            menu_action("About", About),
-            menu_action("Welcome", Welcome),
-        ])
+        menu("Help").items([menu_action("About", About), menu_action("Welcome", Welcome)])
     };
 
     let mut window_items = vec![

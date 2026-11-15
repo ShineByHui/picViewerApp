@@ -115,8 +115,11 @@ impl MainWindow {
         if document.is_lazily_decoded() && !document.frame_ready(wanted) {
             return;
         }
-        let (device_width, device_height) =
-            device_size(document.meta.width, document.meta.height, window.scale_factor());
+        let (device_width, device_height) = device_size(
+            document.meta.width,
+            document.meta.height,
+            window.scale_factor(),
+        );
         let key = ThumbKey {
             token: self.session.load_token,
             rotation: self.session.rotation,
@@ -311,8 +314,11 @@ impl MainWindow {
             return None;
         }
         let (key, image) = self.navigator.thumb.as_ref()?;
-        let (device_width, device_height) =
-            device_size(document.meta.width, document.meta.height, window.scale_factor());
+        let (device_width, device_height) = device_size(
+            document.meta.width,
+            document.meta.height,
+            window.scale_factor(),
+        );
         let expected = ThumbKey {
             token: self.session.load_token,
             rotation: self.session.rotation,

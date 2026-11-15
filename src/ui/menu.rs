@@ -397,11 +397,7 @@ fn menu_panel<T: 'static>(
 
             row = row
                 .cursor_pointer()
-                .hover(move |style| {
-                    style
-                        .bg(rgb(palette.hover))
-                        .text_color(rgb(palette.text))
-                })
+                .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.text)))
                 .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                     if !*hovered {
                         return;
@@ -581,11 +577,7 @@ pub fn dropdown<T: 'static>(
                     rgb(palette.menu_bg)
                 })
                 .cursor_pointer()
-                .hover(move |style| {
-                    style
-                        .bg(rgb(palette.hover))
-                        .text_color(rgb(palette.text))
-                })
+                .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.text)))
                 .on_click(
                     cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
                         select(this, index, window, cx);

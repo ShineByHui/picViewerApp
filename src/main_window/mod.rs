@@ -379,7 +379,7 @@ impl MainWindow {
         let slideshow_direction = self
             .playback
             .active
-            .then(|| if settings.slideshow_reversed { -1 } else { 1 });
+            .then_some(if settings.slideshow_reversed { -1 } else { 1 });
         self.service.schedule_preload(
             self.session.folder.as_ref(),
             &settings,
@@ -411,12 +411,7 @@ impl MainWindow {
         }
     }
 
-    fn handle_scroll(
-        &mut self,
-        event: &ScrollEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.document.is_none() || self.context_menu.is_some() {
             return;
         }

@@ -31,7 +31,11 @@ impl MainWindow {
         if !settings.quick_bar_enabled || !self.commands.has_image {
             return None;
         }
-        let percent = self.viewport.view.zoom_percent(window.scale_factor()).round() as i32;
+        let percent = self
+            .viewport
+            .view
+            .zoom_percent(window.scale_factor())
+            .round() as i32;
         let (position, count) = self
             .session
             .folder
@@ -203,7 +207,7 @@ fn tool_button(
     enabled: bool,
     on_press: impl Fn(&mut Window, &mut gpui_kit::App) + 'static,
 ) -> AnyElement {
-    let label: SharedString = crate::i18n::t(label).into();
+    let label: SharedString = crate::i18n::t(label);
     let tooltip_label = label.clone();
     let mut button = div()
         .id(id)
@@ -224,13 +228,10 @@ fn tool_button(
         button = button
             .hover(|style| style.bg(gpui_kit::rgba((LABEL_COLOR << 8) | HOVER_TINT)))
             .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                move |_: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    on_press(window, cx);
-                },
-            );
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                on_press(window, cx);
+            });
     }
     button
         .child(
@@ -245,7 +246,7 @@ fn tool_button(
 /// The sidebar toggle: same footprint as the other tool buttons, but the
 /// icon stays lit cyan-blue while the strip is visible (Picview's behaviour).
 fn sidebar_toggle_button(active: bool) -> AnyElement {
-    let label: SharedString = crate::i18n::t("Sidebar").into();
+    let label: SharedString = crate::i18n::t("Sidebar");
     let tooltip_label = label.clone();
     div()
         .id("tool-sidebar")
@@ -264,13 +265,10 @@ fn sidebar_toggle_button(active: bool) -> AnyElement {
         .rounded(px(6.))
         .cursor_pointer()
         .hover(|style| style.bg(gpui_kit::rgba((LABEL_COLOR << 8) | HOVER_TINT)))
-        .on_mouse_down(
-            MouseButton::Left,
-            |_: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                window.dispatch_action(Box::new(ToggleSidebar), cx);
-            },
-        )
+        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            window.dispatch_action(Box::new(ToggleSidebar), cx);
+        })
         .child(
             gpui_kit::svg()
                 .data(lucide::PANEL_LEFT.as_bytes())

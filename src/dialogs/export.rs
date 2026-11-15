@@ -10,7 +10,7 @@ use crate::{
     platform,
     theme::Palette,
     ui::{
-        numeric::{clipboard_number, NumericEdit, NumericKey},
+        numeric::{NumericEdit, NumericKey, clipboard_number},
         widgets,
     },
 };
@@ -193,12 +193,7 @@ impl ExportDialog {
         self.number_edit(target).finish(text);
     }
 
-    fn begin_number(
-        &mut self,
-        target: ExportNumber,
-        index: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
+    fn begin_number(&mut self, target: ExportNumber, index: Option<usize>, cx: &mut Context<Self>) {
         let text = format!("{:.0}", target.get(self));
         self.number_edit(target).begin(text, index);
         cx.notify();

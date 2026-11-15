@@ -202,11 +202,7 @@ impl MainWindow {
                 .text_color(rgb(palette.text))
                 .bg(rgb(palette.menu_bg))
                 .cursor_pointer()
-                .hover(move |style| {
-                    style
-                        .bg(rgb(palette.hover))
-                        .text_color(rgb(palette.text))
-                })
+                .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.text)))
                 .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                     if *hovered {
                         this.hover_menu_bar_menu(index, cx);
@@ -221,7 +217,7 @@ impl MainWindow {
                         this.toggle_menu_bar_menu(index, cx);
                     }),
                 )
-                .child(crate::i18n::t(*label));
+                .child(crate::i18n::t(label));
             if is_open {
                 item = item
                     .bg(rgb(palette.accent))
@@ -272,20 +268,28 @@ mod tests {
         assert!(!state.stale(&CommandState::default(), "zh_Hans"));
         assert!(state.stale(&CommandState::default(), "en"));
 
-        let mut with_image = CommandState::default();
-        with_image.has_image = true;
+        let with_image = CommandState {
+            has_image: true,
+            ..Default::default()
+        };
         assert!(state.stale(&with_image, "zh_Hans"));
 
         // Moving between files with the same extension keeps Open With valid.
-        let mut jpg_a = CommandState::default();
-        jpg_a.active_image_path = Some(PathBuf::from("/tmp/a.jpg"));
-        let mut jpg_b = CommandState::default();
-        jpg_b.active_image_path = Some(PathBuf::from("/tmp/b.jpg"));
+        let jpg_a = CommandState {
+            active_image_path: Some(PathBuf::from("/tmp/a.jpg")),
+            ..Default::default()
+        };
+        let jpg_b = CommandState {
+            active_image_path: Some(PathBuf::from("/tmp/b.jpg")),
+            ..Default::default()
+        };
         let state = cached_state(jpg_a, "zh_Hans");
         assert!(!state.stale(&jpg_b, "zh_Hans"));
 
-        let mut png = CommandState::default();
-        png.active_image_path = Some(PathBuf::from("/tmp/c.png"));
+        let png = CommandState {
+            active_image_path: Some(PathBuf::from("/tmp/c.png")),
+            ..Default::default()
+        };
         assert!(state.stale(&png, "zh_Hans"));
     }
 }

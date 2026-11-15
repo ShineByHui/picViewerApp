@@ -52,10 +52,10 @@ pub(super) fn decode_png_scaled(bytes: &[u8], budget: u64) -> Option<Vec<Decoded
     // one, so the inverse of `x * tw / W` is not exact at the seams).
     let mut col_target = vec![0usize; full_width as usize];
     let mut col_count = vec![0u64; target_width as usize];
-    for tx in 0..target_width as usize {
+    for (tx, count) in col_count.iter_mut().enumerate() {
         let x0 = (tx as u64 * full_width as u64 / target_width as u64) as usize;
         let x1 = ((tx as u64 + 1) * full_width as u64 / target_width as u64) as usize;
-        col_count[tx] = (x1 - x0) as u64;
+        *count = (x1 - x0) as u64;
         col_target[x0..x1].fill(tx);
     }
 

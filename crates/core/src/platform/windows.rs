@@ -192,8 +192,9 @@ impl FileManager for WindowsPlatform {
         counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
         // SAFETY: GetCurrentProcess returns a valid pseudo-handle; `counters`
         // is valid for `cb` bytes and the API writes only within that struct.
-        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) }
-            != 0;
+        let ok =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) }
+                != 0;
         ok.then(|| counters.working_set_size as u64)
     }
     fn is_network_path(&self, path: &Path) -> bool {
@@ -341,8 +342,9 @@ impl AppPaths for WindowsPlatform {
 
     fn downloads_dir(&self) -> Option<PathBuf> {
         let mut path: *mut u16 = std::ptr::null_mut();
-        let result =
-            unsafe { SHGetKnownFolderPath(&FOLDERID_DOWNLOADS, 0, std::ptr::null_mut(), &mut path) };
+        let result = unsafe {
+            SHGetKnownFolderPath(&FOLDERID_DOWNLOADS, 0, std::ptr::null_mut(), &mut path)
+        };
         if result != 0 || path.is_null() {
             return std::env::var_os("USERPROFILE")
                 .map(|home| PathBuf::from(home).join("Downloads"))
@@ -457,8 +459,7 @@ pub fn amend_image_clipboard(path: Option<&Path>, dib: Option<&[u8]>) {
     unsafe extern "system" {
         fn OpenClipboard(owner: *mut core::ffi::c_void) -> i32;
         fn CloseClipboard() -> i32;
-        fn SetClipboardData(format: u32, memory: *mut core::ffi::c_void)
-        -> *mut core::ffi::c_void;
+        fn SetClipboardData(format: u32, memory: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {

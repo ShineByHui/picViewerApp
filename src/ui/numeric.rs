@@ -26,12 +26,14 @@ pub enum NumericKey {
 
 /// Text on the clipboard, filtered to what a numeric field accepts.
 pub fn clipboard_number<T: 'static>(cx: &mut Context<T>) -> Option<String> {
-    let text = cx.read_from_clipboard()?.entries.into_iter().find_map(
-        |entry| match entry {
+    let text = cx
+        .read_from_clipboard()?
+        .entries
+        .into_iter()
+        .find_map(|entry| match entry {
             ClipboardEntry::String(text) => Some(text.text),
             _ => None,
-        },
-    )?;
+        })?;
     let text: String = text
         .chars()
         .filter(|character| character.is_ascii_digit() || *character == '.')
@@ -73,9 +75,7 @@ impl NumericBuffer {
         self.caret = Some(if fresh {
             self.text.len()
         } else {
-            index
-                .unwrap_or(self.text.len())
-                .min(self.text.len())
+            index.unwrap_or(self.text.len()).min(self.text.len())
         });
     }
 
@@ -432,7 +432,10 @@ mod tests {
             buffer.key(&press("down", None)),
             NumericKey::StepDown
         ));
-        assert!(matches!(buffer.key(&press("enter", None)), NumericKey::Commit));
+        assert!(matches!(
+            buffer.key(&press("enter", None)),
+            NumericKey::Commit
+        ));
         assert!(buffer.is_editing());
         assert!(matches!(
             buffer.key(&press("escape", None)),
@@ -445,10 +448,7 @@ mod tests {
     fn command_v_requests_a_paste() {
         let mut buffer = NumericBuffer::default();
         buffer.begin("1".into(), None);
-        assert!(matches!(
-            buffer.key(&command_key("v")),
-            NumericKey::Paste
-        ));
+        assert!(matches!(buffer.key(&command_key("v")), NumericKey::Paste));
     }
 
     #[test]

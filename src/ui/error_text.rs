@@ -27,11 +27,7 @@ pub fn image_summary(kind: ImageErrorKind) -> SharedString {
 
 /// Localized summary plus the decoder's technical message.
 pub fn image_message(error: &ImageError) -> String {
-    format!(
-        "{}\n\n{}",
-        image_summary(error.kind()).to_string(),
-        error.message()
-    )
+    format!("{}\n\n{}", image_summary(error.kind()), error.message())
 }
 
 /// qView's numeric code, formatted for the error page.
@@ -62,11 +58,7 @@ pub fn file_op_message(error: &FileOpError) -> String {
 
 /// Localized summary plus a network/platform technical error.
 pub fn platform_message(error: &PlatformError) -> String {
-    format!(
-        "{}\n\n{}",
-        t("The download failed.").to_string(),
-        error.message()
-    )
+    format!("{}\n\n{}", t("The download failed."), error.message())
 }
 
 #[cfg(test)]

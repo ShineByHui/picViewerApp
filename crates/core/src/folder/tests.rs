@@ -188,7 +188,8 @@ fn sorts_by_type_using_mime_type() {
 fn optionally_detects_images_from_content() {
     let dir = TempDir::new();
     let current = dir.touch("current.png", b"x");
-    let bytes = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg")).unwrap();
+    let bytes =
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg")).unwrap();
     let extensionless = dir.touch("extensionless", &bytes);
 
     let folder = Folder::scan(&current, &Settings::default()).unwrap();

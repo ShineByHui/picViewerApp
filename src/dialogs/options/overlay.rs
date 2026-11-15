@@ -28,7 +28,10 @@ impl super::OptionsDialog {
                 let display = if editor.values.is_empty() {
                     String::new()
                 } else {
-                    crate::shortcut_format::readable_shortcuts(&editor.values, cx.platform_info().os)
+                    crate::shortcut_format::readable_shortcuts(
+                        &editor.values,
+                        cx.platform_info().os,
+                    )
                 };
                 let error = editor.error.clone();
 
@@ -49,7 +52,8 @@ impl super::OptionsDialog {
                             return;
                         }
                         if let Some(Overlay::Shortcut(editor)) = &mut this.overlay {
-                            editor.values = vec![crate::shortcut_format::shortcut_string(&event.keystroke)];
+                            editor.values =
+                                vec![crate::shortcut_format::shortcut_string(&event.keystroke)];
                             editor.error = None;
                         }
                         cx.notify();

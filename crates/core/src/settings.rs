@@ -564,10 +564,7 @@ impl Preferences {
 
     /// Apply a background audit's result. Returns whether the menu contents
     /// changed and therefore need to be rebuilt.
-    pub fn finish_recents_audit(
-        &mut self,
-        existing: &std::collections::HashSet<String>,
-    ) -> bool {
+    pub fn finish_recents_audit(&mut self, existing: &std::collections::HashSet<String>) -> bool {
         self.recents_audit_inflight = false;
         self.last_recents_audit = Some(Instant::now());
         let before = self.recents.len();

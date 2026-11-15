@@ -123,7 +123,13 @@ pub fn build_key_bindings(map: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<
     bind_shortcut!(bindings, map, cx, "open", Open);
     bind_shortcut!(bindings, map, cx, "openurl", OpenUrl);
     bind_shortcut!(bindings, map, cx, "reloadfile", ReloadFile);
-    bind_shortcut!(bindings, map, cx, "opencontainingfolder", OpenContainingFolder);
+    bind_shortcut!(
+        bindings,
+        map,
+        cx,
+        "opencontainingfolder",
+        OpenContainingFolder
+    );
     bind_shortcut!(bindings, map, cx, "showfileinfo", ShowFileInfo);
     bind_shortcut!(bindings, map, cx, "undo", RestoreFromTrash);
     bind_shortcut!(bindings, map, cx, "copy", Copy);

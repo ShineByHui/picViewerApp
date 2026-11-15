@@ -38,7 +38,9 @@ pub fn set_frame_factory(factory: Arc<dyn FrameFactory>) {
 /// Wrap decoded pixels with the registered factory (CPU fallback when the
 /// application has not bound one).
 pub fn wrap(frame: Frame) -> Arc<dyn FrameImage> {
-    FACTORY.get_or_init(|| Arc::new(CpuFrameFactory)).wrap(frame)
+    FACTORY
+        .get_or_init(|| Arc::new(CpuFrameFactory))
+        .wrap(frame)
 }
 
 struct CpuFrameFactory;

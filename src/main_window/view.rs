@@ -118,7 +118,8 @@ impl MainWindow {
                     return;
                 };
                 let settings = app_state::state(cx).settings().clone();
-                let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+                let viewport =
+                    viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
                 this.viewport.view.pan_by(
                     dx,
                     dy,
@@ -189,8 +190,7 @@ impl MainWindow {
         // client-side ones; macOS draws its own bar to carry the action
         // buttons. Both hide it while full screen or when the user hides the
         // titlebar.
-        let title_bar_visible =
-            crate::ui::title_bar::main_visible(window, settings.hide_titlebar);
+        let title_bar_visible = crate::ui::title_bar::main_visible(window, settings.hide_titlebar);
 
         // qView shows its menu bar only while `menubarenabled` is set; when the
         // setting is switched off while a menu is open, drop it too.
@@ -390,8 +390,10 @@ impl MainWindow {
             root = root.child(
                 div()
                     .absolute()
-                    .top(px(crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
-                        + menu_bar::inset(settings.menu_bar_enabled)
+                    .top(px(crate::ui::title_bar::main_inset(
+                        window,
+                        settings.hide_titlebar,
+                    ) + menu_bar::inset(settings.menu_bar_enabled)
                         + 8.))
                     .right(px(8.))
                     .px(px(8.))
@@ -492,7 +494,10 @@ impl MainWindow {
             // command state changes); the other five would cost their shortcut
             // hints and Open With enumeration for nothing.
             let entries = state.entries.clone();
-            let position = self.menu_bar_anchor(state.index, crate::ui::title_bar::main_inset(window, settings.hide_titlebar));
+            let position = self.menu_bar_anchor(
+                state.index,
+                crate::ui::title_bar::main_inset(window, settings.hide_titlebar),
+            );
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));
             let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
                 if let Some(state) = &mut this.chrome.menu_bar {
@@ -512,7 +517,10 @@ impl MainWindow {
                 cx,
                 close_for_backdrop,
                 // The bar sits below the client-side title bar when one is drawn.
-                px(crate::ui::title_bar::main_inset(window, settings.hide_titlebar) + menu_bar::MENU_BAR_HEIGHT),
+                px(
+                    crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
+                        + menu_bar::MENU_BAR_HEIGHT,
+                ),
                 90,
             ));
             overlays.push(menu::context_menu(

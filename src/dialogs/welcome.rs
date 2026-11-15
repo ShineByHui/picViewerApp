@@ -2,10 +2,7 @@
 
 use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
-use crate::{
-    i18n,
-    theme::LATO,
-};
+use crate::{i18n, theme::LATO};
 
 pub struct WelcomeDialog {
     focus_handle: FocusHandle,

@@ -60,9 +60,7 @@ fn write_version_header(out_dir: &std::path::Path) -> std::io::Result<()> {
     let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
     // Drop any pre-release / build suffix: Win32 version fields are numeric.
     let core = version.split(['-', '+']).next().unwrap_or("0.0.0");
-    let mut parts = core
-        .split('.')
-        .map(|part| part.parse::<u32>().unwrap_or(0));
+    let mut parts = core.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
     let major = parts.next().unwrap_or(0);
     let minor = parts.next().unwrap_or(0);
     let patch = parts.next().unwrap_or(0);

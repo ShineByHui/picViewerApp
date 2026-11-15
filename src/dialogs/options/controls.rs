@@ -30,33 +30,35 @@ impl super::OptionsDialog {
         let max_height = combo_popup_max_height(self.viewport_height);
         let scroll = self.select_scroll.clone();
 
-        let wrapper = div()
-            .relative()
-            .w(px(width))
-            .child(select)
-            .when(is_open && enabled, |this| {
-                let select_cb: DropdownSelect<Self> = Rc::new(move |this, index, _window, cx| {
-                    this.apply_select(select_id, index, cx);
+        let wrapper =
+            div()
+                .relative()
+                .w(px(width))
+                .child(select)
+                .when(is_open && enabled, |this| {
+                    let select_cb: DropdownSelect<Self> =
+                        Rc::new(move |this, index, _window, cx| {
+                            this.apply_select(select_id, index, cx);
+                        });
+                    let close_cb: DropdownClose<Self> = Rc::new(move |this, _window, cx| {
+                        this.open_select = None;
+                        this.select_scroll = None;
+                        cx.notify();
+                    });
+                    this.child(menu::dropdown(
+                        cx,
+                        format!("options-dropdown-{id}"),
+                        labels,
+                        current,
+                        width,
+                        widgets::ROW_HEIGHT + 3.,
+                        max_height,
+                        palette,
+                        select_cb,
+                        close_cb,
+                        scroll,
+                    ))
                 });
-                let close_cb: DropdownClose<Self> = Rc::new(move |this, _window, cx| {
-                    this.open_select = None;
-                    this.select_scroll = None;
-                    cx.notify();
-                });
-                this.child(menu::dropdown(
-                    cx,
-                    format!("options-dropdown-{id}"),
-                    labels,
-                    current,
-                    width,
-                    widgets::ROW_HEIGHT + 3.,
-                    max_height,
-                    palette,
-                    select_cb,
-                    close_cb,
-                    scroll,
-                ))
-            });
         wrapper.into_any_element()
     }
 }
