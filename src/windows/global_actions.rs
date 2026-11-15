@@ -158,6 +158,12 @@ pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::Welcome, cx| {
         open_welcome_window(cx);
     });
+    cx.on_action(|_: &actions::OpenLogFolder, _cx| {
+        if let Some(dir) = crate::crash::log_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = crate::platform::current().reveal_in_file_manager(&dir);
+        }
+    });
     cx.on_action(|_: &actions::HideApp, cx| {
         cx.hide();
     });

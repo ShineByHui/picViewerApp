@@ -146,6 +146,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 | 状态 | 注入点 | 未注入回退 |
 | --- | --- | --- |
 | rayon 全局池（限核一半） | `windows::run()` 启动前 | 默认池（测试/snapshot 不限核） |
+| panic hook（崩溃报告） | `windows::run()` 第一行 `crash::install()` | 默认 hook（测试二进制不安装） |
 | 帧工厂 `FrameFactory` | `app_state::init` → `frame_bridge::init`（OnceLock，重复 no-op） | 纯 CPU 帧（core 单测/fuzz） |
 | 菜单键盘拦截器 | `app_state::init` → `intercept_keystrokes`（Subscription detach）；keymap 绑定先于 key-down 监听器解析，弹窗菜单的方向键/Enter 必须在这里拦截 | 无拦截（菜单不可键盘导航） |
 | `AppState` | `app_state::init` | 无（取用即 panic，入口必须先 init） |
@@ -158,6 +159,11 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 `i18n::init` → actions/键位 → 窗口。测试/snapshot = GPUI init → fonts → `app_state::init`。
 应用侧 `gpu()` downcast 以「帧工厂已注入」为前提；绕过 `app_state::init` 的新入口会在
 渲染期 panic，务必走统一入口。
+
+崩溃报告：hook 把版本、系统、时间、线程、panic 消息、位置与 backtrace 写入
+`<配置目录>/logs/crash-YYYYMMDD-HHMMSS-<pid>.log`（保留 5 份），Help → Open Log Folder
+可直接打开目录；正常启动只注册闭包，不读盘、不抓栈。原生崩溃（SIGSEGV、ObjC 异常）
+不在 panic hook 的覆盖范围内。
 
 ### 解码、动画与缓存
 

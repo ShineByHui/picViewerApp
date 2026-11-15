@@ -50,6 +50,7 @@ gpui_kit::actions!(
         Settings,
         About,
         Welcome,
+        OpenLogFolder,
         ClearRecents,
         OpenWithOther,
         FocusWindow0,

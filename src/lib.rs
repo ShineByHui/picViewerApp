@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod app_menu;
 pub mod app_state;
+mod crash;
 pub mod dialogs;
 pub mod frame_bridge;
 pub mod i18n;

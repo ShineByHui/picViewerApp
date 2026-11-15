@@ -625,6 +625,7 @@ impl MainWindow {
         vec![
             MenuEntry::action("About", About).icon(icons::INFO),
             MenuEntry::action("Welcome", Welcome).icon(icons::HELP_OUTLINE),
+            MenuEntry::action("Open Log Folder", OpenLogFolder).icon(icons::FOLDER_OPEN),
         ]
     }
 

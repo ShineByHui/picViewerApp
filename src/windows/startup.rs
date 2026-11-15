@@ -3,6 +3,7 @@
 use super::*;
 
 pub fn run() {
+    crate::crash::install();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         show_cli_text(&format!(
