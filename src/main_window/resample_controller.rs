@@ -58,6 +58,9 @@ pub(super) struct ResampleController {
     pub(super) debounce: Option<Task<()>>,
     pub(super) generation: u64,
     pub(super) last_zoom: Option<(u32, u32)>,
+    /// Number of textures installed from a background prescale. Used by UI
+    /// tests to tell that path from the first-render fallback.
+    pub(super) prescaled_installs: u64,
     /// A new document's first display-sized texture is being built on the
     /// background executor. Until it lands there is nothing to paint but the
     /// full-resolution frame, which must stay off the GPU atlas.

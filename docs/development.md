@@ -99,8 +99,9 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   `visible()` 恒为 false，所以文件顶部加了 `#![cfg(not(target_os = "macos"))]`，macOS 上是 0 例。
 - `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 断言隐藏窗口被复用，
   其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
-- `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级、键盘导航和
-  Reload 强制重扫（目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
+- `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级（含预缩放纹理尺寸断言，
+  `display_texture_size` / `prescaled_install_count` 观察器）、键盘导航和 Reload 强制重扫
+  （目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
   上无法打开目录句柄设置时间戳。
 - `tests/settings_edit.rs`、`tests/export_edit.rs`、`tests/window_size_options.rs` 是
   GPUI 接线测试：设置/导出的数值框输入与粘贴必须落到应用后的偏好和编码参数，

@@ -1019,6 +1019,7 @@ impl MainWindow {
 
     /// Install a display-sized texture prepared off the render thread.
     fn apply_prescaled(&mut self, prescaled: Prescaled) {
+        self.resample.prescaled_installs = self.resample.prescaled_installs.wrapping_add(1);
         self.resample.target = Some(prescaled.target);
         self.resample.resampled = Some((prescaled.key, prescaled.image));
         self.resample.last_zoom = Some(prescaled.zoom);

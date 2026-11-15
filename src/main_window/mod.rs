@@ -798,6 +798,31 @@ impl MainWindow {
             .is_some_and(ImageDocument::is_proxy)
     }
 
+    /// Size of the display-sized texture currently installed on the GPU, if
+    /// any. Used by UI tests to assert that a preset texture was reused instead
+    /// of falling back to a background resize.
+    #[doc(hidden)]
+    pub fn display_texture_size(&self) -> Option<(u32, u32)> {
+        self.resample
+            .resampled
+            .as_ref()
+            .map(|(key, _)| (key.width, key.height))
+    }
+
+    /// Whether the first display-sized texture is still being built (the
+    /// viewer is showing its loading state). Used by UI tests.
+    #[doc(hidden)]
+    pub fn awaiting_first_texture(&self) -> bool {
+        self.resample.awaiting_first
+    }
+
+    /// How many display-sized textures were installed from a background
+    /// prescale. Used by UI tests to tell the prescale path from the fallback.
+    #[doc(hidden)]
+    pub fn prescaled_install_count(&self) -> u64 {
+        self.resample.prescaled_installs
+    }
+
     /// Test-only observers for the transform orchestration.
     #[doc(hidden)]
     pub fn rotation_for_test(&self) -> u16 {

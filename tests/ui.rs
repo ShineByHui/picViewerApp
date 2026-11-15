@@ -129,13 +129,60 @@ async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
     .unwrap();
     wait_until(cx, |cx| !cx.update(|cx| view.read(cx).is_proxy()));
 
-    // Zoom back out; the saved proxy should be restored.
+    // Zoom back out; the downgrade should prepare the proxy texture in the
+    // background so the swap does not show a loading frame.
+    let scale = cx
+        .update_window(handle.into(), |_, window, _| window.scale_factor())
+        .unwrap();
+    let before_downgrade = cx.update(|cx| view.read(cx).prescaled_install_count());
     cx.update_window(handle.into(), |_, window, cx| {
         view.update(cx, |main, cx| main.zoom_for_test(0.1, window, cx));
         let _ = window.draw(cx);
     })
     .unwrap();
-    wait_until(cx, |cx| cx.update(|cx| view.read(cx).is_proxy()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).is_proxy() && view.read(cx).prescaled_install_count() > before_downgrade
+        })
+    });
+    let (width, height) = cx
+        .update(|cx| view.read(cx).display_texture_size())
+        .expect("the downgrade should install a prescaled proxy texture");
+    assert!(
+        (width as i64 - (6000.0 * 0.1 * scale).round() as i64).abs() <= 2,
+        "downgrade texture width {width}"
+    );
+    assert!(
+        (height as i64 - (4200.0 * 0.1 * scale).round() as i64).abs() <= 2,
+        "downgrade texture height {height}"
+    );
+    assert!(!cx.update(|cx| view.read(cx).awaiting_first_texture()));
+
+    // Zoom back into the proxy-upgrade band: the full image is again smaller
+    // than its display size, so the upgrade must prescale it too.
+    let before_upgrade = cx.update(|cx| view.read(cx).prescaled_install_count());
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.zoom_for_test(0.45, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            !view.read(cx).is_proxy() && view.read(cx).prescaled_install_count() > before_upgrade
+        })
+    });
+    let (width, height) = cx
+        .update(|cx| view.read(cx).display_texture_size())
+        .expect("the upgrade should install a prescaled full-resolution texture");
+    assert!(
+        (width as i64 - (6000.0 * 0.45 * scale).round() as i64).abs() <= 2,
+        "upgrade texture width {width}"
+    );
+    assert!(
+        (height as i64 - (4200.0 * 0.45 * scale).round() as i64).abs() <= 2,
+        "upgrade texture height {height}"
+    );
+    assert!(!cx.update(|cx| view.read(cx).awaiting_first_texture()));
 }
 
 #[gpui::test]
