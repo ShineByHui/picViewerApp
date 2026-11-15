@@ -69,15 +69,17 @@ impl super::OptionsDialog {
         self.restore_bindings(cx);
         cx.notify();
     }
-    fn clear_all_shortcuts(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_all_shortcuts(&mut self, cx: &mut Context<Self>) {
         for def in DEFS {
             self.draft_shortcuts.insert(def.key.to_string(), Vec::new());
         }
         cx.notify();
     }
-    fn restore_default_shortcuts(&mut self, cx: &mut Context<Self>) {
-        self.draft_shortcuts = shortcuts::default_map();
-        cx.notify();
+    /// Whether any draft shortcut still has a binding to clear.
+    pub(super) fn can_clear_shortcuts(&self) -> bool {
+        self.draft_shortcuts
+            .values()
+            .any(|values| !values.is_empty())
     }
     pub(super) fn render_shortcuts_page(
         &mut self,
@@ -241,31 +243,6 @@ impl super::OptionsDialog {
                     .border_b_1()
                     .border_color(rgb(palette.table_border))
                     .child(rows),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .pt(px(10.))
-                    .child(widgets::button(
-                        cx,
-                        "shortcuts-clear-all",
-                        "Clear All",
-                        false,
-                        true,
-                        palette,
-                        |this, _window, cx| this.clear_all_shortcuts(cx),
-                    ))
-                    .child(widgets::button(
-                        cx,
-                        "shortcuts-restore",
-                        "Restore Defaults",
-                        false,
-                        true,
-                        palette,
-                        |this, _window, cx| this.restore_default_shortcuts(cx),
-                    )),
             )
             .into_any_element()
     }

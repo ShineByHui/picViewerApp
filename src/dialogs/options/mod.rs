@@ -433,6 +433,19 @@ impl OptionsDialog {
                 palette,
                 |this, _window, cx| this.restore_defaults(cx),
             ))
+            .when(self.active_tab == 3, |bar| {
+                // Picview-style "clear all shortcut bindings"; only shown on
+                // the Shortcuts tab since it touches nothing else.
+                bar.child(widgets::button(
+                    cx,
+                    "options-clear-shortcuts",
+                    "Clear All",
+                    false,
+                    self.can_clear_shortcuts(),
+                    palette,
+                    |this, _window, cx| this.clear_all_shortcuts(cx),
+                ))
+            })
             .child(div().flex_1())
             .child(widgets::button(
                 cx,
