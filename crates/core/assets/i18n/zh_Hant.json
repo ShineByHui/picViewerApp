@@ -329,5 +329,13 @@
 "Drop files here": "拖放檔案到這裡",
 "Supports JPG, PNG, GIF, WEBP, SVG, HEIC, AVIF and more.": "支援 JPG、PNG、GIF、WEBP、SVG、HEIC、AVIF 等格式檔案。",
 "Choose File to Open": "選擇檔案開啟",
-"Clear Recents": "清除最近開啟"
+"Clear Recents": "清除最近開啟",
+"Shortcut": "快捷鍵",
+"Restore Defaults": "恢復預設值",
+"OK": "確定",
+"Clear All": "全部清空",
+"Shortcut Group Files": "檔案",
+"Shortcut Group View": "檢視",
+"Shortcut Group Animation": "動畫",
+"Shortcut Group Window": "視窗"
 }

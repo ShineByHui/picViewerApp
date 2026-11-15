@@ -15,7 +15,7 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
     consts.rs        APP_NAME / APP_VERSION / VIEWER_BG（两个 crate 共用）
     frame.rs         FrameImage/FrameFactory trait；未注入时回退纯 CPU 帧（测试/fuzz）
     exporter.rs      Save Image As 的编码与缩放（PNG/JPEG/WebP）
-    shortcuts.rs     36 条快捷键表与 Settings 显示名（键位格式化在应用侧 shortcut_format）
+    shortcuts.rs     36 条快捷键表与 Settings 显示名（键位格式化在应用侧 shortcut_format；`group()` 为 Settings 表格的 Picview 式分组，仅展示用）
     settings.rs      qView 设置项与 JSON 持久化
     image_document/  门面、加载编排、元数据/探测/静态/动画/特殊格式解码
       mod.rs         ImageDocument 门面、变换与对外 API

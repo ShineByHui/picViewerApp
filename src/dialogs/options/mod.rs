@@ -535,20 +535,13 @@ fn ui_widgets_select(
     )
 }
 
-fn is_double_click(event: &ClickEvent) -> bool {
-    match event {
-        ClickEvent::Mouse(event) => event.down.click_count == 2,
-        _ => false,
-    }
-}
-
 /// Height of the Settings tab strip, in points. Selected tabs span the full
 /// height so they merge with the page frame below.
 const TAB_BAR_HEIGHT: f32 = 32.;
 
-/// Width of the "Action" column in the shortcuts table, mirroring qView's
-/// `horizontalHeaderDefaultSectionSize`.
-const SHORTCUT_NAME_WIDTH: f32 = 150.;
+/// Width of the "Shortcut" (key value) column in the shortcuts table; the
+/// action column takes the remaining space, like Picview's grouped table.
+const SHORTCUT_VALUE_WIDTH: f32 = 150.;
 
 /// Height cap for an open combo-box popup, in points.
 ///

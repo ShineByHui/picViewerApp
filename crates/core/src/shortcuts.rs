@@ -199,6 +199,32 @@ pub const DEFS: &[ShortcutDef] = &[
     },
 ];
 
+/// Presentation-only display group for the settings table, Picview-style
+/// section headers (文件 / 查看 / 动画 / 窗口). The key set itself stays
+/// exactly qView's `ShortcutManager` list; this only decides which section a
+/// row renders under.
+pub fn group(key: &str) -> &'static str {
+    match key {
+        "open"
+        | "openurl"
+        | "reloadfile"
+        | "opencontainingfolder"
+        | "showfileinfo"
+        | "undo"
+        | "copy"
+        | "paste"
+        | "rename"
+        | "delete"
+        | "deletepermanent"
+        | "saveframeas" => "files",
+        "firstfile" | "previousfile" | "nextfile" | "lastfile" | "randomfile" | "zoomin"
+        | "zoomout" | "resetzoom" | "originalsize" | "rotateright" | "rotateleft" | "mirror"
+        | "flip" => "view",
+        "pause" | "nextframe" | "decreasespeed" | "resetspeed" | "increasespeed" => "animation",
+        _ => "window",
+    }
+}
+
 pub fn default_map() -> BTreeMap<String, Vec<String>> {
     DEFS.iter()
         .map(|def| {
@@ -247,4 +273,33 @@ pub fn readable_name(key: &str) -> String {
         .find(|def| def.key == key)
         .map(display_name)
         .unwrap_or_else(|| "Unknown".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_maps_to_a_known_display_group() {
+        let known = ["files", "view", "animation", "window"];
+        for def in DEFS {
+            assert!(
+                known.contains(&group(def.key)),
+                "unknown display group for action {:?}",
+                def.key
+            );
+        }
+    }
+
+    #[test]
+    fn core_file_actions_share_the_first_group() {
+        assert_eq!(group("open"), "files");
+        assert_eq!(group("deletepermanent"), "files");
+        assert_eq!(group("saveframeas"), "files");
+        assert_eq!(group("previousfile"), "view");
+        assert_eq!(group("zoomin"), "view");
+        assert_eq!(group("flip"), "view");
+        assert_eq!(group("pause"), "animation");
+        assert_eq!(group("quit"), "window");
+    }
 }
