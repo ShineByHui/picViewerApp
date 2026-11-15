@@ -439,9 +439,13 @@ impl MainWindow {
         }
 
         let mut overlays: Vec<AnyElement> = Vec::new();
-        if let Some(menu_state) = self.context_menu {
-            let mut entries = self.context_menu_entries(cx);
-            crate::ui::menu::translate_entries(&mut entries);
+        if self.context_menu.is_some() {
+            // Built when the menu opened; this only rebuilds it if the state
+            // behind the entries changed while it stayed open.
+            self.refresh_context_menu_entries(cx);
+        }
+        if let Some(menu_state) = self.context_menu.as_ref() {
+            let entries = menu_state.entries.clone();
 
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| {
                 this.close_context_menu(cx);
@@ -464,7 +468,7 @@ impl MainWindow {
             overlays.push(menu::backdrop(cx, close_for_backdrop, px(0.), 90));
             overlays.push(menu::context_menu(
                 cx,
-                entries,
+                &entries,
                 menu_state.position,
                 menu_state.open_submenu,
                 menu_state.highlight,
@@ -478,14 +482,16 @@ impl MainWindow {
 
         // The menu bar dropdown. Its backdrop starts below the bar, so the
         // other top-level labels stay hoverable and switch the open menu.
-        if let Some(state) = self.chrome.menu_bar
+        if self.chrome.menu_bar.is_some() {
+            self.refresh_menu_bar_entries(cx);
+        }
+        if let Some(state) = self.chrome.menu_bar.as_ref()
             && state.index < menu_bar::MENU_LABELS.len()
         {
-            // Only the open menu is built: it is rebuilt every frame while the
-            // dropdown is up, and the other five would cost their shortcut
+            // Only the open menu is built, and only when it opens (or its
+            // command state changes); the other five would cost their shortcut
             // hints and Open With enumeration for nothing.
-            let mut entries = self.menu_entries_at(state.index, cx);
-            crate::ui::menu::translate_entries(&mut entries);
+            let entries = state.entries.clone();
             let position = self.menu_bar_anchor(state.index, crate::ui::title_bar::main_inset(window, settings.hide_titlebar));
             let close: MenuClose<Self> = Rc::new(|this, _window, cx| this.close_menu_bar_menu(cx));
             let hover: MenuHover<Self> = Rc::new(|this, index, _window, cx| {
@@ -511,7 +517,7 @@ impl MainWindow {
             ));
             overlays.push(menu::context_menu(
                 cx,
-                entries,
+                &entries,
                 position,
                 state.open_submenu,
                 state.highlight,

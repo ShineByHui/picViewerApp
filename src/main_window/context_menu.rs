@@ -115,6 +115,42 @@ impl MainWindow {
         self.context_menu_entries(cx)
     }
 
+    fn build_context_menu_entries(&self, cx: &Context<Self>) -> Rc<Vec<MenuEntry>> {
+        let mut entries = self.context_menu_entries(cx);
+        crate::ui::menu::translate_entries(&mut entries);
+        Rc::new(entries)
+    }
+
+    fn context_menu_state(&self, position: Point<Pixels>, cx: &Context<Self>) -> ContextMenuState {
+        ContextMenuState {
+            position,
+            open_submenu: None,
+            highlight: None,
+            entries: self.build_context_menu_entries(cx),
+            built_for: self.commands.clone(),
+            language: app_state::state(cx).settings().language.clone(),
+        }
+    }
+
+    /// Rebuild the open context menu's entries when the command state or the
+    /// language changed. Hover and animation frames only move the highlight.
+    pub(super) fn refresh_context_menu_entries(&mut self, cx: &mut Context<Self>) {
+        let language = app_state::state(cx).settings().language.clone();
+        let stale = self
+            .context_menu
+            .as_ref()
+            .is_some_and(|menu| menu.stale(&self.commands, &language));
+        if !stale {
+            return;
+        }
+        let entries = self.build_context_menu_entries(cx);
+        if let Some(menu) = &mut self.context_menu {
+            menu.entries = entries;
+            menu.built_for = self.commands.clone();
+            menu.language = language;
+        }
+    }
+
     pub fn preview_context_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(menu) = &mut self.context_menu {
             menu.open_submenu = Some(index);
@@ -128,11 +164,7 @@ impl MainWindow {
         // the menu could appear.
         // A menu bar dropdown and the right-click menu never share the screen.
         self.chrome.menu_bar = None;
-        self.context_menu = Some(ContextMenuState {
-            position,
-            open_submenu: None,
-            highlight: None,
-        });
+        self.context_menu = Some(self.context_menu_state(position, cx));
         cx.notify();
     }
 
@@ -143,12 +175,14 @@ impl MainWindow {
 
     /// Keyboard highlight of the open context menu, for tests and automation.
     pub fn context_menu_highlight(&self) -> Option<usize> {
-        self.context_menu.and_then(|menu| menu.highlight)
+        self.context_menu.as_ref().and_then(|menu| menu.highlight)
     }
 
     /// Index of the open submenu inside the context menu, for tests.
     pub fn context_menu_open_submenu(&self) -> Option<usize> {
-        self.context_menu.and_then(|menu| menu.open_submenu)
+        self.context_menu
+            .as_ref()
+            .and_then(|menu| menu.open_submenu)
     }
 
     pub fn context_menu_is_open(&self) -> bool {
@@ -172,9 +206,20 @@ impl MainWindow {
         if !matches!(key, "up" | "down" | "left" | "right" | "enter") {
             return false;
         }
-        if let Some(mut menu) = self.context_menu {
-            let entries = self.context_menu_entries(cx);
-            let action = navigate_popup(key, &entries, &mut menu.open_submenu, &mut menu.highlight);
+        if self.context_menu.is_some() {
+            // Entries are cached per menu open; refresh only if the state
+            // behind them changed since it was built.
+            self.refresh_context_menu_entries(cx);
+            let Some(mut menu) = self.context_menu.clone() else {
+                return false;
+            };
+            let entries = menu.entries.clone();
+            let action = navigate_popup(
+                key,
+                entries.as_slice(),
+                &mut menu.open_submenu,
+                &mut menu.highlight,
+            );
             if let Some(action) = action {
                 self.context_menu = None;
                 window.dispatch_action(action, cx);
@@ -184,25 +229,42 @@ impl MainWindow {
             cx.notify();
             return true;
         }
-        if let Some(mut state) = self.chrome.menu_bar {
+        if self.chrome.menu_bar.is_some() {
             // Native menu bars move between top-level menus with Left/Right
             // while no nested submenu is open.
-            if state.open_submenu.is_none() && matches!(key, "left" | "right") {
+            let switching = self
+                .chrome
+                .menu_bar
+                .as_ref()
+                .is_some_and(|state| state.open_submenu.is_none())
+                && matches!(key, "left" | "right");
+            if switching {
                 let len = menu_bar::MENU_LABELS.len();
-                state.index = if key == "right" {
-                    (state.index + 1) % len
+                let index = self
+                    .chrome
+                    .menu_bar
+                    .as_ref()
+                    .map(|state| state.index)
+                    .unwrap_or(0);
+                let next = if key == "right" {
+                    (index + 1) % len
                 } else {
-                    (state.index + len - 1) % len
+                    (index + len - 1) % len
                 };
-                state.highlight = None;
-                self.chrome.menu_bar = Some(state);
-                cx.notify();
+                self.open_menu_bar_menu(next, cx);
                 return true;
             }
-            // Only the open menu is built; see `menu_entries_at`.
-            let entries = self.menu_entries_at(state.index, cx);
-            let action =
-                navigate_popup(key, &entries, &mut state.open_submenu, &mut state.highlight);
+            self.refresh_menu_bar_entries(cx);
+            let Some(mut state) = self.chrome.menu_bar.clone() else {
+                return false;
+            };
+            let entries = state.entries.clone();
+            let action = navigate_popup(
+                key,
+                entries.as_slice(),
+                &mut state.open_submenu,
+                &mut state.highlight,
+            );
             if let Some(action) = action {
                 self.chrome.menu_bar = None;
                 window.dispatch_action(action, cx);

@@ -69,7 +69,8 @@
   ← 退子菜单、Enter 激活、Esc 关闭；菜单打开时方向键不再触发图片导航。菜单经 AccessKit
   暴露 Menu/MenuItem 角色、标签与快捷键，高亮行以 aria-activedescendant 上报焦点。
   Open Recent / Open With 的系统图标直接画进 32×32 位图，
-  渲染后的 `RenderImage` 按路径缓存；菜单每帧重建条目时不会重复转色或上传纹理。
+  渲染后的 `RenderImage` 按路径缓存；菜单条目在打开时构建一次并复用（命令状态或语言变化才重建），
+  悬停只改高亮，不再逐帧枚举 Open With 或格式化快捷键。
 - **Settings**：顶部标签页 Window / Image / Miscellaneous / Shortcuts，选项、顺序、
   控件联动对齐 qView（默认值两项有意偏离，见差异表）；含颜色选择、语言选择（Apply/OK 后即时生效，无需重启）、
   36 条快捷键表（双击编辑、键位捕获、冲突校验、恢复默认、即时重新注册）。

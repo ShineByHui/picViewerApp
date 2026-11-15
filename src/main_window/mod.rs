@@ -92,13 +92,27 @@ struct ResampleKey {
     smooth: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ContextMenuState {
     position: Point<Pixels>,
     open_submenu: Option<usize>,
     /// Keyboard-highlighted row of the active panel (the open submenu when
     /// there is one, the root otherwise). Cleared when the mouse takes over.
     highlight: Option<usize>,
+    /// Built when the menu opened and reused while it stays open: rebuilding
+    /// per frame enumerated Open With applications and formatted every
+    /// shortcut hint. Invalidated by [`ContextMenuState::stale`] triggers.
+    entries: Rc<Vec<MenuEntry>>,
+    built_for: CommandState,
+    language: String,
+}
+
+impl ContextMenuState {
+    /// Whether the built entries no longer match the app state: the menu is
+    /// rebuilt only then, not on every frame while it is open.
+    fn stale(&self, commands: &CommandState, language: &str) -> bool {
+        &self.built_for != commands || self.language != language
+    }
 }
 
 /// Everything a background folder scan depends on. While this stays equal,

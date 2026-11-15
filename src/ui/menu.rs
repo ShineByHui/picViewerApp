@@ -195,10 +195,13 @@ pub fn backdrop<T: 'static>(
 
 /// `highlight` is the highlighted row of the active panel: the open submenu
 /// when there is one, the root panel otherwise.
+/// Entries are borrowed rather than consumed so an open menu can keep its
+/// built entries across frames (rebuilding them enumerated Open With
+/// applications and formatted every shortcut hint on each frame).
 #[allow(clippy::too_many_arguments)]
 pub fn context_menu<T: 'static>(
     cx: &mut Context<T>,
-    entries: Vec<MenuEntry>,
+    entries: &[MenuEntry],
     position: Point<Pixels>,
     open_submenu: Option<usize>,
     highlight: Option<usize>,
@@ -240,7 +243,7 @@ pub fn context_menu<T: 'static>(
 #[allow(clippy::too_many_arguments)]
 fn menu_panel<T: 'static>(
     cx: &mut Context<T>,
-    entries: Vec<MenuEntry>,
+    entries: &[MenuEntry],
     open_submenu: Option<usize>,
     highlight: Option<usize>,
     submenu_highlight: Option<usize>,
@@ -252,10 +255,13 @@ fn menu_panel<T: 'static>(
     on_select: MenuSelect<T>,
     on_close: MenuClose<T>,
 ) -> AnyElement {
-    let mut submenus: Vec<Option<Vec<MenuEntry>>> = Vec::with_capacity(entries.len());
+    let submenus: Vec<Option<&[MenuEntry]>> = entries
+        .iter()
+        .map(|entry| entry.submenu.as_deref())
+        .collect();
     let mut row_tops: Vec<f32> = Vec::with_capacity(entries.len());
     let mut y = MENU_PADDING;
-    for entry in &entries {
+    for entry in entries {
         row_tops.push(y);
         if entry.separator {
             y += SEPARATOR_HEIGHT;
@@ -265,8 +271,7 @@ fn menu_panel<T: 'static>(
     }
 
     let mut rows: Vec<AnyElement> = Vec::with_capacity(entries.len());
-    for (index, mut entry) in entries.into_iter().enumerate() {
-        submenus.push(entry.submenu.take());
+    for (index, entry) in entries.iter().enumerate() {
         if entry.separator {
             rows.push(
                 div()
@@ -387,7 +392,7 @@ fn menu_panel<T: 'static>(
             let submenu_exists = has_submenu;
             let row_index = index;
 
-            let click_action = entry.action;
+            let click_action = entry.action.as_ref().map(|action| action.boxed_clone());
             let row_level = level;
 
             row = row
@@ -463,7 +468,7 @@ fn menu_panel<T: 'static>(
     let panel_element = panel.into_any_element();
 
     if let Some(index) = open_submenu
-        && let Some(submenu) = submenus.get_mut(index).and_then(|submenu| submenu.take())
+        && let Some(submenu) = submenus.get(index).copied().flatten()
         && !submenu.is_empty()
     {
         // Native menus open a submenu to the right, and flip it to the

@@ -85,6 +85,10 @@ File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`
 Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列表会失效）。
 
 菜单是状态快照：图片加载、全屏切换、设置变化后要 `refresh_menus(cx)` / `cx.set_menus(...)`。
+右键菜单与窗口内菜单栏的条目**在打开时构建一次并缓存**（`ContextMenuState` / `MenuBarState`
+里存 `Rc<Vec<MenuEntry>>`），悬停、幻灯片推进只改高亮，不再逐帧格式化快捷键或枚举 Open With；
+只有命令状态（`CommandState`）或语言变化才重建。菜单渲染因此改为借用条目，动作用
+`boxed_clone()` 复制。
 新增菜单项时同步更新 Action、快捷键表（需要时）和右键菜单；条目统一改
 `main_window/context_menu.rs` 的 `*_menu_entries()`，右键菜单与窗口内菜单栏会同时生效。
 
