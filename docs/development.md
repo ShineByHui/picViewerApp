@@ -29,7 +29,9 @@ cargo run --offline -- --about
 排查内存时同样开 `debug`：每次装图、停止幻灯片都会输出一行 `cache [...]` 快照
 （条目数、缓存/当前图/代理备份/存活图像缓冲数、全局字节数、预算与进程 RSS），可直接对照
 「被追踪的图片字节」与「系统实际计入进程的内存」。核显下 GPU 纹理图集也会计入 RSS，
-所以 RSS 明显高于 tracked 字节不一定是泄漏。
+所以 RSS 明显高于 tracked 字节不一定是泄漏。放大后播放 GIF/APNG 时，`debug` 每秒还会输出
+一行 `navigator [...]`：key 变化数（即未节流时的 resize 频率，其中动画帧请求数单列）、实际
+启动的 resize 频率与被节流挡掉的次数，用来实测导航器缩略图的重建开销。
 
 ## 性能冒烟
 
@@ -100,8 +102,8 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 断言隐藏窗口被复用，
   其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
 - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级（含预缩放纹理尺寸断言，
-  `display_texture_size` / `prescaled_install_count` 观察器）、键盘导航和 Reload 强制重扫
-  （目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
+  `display_texture_size` / `prescaled_install_count` 观察器）、键盘导航和
+  Reload 强制重扫（目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
   上无法打开目录句柄设置时间戳。
 - `tests/settings_edit.rs`、`tests/export_edit.rs`、`tests/window_size_options.rs` 是
   GPUI 接线测试：设置/导出的数值框输入与粘贴必须落到应用后的偏好和编码参数，
@@ -113,7 +115,10 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   已做亮色 150% DPI 视觉走查），Linux Wayland 自绘标题栏与 zenity 对话框已真机验证
   （2026-11）；Linux 回收站、窗口内菜单栏与暗色主题仍待补验。
 - 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
-  GPUI 交互仍需真机验证。
+  导航器缩略图对动画帧做 100ms 节流（切图/旋转/密度变化不受限，另有定时补一次
+  重建保证暂停动画停在末帧），判定函数与每秒聚合的 debug 计数在 `navigator.rs` 内嵌单测；
+  100ms 是初值，播放动画时用 `PICVIEWER_LOG=debug` 的 `navigator [...]` 行实测帧请求 / 重缩
+  频率后再定；GPUI 交互仍需真机验证。
 - 色彩：用 sRGB 色块图与 Display P3 色块图分别对比 qView 截图，P3 层标记后同一张图的
   八个色块逐通道一致（误差 ≤1）；宽色域 P3 原色也一致。无头渲染走
   `use_srgb_working_space()`，不做 P3 转换。

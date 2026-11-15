@@ -29,6 +29,16 @@ struct ThumbKey {
     device_height: u32,
 }
 
+/// Minimum spacing between navigator rebuilds driven only by an animation
+/// frame change. The overview is for panning, so 10 fps is plenty; without
+/// this each playback frame rescaled the full-resolution picture.
+const ANIMATION_THUMB_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Window over which the debug counters are aggregated into one line. Lets a
+/// real playback session answer "how many resizes per second did the overview
+/// need?" before the throttle interval is tuned.
+const STATS_INTERVAL: Duration = Duration::from_secs(1);
+
 impl ThumbKey {
     /// Same picture (load, orientation, dimensions), possibly another
     /// animation frame or texture density.
@@ -47,6 +57,13 @@ pub(super) struct NavigatorController {
     pending: Option<ThumbKey>,
     generation: u64,
     task: Option<Task<()>>,
+    /// When the last thumbnail rebuild was started, to throttle animation
+    /// frames.
+    last_rebuild: Option<Instant>,
+    /// Pending notify that re-runs the sync after the throttle window.
+    throttle_timer: Option<Task<()>>,
+    /// Request / resize counters for `PICVIEWER_LOG=debug`.
+    stats: NavigatorStats,
     pub(super) drag: Option<DragState>,
     /// Laid-out thumbnail bounds in window coordinates, captured during
     /// prepaint so mouse-down can map pointer positions to image pixels.
@@ -59,10 +76,98 @@ impl NavigatorController {
         value: Option<(ThumbKey, Arc<RenderImage>)>,
         cx: &mut Context<MainWindow>,
     ) {
+        if value.is_none() {
+            // There is no overview to refresh any more: a pending late rebuild
+            // belongs to the picture that just went away. Dropping the task
+            // cancels it, so it cannot fire a stale notify after a switch.
+            self.throttle_timer = None;
+        }
         if let Some((_, previous)) = std::mem::replace(&mut self.thumb, value) {
             release_images(vec![previous], cx);
         }
     }
+}
+
+/// Per-second counters for `PICVIEWER_LOG=debug`: how many resizes the
+/// unthrottled build would have started versus how many actually ran. Cheap
+/// enough to keep on the hot path (a few integer adds per animation frame).
+#[derive(Default)]
+struct NavigatorStats {
+    since: Option<Instant>,
+    /// Key changes that reached the rebuild path.
+    requests: u64,
+    /// Of those, changes caused only by a new animation frame.
+    frame_requests: u64,
+    /// Resizes actually started on the background executor.
+    rebuilds: u64,
+    /// Requests suppressed by the animation throttle.
+    throttled: u64,
+}
+
+impl NavigatorStats {
+    fn note_request(&mut self, now: Instant, frame_only: bool) {
+        self.since.get_or_insert(now);
+        self.requests += 1;
+        self.frame_requests += u64::from(frame_only);
+    }
+
+    fn note_rebuild(&mut self) {
+        self.rebuilds += 1;
+    }
+
+    fn note_throttled(&mut self) {
+        self.throttled += 1;
+    }
+
+    /// Emit at most one line per [`STATS_INTERVAL`], then reset. The throttle
+    /// timer calls this too, giving a paused animation one last chance to
+    /// report a window that just elapsed; shorter windows stay silent.
+    fn report(&mut self, now: Instant) {
+        let Some(since) = self.since else {
+            return;
+        };
+        let elapsed = now.saturating_duration_since(since);
+        if elapsed < STATS_INTERVAL {
+            return;
+        }
+        let secs = elapsed.as_secs_f32();
+        crate::log_debug!(
+            "navigator {:.1}s: {} key changes ({} animation frames, {:.0}/s), {} resizes ({:.0}/s), {} throttled",
+            secs,
+            self.requests,
+            self.frame_requests,
+            self.frame_requests as f32 / secs,
+            self.rebuilds,
+            self.rebuilds as f32 / secs,
+            self.throttled,
+        );
+        *self = Self::default();
+    }
+}
+
+/// The key differs only in the animation frame: picture, orientation and
+/// texture density are unchanged.
+fn frame_only_change(cached: ThumbKey, key: ThumbKey) -> bool {
+    cached.same_picture(key)
+        && cached.device_width == key.device_width
+        && cached.device_height == key.device_height
+        && cached.frame != key.frame
+}
+
+/// Whether a rebuild is driven only by an animation frame change and happened
+/// too recently. Picture, rotation or density changes never throttle.
+fn frame_update_is_throttled(
+    cached: Option<ThumbKey>,
+    key: ThumbKey,
+    last_rebuild: Option<Instant>,
+    now: Instant,
+) -> bool {
+    let Some(cached) = cached else {
+        return false;
+    };
+    frame_only_change(cached, key)
+        && last_rebuild
+            .is_some_and(|last| now.saturating_duration_since(last) < ANIMATION_THUMB_INTERVAL)
 }
 
 /// Thumbnail size in logical pixels: the whole image inside a square box.
@@ -140,6 +245,36 @@ impl MainWindow {
         if self.navigator.pending == Some(key) {
             return;
         }
+        let now = Instant::now();
+        let cached = self.navigator.thumb.as_ref().map(|(cached, _)| *cached);
+        // One line per second with PICVIEWER_LOG=debug: compare the animation
+        // frame rate against the resize rate before tuning the interval.
+        let frame_only = cached.is_some_and(|cached| frame_only_change(cached, key));
+        // Flush the previous (complete) window first: this request's throttle
+        // / rebuild outcome must be counted in the same second as its request.
+        self.navigator.stats.report(now);
+        self.navigator.stats.note_request(now, frame_only);
+        if frame_update_is_throttled(cached, key, self.navigator.last_rebuild, now) {
+            self.navigator.stats.note_throttled();
+            // Schedule one late rebuild: a paused animation must still end on
+            // its last frame even if no further redraws arrive.
+            if self.navigator.throttle_timer.is_none() {
+                // frame_update_is_throttled only returns true when
+                // last_rebuild is Some; the fallback is purely defensive.
+                let elapsed =
+                    now.saturating_duration_since(self.navigator.last_rebuild.unwrap_or(now));
+                let wait = ANIMATION_THUMB_INTERVAL.saturating_sub(elapsed);
+                self.navigator.throttle_timer = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.navigator.throttle_timer = None;
+                        this.navigator.stats.report(Instant::now());
+                        cx.notify();
+                    });
+                }));
+            }
+            return;
+        }
         // A different picture must not flash the previous thumbnail; another
         // frame of the same animation may keep showing until the new one lands.
         if self
@@ -156,6 +291,8 @@ impl MainWindow {
         else {
             return;
         };
+        self.navigator.last_rebuild = Some(now);
+        self.navigator.stats.note_rebuild();
         self.navigator.pending = Some(key);
         self.navigator.generation = self.navigator.generation.wrapping_add(1);
         let generation = self.navigator.generation;
@@ -421,5 +558,119 @@ impl MainWindow {
                 .child(thumb)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(frame: usize, device: u32) -> ThumbKey {
+        ThumbKey {
+            token: 7,
+            rotation: 0,
+            width: 6000,
+            height: 4200,
+            frame,
+            device_width: device,
+            device_height: device,
+        }
+    }
+
+    #[test]
+    fn animation_frames_are_throttled_but_picture_changes_are_not() {
+        let now = Instant::now();
+        let recent = Some(now);
+        let cached = key(1, 400);
+
+        assert!(frame_update_is_throttled(
+            Some(cached),
+            key(2, 400),
+            recent,
+            now
+        ));
+        assert!(!frame_update_is_throttled(
+            Some(cached),
+            key(2, 400),
+            None,
+            now
+        ));
+        assert!(!frame_update_is_throttled(
+            Some(cached),
+            key(2, 400),
+            Some(now - ANIMATION_THUMB_INTERVAL),
+            now
+        ));
+        // One millisecond before the interval is still throttled.
+        assert!(frame_update_is_throttled(
+            Some(cached),
+            key(2, 400),
+            Some(now - (ANIMATION_THUMB_INTERVAL - Duration::from_millis(1))),
+            now
+        ));
+
+        // A density, rotation or picture change rebuilds immediately.
+        assert!(!frame_update_is_throttled(
+            Some(cached),
+            key(2, 800),
+            recent,
+            now
+        ));
+        let mut rotated = key(2, 400);
+        rotated.rotation = 90;
+        assert!(!frame_update_is_throttled(
+            Some(cached),
+            rotated,
+            recent,
+            now
+        ));
+        let mut other_picture = key(2, 400);
+        other_picture.token = 8;
+        assert!(!frame_update_is_throttled(
+            Some(cached),
+            other_picture,
+            recent,
+            now
+        ));
+
+        assert!(!frame_update_is_throttled(None, key(2, 400), recent, now));
+    }
+
+    #[test]
+    fn frame_only_change_requires_identical_geometry() {
+        let cached = key(1, 400);
+        assert!(frame_only_change(cached, key(2, 400)));
+        assert!(!frame_only_change(cached, key(1, 400)));
+        assert!(!frame_only_change(cached, key(2, 800)));
+        let mut rotated = key(2, 400);
+        rotated.rotation = 90;
+        assert!(!frame_only_change(cached, rotated));
+        let mut resized = key(2, 400);
+        resized.width = 3000;
+        assert!(!frame_only_change(cached, resized));
+    }
+
+    #[test]
+    fn navigator_stats_aggregate_one_second_then_reset() {
+        let now = Instant::now();
+        let mut stats = NavigatorStats::default();
+        stats.note_request(now, true);
+        stats.note_request(now, true);
+        stats.note_request(now, false);
+        stats.note_rebuild();
+        stats.note_throttled();
+        stats.report(now);
+        assert_eq!(
+            (
+                stats.requests,
+                stats.frame_requests,
+                stats.rebuilds,
+                stats.throttled
+            ),
+            (3, 2, 1, 1)
+        );
+        stats.report(now + STATS_INTERVAL);
+        assert_eq!(stats.requests, 0);
+        assert_eq!(stats.since, None);
     }
 }
