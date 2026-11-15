@@ -31,6 +31,9 @@ pub(super) struct DocumentSession {
     /// Pending full-resolution upgrade for a proxied document:
     /// `(load_token, rotation)`.
     pub(super) proxy_upgrade: Option<(u64, u16)>,
+    /// A proxy downgrade is scaling the backup before the swap, so the full
+    /// image stays on screen until the smaller texture is ready.
+    pub(super) proxy_downgrade: bool,
     /// Set after a failed upgrade so the next frame does not retry forever.
     pub(super) proxy_upgrade_failed: bool,
     /// Proxy document kept while the full-resolution version is displayed, so
@@ -72,6 +75,7 @@ impl Default for DocumentSession {
             folder_scan_cancel: None,
             folder_scan_progress: None,
             proxy_upgrade: None,
+            proxy_downgrade: false,
             proxy_upgrade_failed: false,
             proxy_backup: None,
             force_folder_rescan: false,

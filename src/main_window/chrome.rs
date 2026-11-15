@@ -181,7 +181,9 @@ impl MainWindow {
             }
             self.maybe_downgrade_proxy(zoom, scale_factor, cx);
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
-            if self.resample.last_zoom != Some(zoom_key) {
+            // While the proxy swap is being prepared, scaling the
+            // full-resolution document for this zoom would only be discarded.
+            if !self.session.proxy_downgrade && self.resample.last_zoom != Some(zoom_key) {
                 // A new document (last_zoom was reset) builds its first texture
                 // in the background; loads normally prescale it before the
                 // swap, so this only runs when the window changed meanwhile.

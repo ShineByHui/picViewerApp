@@ -55,6 +55,7 @@ impl MainWindow {
         // viewer when it has nothing to show in the first place.
         self.session.pending_path = Some(path.clone());
         self.session.proxy_upgrade = None;
+        self.session.proxy_downgrade = false;
         self.session.proxy_upgrade_failed = false;
         // A prescale for the previous image must not land after this load.
         self.session.prescale_task = None;
@@ -442,6 +443,15 @@ impl MainWindow {
         let mode = document.color_mode;
         let rotation = self.session.rotation;
         let token = self.session.load_token;
+        // Build the display-sized texture at the current zoom in the same
+        // background task, so the proxy stays on screen until the sharp frame
+        // is ready instead of flashing a loading state.
+        let plan = self.frame_plan_for(
+            document,
+            self.viewport.view.scale,
+            self.chrome.last_scale_factor,
+            cx,
+        );
         self.session.proxy_upgrade = Some((token, rotation));
 
         let started = Instant::now();
@@ -449,8 +459,30 @@ impl MainWindow {
         let task = cx
             .background_executor()
             .spawn_with_priority(Priority::High, async move {
-                ImageDocument::load_full(&background_path, mode)
-                    .and_then(|document| document.rotated(rotation))
+                let document = ImageDocument::load_full(&background_path, mode)
+                    .and_then(|document| document.rotated(rotation))?;
+                let prescaled = plan.and_then(|plan| {
+                    let frame = document.first_render()?;
+                    let resample = if plan.target.2 {
+                        crate::resample::Resample::Smooth
+                    } else {
+                        crate::resample::Resample::Nearest
+                    };
+                    let image = crate::resample::resize_frame_image(
+                        &*frame,
+                        plan.target.0,
+                        plan.target.1,
+                        resample,
+                    )?;
+                    crate::log_debug!("prescale upgrade to {}x{}", plan.target.0, plan.target.1);
+                    Some(Prescaled {
+                        key: plan.key,
+                        target: plan.target,
+                        zoom: plan.zoom,
+                        image: gpu(&image),
+                    })
+                });
+                Ok::<_, ImageError>((document, prescaled))
             });
         cx.spawn(async move |this, cx| {
             let loaded = task.await;
@@ -460,7 +492,7 @@ impl MainWindow {
                 }
                 this.session.proxy_upgrade = None;
                 match loaded {
-                    Ok(document) => {
+                    Ok((document, mut prescaled)) => {
                         if this.session.load_token != token
                             || this.session.rotation != rotation
                             || this.session.document.as_ref().is_none_or(|current| {
@@ -472,6 +504,16 @@ impl MainWindow {
                             // with the current state.
                             return;
                         }
+                        // The zoom may have changed while the full image was
+                        // decoding; a texture built for another zoom would be
+                        // visibly wrong, so fall back to the first-render path.
+                        let current = (
+                            this.viewport.view.scale.to_bits(),
+                            this.chrome.last_scale_factor.to_bits(),
+                        );
+                        if prescaled.as_ref().is_some_and(|plan| plan.zoom != current) {
+                            prescaled = None;
+                        }
                         // Keep the proxy for an inexpensive zoom-out. The
                         // full-resolution document this replaces was never
                         // displayed, so it has no atlas entries yet.
@@ -481,6 +523,10 @@ impl MainWindow {
                         this.service
                             .set_current_document_bytes(document.memory_estimate());
                         this.reset_display_texture(cx);
+                        if let Some(prescaled) = prescaled {
+                            this.apply_prescaled(prescaled);
+                            release_images(gpu_all(document.render_images()), cx);
+                        }
                         this.resample.clear_animation_resamples(cx);
                         crate::log_debug!(
                             "full-resolution upgrade {} took {:?}",
@@ -505,29 +551,101 @@ impl MainWindow {
 
     /// Release the full-resolution pixels when the zoom falls back below the
     /// proxy density, restoring the saved proxy without another decode.
+    ///
+    /// The proxy's display-sized texture is built first so the full image stays
+    /// on screen until the swap, instead of flashing the loading state.
     pub(super) fn maybe_downgrade_proxy(
         &mut self,
         scale: f32,
         pixel_ratio: f32,
         cx: &mut Context<Self>,
     ) {
-        let Some(backup) = self.session.proxy_backup.as_ref() else {
-            return;
-        };
-        let Some(document) = self.session.document.as_ref() else {
-            return;
-        };
-        if document.is_proxy()
-            || backup.origin.file_path() != document.origin.file_path()
-            || scale * pixel_ratio >= backup.proxy_scale() * 0.8
-        {
+        if self.session.proxy_downgrade {
             return;
         }
-        let backup = self.session.proxy_backup.take();
-        self.service.set_backup_document_bytes(0);
-        let Some(backup) = backup else {
+        let (plan, frame) = {
+            let Some(backup) = self.session.proxy_backup.as_ref() else {
+                return;
+            };
+            let Some(document) = self.session.document.as_ref() else {
+                return;
+            };
+            if document.is_proxy()
+                || backup.origin.file_path() != document.origin.file_path()
+                || scale * pixel_ratio >= backup.proxy_scale() * 0.8
+            {
+                return;
+            }
+            (
+                self.frame_plan_for(backup, scale, self.chrome.last_scale_factor, cx),
+                backup.first_render(),
+            )
+        };
+        let Some(frame) = frame else {
+            self.swap_to_proxy_backup(None, cx);
             return;
         };
+        let token = self.session.load_token;
+        self.session.proxy_downgrade = true;
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::High, async move {
+                let plan = plan?;
+                let resample = if plan.target.2 {
+                    crate::resample::Resample::Smooth
+                } else {
+                    crate::resample::Resample::Nearest
+                };
+                let image = crate::resample::resize_frame_image(
+                    &*frame,
+                    plan.target.0,
+                    plan.target.1,
+                    resample,
+                )?;
+                crate::log_debug!("prescale downgrade to {}x{}", plan.target.0, plan.target.1);
+                Some(Prescaled {
+                    key: plan.key,
+                    target: plan.target,
+                    zoom: plan.zoom,
+                    image: gpu(&image),
+                })
+            });
+        cx.spawn(async move |this, cx| {
+            let prescaled = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.session.load_token != token {
+                    this.session.proxy_downgrade = false;
+                    return;
+                }
+                this.session.proxy_downgrade = false;
+                // The user may have zoomed back in while the proxy scaled.
+                let current = this.viewport.view.scale * this.chrome.last_scale_factor;
+                let still_out = this
+                    .session
+                    .document
+                    .as_ref()
+                    .is_some_and(|document| !document.is_proxy())
+                    && this
+                        .session
+                        .proxy_backup
+                        .as_ref()
+                        .is_some_and(|backup| current < backup.proxy_scale() * 0.8);
+                if !still_out {
+                    return;
+                }
+                this.swap_to_proxy_backup(prescaled, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Replace the full-resolution document with its saved proxy and install
+    /// the texture prepared for it when the zoom still matches.
+    fn swap_to_proxy_backup(&mut self, prescaled: Option<Prescaled>, cx: &mut Context<Self>) {
+        let Some(backup) = self.session.proxy_backup.take() else {
+            return;
+        };
+        self.service.set_backup_document_bytes(0);
         let bytes = backup.memory_estimate();
         if let Some(previous) = self.session.document.replace(backup) {
             // The full-resolution texture goes back to the GPU atlas.
@@ -535,6 +653,18 @@ impl MainWindow {
         }
         self.service.set_current_document_bytes(bytes);
         self.reset_display_texture(cx);
+        if let Some(prescaled) = prescaled {
+            let current = (
+                self.viewport.view.scale.to_bits(),
+                self.chrome.last_scale_factor.to_bits(),
+            );
+            if prescaled.zoom == current {
+                self.apply_prescaled(prescaled);
+                if let Some(document) = self.session.document.as_ref() {
+                    release_images(gpu_all(document.render_images()), cx);
+                }
+            }
+        }
         self.resample.clear_animation_resamples(cx);
         crate::log_debug!("released full-resolution pixels; back to proxy");
         cx.notify();
@@ -631,6 +761,7 @@ impl MainWindow {
     ) {
         self.session.pending_path = None;
         self.session.prescale_task = None;
+        self.session.proxy_downgrade = false;
         self.session.origin = Some(DocumentOrigin::Memory {
             name: name.clone(),
             source,
@@ -842,20 +973,30 @@ impl MainWindow {
         if document.meta.frames > 1 || self.should_resize_window(cx) {
             return None;
         }
-        let settings = app_state::state(cx).settings();
         let zoom = self.current_fit_key(document.meta.width, document.meta.height, cx)?;
-        let fit = f32::from_bits(zoom.0);
-        let scale_factor = f32::from_bits(zoom.1);
+        self.frame_plan_for(document, f32::from_bits(zoom.0), f32::from_bits(zoom.1), cx)
+    }
+
+    /// Display-sized texture plan for `document` at an explicit zoom. Shared by
+    /// the load path (fit zoom) and proxy upgrades/downgrades (current zoom).
+    fn frame_plan_for(
+        &self,
+        document: &ImageDocument,
+        zoom: f32,
+        scale_factor: f32,
+        cx: &Context<Self>,
+    ) -> Option<FirstFramePlan> {
+        let settings = app_state::state(cx).settings();
         let (width, height) = crate::resample::target_size(
             document.meta.width,
             document.meta.height,
             (
-                document.meta.width as f32 * fit * scale_factor,
-                document.meta.height as f32 * fit * scale_factor,
+                document.meta.width as f32 * zoom * scale_factor,
+                document.meta.height as f32 * zoom * scale_factor,
             ),
             settings.scaling_enabled,
             settings.scaling_two_enabled,
-            fit,
+            zoom,
         )?;
         let smooth = crate::resample::Resample::from_filtering_enabled(settings.filtering_enabled)
             == crate::resample::Resample::Smooth;
@@ -872,8 +1013,16 @@ impl MainWindow {
                 smooth,
             },
             target: (width, height, smooth),
-            zoom,
+            zoom: (zoom.to_bits(), scale_factor.to_bits()),
         })
+    }
+
+    /// Install a display-sized texture prepared off the render thread.
+    fn apply_prescaled(&mut self, prescaled: Prescaled) {
+        self.resample.target = Some(prescaled.target);
+        self.resample.resampled = Some((prescaled.key, prescaled.image));
+        self.resample.last_zoom = Some(prescaled.zoom);
+        self.resample.awaiting_first = false;
     }
 
     fn commit_document(
@@ -910,9 +1059,7 @@ impl MainWindow {
             // Built while the previous document was still on screen, so the
             // swap below paints the new image directly instead of a loading
             // gap. The full-resolution frames were never painted.
-            self.resample.target = Some(prescaled.target);
-            self.resample.resampled = Some((prescaled.key, prescaled.image));
-            self.resample.last_zoom = Some(prescaled.zoom);
+            self.apply_prescaled(prescaled);
             release_images(gpu_all(document.render_images()), cx);
         }
         self.reset_animation(cx);
