@@ -120,8 +120,10 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
   导航器缩略图对动画帧做 100ms 节流（切图/旋转/密度变化不受限，另有定时补一次
   重建保证暂停动画停在末帧），判定函数与每秒聚合的 debug 计数在 `navigator.rs` 内嵌单测；
-  100ms 是初值，播放动画时用 `PICVIEWER_LOG=debug` 的 `navigator [...]` 行实测帧请求 / 重缩
-  频率后再定；GPUI 交互仍需真机验证。
+  100ms 已实测确认（2026-11，60fps APNG、1600×1200、放大播放）：帧请求 ~55/s，
+  节流后稳定 10/s、其余 ~45/s 被挡，无自旋、定时补帧正常；缩略图 10fps 预览视觉可接受，
+  且常见 GIF 多为 10–20fps（100ms 只对更高帧率内容生效），维持 100ms；
+  GPUI 交互仍需真机验证。
 - 色彩：用 sRGB 色块图与 Display P3 色块图分别对比 qView 截图，P3 层标记后同一张图的
   八个色块逐通道一致（误差 ≤1）；宽色域 P3 原色也一致。无头渲染走
   `use_srgb_working_space()`，不做 P3 转换。
