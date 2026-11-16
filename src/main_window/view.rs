@@ -331,6 +331,10 @@ impl MainWindow {
             viewport = viewport.child(sidebar);
         }
 
+        if let Some(inspector) = self.render_inspector(&settings, window, cx) {
+            viewport = viewport.child(inspector);
+        }
+
         if let Some(tool_bar) = self.render_tool_bar(&settings, window, cx) {
             viewport = viewport.child(tool_bar);
         }

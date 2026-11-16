@@ -422,6 +422,7 @@ impl MainWindow {
             MenuEntry::action("Show File Info", ShowFileInfo)
                 .icon(icons::INFO)
                 .shortcut(sc("showfileinfo").unwrap_or_default())
+                .checked(self.inspector.open)
                 .enabled(has_image),
             MenuEntry::separator(),
             MenuEntry::action("Quit", Quit).shortcut(sc("quit").unwrap_or_default()),
@@ -660,6 +661,7 @@ impl MainWindow {
             MenuEntry::action("Show File Info", ShowFileInfo)
                 .icon(icons::INFO)
                 .shortcut(sc("showfileinfo").unwrap_or_default())
+                .checked(self.inspector.open)
                 .enabled(has_image),
             MenuEntry::separator(),
             MenuEntry::action("Rename...", Rename)

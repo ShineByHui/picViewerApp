@@ -1,3 +1,4 @@
+use super::photo::PhotoMeta;
 use super::*;
 
 /// Metadata shared by the viewer, the title bar and the File Info dialog.
@@ -11,6 +12,8 @@ pub struct ImageMeta {
     pub modified: Option<SystemTime>,
     pub is_svg: bool,
     pub mime_override: Option<&'static str>,
+    /// EXIF/ICC values shown by the File Info dialog.
+    pub photo: PhotoMeta,
 }
 impl ImageMeta {
     /// Read image dimensions without decoding all pixels.
@@ -57,6 +60,7 @@ impl ImageMeta {
                 modified,
                 is_svg: false,
                 mime_override: Some("image/avif"),
+                photo: PhotoMeta::default(),
             });
         }
 
@@ -84,6 +88,7 @@ impl ImageMeta {
                 modified,
                 is_svg: false,
                 mime_override: special_mime(path),
+                photo: PhotoMeta::default(),
             });
         }
 
@@ -100,6 +105,7 @@ impl ImageMeta {
                 modified,
                 is_svg: false,
                 mime_override: Some("image/heic"),
+                photo: PhotoMeta::default(),
             });
         }
 
@@ -115,19 +121,29 @@ impl ImageMeta {
                 modified,
                 is_svg: true,
                 mime_override: None,
+                photo: PhotoMeta::default(),
             });
         }
 
-        let (format, width, height, orientation) = match known_bytes {
+        let header = match known_bytes {
             Some(bytes) => format_and_dimensions(ImageReader::new(Cursor::new(bytes)))?,
             None => format_and_dimensions(
                 ImageReader::open(path).map_err(|err| format!("could not open image: {err}"))?,
             )?,
         };
-        let (width, height) = oriented_dimensions(width, height, orientation);
+        let (width, height) = oriented_dimensions(header.width, header.height, header.orientation);
+        let mut photo = PhotoMeta::from_chunks(header.exif.as_deref(), header.icc.as_deref());
+        if photo.color_space.is_none() {
+            photo.color_space = header.color_space.map(str::to_string);
+        }
+        // Untagged RGB images are treated as sRGB by the color pipeline, which
+        // is also what Picview's inspector reports for them.
+        if photo.color_profile.is_none() && photo.color_space.as_deref() == Some("RGB") {
+            photo.color_profile = Some("sRGB IEC61966-2.1".to_string());
+        }
 
         Ok(Self {
-            format,
+            format: header.format,
             width,
             height,
             frames: 1,
@@ -135,6 +151,7 @@ impl ImageMeta {
             modified,
             is_svg: false,
             mime_override: special_mime(path),
+            photo,
         })
     }
 }
@@ -150,11 +167,23 @@ pub(crate) fn image_bytes<'a>(
             .map_err(|err| ImageError::from(format!("could not read file: {err}"))),
     }
 }
-/// Read the format, dimensions and EXIF orientation from a reader that may be
-/// either a file or an in-memory buffer.
+/// The header values a decoder exposes before any pixels are read.
+pub(crate) struct HeaderInfo {
+    pub format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+    pub orientation: Orientation,
+    pub exif: Option<Vec<u8>>,
+    pub icc: Option<Vec<u8>>,
+    /// Color model implied by the encoded channels, used when no ICC profile
+    /// names one.
+    pub color_space: Option<&'static str>,
+}
+/// Read the format, dimensions, orientation and metadata chunks from a reader
+/// that may be either a file or an in-memory buffer.
 pub(crate) fn format_and_dimensions<R: BufRead + Seek>(
     reader: ImageReader<R>,
-) -> Result<(ImageFormat, u32, u32, Orientation), ImageError> {
+) -> Result<HeaderInfo, ImageError> {
     let reader = reader
         .with_guessed_format()
         .map_err(|err| format!("could not detect image format: {err}"))?;
@@ -167,9 +196,29 @@ pub(crate) fn format_and_dimensions<R: BufRead + Seek>(
     let mut decoder = reader
         .into_decoder()
         .map_err(|err| format!("could not create decoder: {err}"))?;
+    let color_space = color_space_name(decoder.color_type());
+    // Ask for EXIF first: the JPEG decoder caches the orientation it parses.
+    let exif = decoder.exif_metadata().ok().flatten();
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let icc = decoder.icc_profile().ok().flatten();
     let (width, height) = decoder.dimensions();
-    Ok((format, width, height, orientation))
+    Ok(HeaderInfo {
+        format,
+        width,
+        height,
+        orientation,
+        exif,
+        icc,
+        color_space,
+    })
+}
+fn color_space_name(color: image::ColorType) -> Option<&'static str> {
+    use image::ColorType::*;
+    match color {
+        L8 | La8 | L16 | La16 => Some("Gray"),
+        Rgb8 | Rgba8 | Rgb16 | Rgba16 | Rgb32F | Rgba32F => Some("RGB"),
+        _ => None,
+    }
 }
 pub(crate) fn oriented_dimensions(width: u32, height: u32, orientation: Orientation) -> (u32, u32) {
     match orientation {

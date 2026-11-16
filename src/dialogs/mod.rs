@@ -1,6 +1,5 @@
 pub mod about;
 pub mod export;
-pub mod info;
 pub mod message;
 pub mod open_with;
 pub mod options;

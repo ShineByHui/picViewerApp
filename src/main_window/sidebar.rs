@@ -110,7 +110,7 @@ fn base_scroll(handle: &gpui_kit::UniformListScrollHandle) -> gpui_kit::ScrollHa
 }
 
 /// Mix two opaque colors per channel; `t` is the weight of `b`.
-fn mix(a: u32, b: u32, t: f32) -> u32 {
+pub(super) fn mix(a: u32, b: u32, t: f32) -> u32 {
     let channel = |shift: u32| {
         let ca = ((a >> shift) & 0xFF) as f32;
         let cb = ((b >> shift) & 0xFF) as f32;

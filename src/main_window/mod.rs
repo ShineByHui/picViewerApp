@@ -37,6 +37,7 @@ mod document_service;
 mod empty_state;
 mod export;
 mod file_ops;
+mod inspector;
 mod menu_bar;
 mod navigation;
 mod navigator;
@@ -51,6 +52,7 @@ mod viewport_controller;
 use chrome::*;
 use document_service::*;
 use empty_state::*;
+use inspector::*;
 use navigator::*;
 use playback::*;
 use resample_controller::*;
@@ -61,7 +63,6 @@ use viewport_controller::*;
 use crate::{
     actions::*,
     app_state::{self, AppState, CommandState},
-    dialogs::info::FileInfo,
     errors::{FileOpErrorKind, ImageError, ImageErrorKind},
     folder::Folder,
     image_document::{
@@ -227,6 +228,7 @@ pub struct MainWindow {
     navigator: NavigatorController,
     empty_state: EmptyStateController,
     sidebar: SidebarController,
+    inspector: Inspector,
     playback: SlideshowController,
     /// Per-window "keep above other windows" state; session-only, the native
     /// window level is applied on toggle.
@@ -248,6 +250,7 @@ impl MainWindow {
             navigator: NavigatorController::default(),
             empty_state: EmptyStateController::default(),
             sidebar: SidebarController::default(),
+            inspector: Inspector::default(),
             playback: SlideshowController::default(),
             always_on_top: false,
             chrome: WindowChrome::default(),
@@ -479,6 +482,16 @@ impl MainWindow {
     }
 
     fn show_file_info(&mut self, cx: &mut Context<Self>) {
+        if self.inspector.open {
+            self.inspector.open = false;
+        } else if self.session.file_path().is_some() || self.session.document.is_some() {
+            self.inspector.info = self.current_file_info();
+            self.inspector.open = true;
+        }
+        cx.notify();
+    }
+
+    fn current_file_info(&self) -> FileInfo {
         let mut info = match self.session.file_path() {
             Some(path) => FileInfo::from_path(path),
             None => self
@@ -501,10 +514,10 @@ impl MainWindow {
             && let Ok(meta) = crate::image_document::ImageMeta::read(path)
         {
             // Decode failed, but the header still tells us the dimensions. This
-            // only runs for an explicit "Show File Info", never while browsing.
+            // only runs while the inspector is open, never while browsing.
             info.apply_meta(&meta);
         }
-        crate::windows::open_info_window(cx, info);
+        info
     }
 
     fn rename_file(&mut self, cx: &mut Context<Self>) {
@@ -612,38 +625,12 @@ impl MainWindow {
         crate::app_menu::install(cx);
     }
 
-    fn refresh_file_info(&self, cx: &mut Context<Self>) {
-        let (window, view) = {
-            let state = app_state::state(cx);
-            (state.dialogs.info.window, state.dialogs.info.view.clone())
-        };
-        let (Some(window), Some(view)) = (window, view) else {
-            return;
-        };
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
-        if !visible {
+    fn refresh_file_info(&mut self, cx: &mut Context<Self>) {
+        if !self.inspector.open {
             return;
         }
-        let mut info = match self.session.file_path() {
-            Some(path) => FileInfo::from_path(path),
-            None => self
-                .session
-                .document
-                .as_ref()
-                .map(FileInfo::from_document)
-                .unwrap_or_else(|| FileInfo {
-                    name: self.session.display_name().unwrap_or("").to_string(),
-                    ..Default::default()
-                }),
-        };
-        if self.session.file_path().is_some()
-            && let Some(document) = &self.session.document
-        {
-            info.apply_document(document);
-        }
-        view.update(cx, |this, cx| this.set_info(info, cx));
+        self.inspector.info = self.current_file_info();
+        cx.notify();
     }
 
     fn schedule_recents_save(&mut self, cx: &mut Context<Self>) {

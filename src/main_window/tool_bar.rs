@@ -137,15 +137,7 @@ impl MainWindow {
                     .bg(gpui_kit::rgba(SEPARATOR)),
             )
             .child(sidebar_toggle_button(settings.sidebar_enabled))
-            .child(tool_button(
-                "tool-info",
-                "Show File Info",
-                lucide::INFO,
-                true,
-                |window, cx| {
-                    window.dispatch_action(Box::new(ShowFileInfo), cx);
-                },
-            ))
+            .child(info_toggle_button(self.inspector.open))
             .child(
                 div()
                     .id("tool-more")
@@ -272,6 +264,41 @@ fn sidebar_toggle_button(active: bool) -> AnyElement {
         .child(
             gpui_kit::svg()
                 .data(lucide::PANEL_LEFT.as_bytes())
+                .size(px(ICON_SIZE))
+                .text_color(rgb(if active { SIDEBAR_ACTIVE } else { LABEL_COLOR })),
+        )
+        .into_any_element()
+}
+
+/// The inspector toggle: lit cyan-blue while the metadata panel is visible,
+/// matching Picview's ⓘ button.
+fn info_toggle_button(active: bool) -> AnyElement {
+    let label: SharedString = crate::i18n::t("Show File Info");
+    let tooltip_label = label.clone();
+    div()
+        .id("tool-info")
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .tooltip(move |_, cx| {
+            cx.new(|_| crate::ui::title_bar::ControlTooltip {
+                text: tooltip_label.clone(),
+            })
+            .into()
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(BUTTON_SIZE))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|style| style.bg(gpui_kit::rgba((LABEL_COLOR << 8) | HOVER_TINT)))
+        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            window.dispatch_action(Box::new(ShowFileInfo), cx);
+        })
+        .child(
+            gpui_kit::svg()
+                .data(lucide::INFO.as_bytes())
                 .size(px(ICON_SIZE))
                 .text_color(rgb(if active { SIDEBAR_ACTIVE } else { LABEL_COLOR })),
         )

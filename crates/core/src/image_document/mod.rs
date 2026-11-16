@@ -21,6 +21,7 @@ mod detect;
 mod foreign;
 mod load;
 mod meta;
+mod photo;
 mod png_stream;
 mod proxy;
 mod render;
@@ -52,6 +53,7 @@ pub use detect::{format_mime, is_image_path, sniff_image};
 pub(crate) use detect::{is_avif, is_heic, is_jp2, is_jxl, is_svg, special_mime};
 pub(crate) use foreign::*;
 pub use meta::ImageMeta;
+pub use photo::{PhotoMeta, Rational, SignedRational};
 pub use proxy::set_proxy_budget_override;
 use proxy::{
     apply_proxy, decode_jpeg_scaled, decode_limit_error, downscale_to_budget, max_decoded_bytes,

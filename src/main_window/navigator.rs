@@ -555,7 +555,7 @@ impl MainWindow {
                 .id("navigator")
                 .absolute()
                 .bottom(px(NAV_MARGIN))
-                .right(px(NAV_MARGIN))
+                .right(px(NAV_MARGIN + self.inspector.right_inset()))
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,

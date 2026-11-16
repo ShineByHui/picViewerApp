@@ -11,15 +11,9 @@ use gpui_kit::{AppContext, Context, Window, point, px};
 
 use picviewer::{
     dialogs::{
-        about::AboutDialog,
-        export::ExportDialog,
-        info::{FileInfo, InfoDialog},
-        message::MessageDialog,
-        open_with::OpenWithDialog,
-        options::OptionsDialog,
-        progress::ProgressDialog,
-        prompt::PromptDialog,
-        welcome::WelcomeDialog,
+        about::AboutDialog, export::ExportDialog, message::MessageDialog,
+        open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
+        prompt::PromptDialog, welcome::WelcomeDialog,
     },
     image_document::ImageDocument,
     main_window::MainWindow,
@@ -141,12 +135,22 @@ fn main() {
     snapshot::update(
         &mut cx,
         photo_handle,
-        photo_view,
+        photo_view.clone(),
         |this: &mut MainWindow, window: &mut Window, cx: &mut Context<MainWindow>| {
             this.preview_zoom(2.0, window, cx);
         },
     );
     save(&mut cx, photo_handle, "main-zoomed.png", (953., 685.));
+
+    snapshot::update(
+        &mut cx,
+        photo_handle,
+        photo_view,
+        |this: &mut MainWindow, _window: &mut Window, cx: &mut Context<MainWindow>| {
+            this.preview_inspector(cx);
+        },
+    );
+    save(&mut cx, photo_handle, "main-inspector.png", (953., 685.));
 
     // Settings, one capture per category plus both sheets.
     let (options_handle, options_view) =
@@ -231,20 +235,6 @@ fn main() {
         },
     );
     save(&mut cx, progress_handle, "open-url.png", (440., 168.));
-
-    // File info for the demo image. The real window fills dimensions and the
-    // decoded MIME from the loaded document; do the same here.
-    let info = {
-        let mut info = FileInfo::from_path(&demo);
-        if let Ok(document) = ImageDocument::load(&demo) {
-            info.apply_document(&document);
-        }
-        info
-    };
-    let (info_handle, _) = snapshot::open(&mut cx, 420., 252., |_, cx| {
-        cx.new(|cx| InfoDialog::new(info, cx))
-    });
-    save(&mut cx, info_handle, "file-info.png", (420., 252.));
 
     // Input and confirmation sheets.
     let (rename_handle, _) = snapshot::open(&mut cx, 380., 140., |_, cx| {

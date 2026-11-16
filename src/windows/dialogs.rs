@@ -188,20 +188,6 @@ pub fn open_about_window(cx: &mut App) {
         defer_show(handle, cx);
     }
 }
-pub fn open_info_window(cx: &mut App, info: FileInfo) {
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.info) {
-        let info = info.clone();
-        view.update(cx, |this, cx| this.set_info(info, cx));
-        defer_show(window, cx);
-        return;
-    }
-    let options = dialog_options("File Info", 420., 252., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| InfoDialog::new(info, cx)));
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.info, handle, Some(view));
-        defer_show(handle, cx);
-    }
-}
 pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.prompt) {
         let visible = window

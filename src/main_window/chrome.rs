@@ -302,7 +302,7 @@ impl MainWindow {
                     "{position_label} - {name} - {}x{} - {} - {}",
                     self.session.image_width,
                     self.session.image_height,
-                    crate::dialogs::info::format_bytes(self.session.image_size_bytes),
+                    crate::ui::format::format_bytes(self.session.image_size_bytes),
                     crate::theme::app_title()
                 )
                 .into(),

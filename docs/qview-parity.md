@@ -76,8 +76,17 @@
   36 条快捷键表——界面采用 Picview 风格（2026-11-15 实机对照）：按 文件/查看/动画/窗口 分组展示，
   「操作 / 键值」两列，键值画成圆角边框芯片，单击键值即进入录制（键位捕获、冲突校验、恢复默认、即时重新注册
   逻辑不变），底部「全部清空」「恢复默认」。
-- **其他窗口**：Welcome、About、File Info、Rename…、Open URL…、删除确认、Open With、
+- **其他窗口**：Welcome、About、Rename…、Open URL…、删除确认、Open With、
   Export Image、下载进度。对话框配色跟随系统亮/暗外观（Welcome/About 恒深色）。
+- File Info：上游是独立对话框、7 项（Name / Type / Location / Size / Modified / Dimensions /
+  Aspect Ratio，动画另加 Frames）；本项目按 Picview 属性面板做（2026-11-16 实机对照）：
+  改为主窗口右侧常驻面板，信息按钮 / 菜单 / 快捷键第一次点击展开、再点收起，切图时实时刷新；
+  面板宽 236，半透明深色蒙层（约 50% 不透明，Picview 实测），标签左对齐、值右对齐，
+  内容为 Name / Format / Size / Created / Modified /
+  Dimensions / Megapixels，文件带 EXIF/ICC 时再追加拍摄时间、色彩空间与描述文件、机身/镜头、
+  焦距与 35mm 等效、ISO、光圈、快门、测光/曝光程序、闪光灯、白平衡、曝光模式/偏差。
+  EXIF/ICC 由 `image_document/photo.rs` 轻量解析；未嵌入 ICC 的 RGB 图片按 sRGB 显示
+  （与 Picview 及本项目颜色管线一致）。
 
 ## 与 qView 的已知差异
 

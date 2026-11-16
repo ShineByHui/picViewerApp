@@ -14,9 +14,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    dialogs::info::format_bytes,
     theme::Palette,
-    ui::{widgets, window as window_util},
+    ui::{format::format_bytes, widgets, window as window_util},
 };
 
 /// Fixed bar width; the dialog window is not resizable.

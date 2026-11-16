@@ -24,6 +24,7 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
       apng.rs        APNG 分块解析/合成/按需解码
       png_stream.rs  PNG 行流式 box 平均直产代理（非隔行、无旋转）
       color.rs       ICC 解析、Display P3 工作色域、qcms 变换链
+      photo.rs       File Info 的 EXIF/ICC 轻量读取（无第三方元数据库）
     animation.rs     大动画按需解码（帧窗口 + 解码线程）
     resample.rs      缩放重采样双后端
     i18n.rs          翻译表加载与查找，返回 Arc<str>（词表在 crates/core/assets/i18n/*.json）
@@ -49,11 +50,12 @@ src/
                      navigator（Picview 式放大导航缩略图：后台缩略图缓存 + 白框拖拽/点击平移）；
                      tool_bar（Picview 式底部悬浮快捷操作栏）；
                      sidebar（Picview 式左侧缩略图侧边栏：虚拟化滚动 + 可见范围后台缩略图缓存）；
+                     inspector（Picview 式右侧属性面板：点信息按钮 / 菜单 / 快捷键切换，切图实时刷新）；
                      empty_state（Picview 式无图引导页：图标/拖放提示/最近缩略图）；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
-  dialogs/           Settings（按页面拆分）/ Welcome / About / Info / Rename / Open URL / Open With / Export …
+  dialogs/           Settings（按页面拆分）/ Welcome / About / Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
-                     自绘标题栏（title_bar：Wayland 全部窗口 + macOS 主窗口，
+                     共享格式化（format）、自绘标题栏（title_bar：Wayland 全部窗口 + macOS 主窗口，
                      主窗口栏尾带幻灯片/置顶按钮）
   snapshot.rs        无头渲染辅助（仅 snapshot feature）
 examples/snapshot.rs 全界面截图

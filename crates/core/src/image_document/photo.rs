@@ -1,0 +1,467 @@
+//! A small EXIF/ICC reader for the File Info dialog.
+//!
+//! Only the tags the dialog shows are pulled out, so the core stays free of a
+//! full metadata crate. Everything is bounds-checked because the bytes come
+//! from arbitrary image files.
+
+/// An unsigned EXIF fraction (focal length, exposure time, f-number).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rational {
+    pub numerator: u32,
+    pub denominator: u32,
+}
+
+impl Rational {
+    pub fn value(self) -> f64 {
+        self.numerator as f64 / self.denominator as f64
+    }
+}
+
+/// A signed EXIF fraction (exposure bias).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignedRational {
+    pub numerator: i32,
+    pub denominator: i32,
+}
+
+impl SignedRational {
+    pub fn value(self) -> f64 {
+        self.numerator as f64 / self.denominator as f64
+    }
+}
+
+/// Photo metadata that is not part of the decoded image itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PhotoMeta {
+    pub date_taken: Option<String>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub lens: Option<String>,
+    pub focal_length: Option<Rational>,
+    pub focal_length_35mm: Option<u32>,
+    pub iso: Option<u32>,
+    pub aperture: Option<Rational>,
+    pub exposure_time: Option<Rational>,
+    pub metering_mode: Option<u16>,
+    pub exposure_program: Option<u16>,
+    pub flash: Option<u16>,
+    pub white_balance: Option<u16>,
+    pub exposure_mode: Option<u16>,
+    pub exposure_bias: Option<SignedRational>,
+    pub color_space: Option<String>,
+    pub color_profile: Option<String>,
+}
+
+impl PhotoMeta {
+    /// Read the tags from the raw EXIF and ICC chunks a decoder hands out.
+    pub fn from_chunks(exif: Option<&[u8]>, icc: Option<&[u8]>) -> Self {
+        let mut photo = Self::default();
+        if let Some(icc) = icc {
+            photo.read_icc(icc);
+        }
+        if let Some(exif) = exif {
+            photo.read_exif(exif);
+        }
+        photo
+    }
+
+    fn read_exif(&mut self, chunk: &[u8]) {
+        let Some(tiff) = Tiff::parse(chunk) else {
+            return;
+        };
+        let Some(ifd0) = tiff.entries(tiff.ifd0) else {
+            return;
+        };
+        let mut exif_ifd = None;
+        for entry in &ifd0 {
+            match entry.tag {
+                0x010F => self.make = tiff.ascii(entry),
+                0x0110 => self.model = tiff.ascii(entry),
+                0x8769 => exif_ifd = tiff.first_long(entry).map(|offset| offset as usize),
+                _ => {}
+            }
+        }
+        let Some(entries) = exif_ifd.and_then(|offset| tiff.entries(offset)) else {
+            return;
+        };
+        for entry in &entries {
+            match entry.tag {
+                0x9003 => self.date_taken = tiff.ascii(entry),
+                0x829A => self.exposure_time = tiff.rational(entry).or(self.exposure_time),
+                0x829D => self.aperture = tiff.rational(entry).or(self.aperture),
+                0x8827 => self.iso = tiff.first_short(entry).map(u32::from).or(self.iso),
+                0x8833 => self.iso = tiff.first_long(entry).or(self.iso),
+                0x8822 => self.exposure_program = tiff.first_short(entry).or(self.exposure_program),
+                0x9207 => self.metering_mode = tiff.first_short(entry).or(self.metering_mode),
+                0x9209 => self.flash = tiff.first_short(entry).or(self.flash),
+                0x920A => self.focal_length = tiff.rational(entry).or(self.focal_length),
+                0x9204 => self.exposure_bias = tiff.signed_rational(entry).or(self.exposure_bias),
+                0xA402 => self.exposure_mode = tiff.first_short(entry).or(self.exposure_mode),
+                0xA403 => self.white_balance = tiff.first_short(entry).or(self.white_balance),
+                0xA405 => {
+                    self.focal_length_35mm = tiff
+                        .first_short(entry)
+                        .map(u32::from)
+                        .or(self.focal_length_35mm)
+                }
+                0xA434 => self.lens = tiff.ascii(entry),
+                _ => {}
+            }
+        }
+    }
+
+    fn read_icc(&mut self, profile: &[u8]) {
+        let Some(space) = profile.get(16..20) else {
+            return;
+        };
+        self.color_space = std::str::from_utf8(space)
+            .ok()
+            .map(str::trim)
+            .filter(|space| !space.is_empty())
+            .map(str::to_string);
+
+        let Some(tag_count) = be_u32(profile, 128) else {
+            return;
+        };
+        for index in 0..tag_count.min(256) {
+            let entry = 132 + index as usize * 12;
+            if !matches!(profile.get(entry..entry + 4), Some(b"desc")) {
+                continue;
+            }
+            let (Some(offset), Some(size)) =
+                (be_u32(profile, entry + 4), be_u32(profile, entry + 8))
+            else {
+                return;
+            };
+            let (offset, size) = (offset as usize, size as usize);
+            let end = offset.saturating_add(size).min(profile.len());
+            let Some(tag) = profile.get(offset..end) else {
+                return;
+            };
+            self.color_profile = icc_description(tag);
+            return;
+        }
+    }
+}
+
+fn icc_description(tag: &[u8]) -> Option<String> {
+    match tag.get(..4)? {
+        b"desc" => {
+            let len = be_u32(tag, 8)? as usize;
+            let text = tag.get(12..12usize.checked_add(len)?)?;
+            let text = text.split(|byte| *byte == 0).next().unwrap_or(text);
+            clean_text(&String::from_utf8_lossy(text))
+        }
+        b"mluc" => {
+            if be_u32(tag, 8)? == 0 {
+                return None;
+            }
+            let len = be_u32(tag, 20)? as usize;
+            let offset = be_u32(tag, 24)? as usize;
+            let text = tag.get(offset..offset.checked_add(len)?)?;
+            let units: Vec<u16> = text
+                .chunks_exact(2)
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .collect();
+            clean_text(&String::from_utf16_lossy(&units))
+        }
+        _ => None,
+    }
+}
+
+fn clean_text(text: &str) -> Option<String> {
+    let text = text.trim().trim_matches('\0').trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn be_u32(data: &[u8], offset: usize) -> Option<u32> {
+    let bytes: [u8; 4] = data.get(offset..offset.checked_add(4)?)?.try_into().ok()?;
+    Some(u32::from_be_bytes(bytes))
+}
+
+struct Tiff<'a> {
+    data: &'a [u8],
+    little_endian: bool,
+    ifd0: usize,
+}
+
+struct Entry {
+    tag: u16,
+    kind: u16,
+    count: u32,
+    value: usize,
+}
+
+impl<'a> Tiff<'a> {
+    fn parse(chunk: &'a [u8]) -> Option<Self> {
+        let data = chunk.strip_prefix(b"Exif\0\0").unwrap_or(chunk);
+        let little_endian = match data.get(..2)? {
+            b"II" => true,
+            b"MM" => false,
+            _ => return None,
+        };
+        let tiff = Self {
+            data,
+            little_endian,
+            ifd0: 0,
+        };
+        if tiff.u16(2)? != 42 {
+            return None;
+        }
+        let ifd0 = tiff.u32(4)? as usize;
+        Some(Self { ifd0, ..tiff })
+    }
+
+    fn bytes(&self, offset: usize, len: usize) -> Option<&'a [u8]> {
+        self.data.get(offset..offset.checked_add(len)?)
+    }
+
+    fn u16(&self, offset: usize) -> Option<u16> {
+        let bytes: [u8; 2] = self.bytes(offset, 2)?.try_into().ok()?;
+        Some(if self.little_endian {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        })
+    }
+
+    fn u32(&self, offset: usize) -> Option<u32> {
+        let bytes: [u8; 4] = self.bytes(offset, 4)?.try_into().ok()?;
+        Some(if self.little_endian {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        })
+    }
+
+    fn i32(&self, offset: usize) -> Option<i32> {
+        let bytes: [u8; 4] = self.bytes(offset, 4)?.try_into().ok()?;
+        Some(if self.little_endian {
+            i32::from_le_bytes(bytes)
+        } else {
+            i32::from_be_bytes(bytes)
+        })
+    }
+
+    fn entries(&self, ifd: usize) -> Option<Vec<Entry>> {
+        let count = self.u16(ifd)? as usize;
+        if count > 1024 {
+            return None;
+        }
+        let mut entries = Vec::with_capacity(count);
+        for index in 0..count {
+            let at = ifd.checked_add(2 + index.checked_mul(12)?)?;
+            entries.push(Entry {
+                tag: self.u16(at)?,
+                kind: self.u16(at + 2)?,
+                count: self.u32(at + 4)?,
+                value: at + 8,
+            });
+        }
+        Some(entries)
+    }
+
+    fn ascii(&self, entry: &Entry) -> Option<String> {
+        if entry.kind != 2 || entry.count == 0 {
+            return None;
+        }
+        let len = entry.count as usize;
+        let start = if len <= 4 {
+            entry.value
+        } else {
+            self.u32(entry.value)? as usize
+        };
+        let bytes = self.bytes(start, len)?;
+        let bytes = bytes.split(|byte| *byte == 0).next().unwrap_or(bytes);
+        clean_text(&String::from_utf8_lossy(bytes))
+    }
+
+    fn first_short(&self, entry: &Entry) -> Option<u16> {
+        if entry.kind != 3 || entry.count == 0 {
+            return None;
+        }
+        let start = if entry.count as usize * 2 <= 4 {
+            entry.value
+        } else {
+            self.u32(entry.value)? as usize
+        };
+        self.u16(start)
+    }
+
+    fn first_long(&self, entry: &Entry) -> Option<u32> {
+        if entry.kind != 4 || entry.count == 0 {
+            return None;
+        }
+        let start = if entry.count == 1 {
+            entry.value
+        } else {
+            self.u32(entry.value)? as usize
+        };
+        self.u32(start)
+    }
+
+    fn rational(&self, entry: &Entry) -> Option<Rational> {
+        if entry.kind != 5 || entry.count == 0 {
+            return None;
+        }
+        let start = self.u32(entry.value)? as usize;
+        let numerator = self.u32(start)?;
+        let denominator = self.u32(start.checked_add(4)?)?;
+        (denominator != 0).then_some(Rational {
+            numerator,
+            denominator,
+        })
+    }
+
+    fn signed_rational(&self, entry: &Entry) -> Option<SignedRational> {
+        if entry.kind != 10 || entry.count == 0 {
+            return None;
+        }
+        let start = self.u32(entry.value)? as usize;
+        let numerator = self.i32(start)?;
+        let denominator = self.i32(start.checked_add(4)?)?;
+        (denominator != 0).then_some(SignedRational {
+            numerator,
+            denominator,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn push_u16(data: &mut Vec<u8>, value: u16) {
+        data.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_u32(data: &mut Vec<u8>, value: u32) {
+        data.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_entry(data: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32) {
+        push_u16(data, tag);
+        push_u16(data, kind);
+        push_u32(data, count);
+        push_u32(data, value);
+    }
+
+    fn push_rational_entry(data: &mut Vec<u8>, tag: u16, kind: u16, offset: u32) {
+        push_entry(data, tag, kind, 1, offset);
+    }
+
+    /// Little-endian TIFF with an IFD0 (make, model, Exif pointer) and an Exif
+    /// IFD carrying the fields the dialog shows.
+    fn exif_fixture() -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"Exif\0\0");
+        data.extend_from_slice(b"II");
+        push_u16(&mut data, 42);
+        push_u32(&mut data, 8);
+
+        // IFD0 at 8: 3 entries + next pointer, then the strings at 50.
+        push_u16(&mut data, 3);
+        push_entry(&mut data, 0x010F, 2, 5, 50); // Make -> "Fuji"
+        push_entry(&mut data, 0x0110, 2, 5, 55); // Model -> "X-T5"
+        push_entry(&mut data, 0x8769, 4, 1, 60); // Exif IFD
+        push_u32(&mut data, 0);
+        data.extend_from_slice(b"Fuji\0");
+        data.extend_from_slice(b"X-T5\0");
+
+        // Exif IFD at 60: 12 entries + next pointer, then the values at 210.
+        push_u16(&mut data, 12);
+        push_entry(&mut data, 0x9003, 2, 20, 242); // DateTimeOriginal
+        push_rational_entry(&mut data, 0x829A, 5, 210); // ExposureTime 1/500
+        push_rational_entry(&mut data, 0x829D, 5, 218); // FNumber 28/10
+        push_entry(&mut data, 0x8827, 3, 1, 500); // ISO
+        push_entry(&mut data, 0x8822, 3, 1, 3); // ExposureProgram
+        push_entry(&mut data, 0x9207, 3, 1, 5); // MeteringMode
+        push_entry(&mut data, 0x9209, 3, 1, 0); // Flash
+        push_rational_entry(&mut data, 0x920A, 5, 226); // FocalLength
+        push_rational_entry(&mut data, 0x9204, 10, 234); // ExposureBias
+        push_entry(&mut data, 0xA402, 3, 1, 0); // ExposureMode
+        push_entry(&mut data, 0xA403, 3, 1, 0); // WhiteBalance
+        push_entry(&mut data, 0xA405, 3, 1, 27); // FocalLength35mm
+        push_u32(&mut data, 0);
+
+        for (numerator, denominator) in [(1, 500), (28, 10), (18, 1), (0, 100)] {
+            push_u32(&mut data, numerator);
+            push_u32(&mut data, denominator);
+        }
+        data.extend_from_slice(b"2023:07:01 16:18:17\0");
+        data
+    }
+
+    #[test]
+    fn reads_the_exif_tags_the_dialog_shows() {
+        let photo = PhotoMeta::from_chunks(Some(&exif_fixture()), None);
+        assert_eq!(photo.make.as_deref(), Some("Fuji"));
+        assert_eq!(photo.model.as_deref(), Some("X-T5"));
+        assert_eq!(photo.date_taken.as_deref(), Some("2023:07:01 16:18:17"));
+        assert_eq!(photo.iso, Some(500));
+        assert_eq!(photo.exposure_program, Some(3));
+        assert_eq!(photo.metering_mode, Some(5));
+        assert_eq!(photo.flash, Some(0));
+        assert_eq!(photo.exposure_mode, Some(0));
+        assert_eq!(photo.white_balance, Some(0));
+        assert_eq!(photo.focal_length_35mm, Some(27));
+        assert_eq!(photo.exposure_time.map(Rational::value), Some(1.0 / 500.0));
+        assert_eq!(photo.aperture.map(Rational::value), Some(2.8));
+        assert_eq!(photo.focal_length.map(Rational::value), Some(18.0));
+        assert_eq!(photo.exposure_bias.map(SignedRational::value), Some(0.0));
+    }
+
+    fn icc_fixture(kind: &[u8], description: &str) -> Vec<u8> {
+        let mut tag = Vec::new();
+        tag.extend_from_slice(kind);
+        tag.extend_from_slice(&[0; 4]);
+        if kind == b"desc" {
+            tag.extend_from_slice(&((description.len() as u32 + 1).to_be_bytes()));
+            tag.extend_from_slice(description.as_bytes());
+            tag.push(0);
+        } else {
+            tag.extend_from_slice(&1u32.to_be_bytes());
+            tag.extend_from_slice(&12u32.to_be_bytes());
+            tag.extend_from_slice(b"enUS");
+            tag.extend_from_slice(&((description.len() as u32) * 2).to_be_bytes());
+            tag.extend_from_slice(&28u32.to_be_bytes());
+            for unit in description.encode_utf16() {
+                tag.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+
+        let tag_offset = 144u32;
+        let mut profile = vec![0u8; 132];
+        profile[16..20].copy_from_slice(b"RGB ");
+        profile[128..132].copy_from_slice(&1u32.to_be_bytes());
+        profile.extend_from_slice(b"desc");
+        profile.extend_from_slice(&tag_offset.to_be_bytes());
+        profile.extend_from_slice(&(tag.len() as u32).to_be_bytes());
+        profile.extend_from_slice(&tag);
+        profile
+    }
+
+    #[test]
+    fn reads_icc_color_space_and_v2_description() {
+        let profile = icc_fixture(b"desc", "sRGB IEC61966-2.1");
+        let photo = PhotoMeta::from_chunks(None, Some(&profile));
+        assert_eq!(photo.color_space.as_deref(), Some("RGB"));
+        assert_eq!(photo.color_profile.as_deref(), Some("sRGB IEC61966-2.1"));
+    }
+
+    #[test]
+    fn reads_icc_v4_multilingual_description() {
+        let profile = icc_fixture(b"mluc", "Display P3");
+        let photo = PhotoMeta::from_chunks(None, Some(&profile));
+        assert_eq!(photo.color_profile.as_deref(), Some("Display P3"));
+    }
+
+    #[test]
+    fn truncated_exif_is_ignored() {
+        let fixture = exif_fixture();
+        for len in [0, 3, 7, 20, 60] {
+            let photo = PhotoMeta::from_chunks(Some(&fixture[..len]), None);
+            assert_eq!(photo, PhotoMeta::default());
+        }
+    }
+}
