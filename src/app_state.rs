@@ -6,7 +6,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Global};
 
 use crate::{
     dialogs::{
-        about::AboutDialog, export::ExportDialog, message::MessageDialog,
+        about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
         open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
         prompt::PromptDialog, welcome::WelcomeDialog,
     },
@@ -106,6 +106,7 @@ pub struct Dialogs {
     pub export: DialogSlot<ExportDialog>,
     pub about: DialogSlot<AboutDialog>,
     pub welcome: DialogSlot<WelcomeDialog>,
+    pub crop: DialogSlot<CropWindow>,
     pub prompt: DialogSlot<PromptDialog>,
     pub message: DialogSlot<MessageDialog>,
     pub progress: ProgressDialogs,

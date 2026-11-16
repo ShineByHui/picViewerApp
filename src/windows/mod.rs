@@ -20,7 +20,7 @@ use crate::{
     actions, app_menu,
     app_state::{self, AppState},
     dialogs::{
-        about::AboutDialog, export::ExportDialog, message::MessageDialog,
+        about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
         open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
         prompt::PromptDialog, welcome::WelcomeDialog,
     },
@@ -41,6 +41,7 @@ use dialogs::*;
 pub use dialogs::open_about_window;
 pub use dialogs::open_alert;
 pub use dialogs::open_alert_with_link;
+pub use dialogs::open_crop_window;
 pub use dialogs::open_delete_confirmation;
 pub use dialogs::open_export_window;
 pub use dialogs::open_open_url_window;

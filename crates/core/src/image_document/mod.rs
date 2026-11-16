@@ -159,6 +159,15 @@ pub enum ImageTransform {
     Flip,
 }
 
+/// Crop rectangle in source-image pixels (the coordinates the viewer shows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CropArea {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 impl ImageTransform {
     /// Transform that reproduces an accumulated rotation in degrees. Anything
     /// that is not a quarter turn leaves the image untouched.
@@ -282,6 +291,45 @@ impl ImageDocument {
     /// Whether `index` can be rendered without waiting for the decoder.
     pub fn frame_ready(&self, index: usize) -> bool {
         self.frames.is_ready(index)
+    }
+
+    /// Return a cropped copy. The rectangle is in source-image pixels; proxy
+    /// documents are scaled down to their decoded frame size. Lazily decoded
+    /// animations cannot be cropped because only a window of frames is loaded.
+    pub fn cropped(&self, area: CropArea) -> Result<Self, ImageError> {
+        let x = area.x.min(self.meta.width.saturating_sub(1));
+        let y = area.y.min(self.meta.height.saturating_sub(1));
+        let width = area.width.min(self.meta.width.saturating_sub(x)).max(1);
+        let height = area.height.min(self.meta.height.saturating_sub(y)).max(1);
+        let scale_x = self.decoded_width as f32 / self.meta.width.max(1) as f32;
+        let scale_y = self.decoded_height as f32 / self.meta.height.max(1) as f32;
+        let frame_area = CropArea {
+            x: (x as f32 * scale_x).round() as u32,
+            y: (y as f32 * scale_y).round() as u32,
+            width: ((width as f32 * scale_x).round() as u32).max(1),
+            height: ((height as f32 * scale_y).round() as u32).max(1),
+        };
+        let frames = self.frames.cropped(frame_area).ok_or_else(|| {
+            ImageError::new(
+                ImageErrorKind::Transform,
+                "crop needs a fully decoded still image",
+            )
+        })?;
+        let mut meta = self.meta.clone();
+        meta.width = width;
+        meta.height = height;
+        meta.is_svg = false;
+        Ok(Self {
+            origin: self.origin.clone(),
+            name: self.name.clone(),
+            meta,
+            frames,
+            decoded_width: frame_area.width,
+            decoded_height: frame_area.height,
+            is_proxy: false,
+            delays: self.delays.clone(),
+            color_mode: self.color_mode,
+        })
     }
 
     /// Return a transformed copy (rotation/mirror/flip). Animated frame delays

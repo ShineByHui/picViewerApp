@@ -138,6 +138,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Reset Zoom", ResetZoom).disabled(!has_image),
         menu_action("Original Size", OriginalSize).disabled(!has_image),
         MenuItem::separator(),
+        menu_action("Crop", Crop).disabled(!has_image),
         menu_action("Rotate Right", RotateRight).disabled(!has_image),
         menu_action("Rotate Left", RotateLeft).disabled(!has_image),
         MenuItem::separator(),

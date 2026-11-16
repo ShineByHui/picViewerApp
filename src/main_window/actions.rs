@@ -18,6 +18,9 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &RotateRight, _window, cx| {
                 this.apply_transform(ImageTransform::Rotate90, cx);
             }))
+            .on_action(cx.listener(|this, _: &Crop, window, cx| {
+                this.start_crop(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &RotateLeft, _window, cx| {
                 this.apply_transform(ImageTransform::Rotate270, cx);
             }))

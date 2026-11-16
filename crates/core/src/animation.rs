@@ -24,7 +24,7 @@ use image::{
 };
 
 use crate::errors::ImageError;
-use crate::image_document::{ApngFrames, ImageTransform};
+use crate::image_document::{ApngFrames, CropArea, ImageTransform};
 
 /// Decoded frames kept around the playhead. Small enough to bound memory,
 /// large enough that a look-ahead decode hides the worker latency.
@@ -121,6 +121,27 @@ impl FrameStore {
             }
             Self::Lazy(lazy) => Some(Self::Lazy(lazy.transformed(transform))),
         }
+    }
+
+    /// Crop every resident frame to `area` (in decoded frame pixels).
+    pub fn cropped(&self, area: CropArea) -> Option<FrameStore> {
+        let Self::All(frames) = self else {
+            // Lazy animations only keep a window of frames; cropping would need
+            // a new decoder that understands the crop.
+            return None;
+        };
+        let mut out = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let rgba = render_to_rgba(frame)?;
+            let (width, height) = rgba.dimensions();
+            let x = area.x.min(width.saturating_sub(1));
+            let y = area.y.min(height.saturating_sub(1));
+            let width = area.width.min(width - x).max(1);
+            let height = area.height.min(height - y).max(1);
+            let cropped = image::imageops::crop_imm(&rgba, x, y, width, height).to_image();
+            out.push(rgba_to_render(cropped));
+        }
+        Some(Self::All(out))
     }
 }
 

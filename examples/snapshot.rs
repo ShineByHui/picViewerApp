@@ -11,7 +11,7 @@ use gpui_kit::{AppContext, Context, Window, point, px};
 
 use picviewer::{
     dialogs::{
-        about::AboutDialog, export::ExportDialog, message::MessageDialog,
+        about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
         open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
         prompt::PromptDialog, welcome::WelcomeDialog,
     },
@@ -145,12 +145,21 @@ fn main() {
     snapshot::update(
         &mut cx,
         photo_handle,
-        photo_view,
+        photo_view.clone(),
         |this: &mut MainWindow, _window: &mut Window, cx: &mut Context<MainWindow>| {
             this.preview_inspector(cx);
         },
     );
     save(&mut cx, photo_handle, "main-inspector.png", (953., 685.));
+
+    // The crop editor opens in its own window, like Picview's.
+    let crop_document = ImageDocument::load(&demo).expect("demo image");
+    let (crop_width, crop_height) = picviewer::dialogs::crop::crop_window_size(&crop_document);
+    let (crop_handle, _) = snapshot::open(&mut cx, crop_width, crop_height, {
+        let main = photo_view.downgrade();
+        move |_, cx| cx.new(move |cx| CropWindow::new(main, crop_document, 0, 0, 1.0, cx))
+    });
+    save(&mut cx, crop_handle, "crop.png", (crop_width, crop_height));
 
     // Settings, one capture per category plus both sheets.
     let (options_handle, options_view) =

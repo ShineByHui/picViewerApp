@@ -1,4 +1,5 @@
 pub mod about;
+pub mod crop;
 pub mod export;
 pub mod message;
 pub mod open_with;

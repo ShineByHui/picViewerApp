@@ -394,6 +394,47 @@ fn maps_persisted_rotation_to_transform() {
 }
 
 #[test]
+fn crop_keeps_the_requested_pixels() {
+    use_srgb_working_space();
+    let path = temp_path("png");
+    let mut image = ImageBuffer::from_pixel(6, 4, Rgba([0u8, 0, 0, 255]));
+    for y in 1..3 {
+        for x in 2..5 {
+            image.put_pixel(x, y, Rgba([200, 10, 30, 255]));
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, ImageFormat::Png).unwrap();
+    let document =
+        ImageDocument::load_from_bytes(&path, bytes.get_ref(), ColorSpaceMode::Disabled).unwrap();
+
+    let cropped = document
+        .cropped(CropArea {
+            x: 2,
+            y: 1,
+            width: 3,
+            height: 2,
+        })
+        .unwrap();
+    assert_eq!((cropped.meta.width, cropped.meta.height), (3, 2));
+    let rgba = cropped.frame_rgba(0).unwrap();
+    assert_eq!(rgba.dimensions(), (3, 2));
+    assert_eq!(rgba.get_pixel(0, 0), &Rgba([200, 10, 30, 255]));
+
+    // Out-of-bounds areas are clamped to the image.
+    let clamped = document
+        .cropped(CropArea {
+            x: 5,
+            y: 3,
+            width: 10,
+            height: 10,
+        })
+        .unwrap();
+    assert_eq!((clamped.meta.width, clamped.meta.height), (1, 1));
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn rotated_documents_swap_dimensions() {
     let path = temp_path("png");
     let image = ImageBuffer::from_pixel(7, 3, Rgba([10u8, 20, 30, 255]));

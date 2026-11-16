@@ -118,6 +118,11 @@ pub const DEFS: &[ShortcutDef] = &[
         defaults: &["o"],
     },
     ShortcutDef {
+        key: "crop",
+        readable: "Crop",
+        defaults: &["cmd-k"],
+    },
+    ShortcutDef {
         key: "rotateright",
         readable: "Rotate Right",
         defaults: &["up"],
@@ -218,8 +223,8 @@ pub fn group(key: &str) -> &'static str {
         | "deletepermanent"
         | "saveframeas" => "files",
         "firstfile" | "previousfile" | "nextfile" | "lastfile" | "randomfile" | "zoomin"
-        | "zoomout" | "resetzoom" | "originalsize" | "rotateright" | "rotateleft" | "mirror"
-        | "flip" => "view",
+        | "zoomout" | "resetzoom" | "originalsize" | "crop" | "rotateright" | "rotateleft"
+        | "mirror" | "flip" => "view",
         "pause" | "nextframe" | "decreasespeed" | "resetspeed" | "increasespeed" => "animation",
         _ => "window",
     }

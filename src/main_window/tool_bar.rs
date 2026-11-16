@@ -129,6 +129,15 @@ impl MainWindow {
                     window.dispatch_action(Box::new(MoveToTrash), cx);
                 },
             ))
+            .child(tool_button(
+                "tool-crop",
+                "Crop",
+                lucide::CROP,
+                true,
+                |window, cx| {
+                    window.dispatch_action(Box::new(Crop), cx);
+                },
+            ))
             .child(
                 div()
                     .w(px(1.))

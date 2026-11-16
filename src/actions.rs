@@ -27,6 +27,7 @@ gpui_kit::actions!(
         ZoomOut,
         ResetZoom,
         OriginalSize,
+        Crop,
         RotateRight,
         RotateLeft,
         Mirror,
@@ -147,6 +148,7 @@ pub fn build_key_bindings(map: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<
     bind_shortcut!(bindings, map, cx, "zoomout", ZoomOut);
     bind_shortcut!(bindings, map, cx, "resetzoom", ResetZoom);
     bind_shortcut!(bindings, map, cx, "originalsize", OriginalSize);
+    bind_shortcut!(bindings, map, cx, "crop", Crop);
     bind_shortcut!(bindings, map, cx, "rotateright", RotateRight);
     bind_shortcut!(bindings, map, cx, "rotateleft", RotateLeft);
     bind_shortcut!(bindings, map, cx, "mirror", Mirror);

@@ -53,7 +53,8 @@ src/
                      inspector（Picview 式右侧属性面板：点信息按钮 / 菜单 / 快捷键切换，切图实时刷新）；
                      empty_state（Picview 式无图引导页：图标/拖放提示/最近缩略图）；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
-  dialogs/           Settings（按页面拆分）/ Welcome / About / Rename / Open URL / Open With / Export …
+  dialogs/           Settings（按页面拆分）/ Welcome / About / Crop（Picview 式独立裁剪窗口）/
+                     Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
                      共享格式化（format）、自绘标题栏（title_bar：Wayland 全部窗口 + macOS 主窗口，
                      主窗口栏尾带幻灯片/置顶按钮）

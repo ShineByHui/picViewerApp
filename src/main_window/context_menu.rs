@@ -488,6 +488,9 @@ impl MainWindow {
                 .shortcut(sc("originalsize").unwrap_or_default())
                 .enabled(has_image),
             MenuEntry::separator(),
+            MenuEntry::action("Crop", Crop)
+                .shortcut(sc("crop").unwrap_or_default())
+                .enabled(has_image),
             MenuEntry::action("Rotate Right", RotateRight)
                 .icon(icons::ROTATE_RIGHT)
                 .shortcut(sc("rotateright").unwrap_or_default())

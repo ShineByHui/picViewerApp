@@ -188,6 +188,32 @@ pub fn open_about_window(cx: &mut App) {
         defer_show(handle, cx);
     }
 }
+pub fn open_crop_window(
+    cx: &mut App,
+    main: gpui_kit::WeakEntity<MainWindow>,
+    document: crate::image_document::ImageDocument,
+    token: u64,
+    rotation: u16,
+    scale_factor: f32,
+) {
+    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.crop) {
+        view.update(cx, |this, cx| {
+            this.reset(main, document, token, rotation, scale_factor, cx)
+        });
+        defer_show(window, cx);
+        return;
+    }
+    let (width, height) = crate::dialogs::crop::crop_window_size(&document);
+    let options = dialog_options("Crop", width, height, cx);
+    let opened = gpui_kit::open_window(options, cx, move |_, cx| {
+        cx.new(move |cx| CropWindow::new(main, document, token, rotation, scale_factor, cx))
+    });
+    if let Ok((handle, view)) = opened {
+        remember_dialog(cx, |state| &mut state.dialogs.crop, handle, Some(view));
+        defer_show(handle, cx);
+    }
+}
+
 pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.prompt) {
         let visible = window

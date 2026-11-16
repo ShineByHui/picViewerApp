@@ -349,6 +349,74 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Open the separate crop window for the current still image.
+    pub(super) fn start_crop(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(document) = &self.session.document else {
+            return;
+        };
+        if document.is_animated() || document.is_lazily_decoded() {
+            crate::windows::open_alert(
+                cx,
+                crate::i18n::t("Crop isn't available for animations").to_string(),
+            );
+            return;
+        }
+        let document = document.clone();
+        let token = self.session.load_token;
+        let rotation = self.session.rotation;
+        let main = cx.entity().downgrade();
+        crate::windows::open_crop_window(
+            cx,
+            main,
+            document,
+            token,
+            rotation,
+            window.scale_factor(),
+        );
+    }
+
+    /// Install a cropped copy produced by the crop window.
+    pub(crate) fn apply_cropped_document(
+        &mut self,
+        document: ImageDocument,
+        token: u64,
+        expected_size: (u32, u32),
+        cx: &mut Context<Self>,
+    ) {
+        let unchanged =
+            self.session.load_token == token
+                && self.session.document.as_ref().is_some_and(|current| {
+                    (current.meta.width, current.meta.height) == expected_size
+                });
+        if !unchanged {
+            return;
+        }
+        let path = document.origin.file_path().map(PathBuf::from);
+        self.session.title_text = document.name.clone().into();
+        self.session.image_width = document.meta.width;
+        self.session.image_height = document.meta.height;
+        if let Some(previous) = self.session.document.replace(document.clone()) {
+            release_images(gpu_all(previous.render_images()), cx);
+        }
+        self.service
+            .set_current_document_bytes(document.memory_estimate());
+        // The zoom-out backup still holds the uncropped picture.
+        self.set_proxy_backup(None, cx);
+        if let Some(path) = path {
+            // Preloaded pixels belong to the uncropped picture.
+            self.service.remove_cached(&path);
+        }
+        self.reset_display_texture(cx);
+        self.reset_animation(cx);
+        self.viewport.view = ViewState::default();
+        self.chrome.pending_window_resize = self.should_resize_window(cx);
+        self.session.loading = false;
+        self.publish_menu_state(cx);
+        self.schedule_preload(cx);
+        self.refresh_file_info(cx);
+        cx.notify();
+    }
+
     /// Apply a rotation/mirror/flip to the current document, keeping the
     /// proxy backup, cache accounting and inherited rotation in sync.
     pub(super) fn apply_transform(&mut self, transform: ImageTransform, cx: &mut Context<Self>) {
