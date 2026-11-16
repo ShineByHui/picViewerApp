@@ -4,6 +4,11 @@ use super::*;
 
 pub fn run() {
     crate::crash::install();
+    // AppKit derives the application-menu title (and its Hide/Quit items) from
+    // the process name. The dev binary is `picViewerApp`; show the display name
+    // before NSApplication is created so macOS uses `PicViewerApp`.
+    #[cfg(target_os = "macos")]
+    set_macos_process_name();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         show_cli_text(&format!(
@@ -108,6 +113,27 @@ pub fn run() {
         cx.activate(true);
     });
 }
+#[cfg(target_os = "macos")]
+fn set_macos_process_name() {
+    use objc2::runtime::AnyObject;
+
+    let Ok(name) = std::ffi::CString::new(crate::theme::APP_DISPLAY_NAME) else {
+        return;
+    };
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let ns_name: *mut AnyObject = objc2::msg_send![
+            objc2::class!(NSString),
+            stringWithUTF8String: name.as_ptr()
+        ];
+        if ns_name.is_null() {
+            return;
+        }
+        let process_info: *mut AnyObject =
+            objc2::msg_send![objc2::class!(NSProcessInfo), processInfo];
+        let _: () = objc2::msg_send![process_info, setProcessName: ns_name];
+    });
+}
+
 fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
     let mut paths = Vec::new();
     for url in urls {

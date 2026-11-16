@@ -241,11 +241,11 @@ pub fn build(cx: &App) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::os_submenu("Services", gpui_kit::SystemMenuType::Services),
             MenuItem::separator(),
-            menu_action("Hide picViewerApp", HideApp),
+            menu_action(format!("Hide {}", crate::theme::APP_DISPLAY_NAME), HideApp),
             menu_action("Hide Others", HideOthers),
             menu_action("Show All", ShowAll),
             MenuItem::separator(),
-            menu_action("Quit picViewerApp", Quit),
+            menu_action(format!("Quit {}", crate::theme::APP_DISPLAY_NAME), Quit),
         ]);
         menus.push(app_menu);
     }
