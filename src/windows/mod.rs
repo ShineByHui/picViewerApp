@@ -47,6 +47,7 @@ pub use dialogs::open_export_window;
 pub use dialogs::open_open_url_window;
 pub use dialogs::open_open_with_window;
 pub use dialogs::open_options_window;
+pub use dialogs::open_overwrite_confirmation;
 pub use dialogs::open_rename_window;
 pub use dialogs::open_replace_confirmation;
 pub use dialogs::open_welcome_window;

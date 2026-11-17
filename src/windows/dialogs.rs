@@ -70,10 +70,11 @@ pub fn open_export_window(
     source: Option<PathBuf>,
     frame: usize,
     rotation: u16,
+    name_suffix: Option<&'static str>,
 ) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.export) {
         view.update(cx, |this, cx| {
-            this.reset(document, source, frame, rotation, cx)
+            this.reset(document, source, frame, rotation, name_suffix, cx)
         });
         defer_show(window, cx);
         return;
@@ -83,7 +84,7 @@ pub fn open_export_window(
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| {
             let mut dialog = ExportDialog::new(cx);
-            dialog.reset(document, source, frame, rotation, cx);
+            dialog.reset(document, source, frame, rotation, name_suffix, cx);
             dialog
         })
     });
@@ -107,6 +108,39 @@ pub(super) fn dialog_options(
         height
     };
     let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx));
+    dialog_window_options(title, bounds, false, cx)
+}
+
+/// Like [`dialog_options`], but opens zoomed to the available screen area.
+/// The size passed in is the restore size used when the window is unzoomed.
+pub(super) fn maximized_dialog_options(
+    title: &'static str,
+    width: f32,
+    height: f32,
+    cx: &mut App,
+) -> WindowOptions {
+    let height = if crate::ui::title_bar::enabled() {
+        height + crate::ui::title_bar::HEIGHT
+    } else {
+        height
+    };
+    let restore = Bounds::centered(None, size(px(width), px(height)), cx);
+    // AppKit ignores/races the zoom performed during window creation, so on
+    // macOS create at the restore size and zoom once after the window is shown
+    // (`defer_show_maximized`). Other platforms let the window manager maximize.
+    #[cfg(target_os = "macos")]
+    let bounds = WindowBounds::Windowed(restore);
+    #[cfg(not(target_os = "macos"))]
+    let bounds = WindowBounds::Maximized(restore);
+    dialog_window_options(title, bounds, true, cx)
+}
+
+fn dialog_window_options(
+    title: &'static str,
+    bounds: WindowBounds,
+    resizable: bool,
+    _cx: &mut App,
+) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
@@ -116,12 +150,23 @@ pub(super) fn dialog_options(
         }),
         kind: WindowKind::Normal,
         focus: true,
-        is_resizable: false,
+        is_resizable: resizable,
         is_minimizable: false,
         window_decorations: crate::ui::title_bar::decorations(),
         app_id: Some(crate::theme::APP_ID.into()),
         ..Default::default()
     }
+}
+fn defer_show_maximized(handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            crate::ui::window::configure_dialog_window(window);
+            crate::ui::window::show_window(window);
+            crate::ui::window::maximize_window(window, cx);
+            crate::ui::window::configure_dialog_window(window);
+            window.activate_window();
+        });
+    });
 }
 fn defer_show(handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
@@ -200,17 +245,17 @@ pub fn open_crop_window(
         view.update(cx, |this, cx| {
             this.reset(main, document, token, rotation, scale_factor, cx)
         });
-        defer_show(window, cx);
+        defer_show_maximized(window, cx);
         return;
     }
     let (width, height) = crate::dialogs::crop::crop_window_size(&document);
-    let options = dialog_options("Crop", width, height, cx);
+    let options = maximized_dialog_options("Crop", width, height, cx);
     let opened = gpui_kit::open_window(options, cx, move |_, cx| {
         cx.new(move |cx| CropWindow::new(main, document, token, rotation, scale_factor, cx))
     });
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.crop, handle, Some(view));
-        defer_show(handle, cx);
+        defer_show_maximized(handle, cx);
     }
 }
 
@@ -336,16 +381,42 @@ pub fn open_replace_confirmation(
     path: PathBuf,
     action: impl FnOnce(&mut App) + 'static,
 ) {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_string();
+    let file_name = file_name_of(&path);
     let message = crate::i18n::tf(
         "{} already exists. Do you want to replace it?",
         &[&file_name],
     );
+    open_confirm(cx, "Replace File", message, "Replace", action);
+}
 
+/// Stronger confirmation used when cropping would rewrite the source file.
+pub fn open_overwrite_confirmation(
+    cx: &mut App,
+    path: PathBuf,
+    action: impl FnOnce(&mut App) + 'static,
+) {
+    let file_name = file_name_of(&path);
+    let message = crate::i18n::tf(
+        "Overwrite {}? This will replace the original file and can't be undone.",
+        &[&file_name],
+    );
+    open_confirm(cx, "Overwrite File", message, "Overwrite", action);
+}
+
+fn file_name_of(path: &std::path::Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn open_confirm(
+    cx: &mut App,
+    title: &'static str,
+    message: String,
+    confirm: &'static str,
+    action: impl FnOnce(&mut App) + 'static,
+) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.message) {
         let visible = window
             .update(cx, |_, window, _| window.is_visible())
@@ -355,20 +426,20 @@ pub fn open_replace_confirmation(
             return;
         }
         let _ = window.update(cx, |_, window, _| {
-            window.set_window_title(&crate::i18n::t("Replace File"))
+            window.set_window_title(&crate::i18n::t(title))
         });
         view.update(cx, |this, cx| {
-            this.reset(message, None, "Replace", cx);
+            this.reset(message, None, confirm, cx);
             this.set_confirm_action(action);
         });
         defer_show(window, cx);
         return;
     }
 
-    let options = dialog_options("Replace File", 430., 162., cx);
+    let options = dialog_options(title, 430., 162., cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| {
-            let mut dialog = MessageDialog::new(message, None, "Replace", cx);
+            let mut dialog = MessageDialog::new(message, None, confirm, cx);
             dialog.set_confirm_action(action);
             dialog
         })

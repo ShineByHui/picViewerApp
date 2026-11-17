@@ -155,11 +155,26 @@ fn main() {
     // The crop editor opens in its own window, like Picview's.
     let crop_document = ImageDocument::load(&demo).expect("demo image");
     let (crop_width, crop_height) = picviewer::dialogs::crop::crop_window_size(&crop_document);
-    let (crop_handle, _) = snapshot::open(&mut cx, crop_width, crop_height, {
+    let (crop_handle, crop_view) = snapshot::open(&mut cx, crop_width, crop_height, {
         let main = photo_view.downgrade();
         move |_, cx| cx.new(move |cx| CropWindow::new(main, crop_document, 0, 0, 1.0, cx))
     });
     save(&mut cx, crop_handle, "crop.png", (crop_width, crop_height));
+
+    snapshot::update(
+        &mut cx,
+        crop_handle,
+        crop_view,
+        |this: &mut CropWindow, _window: &mut Window, cx: &mut Context<CropWindow>| {
+            this.preview_review(cx);
+        },
+    );
+    save(
+        &mut cx,
+        crop_handle,
+        "crop-review.png",
+        (crop_width, crop_height),
+    );
 
     // Settings, one capture per category plus both sheets.
     let (options_handle, options_view) =
@@ -217,7 +232,7 @@ fn main() {
         export_handle,
         export_view,
         move |this: &mut ExportDialog, _window: &mut Window, cx: &mut Context<ExportDialog>| {
-            this.reset(document, Some(export_source.clone()), 0, 0, cx);
+            this.reset(document, Some(export_source.clone()), 0, 0, None, cx);
         },
     );
     save(&mut cx, export_handle, "export.png", (400., 260.));

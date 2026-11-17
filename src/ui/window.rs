@@ -74,6 +74,20 @@ mod platform {
         }
     }
 
+    /// Fill the screen's visible frame. Unlike `zoom:`, never toggles an
+    /// already-zoomed window back to its restore size.
+    pub fn maximize(window: &Window, _cx: &mut gpui_kit::App) {
+        if let Some(ns_window) = ns_window(window) {
+            unsafe {
+                let zoomed: bool = objc2::msg_send![ns_window, isZoomed];
+                if !zoomed {
+                    let nil = std::ptr::null::<objc2::runtime::AnyObject>();
+                    let _: () = objc2::msg_send![ns_window, zoom: nil];
+                }
+            }
+        }
+    }
+
     /// NSWindowStyleMaskResizable; the guide page fixes the window size like
     /// Picview's guide window, GPUI has no runtime resizable setter.
     pub fn set_resizable(window: &Window, resizable: bool) {
@@ -130,6 +144,27 @@ mod platform {
     }
 
     pub fn show(_window: &mut Window) {}
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn maximize(_window: &Window, _cx: &mut gpui_kit::App) {}
+
+    #[cfg(target_os = "windows")]
+    pub fn maximize(window: &Window, _cx: &mut gpui_kit::App) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: isize, command: i32) -> i32;
+        }
+        const SW_MAXIMIZE: i32 = 3;
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        unsafe {
+            ShowWindow(win32.hwnd.get() as isize, SW_MAXIMIZE);
+        }
+    }
 
     pub fn configure_dialog(_window: &Window) {}
 
@@ -197,7 +232,7 @@ mod platform {
 
 pub use platform::{
     configure_dialog as configure_dialog_window, ensure_working_color_space, hide as hide_window,
-    set_dark_appearance, set_resizable, show as show_window,
+    maximize as maximize_window, set_dark_appearance, set_resizable, show as show_window,
 };
 
 /// Make the native close button hide the window instead of destroying it.

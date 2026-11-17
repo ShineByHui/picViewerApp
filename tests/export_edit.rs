@@ -45,7 +45,7 @@ async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext)
     let document =
         picviewer::image_document::ImageDocument::load(&image_path).expect("load the source image");
     let (handle, view) = cx.update(|cx| {
-        picviewer::windows::open_export_window(cx, document, Some(image_path.clone()), 0, 0);
+        picviewer::windows::open_export_window(cx, document, Some(image_path.clone()), 0, 0, None);
         let state = cx.global::<AppState>();
         (
             state

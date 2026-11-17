@@ -71,6 +71,16 @@ impl ExportNumber {
     }
 }
 
+/// Suggested base name for Save As, without the extension.
+fn suggested_stem(stem: &str, suffix: Option<&str>) -> String {
+    match suffix {
+        Some(suffix) if !suffix.is_empty() && !stem.ends_with(suffix) => {
+            format!("{stem}{suffix}")
+        }
+        _ => stem.to_string(),
+    }
+}
+
 impl ExportDialog {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -96,9 +106,10 @@ impl ExportDialog {
         source: Option<PathBuf>,
         frame: usize,
         rotation: u16,
+        name_suffix: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        self.stem = source
+        let stem = source
             .as_ref()
             .and_then(|path| path.file_stem().and_then(|stem| stem.to_str()))
             .or_else(|| {
@@ -106,8 +117,8 @@ impl ExportDialog {
                     .file_stem()
                     .and_then(|stem| stem.to_str())
             })
-            .unwrap_or("image")
-            .to_string();
+            .unwrap_or("image");
+        self.stem = suggested_stem(stem, name_suffix);
         self.directory = crate::windows::save_dialog_directory(cx);
         self.document = Some(document);
         self.frame = frame;
@@ -503,6 +514,16 @@ impl gpui_kit::Render for ExportDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_suffix_is_applied_once() {
+        assert_eq!(suggested_stem("photo", Some("-cropped")), "photo-cropped");
+        assert_eq!(
+            suggested_stem("photo-cropped", Some("-cropped")),
+            "photo-cropped"
+        );
+        assert_eq!(suggested_stem("photo", None), "photo");
+    }
 
     #[test]
     fn quality_and_scale_clamp_to_supported_ranges() {

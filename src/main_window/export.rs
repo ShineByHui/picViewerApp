@@ -20,6 +20,7 @@ impl MainWindow {
             self.session.file_path_owned(),
             frame,
             self.session.rotation,
+            None,
         );
     }
 
