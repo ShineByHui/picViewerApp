@@ -52,6 +52,7 @@ pub use dialogs::open_rename_window;
 pub use dialogs::open_replace_confirmation;
 pub use dialogs::open_welcome_window;
 pub use downloads::open_url;
+pub use exports::ExportCompletion;
 pub use exports::start_export;
 pub use file_ops::choose_open_with_app;
 pub use file_ops::open_file_dialog;

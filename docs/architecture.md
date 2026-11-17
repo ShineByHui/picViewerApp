@@ -14,7 +14,7 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
     errors.rs        ImageError / FileOpError / PlatformError
     consts.rs        APP_NAME / APP_VERSION / VIEWER_BG（两个 crate 共用）
     frame.rs         FrameImage/FrameFactory trait；未注入时回退纯 CPU 帧（测试/fuzz）
-    exporter.rs      Save Image As 的编码与缩放（PNG/JPEG/WebP）
+    exporter.rs      Save Image As 的编码与缩放（PNG/JPEG）
     shortcuts.rs     36 条快捷键表与 Settings 显示名（键位格式化在应用侧 shortcut_format；`group()` 为 Settings 表格的 Picview 式分组，仅展示用）
     settings.rs      qView 设置项与 JSON 持久化
     image_document/  门面、加载编排、元数据/探测/静态/动画/特殊格式解码
@@ -114,7 +114,7 @@ Trash/恢复、重命名、文件管理器、隐藏文件、本地化排序、�
 
 ### 导出
 
-Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG/WebP）、JPEG 质量与缩放百分比，
+Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG）、JPEG 质量与缩放百分比，
 对话框里显示目标路径：默认上次使用的目录（首次为 Downloads），点 Choose… 走平台保存面板
 （macOS 为 `NSSavePanel`，按所选扩展名过滤）改选。确认后直接写入该路径；目标已存在时
 先弹应用内替换确认。编码与缩放由 `exporter.rs` 完成并放到后台 executor；写入前统一扩展名。

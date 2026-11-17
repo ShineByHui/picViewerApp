@@ -90,6 +90,17 @@ pub fn working_profile() -> ColorProfile {
     }
 }
 
+/// ICC bytes for the space decoded pixels are stored in, unless that space is
+/// plain sRGB. Exports embed this so other viewers do not reinterpret Display
+/// P3 pixels as sRGB.
+pub fn working_space_icc() -> Option<Vec<u8>> {
+    let profile = working_profile();
+    if profile.name == "sRGB" {
+        return None;
+    }
+    resolved_target_icc(&profile)
+}
+
 #[cfg(target_os = "macos")]
 fn cfdata_to_vec(data: &objc2_core_foundation::CFData) -> Option<Vec<u8>> {
     let length = data.length();

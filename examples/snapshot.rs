@@ -157,7 +157,7 @@ fn main() {
     let (crop_width, crop_height) = picviewer::dialogs::crop::crop_window_size(&crop_document);
     let (crop_handle, crop_view) = snapshot::open(&mut cx, crop_width, crop_height, {
         let main = photo_view.downgrade();
-        move |_, cx| cx.new(move |cx| CropWindow::new(main, crop_document, 0, 0, 1.0, cx))
+        move |_, cx| cx.new(move |cx| CropWindow::new(main, crop_document, 0, 0, 0, 1.0, cx))
     });
     save(&mut cx, crop_handle, "crop.png", (crop_width, crop_height));
 
@@ -232,7 +232,7 @@ fn main() {
         export_handle,
         export_view,
         move |this: &mut ExportDialog, _window: &mut Window, cx: &mut Context<ExportDialog>| {
-            this.reset(document, Some(export_source.clone()), 0, 0, None, cx);
+            this.reset(document, Some(export_source.clone()), 0, 0, None, None, cx);
         },
     );
     save(&mut cx, export_handle, "export.png", (400., 260.));

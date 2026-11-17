@@ -26,6 +26,9 @@ pub struct ExportDialog {
     directory: PathBuf,
     /// Base name; the format extension is appended at export time.
     stem: String,
+    /// Runs after the file is written; the crop window uses it to adopt the
+    /// cropped document only once the save succeeded.
+    after_export: Option<crate::windows::ExportCompletion>,
     focus_handle: FocusHandle,
     first_frame: bool,
     applied_language: String,
@@ -81,6 +84,33 @@ fn suggested_stem(stem: &str, suffix: Option<&str>) -> String {
     }
 }
 
+/// Start Save As on the source format so saving a cropped JPEG does not turn
+/// the copy into a PNG unless the user asks for it. Sources without an offered
+/// format (including WebP) fall back to PNG.
+fn preferred_format_index(source: Option<&PathBuf>) -> usize {
+    let extension = source
+        .and_then(|path| path.extension())
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase());
+    let format = match extension.as_deref() {
+        Some("jpg" | "jpeg") => image::ImageFormat::Jpeg,
+        Some("png") => image::ImageFormat::Png,
+        _ => return 0,
+    };
+    exporter::EXPORT_FORMATS
+        .iter()
+        .position(|candidate| *candidate == format)
+        .unwrap_or(0)
+}
+
+/// JPEG quality last chosen in this or a previous run.
+fn remembered_quality(cx: &gpui_kit::App) -> i32 {
+    crate::app_state::state(cx)
+        .prefs
+        .export_jpeg_quality
+        .clamp(1, 100) as i32
+}
+
 impl ExportDialog {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -88,10 +118,11 @@ impl ExportDialog {
             frame: 0,
             rotation: 0,
             format_index: 0,
-            quality: exporter::DEFAULT_JPEG_QUALITY as i32,
+            quality: remembered_quality(cx),
             scale: 100,
             directory: crate::windows::save_dialog_directory(cx),
             stem: "image".to_string(),
+            after_export: None,
             focus_handle: cx.focus_handle(),
             first_frame: true,
             applied_language: crate::i18n::language(),
@@ -107,6 +138,7 @@ impl ExportDialog {
         frame: usize,
         rotation: u16,
         name_suffix: Option<&str>,
+        after_export: Option<crate::windows::ExportCompletion>,
         cx: &mut Context<Self>,
     ) {
         let stem = source
@@ -123,8 +155,9 @@ impl ExportDialog {
         self.document = Some(document);
         self.frame = frame;
         self.rotation = rotation;
-        self.format_index = 0;
-        self.quality = exporter::DEFAULT_JPEG_QUALITY as i32;
+        self.after_export = after_export;
+        self.format_index = preferred_format_index(source.as_ref());
+        self.quality = remembered_quality(cx);
         self.scale = 100;
         self.quality_edit.reset();
         self.scale_edit.reset();
@@ -133,6 +166,11 @@ impl ExportDialog {
 
     fn format(&self) -> image::ImageFormat {
         exporter::EXPORT_FORMATS[self.format_index.min(exporter::EXPORT_FORMATS.len() - 1)]
+    }
+
+    /// Whether a caller (the crop window) is waiting for a successful save.
+    pub fn has_pending_completion(&self) -> bool {
+        self.after_export.is_some()
     }
 
     fn suggested_name(&self, format: image::ImageFormat) -> String {
@@ -327,23 +365,49 @@ impl ExportDialog {
         let Some(document) = self.document.clone() else {
             return;
         };
+        let quality = self.quality.clamp(1, 100) as u8;
+        let state = crate::app_state::state_mut(cx);
+        if state.prefs.export_jpeg_quality != quality {
+            state.prefs.export_jpeg_quality = quality;
+            state.save();
+        }
         let format = self.format();
         let options = ExportOptions {
             format,
-            quality: self.quality.clamp(1, 100) as u8,
+            quality,
             scale_percent: self.scale.clamp(10, 400) as u32,
+            // Pixels live in the window working space; tag the file so other
+            // viewers don't read Display P3 values as sRGB.
+            icc: crate::image_document::working_space_icc(),
         };
         let target = self.target_path(format);
         let frame = self.frame;
         let rotation = self.rotation;
+        let after_export = self.after_export.take();
         crate::windows::remember_dialog_directory(cx, &target);
         crate::ui::window::hide_window(window);
         if target.exists() {
             crate::windows::open_replace_confirmation(cx, target.clone(), move |cx| {
-                crate::windows::start_export(cx, document, frame, target, options, rotation);
+                crate::windows::start_export(
+                    cx,
+                    document,
+                    frame,
+                    target,
+                    options,
+                    rotation,
+                    after_export,
+                );
             });
         } else {
-            crate::windows::start_export(cx, document, frame, target, options, rotation);
+            crate::windows::start_export(
+                cx,
+                document,
+                frame,
+                target,
+                options,
+                rotation,
+                after_export,
+            );
         }
     }
 }
@@ -523,6 +587,22 @@ mod tests {
             "photo-cropped"
         );
         assert_eq!(suggested_stem("photo", None), "photo");
+    }
+
+    #[test]
+    fn save_as_starts_on_the_source_format() {
+        assert_eq!(preferred_format_index(Some(&PathBuf::from("photo.jpg"))), 1);
+        assert_eq!(
+            preferred_format_index(Some(&PathBuf::from("photo.JPEG"))),
+            1
+        );
+        assert_eq!(
+            preferred_format_index(Some(&PathBuf::from("photo.webp"))),
+            0
+        );
+        assert_eq!(preferred_format_index(Some(&PathBuf::from("photo.png"))), 0);
+        assert_eq!(preferred_format_index(Some(&PathBuf::from("photo.gif"))), 0);
+        assert_eq!(preferred_format_index(None), 0);
     }
 
     #[test]

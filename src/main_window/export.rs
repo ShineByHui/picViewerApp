@@ -21,6 +21,7 @@ impl MainWindow {
             frame,
             self.session.rotation,
             None,
+            None,
         );
     }
 

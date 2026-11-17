@@ -64,6 +64,9 @@ pub fn open_options_window(cx: &mut App) {
     }
 }
 /// Show the "Save Image As" options dialog for `document`.
+///
+/// `after_export` runs once the file is on disk, letting the crop window adopt
+/// the cropped document only after a successful save.
 pub fn open_export_window(
     cx: &mut App,
     document: crate::image_document::ImageDocument,
@@ -71,10 +74,28 @@ pub fn open_export_window(
     frame: usize,
     rotation: u16,
     name_suffix: Option<&'static str>,
+    after_export: Option<crate::windows::ExportCompletion>,
 ) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.export) {
+        let visible = window
+            .update(cx, |_, window, _| window.is_visible())
+            .unwrap_or(false);
+        // A crop window's Save As is waiting on this dialog; resetting it for
+        // another document would drop the callback and never install the crop.
+        if visible && view.read(cx).has_pending_completion() {
+            defer_show(window, cx);
+            return;
+        }
         view.update(cx, |this, cx| {
-            this.reset(document, source, frame, rotation, name_suffix, cx)
+            this.reset(
+                document,
+                source,
+                frame,
+                rotation,
+                name_suffix,
+                after_export,
+                cx,
+            )
         });
         defer_show(window, cx);
         return;
@@ -84,7 +105,15 @@ pub fn open_export_window(
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| {
             let mut dialog = ExportDialog::new(cx);
-            dialog.reset(document, source, frame, rotation, name_suffix, cx);
+            dialog.reset(
+                document,
+                source,
+                frame,
+                rotation,
+                name_suffix,
+                after_export,
+                cx,
+            );
             dialog
         })
     });
@@ -239,11 +268,20 @@ pub fn open_crop_window(
     document: crate::image_document::ImageDocument,
     token: u64,
     rotation: u16,
+    transform_generation: u64,
     scale_factor: f32,
 ) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.crop) {
         view.update(cx, |this, cx| {
-            this.reset(main, document, token, rotation, scale_factor, cx)
+            this.reset(
+                main,
+                document,
+                token,
+                rotation,
+                transform_generation,
+                scale_factor,
+                cx,
+            )
         });
         defer_show_maximized(window, cx);
         return;
@@ -251,7 +289,17 @@ pub fn open_crop_window(
     let (width, height) = crate::dialogs::crop::crop_window_size(&document);
     let options = maximized_dialog_options("Crop", width, height, cx);
     let opened = gpui_kit::open_window(options, cx, move |_, cx| {
-        cx.new(move |cx| CropWindow::new(main, document, token, rotation, scale_factor, cx))
+        cx.new(move |cx| {
+            CropWindow::new(
+                main,
+                document,
+                token,
+                rotation,
+                transform_generation,
+                scale_factor,
+                cx,
+            )
+        })
     });
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.crop, handle, Some(view));
@@ -390,16 +438,35 @@ pub fn open_replace_confirmation(
 }
 
 /// Stronger confirmation used when cropping would rewrite the source file.
+/// `original_size` and `new_size` drive the re-encode size hint.
 pub fn open_overwrite_confirmation(
     cx: &mut App,
     path: PathBuf,
+    original_size: Option<u64>,
+    new_size: u64,
     action: impl FnOnce(&mut App) + 'static,
 ) {
     let file_name = file_name_of(&path);
-    let message = crate::i18n::tf(
-        "Overwrite {}? This will replace the original file and can't be undone.",
+    let mut message = crate::i18n::tf(
+        "Overwrite {}? The image will be re-encoded (EXIF metadata is not kept) and this can't be undone.",
         &[&file_name],
     );
+    if let Some(original_size) = original_size {
+        message.push(' ');
+        message.push_str(&crate::i18n::tf(
+            "Size: {} → {}.",
+            &[
+                &crate::ui::format::format_bytes(original_size),
+                &crate::ui::format::format_bytes(new_size),
+            ],
+        ));
+        if new_size > original_size.saturating_mul(2) {
+            message.push(' ');
+            message.push_str(&crate::i18n::t(
+                "The new file is much larger than the original.",
+            ));
+        }
+    }
     open_confirm(cx, "Overwrite File", message, "Overwrite", action);
 }
 

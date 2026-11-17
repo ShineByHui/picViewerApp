@@ -3,12 +3,12 @@
 //! Confirming crops a full-resolution copy in the background and hands it back
 //! to the main viewer.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, FocusHandle, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent,
-    SharedString, WeakEntity, Window, div, prelude::*, px, rgb,
+    SharedString, Task, WeakEntity, Window, div, prelude::*, px, rgb,
 };
 
 use crate::image_document::{CropArea, ImageDocument};
@@ -21,6 +21,8 @@ const MIN_IMAGE_WIDTH: f32 = 520.;
 const MIN_IMAGE_HEIGHT: f32 = 360.;
 const TOOLBAR_HEIGHT: f32 = 52.;
 const MIN_CROP_PX: f32 = 8.0;
+const NUDGE_PX: f32 = 1.0;
+const NUDGE_PX_SHIFT: f32 = 10.0;
 const TEXT: u32 = 0xFFFFFF;
 const ACCENT: u32 = 0x29B3E7;
 const HOVER_TINT: u32 = 0x24;
@@ -167,6 +169,16 @@ fn resize_cursor(handle: CropHandle) -> CursorStyle {
     }
 }
 
+/// Formats whose overwrite path re-encodes in-place. WebP is excluded: the
+/// `image` crate only has a lossless encoder, which can balloon a lossy source.
+fn overwrite_format(path: &std::path::Path) -> Option<image::ImageFormat> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some(image::ImageFormat::Png),
+        "jpg" | "jpeg" => Some(image::ImageFormat::Jpeg),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct CropDrag {
     handle: CropHandle,
@@ -267,14 +279,8 @@ impl CropSelection {
         let handle = self.handle_at(x, y, tolerance);
         let x = x.clamp(0.0, image_width);
         let y = y.clamp(0.0, image_height);
-        if matches!(handle, CropHandle::New) {
-            self.rect = RectF {
-                x,
-                y,
-                w: 0.0,
-                h: 0.0,
-            };
-        }
+        // Keep the current rect visible until the pointer actually moves; a
+        // click that never becomes a drag then leaves it untouched.
         self.drag = Some(CropDrag {
             handle,
             start: (x, y),
@@ -337,6 +343,40 @@ impl CropSelection {
             self.rect = drag.original;
         }
         self.drag = None;
+    }
+
+    fn nudge(&mut self, dx: f32, dy: f32, image_width: f32, image_height: f32) {
+        self.rect = RectF {
+            x: self.rect.x + dx,
+            y: self.rect.y + dy,
+            ..self.rect
+        }
+        .clamped(image_width, image_height);
+    }
+
+    /// Select the whole image, or the largest centred rect that fits the
+    /// locked aspect ratio.
+    fn select_all(&mut self, image_width: f32, image_height: f32, ratio: Option<f32>) {
+        let Some(ratio) = ratio else {
+            self.rect = RectF {
+                x: 0.0,
+                y: 0.0,
+                w: image_width,
+                h: image_height,
+            };
+            return;
+        };
+        let (width, height) = if image_width / image_height > ratio {
+            (image_height * ratio, image_height)
+        } else {
+            (image_width, image_width / ratio)
+        };
+        self.rect = RectF {
+            x: (image_width - width) / 2.0,
+            y: (image_height - height) / 2.0,
+            w: width,
+            h: height,
+        };
     }
 
     fn area(&self) -> Option<CropArea> {
@@ -475,6 +515,17 @@ pub struct CropWindow {
     review: bool,
     applying: bool,
     token: u64,
+    /// Content version when the window opened; rotations, mirrors and flips
+    /// bump it without changing the size, so it guards late crop results.
+    transform_generation: u64,
+    /// Bumped on reset so a crop that finishes after the window was reused
+    /// cannot install its result into the new session.
+    apply_generation: u64,
+    /// Bumped on reset so a late full-resolution preview from the previous
+    /// document cannot replace the current one.
+    upgrade_generation: u64,
+    /// The cropped result is being encoded for the overwrite confirmation.
+    preparing_overwrite: bool,
     rotation: u16,
     layout: CropLayout,
     area: (f32, f32),
@@ -483,6 +534,13 @@ pub struct CropWindow {
     preview: Option<Arc<RenderImage>>,
     loading: bool,
     preview_generation: u64,
+    /// First preview of a document waits for the render pass so it is built at
+    /// the real window size instead of the creation-time restore size.
+    needs_preview: bool,
+    /// Pending resize-triggered resample; dropping it cancels the timer.
+    preview_debounce: Option<Task<()>>,
+    /// Suppresses the viewer's arrow-key bindings while this window is key.
+    key_interceptor: Option<gpui_kit::Subscription>,
     selection: CropSelection,
     ratio_menu_open: bool,
     focus_handle: FocusHandle,
@@ -498,6 +556,7 @@ impl CropWindow {
         document: ImageDocument,
         token: u64,
         rotation: u16,
+        transform_generation: u64,
         scale_factor: f32,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -512,6 +571,10 @@ impl CropWindow {
             review: false,
             applying: false,
             token,
+            transform_generation,
+            apply_generation: 0,
+            upgrade_generation: 0,
+            preparing_overwrite: false,
             rotation,
             layout,
             area,
@@ -520,6 +583,9 @@ impl CropWindow {
             preview: None,
             loading: false,
             preview_generation: 0,
+            needs_preview: true,
+            preview_debounce: None,
+            key_interceptor: None,
             selection: CropSelection::default(),
             ratio_menu_open: false,
             focus_handle: cx.focus_handle(),
@@ -531,7 +597,7 @@ impl CropWindow {
         window
             .selection
             .start(window.document.meta.width, window.document.meta.height);
-        window.request_preview(cx);
+        window.request_full_preview(cx);
         window
     }
 
@@ -541,12 +607,14 @@ impl CropWindow {
         document: ImageDocument,
         token: u64,
         rotation: u16,
+        transform_generation: u64,
         scale_factor: f32,
         cx: &mut Context<Self>,
     ) {
         self.drop_preview(cx);
         self.main = main;
         self.token = token;
+        self.transform_generation = transform_generation;
         self.rotation = rotation;
         self.layout = crop_layout(&document);
         self.area = (self.layout.area_width, self.layout.area_height);
@@ -558,10 +626,13 @@ impl CropWindow {
         self.document = document;
         self.review = false;
         self.applying = false;
+        self.preparing_overwrite = false;
+        self.apply_generation = self.apply_generation.wrapping_add(1);
         self.loading = false;
         self.ratio_menu_open = false;
         self.preview_generation = self.preview_generation.wrapping_add(1);
-        self.request_preview(cx);
+        self.needs_preview = true;
+        self.request_full_preview(cx);
         cx.notify();
     }
 
@@ -576,7 +647,7 @@ impl CropWindow {
         };
         let width = document.meta.width.max(1) as f32;
         let height = document.meta.height.max(1) as f32;
-        let scale = (self.area.0 / width).min(self.area.1 / height);
+        let scale = (self.area.0 / width).min(self.area.1 / height).min(1.0);
         self.fit = (width * scale, height * scale);
         self.document = document;
         self.review = true;
@@ -592,6 +663,8 @@ impl CropWindow {
     }
 
     fn request_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview_debounce = None;
+        self.needs_preview = false;
         let Some(frame) = self.document.first_render() else {
             return;
         };
@@ -599,14 +672,12 @@ impl CropWindow {
         let width = (self.fit.0 * self.scale_factor).round().max(1.0) as u32;
         let height = (self.fit.1 * self.scale_factor).round().max(1.0) as u32;
         let generation = self.preview_generation;
+        let resample = crate::resample::Resample::from_filtering_enabled(
+            crate::app_state::state(cx).settings().filtering_enabled,
+        );
         self.loading = true;
         let task = cx.background_executor().spawn(async move {
-            crate::resample::resize_frame_image(
-                &*frame,
-                width,
-                height,
-                crate::resample::Resample::Smooth,
-            )
+            crate::resample::resize_frame_image(&*frame, width, height, resample)
         });
         cx.spawn(async move |this, cx| {
             let image = task.await;
@@ -624,6 +695,59 @@ impl CropWindow {
         .detach();
     }
 
+    /// Replace a downscaled proxy with the full decode in the background so
+    /// the selection previews real pixels. The upgrade also feeds `apply`, so
+    /// confirming does not reload the file a second time.
+    fn request_full_preview(&mut self, cx: &mut Context<Self>) {
+        self.upgrade_generation = self.upgrade_generation.wrapping_add(1);
+        let generation = self.upgrade_generation;
+        if !self.document.is_proxy() {
+            return;
+        }
+        let Some(path) = self.base_document.origin.file_path().map(PathBuf::from) else {
+            return;
+        };
+        let rotation = self.rotation;
+        let color_mode = self.base_document.color_mode;
+        let task = cx.background_executor().spawn(async move {
+            ImageDocument::load_full(&path, color_mode)
+                .and_then(|document| document.rotated(rotation))
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(document) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.upgrade_generation != generation || this.review {
+                    return;
+                }
+                this.base_document = document.clone();
+                this.document = document;
+                this.drop_preview(cx);
+                this.request_preview(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Debounced resample for window resizes. The delayed call reads the final
+    /// `fit`, so only the last size in a burst costs a resample.
+    fn schedule_preview(&mut self, cx: &mut Context<Self>) {
+        if self.preview_debounce.is_some() {
+            return;
+        }
+        self.preview_debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.preview_debounce = None;
+                this.request_preview(cx);
+            });
+        }));
+    }
+
     fn apply(&mut self, cx: &mut Context<Self>) {
         if self.review || self.applying || self.preview.is_none() {
             return;
@@ -637,6 +761,7 @@ impl CropWindow {
         let path = document.origin.file_path().map(PathBuf::from);
         let needs_full = document.is_proxy();
         self.applying = true;
+        let generation = self.apply_generation;
         cx.notify();
         let task =
             cx.background_executor()
@@ -653,12 +778,15 @@ impl CropWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if this.apply_generation != generation {
+                    return;
+                }
                 this.applying = false;
                 match result {
                     Ok(document) => {
                         let width = document.meta.width.max(1) as f32;
                         let height = document.meta.height.max(1) as f32;
-                        let scale = (this.area.0 / width).min(this.area.1 / height);
+                        let scale = (this.area.0 / width).min(this.area.1 / height).min(1.0);
                         this.fit = (width * scale, height * scale);
                         this.document = document;
                         this.review = true;
@@ -706,81 +834,148 @@ impl CropWindow {
             self.base_document.meta.height,
         );
         let token = self.token;
-        if let Some(main) = self.main.upgrade() {
-            let _ = main.update(cx, |main, cx| {
-                main.apply_cropped_document(document.clone(), token, expected, cx)
-            });
-        }
+        let rotation = self.rotation;
+        let transform_generation = self.transform_generation;
+        let main = self.main.clone();
         crate::ui::window::hide_window(window);
-        crate::windows::open_export_window(cx, document, source, 0, 0, Some("-cropped"));
+        // Adopt the cropped document only after the export lands on disk;
+        // cancelling or failing the dialog leaves the viewer untouched.
+        crate::windows::open_export_window(
+            cx,
+            document.clone(),
+            source,
+            0,
+            0,
+            Some("-cropped"),
+            Some(Box::new(move |cx: &mut gpui_kit::App| {
+                if let Some(main) = main.upgrade() {
+                    let _ = main.update(cx, |main, cx| {
+                        main.apply_cropped_document(
+                            document,
+                            token,
+                            expected,
+                            rotation,
+                            transform_generation,
+                            cx,
+                        )
+                    });
+                }
+            })),
+        );
         cx.notify();
     }
 
     fn overwrite_path(&self) -> Option<(PathBuf, image::ImageFormat)> {
         let path = self.base_document.origin.file_path()?.to_path_buf();
-        let format = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "png" => image::ImageFormat::Png,
-            "jpg" | "jpeg" => image::ImageFormat::Jpeg,
-            "webp" => image::ImageFormat::WebP,
-            _ => return None,
-        };
+        let format = overwrite_format(&path)?;
         Some((path, format))
     }
 
     fn overwrite_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.review {
+        if !self.review || self.applying || self.preparing_overwrite {
             return;
         }
         let Some((path, format)) = self.overwrite_path() else {
             return;
         };
         let document = self.document.clone();
-        let main = self.main.clone();
-        let token = self.token;
-        let expected = (
-            self.base_document.meta.width,
-            self.base_document.meta.height,
-        );
         let handle = window.window_handle();
-        crate::windows::open_overwrite_confirmation(cx, path.clone(), move |cx| {
-            let target = path.clone();
-            let apply_document = document.clone();
-            let write_task = cx.background_executor().spawn({
-                let document = document.clone();
-                async move {
-                    let rgba = document
-                        .frame_rgba(0)
-                        .ok_or_else(|| "Could not read the cropped image.".to_string())?;
-                    let bytes = crate::exporter::encode_rgba(
-                        &rgba,
-                        crate::exporter::ExportOptions {
-                            format,
-                            quality: crate::exporter::DEFAULT_JPEG_QUALITY,
-                            scale_percent: 100,
-                        },
-                    )?;
-                    std::fs::write(&target, bytes).map_err(|error| {
-                        crate::i18n::tf("Could not save image: {}", &[&error.to_string()])
-                    })
-                }
-            });
-            cx.spawn(async move |cx| {
-                let result = write_task.await;
-                cx.update(|cx| match result {
-                    Ok(()) => {
-                        if let Some(main) = main.upgrade() {
-                            let _ = main.update(cx, |main, cx| {
-                                main.apply_cropped_document(apply_document, token, expected, cx)
-                            });
-                        }
+        // Encode first so the confirmation can show the real resulting size.
+        let icc = crate::image_document::working_space_icc();
+        let quality = crate::app_state::state(cx)
+            .prefs
+            .export_jpeg_quality
+            .clamp(1, 100);
+        self.preparing_overwrite = true;
+        cx.notify();
+        let encode_task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move {
+                let rgba = document
+                    .frame_rgba(0)
+                    .ok_or_else(|| "Could not read the cropped image.".to_string())?;
+                let bytes = crate::exporter::encode_rgba(
+                    &rgba,
+                    crate::exporter::ExportOptions {
+                        format,
+                        quality,
+                        scale_percent: 100,
+                        icc,
+                    },
+                )?;
+                let original_size = std::fs::metadata(&path).ok().map(|meta| meta.len());
+                Ok::<_, String>((bytes, original_size))
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = encode_task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.preparing_overwrite = false;
+                cx.notify();
+                let (bytes, original_size) = match result {
+                    Ok(encoded) => encoded,
+                    Err(error) => {
+                        crate::windows::open_alert(cx, error);
+                        return;
+                    }
+                };
+                let new_size = bytes.len() as u64;
+                let apply_document = this.document.clone();
+                let main = this.main.clone();
+                let token = this.token;
+                let rotation = this.rotation;
+                let transform_generation = this.transform_generation;
+                let expected = (
+                    this.base_document.meta.width,
+                    this.base_document.meta.height,
+                );
+                crate::windows::open_overwrite_confirmation(
+                    cx,
+                    path.clone(),
+                    original_size,
+                    new_size,
+                    move |cx| {
+                        // Hide before the write starts so the review toolbar
+                        // cannot start a second overwrite while this one runs.
                         let _ = handle
                             .update(cx, |_, window, _| crate::ui::window::hide_window(window));
-                    }
-                    Err(error) => crate::windows::open_alert(cx, error),
-                });
-            })
-            .detach();
-        });
+                        let target = path.clone();
+                        let write_task = cx.background_executor().spawn(async move {
+                            crate::exporter::write_atomic(&target, &bytes).map_err(|error| {
+                                crate::i18n::tf("Could not save image: {}", &[&error.to_string()])
+                            })
+                        });
+                        cx.spawn(async move |cx| {
+                            let result = write_task.await;
+                            cx.update(|cx| match result {
+                                Ok(()) => {
+                                    if let Some(main) = main.upgrade() {
+                                        let _ = main.update(cx, |main, cx| {
+                                            main.apply_cropped_document(
+                                                apply_document,
+                                                token,
+                                                expected,
+                                                rotation,
+                                                transform_generation,
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                }
+                                Err(error) => {
+                                    let _ = handle.update(cx, |_, window, _| {
+                                        crate::ui::window::show_window(window)
+                                    });
+                                    crate::windows::open_alert(cx, error);
+                                }
+                            });
+                        })
+                        .detach();
+                    },
+                );
+            });
+        })
+        .detach();
     }
 
     fn render_review_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -788,6 +983,7 @@ impl CropWindow {
             "{} × {}",
             self.document.meta.width, self.document.meta.height
         );
+        let enabled = !self.preparing_overwrite;
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
             div()
@@ -802,6 +998,7 @@ impl CropWindow {
             "crop-review-cancel",
             "Cancel",
             false,
+            enabled,
             cx,
             |this, _window, cx| this.recrop(cx),
         ));
@@ -809,6 +1006,7 @@ impl CropWindow {
             "crop-save-as",
             "Save Image As...",
             true,
+            enabled,
             cx,
             |this, window, cx| this.save_review_as(window, cx),
         ));
@@ -817,6 +1015,7 @@ impl CropWindow {
                 "crop-overwrite",
                 "Overwrite",
                 false,
+                enabled,
                 cx,
                 |this, window, cx| this.overwrite_review(window, cx),
             ));
@@ -846,6 +1045,37 @@ impl CropWindow {
         cx.notify();
     }
 
+    fn nudge_selection(&mut self, key: &str, step: f32, cx: &mut Context<Self>) {
+        if self.review || self.applying {
+            return;
+        }
+        let image_width = self.document.meta.width.max(1) as f32;
+        let image_height = self.document.meta.height.max(1) as f32;
+        let (dx, dy) = match key {
+            "left" => (-step, 0.0),
+            "right" => (step, 0.0),
+            "up" => (0.0, -step),
+            _ => (0.0, step),
+        };
+        self.selection.nudge(dx, dy, image_width, image_height);
+        cx.notify();
+    }
+
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        if self.review || self.applying {
+            return;
+        }
+        let image_width = self.document.meta.width.max(1) as f32;
+        let image_height = self.document.meta.height.max(1) as f32;
+        let ratio = self
+            .selection
+            .ratio
+            .value(image_width, image_height, self.area.0, self.area.1);
+        self.selection.select_all(image_width, image_height, ratio);
+        self.ratio_menu_open = false;
+        cx.notify();
+    }
+
     fn render_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let image_width = self.document.meta.width.max(1) as f32;
         let image_height = self.document.meta.height.max(1) as f32;
@@ -855,7 +1085,7 @@ impl CropWindow {
         let ratio = self
             .selection
             .ratio
-            .value(image_width, image_height, self.fit.0, self.fit.1);
+            .value(image_width, image_height, self.area.0, self.area.1);
         let rect = self.selection.rect;
         let rx = origin_x + rect.x * scale;
         let ry = origin_y + rect.y * scale;
@@ -890,6 +1120,10 @@ impl CropWindow {
                     let Some((x, y)) = this.pointer_to_image(event.position) else {
                         return;
                     };
+                    if event.click_count == 2 {
+                        this.select_all(cx);
+                        return;
+                    }
                     this.selection
                         .pointer_down(x, y, scale, image_width, image_height, ratio);
                     cx.notify();
@@ -1117,17 +1351,18 @@ impl CropWindow {
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let dimensions = format!(
-            "{} × {}",
-            self.selection.rect.w.round().max(0.0) as u32,
-            self.selection.rect.h.round().max(0.0) as u32
-        );
+        let area = self.selection.area();
+        let dimensions = match area {
+            Some(area) => format!("{} × {}  ({}, {})", area.width, area.height, area.x, area.y),
+            None => crate::i18n::t("Select an area").to_string(),
+        };
+        let can_crop = area.is_some() && self.preview.is_some() && !self.applying;
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
             div()
                 .px(px(4.))
                 .text_size(px(12.))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(if area.is_some() { TEXT } else { 0x9A9A9F }))
                 .child(dimensions)
                 .into_any_element(),
         );
@@ -1160,6 +1395,7 @@ impl CropWindow {
             "crop-cancel",
             "Cancel",
             false,
+            true,
             cx,
             |this, window, cx| this.close(window, cx),
         ));
@@ -1167,6 +1403,7 @@ impl CropWindow {
             "crop-confirm",
             "Crop",
             true,
+            can_crop,
             cx,
             |this, _window, cx| this.apply(cx),
         ));
@@ -1202,6 +1439,27 @@ impl Render for CropWindow {
             // maximized even if the post-show zoom raced the window server.
             crate::ui::window::maximize_window(window, cx);
             window.focus(&self.focus_handle, cx);
+            // Arrow keys are globally bound to navigation/rotation. Consume
+            // them before bindings resolve and nudge the crop selection here;
+            // menu items still reach the viewer instead of moving the frame.
+            let handle = window.window_handle();
+            let this = cx.entity().downgrade();
+            self.key_interceptor = Some(cx.intercept_keystrokes(move |event, window, cx| {
+                if window.window_handle() != handle {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                if !matches!(key, "left" | "right" | "up" | "down") {
+                    return;
+                }
+                cx.stop_propagation();
+                let step = if event.keystroke.modifiers.shift {
+                    NUDGE_PX_SHIFT
+                } else {
+                    NUDGE_PX
+                };
+                let _ = this.update(cx, |this, cx| this.nudge_selection(key, step, cx));
+            }));
         }
         let language = crate::i18n::language();
         if self.applied_review != self.review || self.applied_language != language {
@@ -1224,11 +1482,32 @@ impl Render for CropWindow {
         let viewport = window.viewport_size();
         let area_width = viewport.width.as_f32().max(1.0);
         let area_height = (viewport.height.as_f32() - title_inset - TOOLBAR_HEIGHT).max(1.0);
-        let scale = (area_width / image_width).min(area_height / image_height);
+        let mut scale = (area_width / image_width).min(area_height / image_height);
+        // Show the crop result at no more than 100%; upscaling a small crop
+        // would only invent pixels.
+        if self.review {
+            scale = scale.min(1.0);
+        }
         let fit = (image_width * scale, image_height * scale);
         self.area = (area_width, area_height);
-        if (self.fit.0 - fit.0).abs() > 0.5 || (self.fit.1 - fit.1).abs() > 0.5 {
+        // The backing scale changes when the window moves to another display;
+        // the preview texture must be rebuilt at the new pixel density.
+        let scale_factor = window.scale_factor();
+        let scale_changed = (scale_factor - self.scale_factor).abs() > f32::EPSILON;
+        if scale_changed {
+            self.scale_factor = scale_factor;
+        }
+        let fit_changed = (self.fit.0 - fit.0).abs() > 0.5 || (self.fit.1 - fit.1).abs() > 0.5;
+        if fit_changed {
             self.fit = fit;
+        }
+        if scale_changed || fit_changed {
+            self.schedule_preview(cx);
+        }
+        // The first preview waits for the real window size, so opening the
+        // window does not resample once at the restore size and again after
+        // maximizing.
+        if self.needs_preview {
             self.request_preview(cx);
         }
         let image = div()
@@ -1285,6 +1564,11 @@ impl Render for CropWindow {
                 match event.keystroke.key.as_str() {
                     "escape" => {
                         cx.stop_propagation();
+                        // Background work finishes into this window; keep it
+                        // open until the result lands.
+                        if this.applying || this.preparing_overwrite {
+                            return;
+                        }
                         if this.ratio_menu_open {
                             this.ratio_menu_open = false;
                             cx.notify();
@@ -1296,11 +1580,20 @@ impl Render for CropWindow {
                     }
                     "enter" => {
                         cx.stop_propagation();
+                        if this.preparing_overwrite {
+                            return;
+                        }
                         if this.review {
                             this.save_review_as(window, cx);
                         } else {
                             this.apply(cx);
                         }
+                    }
+                    "a" if event.keystroke.modifiers.platform
+                        || event.keystroke.modifiers.control =>
+                    {
+                        cx.stop_propagation();
+                        this.select_all(cx);
                     }
                     _ => {}
                 }
@@ -1312,7 +1605,7 @@ impl Render for CropWindow {
                 self.render_toolbar(cx)
             });
 
-        if self.applying {
+        if self.applying || self.preparing_overwrite {
             root = root.child(
                 div()
                     .absolute()
@@ -1329,7 +1622,11 @@ impl Render for CropWindow {
                             .bg(gpui_kit::rgba(0x000000CC))
                             .text_size(px(12.))
                             .text_color(rgb(TEXT))
-                            .child(crate::i18n::t("Cropping…")),
+                            .child(crate::i18n::t(if self.applying {
+                                "Cropping…"
+                            } else {
+                                "Preparing…"
+                            })),
                     ),
             );
         }
@@ -1337,8 +1634,9 @@ impl Render for CropWindow {
         if !self.review && self.ratio_menu_open {
             let image_width = self.document.meta.width.max(1) as f32;
             let image_height = self.document.meta.height.max(1) as f32;
-            let display_width = self.fit.0;
-            let display_height = self.fit.1;
+            // "Screen" means the window's image area, not the image's own fit.
+            let display_width = self.area.0;
+            let display_height = self.area.1;
             let mut menu = div()
                 .flex()
                 .flex_col()
@@ -1420,11 +1718,12 @@ fn toolbar_button(
     id: &'static str,
     label: &'static str,
     primary: bool,
+    enabled: bool,
     cx: &mut Context<CropWindow>,
     on_press: impl Fn(&mut CropWindow, &mut Window, &mut Context<CropWindow>) + 'static,
 ) -> AnyElement {
     let text: SharedString = crate::i18n::t(label);
-    div()
+    let mut button = div()
         .id(id)
         .role(gpui_kit::Role::Button)
         .aria_label(text.clone())
@@ -1432,30 +1731,39 @@ fn toolbar_button(
         .py(px(5.))
         .rounded(px(4.))
         .text_size(px(12.))
-        .text_color(rgb(if primary { 0x0A0A0A } else { TEXT }))
-        // Same opaque accent as the quick bar's selected toggle.
-        .bg(if primary {
+        .text_color(rgb(if !enabled {
+            0xFFFFFF55
+        } else if primary {
+            0x0A0A0A
+        } else {
+            TEXT
+        }))
+        .bg(if !enabled {
+            gpui_kit::rgba(0xFFFFFF0D)
+        } else if primary {
             rgb(ACCENT)
         } else {
             gpui_kit::rgba(0xFFFFFF14)
-        })
-        .cursor_pointer()
-        .hover(move |style| {
-            style.bg(if primary {
-                rgb(0x4CC4F0)
-            } else {
-                gpui_kit::rgba(0xFFFFFF26)
+        });
+    if enabled {
+        button = button
+            .cursor_pointer()
+            .hover(move |style| {
+                style.bg(if primary {
+                    rgb(0x4CC4F0)
+                } else {
+                    gpui_kit::rgba(0xFFFFFF26)
+                })
             })
-        })
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                on_press(this, window, cx);
-            }),
-        )
-        .child(text)
-        .into_any_element()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    on_press(this, window, cx);
+                }),
+            );
+    }
+    button.child(text).into_any_element()
 }
 
 #[cfg(test)]
@@ -1486,6 +1794,70 @@ mod tests {
         assert!(selection.rect.right() <= 1000.0);
         assert!(selection.rect.bottom() <= 500.0);
         assert!(selection.rect.w >= MIN_CROP_PX && selection.rect.h >= MIN_CROP_PX);
+    }
+
+    #[test]
+    fn clicking_empty_space_keeps_the_previous_selection() {
+        let mut selection = CropSelection::default();
+        selection.start(1000, 500);
+        let before = selection.rect;
+        // Outside the frame and its 9px hit tolerance: starts a new selection.
+        selection.pointer_down(20.0, 20.0, 1.0, 1000.0, 500.0, None);
+        selection.pointer_up();
+        assert_eq!(selection.rect, before);
+        assert!(selection.area().is_some());
+    }
+
+    #[test]
+    fn nudging_moves_the_selection_and_stops_at_the_image_edge() {
+        let mut selection = CropSelection::default();
+        selection.start(1000, 500);
+        let before = selection.rect;
+        selection.nudge(-5000.0, 0.0, 1000.0, 500.0);
+        assert_eq!(selection.rect.x, 0.0);
+        assert_eq!((selection.rect.w, selection.rect.h), (before.w, before.h));
+        selection.nudge(5.0, -3.0, 1000.0, 500.0);
+        assert_eq!(selection.rect.x, 5.0);
+        assert_eq!(selection.rect.y, before.y - 3.0);
+    }
+
+    #[test]
+    fn select_all_fills_the_image_or_respects_a_locked_ratio() {
+        let mut selection = CropSelection::default();
+        selection.start(1000, 500);
+        selection.select_all(1000.0, 500.0, None);
+        assert_eq!(
+            (
+                selection.rect.x,
+                selection.rect.y,
+                selection.rect.w,
+                selection.rect.h
+            ),
+            (0.0, 0.0, 1000.0, 500.0)
+        );
+        selection.select_all(1000.0, 500.0, Some(1.0));
+        assert!((selection.rect.w - selection.rect.h).abs() < 0.01);
+        assert!((selection.rect.x - 250.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn overwrite_formats_exclude_webp() {
+        use std::path::Path;
+
+        assert_eq!(
+            overwrite_format(Path::new("a.png")),
+            Some(image::ImageFormat::Png)
+        );
+        assert_eq!(
+            overwrite_format(Path::new("a.JPG")),
+            Some(image::ImageFormat::Jpeg)
+        );
+        assert_eq!(
+            overwrite_format(Path::new("a.jpeg")),
+            Some(image::ImageFormat::Jpeg)
+        );
+        assert_eq!(overwrite_format(Path::new("a.webp")), None);
+        assert_eq!(overwrite_format(Path::new("a.gif")), None);
     }
 
     #[test]

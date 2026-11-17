@@ -32,7 +32,9 @@ pub(crate) use apng::ApngFrames;
 use apng::{PNG_SIGNATURE, compose_apng_frame, is_apng, parse_apng};
 #[cfg(test)]
 use apng::{png_chunks, push_png_chunk};
-pub use color::{ColorProfile, ColorSpaceMode, apply_color_conversion, use_srgb_working_space};
+pub use color::{
+    ColorProfile, ColorSpaceMode, apply_color_conversion, use_srgb_working_space, working_space_icc,
+};
 use color::{
     apply_color_pipeline_decoded, apply_pipeline_to_buffer, embedded_icc, make_frame_processor,
     resolve_color_pipeline,

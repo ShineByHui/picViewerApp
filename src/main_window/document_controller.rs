@@ -364,6 +364,7 @@ impl MainWindow {
         let document = document.clone();
         let token = self.session.load_token;
         let rotation = self.session.rotation;
+        let transform_generation = self.session.transform_generation;
         let main = cx.entity().downgrade();
         crate::windows::open_crop_window(
             cx,
@@ -371,6 +372,7 @@ impl MainWindow {
             document,
             token,
             rotation,
+            transform_generation,
             window.scale_factor(),
         );
     }
@@ -381,10 +383,17 @@ impl MainWindow {
         document: ImageDocument,
         token: u64,
         expected_size: (u32, u32),
+        expected_rotation: u16,
+        expected_transform: u64,
         cx: &mut Context<Self>,
     ) {
+        // A 180° rotation keeps the token and dimensions, and mirror/flip keep
+        // the rotation too, so the transform generation is part of the
+        // identity check.
         let unchanged =
             self.session.load_token == token
+                && self.session.rotation == expected_rotation
+                && self.session.transform_generation == expected_transform
                 && self.session.document.as_ref().is_some_and(|current| {
                     (current.meta.width, current.meta.height) == expected_size
                 });
@@ -445,6 +454,8 @@ impl MainWindow {
                 if let Some(previous) = self.session.document.replace(transformed.clone()) {
                     release_images(gpu_all(previous.render_images()), cx);
                 }
+                self.session.transform_generation =
+                    self.session.transform_generation.wrapping_add(1);
                 self.service
                     .set_current_document_bytes(transformed.memory_estimate());
                 if let Some(backup) = self.session.proxy_backup.take() {

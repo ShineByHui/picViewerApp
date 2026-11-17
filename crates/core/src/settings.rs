@@ -349,6 +349,10 @@ pub struct Preferences {
     /// Directory last used by an open/save dialog, mirroring qView's
     /// `lastFileDialogDir`.
     pub last_file_dialog_dir: Option<String>,
+    /// JPEG quality last chosen in the export dialog (1-100), reused as the
+    /// default for later exports and crop overwrites.
+    #[serde(default = "default_export_jpeg_quality")]
+    pub export_jpeg_quality: u8,
     /// Set when the settings file could not be parsed. Not persisted; the
     /// startup code shows it once and clears it.
     #[serde(skip)]
@@ -359,6 +363,10 @@ pub struct Preferences {
     /// True while a background recents audit is running.
     #[serde(skip)]
     recents_audit_inflight: bool,
+}
+
+fn default_export_jpeg_quality() -> u8 {
+    crate::exporter::DEFAULT_JPEG_QUALITY
 }
 
 impl Default for Preferences {
@@ -372,6 +380,7 @@ impl Default for Preferences {
             config_version: crate::consts::APP_VERSION.to_string(),
             window_geometry: None,
             last_file_dialog_dir: None,
+            export_jpeg_quality: default_export_jpeg_quality(),
             config_warning: None,
             last_recents_audit: None,
             recents_audit_inflight: false,
@@ -915,6 +924,21 @@ mod tests {
         let schema = prefs.config_schema;
         prefs.migrate();
         assert_eq!(prefs.config_schema, schema);
+    }
+
+    #[test]
+    fn export_quality_defaults_and_round_trips() {
+        let prefs: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            prefs.export_jpeg_quality,
+            crate::exporter::DEFAULT_JPEG_QUALITY
+        );
+        let json = serde_json::to_string(&Preferences {
+            export_jpeg_quality: 100,
+            ..Preferences::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""export_jpeg_quality":100"#));
     }
 
     #[test]
