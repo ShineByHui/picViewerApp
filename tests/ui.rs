@@ -555,3 +555,136 @@ async fn context_menu_keyboard_navigation(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
+    let dir = temp_dir("crop-keys");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(800, 600, Rgba([30u8, 60, 90, 255]))
+        .save(&path)
+        .unwrap();
+
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, path);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.crop_for_test(window, cx));
+    })
+    .unwrap();
+
+    let (crop_handle, crop_view) = cx.update(|cx| {
+        let state = cx.global::<picviewer::app_state::AppState>();
+        (
+            state
+                .dialogs
+                .crop
+                .window
+                .expect("the crop window should be created"),
+            state
+                .dialogs
+                .crop
+                .view
+                .clone()
+                .expect("the crop view should be cached"),
+        )
+    });
+
+    // Let the deferred show/zoom run, then render once so the root owns focus
+    // and installs the arrow interceptor.
+    cx.run_until_parked();
+    cx.update_window(crop_handle, |_, window, cx| {
+        window.activate_window();
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+
+    let before = cx
+        .update(|cx| crop_view.read(cx).selection_for_test())
+        .expect("the default selection should be valid");
+    // The viewer's arrow bindings must not fire; the crop moves one source px.
+    cx.simulate_keystrokes(crop_handle, "left");
+    let after = cx
+        .update(|cx| crop_view.read(cx).selection_for_test())
+        .expect("the selection should stay valid");
+    assert_eq!(after, (before.0 - 1, before.1, before.2, before.3));
+
+    // Escape in the review stage goes back to the selection, then hides.
+    cx.update(|cx| crop_view.update(cx, |this, cx| this.preview_review(cx)));
+    assert!(
+        cx.update(|cx| crop_view.read(cx).review_for_test()),
+        "the crop should be in the review stage"
+    );
+    cx.simulate_keystrokes(crop_handle, "escape");
+    assert!(
+        !cx.update(|cx| crop_view.read(cx).review_for_test()),
+        "escape should return to the selection"
+    );
+    cx.simulate_keystrokes(crop_handle, "escape");
+
+    // Reopen, jump to the review stage, and save through the same action the
+    // menu and key bindings dispatch.
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    cx.update(|cx| picviewer::windows::remember_dialog_directory(cx, &out_dir));
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.crop_for_test(window, cx));
+    })
+    .unwrap();
+    cx.update_window(crop_handle, |_, window, cx| {
+        crop_view.update(cx, |this, cx| this.preview_review(cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+
+    cx.dispatch_action(crop_handle, picviewer::actions::SaveImageAs);
+    let (export_handle, export_view) = cx.update(|cx| {
+        let state = cx.global::<picviewer::app_state::AppState>();
+        (
+            state
+                .dialogs
+                .export
+                .window
+                .expect("Save Image As should open the export dialog"),
+            state
+                .dialogs
+                .export
+                .view
+                .clone()
+                .expect("the export view should be cached"),
+        )
+    });
+    assert!(
+        cx.update(|cx| export_view.read(cx).has_pending_completion()),
+        "the crop window should be waiting for a successful save"
+    );
+
+    cx.update_window(export_handle, |_, window, cx| {
+        let _ = window.draw(cx);
+        export_view.update(cx, |dialog, cx| dialog.export_for_test(window, cx));
+    })
+    .unwrap();
+
+    let saved = out_dir.join("photo-cropped.png");
+    wait_until(cx, |_| saved.exists());
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_path_ref() == Some(saved.as_path()))
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -4,8 +4,9 @@ use super::*;
 
 use crate::{exporter::ExportOptions, image_document::ImageDocument};
 
-/// Callback run on the UI thread once an export has been written to disk.
-pub type ExportCompletion = Box<dyn FnOnce(&mut App)>;
+/// Callback run on the UI thread once an export has been written to disk,
+/// with the final path (the extension is chosen at write time).
+pub type ExportCompletion = Box<dyn FnOnce(&mut App, &std::path::Path)>;
 
 /// Encode (and optionally scale) the current frame, then write it to `path`.
 pub fn start_export(
@@ -18,6 +19,7 @@ pub fn start_export(
     after_export: Option<ExportCompletion>,
 ) {
     let path = crate::exporter::with_extension(&path, options.format);
+    let saved_path = path.clone();
     let task = cx.background_executor().spawn(async move {
         let document = document
             .full_resolution(rotation)
@@ -37,7 +39,7 @@ pub fn start_export(
     cx.spawn(async move |cx| match task.await {
         Ok(()) => {
             if let Some(after_export) = after_export {
-                cx.update(after_export);
+                cx.update(|cx| after_export(cx, &saved_path));
             }
         }
         Err(error) => {

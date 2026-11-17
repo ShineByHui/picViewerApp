@@ -168,6 +168,7 @@
 "Cropping…": "正在裁剪…",
 "Preparing…": "正在准备…",
 "Size: {} → {}.": "大小：{} → {}。",
+"JPEG quality: {}.": "JPEG 质量：{}。",
 "The new file is much larger than the original.": "新文件明显大于原文件。",
 "Freeform": "无限制比例",
 "Image Ratio": "图像大小比例",

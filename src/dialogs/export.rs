@@ -338,6 +338,12 @@ impl ExportDialog {
         )
     }
 
+    /// Used by the UI test harness to run the same path as the Export button.
+    #[doc(hidden)]
+    pub fn export_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.export(window, cx);
+    }
+
     /// Used by the UI test harness to focus the scale field like a click does.
     #[doc(hidden)]
     pub fn preview_focus_scale(&mut self, window: &mut Window, cx: &mut Context<Self>) {

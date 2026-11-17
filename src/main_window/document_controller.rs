@@ -364,7 +364,6 @@ impl MainWindow {
         let document = document.clone();
         let token = self.session.load_token;
         let rotation = self.session.rotation;
-        let transform_generation = self.session.transform_generation;
         let main = cx.entity().downgrade();
         crate::windows::open_crop_window(
             cx,
@@ -372,58 +371,16 @@ impl MainWindow {
             document,
             token,
             rotation,
-            transform_generation,
             window.scale_factor(),
         );
     }
 
-    /// Install a cropped copy produced by the crop window.
-    pub(crate) fn apply_cropped_document(
-        &mut self,
-        document: ImageDocument,
-        token: u64,
-        expected_size: (u32, u32),
-        expected_rotation: u16,
-        expected_transform: u64,
-        cx: &mut Context<Self>,
-    ) {
-        // A 180° rotation keeps the token and dimensions, and mirror/flip keep
-        // the rotation too, so the transform generation is part of the
-        // identity check.
-        let unchanged =
-            self.session.load_token == token
-                && self.session.rotation == expected_rotation
-                && self.session.transform_generation == expected_transform
-                && self.session.document.as_ref().is_some_and(|current| {
-                    (current.meta.width, current.meta.height) == expected_size
-                });
-        if !unchanged {
-            return;
-        }
-        let path = document.origin.file_path().map(PathBuf::from);
-        self.session.title_text = document.name.clone().into();
-        self.session.image_width = document.meta.width;
-        self.session.image_height = document.meta.height;
-        if let Some(previous) = self.session.document.replace(document.clone()) {
-            release_images(gpu_all(previous.render_images()), cx);
-        }
-        self.service
-            .set_current_document_bytes(document.memory_estimate());
-        // The zoom-out backup still holds the uncropped picture.
-        self.set_proxy_backup(None, cx);
-        if let Some(path) = path {
-            // Preloaded pixels belong to the uncropped picture.
-            self.service.remove_cached(&path);
-        }
-        self.reset_display_texture(cx);
-        self.reset_animation(cx);
-        self.viewport.view = ViewState::default();
-        self.chrome.pending_window_resize = self.should_resize_window(cx);
-        self.session.loading = false;
-        self.publish_menu_state(cx);
-        self.schedule_preload(cx);
-        self.refresh_file_info(cx);
-        cx.notify();
+    /// Show a file the crop window just wrote. Its pixels already include the
+    /// inherited rotation, so the viewer's rotation is cleared to keep later
+    /// loads from rotating the baked file a second time.
+    pub(crate) fn open_baked_crop(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.session.rotation = 0;
+        self.open_path(path, true, cx);
     }
 
     /// Apply a rotation/mirror/flip to the current document, keeping the
@@ -454,8 +411,6 @@ impl MainWindow {
                 if let Some(previous) = self.session.document.replace(transformed.clone()) {
                     release_images(gpu_all(previous.render_images()), cx);
                 }
-                self.session.transform_generation =
-                    self.session.transform_generation.wrapping_add(1);
                 self.service
                     .set_current_document_bytes(transformed.memory_estimate());
                 if let Some(backup) = self.session.proxy_backup.take() {

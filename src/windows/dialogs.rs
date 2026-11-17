@@ -268,20 +268,20 @@ pub fn open_crop_window(
     document: crate::image_document::ImageDocument,
     token: u64,
     rotation: u16,
-    transform_generation: u64,
     scale_factor: f32,
 ) {
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.crop) {
+        let visible = window
+            .update(cx, |_, window, _| window.is_visible())
+            .unwrap_or(false);
+        // A visible crop window belongs to the main window the user is
+        // editing in; opening Crop elsewhere must not discard that session.
+        if visible && !view.read(cx).is_bound_to(&main) {
+            defer_show_maximized(window, cx);
+            return;
+        }
         view.update(cx, |this, cx| {
-            this.reset(
-                main,
-                document,
-                token,
-                rotation,
-                transform_generation,
-                scale_factor,
-                cx,
-            )
+            this.reset(main, document, token, rotation, scale_factor, cx)
         });
         defer_show_maximized(window, cx);
         return;
@@ -289,17 +289,7 @@ pub fn open_crop_window(
     let (width, height) = crate::dialogs::crop::crop_window_size(&document);
     let options = maximized_dialog_options("Crop", width, height, cx);
     let opened = gpui_kit::open_window(options, cx, move |_, cx| {
-        cx.new(move |cx| {
-            CropWindow::new(
-                main,
-                document,
-                token,
-                rotation,
-                transform_generation,
-                scale_factor,
-                cx,
-            )
-        })
+        cx.new(move |cx| CropWindow::new(main, document, token, rotation, scale_factor, cx))
     });
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.crop, handle, Some(view));
@@ -438,12 +428,14 @@ pub fn open_replace_confirmation(
 }
 
 /// Stronger confirmation used when cropping would rewrite the source file.
-/// `original_size` and `new_size` drive the re-encode size hint.
+/// `original_size`/`new_size` drive the re-encode size hint, and
+/// `jpeg_quality` is shown for JPEG targets.
 pub fn open_overwrite_confirmation(
     cx: &mut App,
     path: PathBuf,
     original_size: Option<u64>,
     new_size: u64,
+    jpeg_quality: Option<u8>,
     action: impl FnOnce(&mut App) + 'static,
 ) {
     let file_name = file_name_of(&path);
@@ -466,6 +458,13 @@ pub fn open_overwrite_confirmation(
                 "The new file is much larger than the original.",
             ));
         }
+    }
+    if let Some(quality) = jpeg_quality {
+        message.push(' ');
+        message.push_str(&crate::i18n::tf(
+            "JPEG quality: {}.",
+            &[&quality.to_string()],
+        ));
     }
     open_confirm(cx, "Overwrite File", message, "Overwrite", action);
 }

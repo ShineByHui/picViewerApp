@@ -828,6 +828,12 @@ impl MainWindow {
         self.zoom_to_scale(target, None, window, cx);
     }
 
+    /// Test-only entry point for the crop window.
+    #[doc(hidden)]
+    pub fn crop_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_crop(window, cx);
+    }
+
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let fullscreen = !window.is_fullscreen();
         window.toggle_fullscreen();

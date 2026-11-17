@@ -17,9 +17,6 @@ pub(super) struct DocumentSession {
     /// Accumulated rotation in degrees, applied to every newly loaded image so
     /// the orientation carries over while browsing (qView's `currentRotation`).
     pub(super) rotation: u16,
-    /// Bumped on every rotation/mirror/flip. The crop window compares it so a
-    /// 180° rotation or a mirror cannot slip past the token/size guard.
-    pub(super) transform_generation: u64,
     pub(super) folder: Option<Folder>,
     /// Key of the installed folder or the scan currently running.
     pub(super) folder_scan_key: Option<FolderScanKey>,
@@ -71,7 +68,6 @@ impl Default for DocumentSession {
             image_error: None,
             document: None,
             rotation: 0,
-            transform_generation: 0,
             folder: None,
             folder_scan_key: None,
             folder_scan_generation: 0,
