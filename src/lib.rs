@@ -5,6 +5,7 @@ mod crash;
 mod decode_jobs;
 mod document_cache;
 pub mod dialogs;
+mod thumbnail_cache;
 pub mod frame_bridge;
 pub mod i18n;
 pub mod main_window;

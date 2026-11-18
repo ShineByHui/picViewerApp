@@ -34,9 +34,10 @@ const REVALIDATE_INTERVAL: Duration = Duration::from_secs(2);
 /// Per-window thumbnail cache and scroll state for the sidebar.
 #[derive(Default)]
 pub(super) struct SidebarController {
-    /// Shared with the render closure; clones share the cache instead of
-    /// copying one `PathBuf` per cached tile.
+    /// Shared with the render closure and other windows; clones share it.
     thumbs: ThumbnailCache,
+    /// Window this strip's tiles are charged to when swept.
+    owner: u64,
     /// Snapshot of the folder order the tiles are rendered in.
     entries: Rc<Vec<PathBuf>>,
     index_of: HashMap<PathBuf, usize>,
@@ -57,9 +58,16 @@ pub(super) struct SidebarController {
 }
 
 impl SidebarController {
+    pub(super) fn new(thumbs: ThumbnailCache, owner: u64) -> Self {
+        Self {
+            thumbs,
+            owner,
+            ..Self::default()
+        }
+    }
+
     fn clear(&mut self, cx: &mut Context<MainWindow>) {
-        let images = self.thumbs.drain();
-        self.thumbs.clear();
+        let images = self.thumbs.clear_owner(self.owner);
         if !images.is_empty() {
             release_images(images, cx);
         }
@@ -147,12 +155,11 @@ impl MainWindow {
             || self.sidebar.entries.first() != first.as_ref();
         if identity_changed {
             if self.sidebar.dir != dir {
-                // Another folder: the old tiles are useless, free them.
-                let images = self.sidebar.thumbs.drain();
+                // Another folder: this window's old tiles are useless.
+                let images = self.sidebar.thumbs.clear_owner(self.sidebar.owner);
                 if !images.is_empty() {
                     release_images(images, cx);
                 }
-                self.sidebar.thumbs.clear();
             }
             let entries = match folder {
                 Some(folder) => folder.entries().to_vec(),
@@ -164,7 +171,9 @@ impl MainWindow {
                 .map(|(index, path)| (path.clone(), index))
                 .collect();
             self.sidebar.entries = Rc::new(entries);
-            self.sidebar.thumbs.clear_failures();
+            self.sidebar
+                .thumbs
+                .clear_failures_owner(self.sidebar.owner);
             self.sidebar.dir = dir;
             self.sidebar.network = self
                 .sidebar
@@ -175,6 +184,14 @@ impl MainWindow {
             self.sidebar.last_index = None;
             self.sidebar.last_range = None;
         }
+
+        let mode = color_mode(cx);
+        let ratio = window.scale_factor();
+        let device = (TILE_SIZE * ratio).round().max(1.0) as u32;
+        // Decode straight to the tile, not to a full-screen proxy: a folder of
+        // camera originals would otherwise decode hundreds of megapixels just
+        // to fill a strip of 40 px squares.
+        let thumb_pixels = crate::image_document::thumbnail_budget(device);
 
         let current = folder.map(Folder::index).unwrap_or(0);
         let base = base_scroll(&self.sidebar.scroll);
@@ -198,16 +215,18 @@ impl MainWindow {
             let keep_from = top.saturating_sub(KEEP_MARGIN);
             let keep_to = (bottom + KEEP_MARGIN).min(len);
             let index_of = &self.sidebar.index_of;
-            let images = self.sidebar.thumbs.retain(|path| {
-                index_of.get(path).is_none_or(|index| {
+            let images = self.sidebar.thumbs.retain_owner(self.sidebar.owner, |key| {
+                index_of.get(&key.path).is_none_or(|index| {
                     *index == current || (*index >= keep_from && *index < keep_to)
                 })
             });
-            self.sidebar.thumbs.retain_failures(|path| {
-                index_of.get(path).is_some_and(|index| {
-                    *index == current || (*index >= keep_from && *index < keep_to)
-                })
-            });
+            self.sidebar
+                .thumbs
+                .retain_failures_owner(self.sidebar.owner, |key| {
+                    index_of.get(&key.path).is_some_and(|index| {
+                        *index == current || (*index >= keep_from && *index < keep_to)
+                    })
+                });
             if !images.is_empty() {
                 release_images(images, cx);
             }
@@ -223,14 +242,6 @@ impl MainWindow {
             self.sidebar.last_index = Some(current);
         }
 
-        let mode = color_mode(cx);
-        let ratio = window.scale_factor();
-        let device_width = (TILE_SIZE * ratio).round().max(1.0) as u32;
-        let device_height = (TILE_SIZE * ratio).round().max(1.0) as u32;
-        // Decode straight to the tile, not to a full-screen proxy: a folder of
-        // camera originals would otherwise decode hundreds of megapixels just
-        // to fill a strip of 40 px squares.
-        let thumb_pixels = crate::image_document::thumbnail_budget(device_width.max(device_height));
         // A cache hit needs no filesystem check: revalidate only when the
         // window regains focus or the timer ticks, so a steady viewer (or an
         // animation playing at 60 fps) does no `stat` at all. New tiles are
@@ -247,11 +258,11 @@ impl MainWindow {
             self.sidebar.last_validation = Some(now);
         }
         for index in top..bottom {
-            if self.sidebar.thumbs.pending_len() >= MAX_INFLIGHT {
+            if self.sidebar.thumbs.pending_len(self.sidebar.owner) >= MAX_INFLIGHT {
                 break;
             }
-            let path_ref = &self.sidebar.entries[index];
-            if self.sidebar.thumbs.is_pending(path_ref) {
+            let key = ThumbKey::new(&self.sidebar.entries[index], device, device);
+            if self.sidebar.thumbs.is_pending(&key) {
                 continue;
             }
             // A file that failed to decode (or disappeared) is not retried on
@@ -260,60 +271,61 @@ impl MainWindow {
             // file so a changed mtime can lift the block; it never retries a
             // decode while the mtime is unchanged.
             if !revalidate
-                && (self.sidebar.thumbs.contains(path_ref)
-                    || self.sidebar.thumbs.failure(path_ref).is_some())
+                && (self.sidebar.thumbs.contains(&key)
+                    || self.sidebar.thumbs.failure(&key).is_some())
             {
                 continue;
             }
-            let path = path_ref.clone();
+            let path = key.path.clone();
             let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
                 // The file vanished (or became unreadable) while cached: drop
                 // the tile instead of keeping a thumbnail for a missing file.
-                if let Some(previous) = self.sidebar.thumbs.remove(&path) {
+                if let Some(previous) = self.sidebar.thumbs.remove(&key) {
                     release_images(vec![previous], cx);
                 }
-                self.sidebar.thumbs.mark_failed(path, None);
+                self.sidebar
+                    .thumbs
+                    .mark_failed(self.sidebar.owner, key, None);
                 continue;
             };
-            if self.sidebar.thumbs.failure(&path) == Some(Some(modified)) {
+            if self.sidebar.thumbs.failure(&key) == Some(Some(modified)) {
                 continue;
             }
-            if self.sidebar.thumbs.cached_at(&path, modified) {
+            if self.sidebar.thumbs.cached_at(&key, modified) {
                 continue;
             }
-            if !self.sidebar.thumbs.begin(&path) {
+            if !self.sidebar.thumbs.begin(self.sidebar.owner, &key) {
                 continue;
             }
             // The old failure record is void now: a decode is in flight and
             // its callback will either remove the record or overwrite it with
             // the new mtime.
-            self.sidebar.thumbs.clear_failure(&path);
-            self.sidebar.thumbs.bump_attempts();
+            self.sidebar.thumbs.clear_failure(&key);
+            self.sidebar.thumbs.bump_attempts(self.sidebar.owner);
             let background_path = path.clone();
             let task = cx.background_executor().spawn_with_priority(
                 Priority::Low,
-                decode_cover(
-                    background_path,
-                    mode,
-                    thumb_pixels,
-                    device_width,
-                    device_height,
-                ),
+                decode_cover(background_path, mode, thumb_pixels, device, device),
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.sidebar.thumbs.finish(&path);
+                    this.sidebar.thumbs.finish(&key);
                     if let Some(image) = result {
-                        if let Some(previous) =
-                            this.sidebar.thumbs.store(path.clone(), modified, image)
-                        {
+                        if let Some(previous) = this.sidebar.thumbs.store(
+                            this.sidebar.owner,
+                            key.clone(),
+                            modified,
+                            image,
+                        ) {
                             release_images(vec![previous], cx);
                         }
                         cx.notify();
                     } else {
                         // Remember the failure so the next frames skip it.
-                        this.sidebar.thumbs.mark_failed(path, Some(modified));
+                        this.sidebar
+                            .thumbs
+                            .mark_failed(this.sidebar.owner, key, Some(modified));
                     }
                 });
             })
@@ -325,14 +337,14 @@ impl MainWindow {
     /// corrupt file is not retried on every frame.
     #[doc(hidden)]
     pub fn sidebar_thumbnail_attempts(&self) -> u64 {
-        self.sidebar.thumbs.attempts()
+        self.sidebar.thumbs.attempts(self.sidebar.owner)
     }
 
     /// Files whose thumbnail decode is currently marked as failed. Used by UI
     /// tests together with [`Self::sidebar_thumbnail_attempts`].
     #[doc(hidden)]
     pub fn sidebar_thumbnail_failures(&self) -> usize {
-        self.sidebar.thumbs.failed_count()
+        self.sidebar.thumbs.failed_count(self.sidebar.owner)
     }
 
     /// The left thumbnail strip, or None while disabled / without a folder.
@@ -358,6 +370,7 @@ impl MainWindow {
 
         let entries = self.sidebar.entries.clone();
         let thumbs = self.sidebar.thumbs.clone();
+        let device = (TILE_SIZE * window.scale_factor()).round().max(1.0) as u32;
         let current = self.session.folder.as_ref().map(Folder::index).unwrap_or(0);
         let handle = self.sidebar.scroll.clone();
         let weak = cx.entity().downgrade();
@@ -398,7 +411,7 @@ impl MainWindow {
                     if !is_current {
                         tile = tile.hover(move |style| style.bg(gpui_kit::rgba(hover_border)));
                     }
-                    let thumb = thumbs.get(path);
+                    let thumb = thumbs.get(&ThumbKey::new(path, device, device));
                     if let Some(image) = thumb {
                         // Cover crops inside the img's own bounds and the
                         // corner radii apply to the visible sprite, so the

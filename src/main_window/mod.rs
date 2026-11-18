@@ -46,7 +46,6 @@ mod resample_controller;
 mod session;
 mod sidebar;
 mod texture;
-mod thumbnails;
 mod tool_bar;
 mod view;
 mod viewport_controller;
@@ -61,8 +60,9 @@ use resample_controller::*;
 use session::*;
 use sidebar::*;
 use texture::*;
-use thumbnails::*;
 use viewport_controller::*;
+
+use crate::thumbnail_cache::{ThumbKey, ThumbnailCache, decode_cover};
 
 use crate::{
     actions::*,
@@ -243,6 +243,7 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let documents = app_state::state(cx).documents.clone();
+        let thumbnails = app_state::state(cx).thumbnails.clone();
         let owner = cx.entity().entity_id().as_u64();
         Self {
             focus_handle: cx.focus_handle(),
@@ -254,8 +255,8 @@ impl MainWindow {
             viewport: ViewportController::default(),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
-            empty_state: EmptyStateController::default(),
-            sidebar: SidebarController::default(),
+            empty_state: EmptyStateController::new(thumbnails.clone(), owner),
+            sidebar: SidebarController::new(thumbnails, owner),
             inspector: Inspector::default(),
             playback: SlideshowController::default(),
             always_on_top: false,

@@ -11,6 +11,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Global};
 use crate::{
     decode_jobs::DecodeJobs,
     document_cache::{DocumentCache, SharedDocumentCache},
+    thumbnail_cache::ThumbnailCache,
     dialogs::{
         about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
         open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
@@ -134,6 +135,8 @@ pub struct AppState {
     pub(crate) documents: SharedDocumentCache,
     /// In-flight decodes and preload markers shared by every viewer window.
     pub(crate) decode_jobs: DecodeJobs,
+    /// Sidebar / guide-page thumbnails shared by every viewer window.
+    pub(crate) thumbnails: ThumbnailCache,
     /// Menu enablement mirrored from the active window.
     pub commands: CommandState,
     /// The crop window is the active surface (mirrored into `commands`).
@@ -164,6 +167,7 @@ impl AppState {
             prefs: Preferences::load(),
             documents: Rc::new(RefCell::new(DocumentCache::default())),
             decode_jobs: DecodeJobs::default(),
+            thumbnails: ThumbnailCache::default(),
             commands: CommandState::default(),
             crop_active: false,
             crop_review: false,

@@ -13,8 +13,19 @@ const RECENT_LIMIT: usize = 10;
 #[derive(Default)]
 pub(super) struct EmptyStateController {
     thumbs: ThumbnailCache,
+    owner: u64,
     /// Recent paths seen on the previous sync; a change resets failures.
     last_paths: Vec<PathBuf>,
+}
+
+impl EmptyStateController {
+    pub(super) fn new(thumbs: ThumbnailCache, owner: u64) -> Self {
+        Self {
+            thumbs,
+            owner,
+            last_paths: Vec::new(),
+        }
+    }
 }
 
 /// The bundled app icon, decoded and downscaled once per process and color
@@ -83,17 +94,19 @@ impl MainWindow {
             .map(|recent| PathBuf::from(&recent.path))
             .collect();
         if paths.is_empty() {
-            if !self.empty_state.thumbs.is_empty() {
-                let images = self.empty_state.thumbs.drain();
-                release_images(images, cx);
-            }
-            self.empty_state.thumbs.clear();
+            let images = self
+                .empty_state
+                .thumbs
+                .clear_owner(self.empty_state.owner);
+            release_images(images, cx);
             self.empty_state.last_paths.clear();
             return;
         }
         if paths != self.empty_state.last_paths {
             self.empty_state.last_paths = paths.clone();
-            self.empty_state.thumbs.clear_failures();
+            self.empty_state
+                .thumbs
+                .clear_failures_owner(self.empty_state.owner);
         }
         let mode = color_mode(cx);
         let device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
@@ -111,14 +124,15 @@ impl MainWindow {
                 // a live directory listing.
                 continue;
             };
-            if self.empty_state.thumbs.failure(&path) == Some(Some(modified)) {
+            let key = ThumbKey::new(&path, device, device);
+            if self.empty_state.thumbs.failure(&key) == Some(Some(modified)) {
                 // Failed to decode at this mtime: skip until the file changes.
                 continue;
             }
-            if self.empty_state.thumbs.cached_at(&path, modified) {
+            if self.empty_state.thumbs.cached_at(&key, modified) {
                 continue;
             }
-            if !self.empty_state.thumbs.begin(&path) {
+            if !self.empty_state.thumbs.begin(self.empty_state.owner, &key) {
                 continue;
             }
             let background_path = path.clone();
@@ -129,18 +143,25 @@ impl MainWindow {
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.empty_state.thumbs.finish(&path);
+                    this.empty_state.thumbs.finish(&key);
                     if let Some(image) = result {
-                        if let Some(previous) =
-                            this.empty_state.thumbs.store(path.clone(), modified, image)
-                        {
+                        if let Some(previous) = this.empty_state.thumbs.store(
+                            this.empty_state.owner,
+                            key.clone(),
+                            modified,
+                            image,
+                        ) {
                             release_images(vec![previous], cx);
                         }
                         cx.notify();
                     } else {
                         // Remember the failure at this mtime so later frames
                         // skip the file until it changes.
-                        this.empty_state.thumbs.mark_failed(path, Some(modified));
+                        this.empty_state.thumbs.mark_failed(
+                            this.empty_state.owner,
+                            key,
+                            Some(modified),
+                        );
                     }
                 });
             })
@@ -160,6 +181,7 @@ impl MainWindow {
         let muted = if bright { 0x5A5A5F } else { 0xA8A8AD };
         let top_inset = crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
             + menu_bar::inset(settings.menu_bar_enabled);
+        let thumb_device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
 
         let mut center = div()
             .flex_1()
@@ -291,7 +313,11 @@ impl MainWindow {
                             this.open_path_from_dialog(open_path.clone(), cx);
                         }),
                     );
-                if let Some(image) = self.empty_state.thumbs.get(&path) {
+                if let Some(image) = self
+                    .empty_state
+                    .thumbs
+                    .get(&ThumbKey::new(&path, thumb_device, thumb_device))
+                {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.
                     tile = tile.child(
