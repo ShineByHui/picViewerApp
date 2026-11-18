@@ -38,9 +38,13 @@ pub fn set_frame_factory(factory: Arc<dyn FrameFactory>) {
 /// Wrap decoded pixels with the registered factory (CPU fallback when the
 /// application has not bound one).
 pub fn wrap(frame: Frame) -> Arc<dyn FrameImage> {
-    FACTORY
-        .get_or_init(|| Arc::new(CpuFrameFactory))
-        .wrap(frame)
+    // The CPU fallback must not occupy the OnceLock: a decode that races
+    // ahead of app startup (unit tests, headless probes) would otherwise pin
+    // the process to CPU frames and make the later GPU registration a no-op.
+    match FACTORY.get() {
+        Some(factory) => factory.wrap(frame),
+        None => CpuFrameFactory.wrap(frame),
+    }
 }
 
 struct CpuFrameFactory;
