@@ -136,6 +136,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   代理升降级用 `session::ProxyMigration`（Idle / Upgrading / Downgrading / Failed）表达；
   控制器只通过 `begin_load` / `begin_install` / `finish_load` 与 `begin_proxy_*` /
   `finish_proxy_*` 转移，过期回调由 token 校验拒绝，不再散落多个并行布尔量。
+- 裁剪窗口用 `CropPhase`（Editing / Applying / Review / PreparingOverwrite）、
+  `PreviewLoad`（Idle / Waiting / Loading）和 `FullPreview`（Idle / Loading / Failed）表达阶段；
+  generation 只负责丢弃过期回调。
 - Settings 持久化为 JSON，修改后调用 `AppState::save()`；保存只把快照交给后台 writer 线程，
   连续写入会合并，退出前 `Preferences::flush()` 等待落盘。
 - 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；

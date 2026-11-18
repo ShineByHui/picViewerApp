@@ -30,7 +30,7 @@ enum OverwriteError {
 
 impl CropWindow {
     pub(super) fn save_review_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.review {
+        if !self.phase.is_review() {
             return;
         }
         let document = self.document.clone();
@@ -67,7 +67,7 @@ impl CropWindow {
     }
 
     pub(super) fn overwrite_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.review || self.applying || self.preparing_overwrite {
+        if self.phase != CropPhase::Review {
             return;
         }
         let Some((path, format)) = self.overwrite_path() else {
@@ -88,7 +88,7 @@ impl CropWindow {
         let expected_modified = self.base_document.meta.modified;
         self.overwrite_generation = self.overwrite_generation.wrapping_add(1);
         let generation = self.overwrite_generation;
-        self.preparing_overwrite = true;
+        self.phase = CropPhase::PreparingOverwrite;
         cx.notify();
         let encode_task = cx.background_executor().spawn({
             let path = path.clone();
@@ -130,7 +130,7 @@ impl CropWindow {
                 if this.overwrite_generation != generation {
                     return;
                 }
-                this.preparing_overwrite = false;
+                this.phase = CropPhase::Review;
                 cx.notify();
                 let (bytes, original_size, changed_on_disk, is_symlink) = match result {
                     Ok(encoded) => encoded,

@@ -38,12 +38,52 @@ pub fn crop_window_size(document: &ImageDocument) -> (f32, f32) {
     (layout.window_width, layout.window_height)
 }
 
+/// What the crop window is showing / doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum CropPhase {
+    #[default]
+    Editing,
+    /// The selection is being cropped on the background executor.
+    Applying,
+    /// The cropped result is shown for review.
+    Review,
+    /// The cropped result is being encoded for the overwrite confirmation.
+    PreparingOverwrite,
+}
+
+impl CropPhase {
+    pub(super) fn is_review(self) -> bool {
+        matches!(self, Self::Review | Self::PreparingOverwrite)
+    }
+}
+
+/// Display-sized preview texture state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum PreviewLoad {
+    #[default]
+    Idle,
+    /// The first preview waits for the render pass so it uses the real size.
+    Waiting,
+    Loading,
+}
+
+/// Full-resolution decode used when the proxy is too small for the preview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum FullPreview {
+    #[default]
+    Idle,
+    Loading,
+    /// Do not retry on every render; reset clears it.
+    Failed,
+}
+
 pub struct CropWindow {
     main: WeakEntity<MainWindow>,
     document: ImageDocument,
     base_document: ImageDocument,
-    review: bool,
-    applying: bool,
+    phase: CropPhase,
+    preview_load: PreviewLoad,
+    full_preview: FullPreview,
     token: u64,
     /// Bumped whenever this window is reset or hidden, so an overwrite that
     /// finishes after the window moved on does not ask to save the old image.
@@ -54,23 +94,14 @@ pub struct CropWindow {
     /// Bumped on reset so a late full-resolution preview from the previous
     /// document cannot replace the current one.
     upgrade_generation: u64,
-    upgrade_inflight: bool,
-    /// A failed full decode must not be retried on every render.
-    upgrade_failed: bool,
     upgrade_attempts: u64,
-    /// The cropped result is being encoded for the overwrite confirmation.
-    preparing_overwrite: bool,
     rotation: u16,
     layout: CropLayout,
     area: (f32, f32),
     fit: (f32, f32),
     scale_factor: f32,
     preview: Option<Arc<RenderImage>>,
-    loading: bool,
     preview_generation: u64,
-    /// First preview of a document waits for the render pass so it is built at
-    /// the real window size instead of the creation-time restore size.
-    needs_preview: bool,
     /// Pending resize-triggered resample; dropping it cancels the timer.
     preview_debounce: Option<Task<()>>,
     /// Suppresses the viewer's arrow-key bindings while this window is key.
@@ -101,25 +132,21 @@ impl CropWindow {
             main,
             document,
             base_document,
-            review: false,
-            applying: false,
+            phase: CropPhase::Editing,
+            preview_load: PreviewLoad::Waiting,
+            full_preview: FullPreview::Idle,
             token,
             overwrite_generation: 0,
             apply_generation: 0,
             upgrade_generation: 0,
-            upgrade_inflight: false,
-            upgrade_failed: false,
             upgrade_attempts: 0,
-            preparing_overwrite: false,
             rotation,
             layout,
             area,
             fit,
             scale_factor,
             preview: None,
-            loading: false,
             preview_generation: 0,
-            needs_preview: true,
             preview_debounce: None,
             key_interceptor: None,
             selection: CropSelection::default(),
@@ -157,20 +184,16 @@ impl CropWindow {
             .start(document.meta.width, document.meta.height);
         self.base_document = document.clone();
         self.document = document;
-        self.review = false;
+        self.phase = CropPhase::Editing;
         crate::windows::set_crop_review(cx, false);
-        self.applying = false;
-        self.preparing_overwrite = false;
         self.apply_generation = self.apply_generation.wrapping_add(1);
         self.overwrite_generation = self.overwrite_generation.wrapping_add(1);
-        self.loading = false;
         self.ratio_menu_open = false;
         self.preview_generation = self.preview_generation.wrapping_add(1);
+        self.preview_load = PreviewLoad::Waiting;
         self.upgrade_generation = self.upgrade_generation.wrapping_add(1);
-        self.upgrade_inflight = false;
-        self.upgrade_failed = false;
+        self.full_preview = FullPreview::Idle;
         self.upgrade_attempts = 0;
-        self.needs_preview = true;
         cx.notify();
     }
 
@@ -188,7 +211,7 @@ impl CropWindow {
         let scale = (self.area.0 / width).min(self.area.1 / height).min(1.0);
         self.fit = (width * scale, height * scale);
         self.document = document;
-        self.review = true;
+        self.phase = CropPhase::Review;
         crate::windows::set_crop_review(cx, true);
         self.drop_preview(cx);
         self.request_preview(cx);
@@ -203,7 +226,7 @@ impl CropWindow {
 
     fn request_preview(&mut self, cx: &mut Context<Self>) {
         self.preview_debounce = None;
-        self.needs_preview = false;
+        self.preview_load = PreviewLoad::Idle;
         let Some(frame) = self.document.first_render() else {
             return;
         };
@@ -214,7 +237,7 @@ impl CropWindow {
         let resample = crate::resample::Resample::from_filtering_enabled(
             crate::app_state::state(cx).settings().filtering_enabled,
         );
-        self.loading = true;
+        self.preview_load = PreviewLoad::Loading;
         let task = cx.background_executor().spawn(async move {
             crate::resample::resize_frame_image(&*frame, width, height, resample)
         });
@@ -224,7 +247,7 @@ impl CropWindow {
                 if this.preview_generation != generation {
                     return;
                 }
-                this.loading = false;
+                this.preview_load = PreviewLoad::Idle;
                 if let Some(image) = image {
                     this.preview = Some(crate::frame_bridge::gpu(&image));
                 }
@@ -238,8 +261,7 @@ impl CropWindow {
     /// more pixels than the proxy holds. The upgrade also feeds `apply`, so a
     /// confirm after it lands does not reload the file a second time.
     fn maybe_request_full_preview(&mut self, cx: &mut Context<Self>) {
-        if self.upgrade_inflight
-            || self.upgrade_failed
+        if self.full_preview != FullPreview::Idle
             || !self.document.is_proxy()
             || !self.preview_needs_full()
         {
@@ -250,7 +272,7 @@ impl CropWindow {
         };
         self.upgrade_generation = self.upgrade_generation.wrapping_add(1);
         let generation = self.upgrade_generation;
-        self.upgrade_inflight = true;
+        self.full_preview = FullPreview::Loading;
         self.upgrade_attempts = self.upgrade_attempts.wrapping_add(1);
         let rotation = self.rotation;
         let color_mode = self.base_document.color_mode;
@@ -264,16 +286,16 @@ impl CropWindow {
                 if this.upgrade_generation != generation {
                     return;
                 }
-                this.upgrade_inflight = false;
+                this.full_preview = FullPreview::Idle;
                 let document = match result {
                     Ok(document) => document,
                     Err(error) => {
                         crate::log_debug!("crop preview upgrade failed: {error:?}");
-                        this.upgrade_failed = true;
+                        this.full_preview = FullPreview::Failed;
                         return;
                     }
                 };
-                if this.review {
+                if this.phase.is_review() {
                     return;
                 }
                 this.base_document = document.clone();
@@ -315,7 +337,7 @@ impl CropWindow {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
-        if self.review || self.applying || self.preview.is_none() {
+        if self.phase != CropPhase::Editing || self.preview.is_none() {
             return;
         }
         let Some(area) = self.selection.area() else {
@@ -326,7 +348,7 @@ impl CropWindow {
         let color_mode = document.color_mode;
         let path = document.origin.file_path().map(PathBuf::from);
         let needs_full = document.is_proxy();
-        self.applying = true;
+        self.phase = CropPhase::Applying;
         let generation = self.apply_generation;
         cx.notify();
         let task =
@@ -348,7 +370,7 @@ impl CropWindow {
                 if this.apply_generation != generation {
                     return;
                 }
-                this.applying = false;
+                this.phase = CropPhase::Editing;
                 match result {
                     Ok((base, document)) => {
                         let width = document.meta.width.max(1) as f32;
@@ -360,8 +382,8 @@ impl CropWindow {
                         this.base_document = base;
                         this.document = document;
                         this.upgrade_generation = this.upgrade_generation.wrapping_add(1);
-                        this.upgrade_inflight = false;
-                        this.review = true;
+                        this.full_preview = FullPreview::Idle;
+                        this.phase = CropPhase::Review;
                         crate::windows::set_crop_review(cx, true);
                         this.ratio_menu_open = false;
                         this.drop_preview(cx);
@@ -381,10 +403,10 @@ impl CropWindow {
     }
 
     fn recrop(&mut self, cx: &mut Context<Self>) {
-        if !self.review || self.applying {
+        if !self.phase.is_review() {
             return;
         }
-        self.review = false;
+        self.phase = CropPhase::Editing;
         crate::windows::set_crop_review(cx, false);
         self.document = self.base_document.clone();
         let width = self.document.meta.width.max(1) as f32;
@@ -402,7 +424,7 @@ impl CropWindow {
             "{} × {}",
             self.document.meta.width, self.document.meta.height
         );
-        let enabled = !self.preparing_overwrite;
+        let enabled = self.phase != CropPhase::PreparingOverwrite;
         let mut children: Vec<AnyElement> = vec![
             div()
                 .px(px(4.))
@@ -461,12 +483,14 @@ impl CropWindow {
         self.ratio_menu_open = false;
         // Drop every background job that would land in this now-hidden window.
         self.overwrite_generation = self.overwrite_generation.wrapping_add(1);
-        self.preparing_overwrite = false;
         self.apply_generation = self.apply_generation.wrapping_add(1);
-        self.applying = false;
         self.upgrade_generation = self.upgrade_generation.wrapping_add(1);
-        self.upgrade_inflight = false;
-        self.upgrade_failed = false;
+        self.phase = match self.phase {
+            CropPhase::PreparingOverwrite => CropPhase::Review,
+            CropPhase::Applying => CropPhase::Editing,
+            phase => phase,
+        };
+        self.full_preview = FullPreview::Idle;
         crate::windows::set_crop_active(cx, false);
         crate::ui::window::hide_window(window);
         cx.notify();
@@ -475,13 +499,16 @@ impl CropWindow {
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Background work finishes into this window; keep it open until the
         // result lands.
-        if self.applying || self.preparing_overwrite {
+        if matches!(
+            self.phase,
+            CropPhase::Applying | CropPhase::PreparingOverwrite
+        ) {
             return;
         }
         if self.ratio_menu_open {
             self.ratio_menu_open = false;
             cx.notify();
-        } else if self.review {
+        } else if self.phase.is_review() {
             self.recrop(cx);
         } else {
             self.close(window, cx);
@@ -489,10 +516,10 @@ impl CropWindow {
     }
 
     fn handle_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.preparing_overwrite {
+        if self.phase == CropPhase::PreparingOverwrite {
             return;
         }
-        if self.review {
+        if self.phase.is_review() {
             self.save_review_as(window, cx);
         } else {
             self.apply(cx);
@@ -518,7 +545,7 @@ impl CropWindow {
     /// Test-only view of the current stage.
     #[doc(hidden)]
     pub fn review_for_test(&self) -> bool {
-        self.review
+        self.phase.is_review()
     }
 
     /// Test-only view of whether the preview is still a downscaled proxy.
@@ -530,7 +557,7 @@ impl CropWindow {
     /// Test-only view of the failed full-resolution upgrade.
     #[doc(hidden)]
     pub fn upgrade_failed_for_test(&self) -> bool {
-        self.upgrade_failed
+        self.full_preview == FullPreview::Failed
     }
 
     /// Test-only count of full-resolution decode attempts.
@@ -546,7 +573,7 @@ impl CropWindow {
     }
 
     fn nudge_selection(&mut self, key: &str, step: f32, cx: &mut Context<Self>) {
-        if self.review || self.applying {
+        if self.phase != CropPhase::Editing {
             return;
         }
         let image_width = self.document.meta.width.max(1) as f32;
@@ -562,7 +589,7 @@ impl CropWindow {
     }
 
     fn select_all(&mut self, cx: &mut Context<Self>) {
-        if self.review || self.applying {
+        if self.phase != CropPhase::Editing {
             return;
         }
         let image_width = self.document.meta.width.max(1) as f32;
@@ -609,7 +636,7 @@ impl CropWindow {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
                     cx.stop_propagation();
-                    if this.applying {
+                    if this.phase == CropPhase::Applying {
                         return;
                     }
                     if this.ratio_menu_open {
@@ -856,7 +883,7 @@ impl CropWindow {
             Some(area) => format!("{} × {}  ({}, {})", area.width, area.height, area.x, area.y),
             None => crate::i18n::t("Select an area").to_string(),
         };
-        let can_crop = area.is_some() && self.preview.is_some() && !self.applying;
+        let can_crop = area.is_some() && self.preview.is_some() && self.phase == CropPhase::Editing;
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
             div()
@@ -989,10 +1016,11 @@ impl Render for CropWindow {
             }));
         }
         let language = crate::i18n::language();
-        if self.applied_review != self.review || self.applied_language != language {
-            self.applied_review = self.review;
+        let review = self.phase.is_review();
+        if self.applied_review != review || self.applied_language != language {
+            self.applied_review = review;
             self.applied_language = language;
-            window.set_window_title(&crate::i18n::t(if self.review {
+            window.set_window_title(&crate::i18n::t(if review {
                 "Preview"
             } else {
                 "Crop"
@@ -1012,7 +1040,7 @@ impl Render for CropWindow {
         let mut scale = (area_width / image_width).min(area_height / image_height);
         // Show the crop result at no more than 100%; upscaling a small crop
         // would only invent pixels.
-        if self.review {
+        if self.phase.is_review() {
             scale = scale.min(1.0);
         }
         let fit = (image_width * scale, image_height * scale);
@@ -1034,7 +1062,7 @@ impl Render for CropWindow {
         // The first preview waits for the real window size, so opening the
         // window does not resample once at the restore size and again after
         // maximizing.
-        if self.needs_preview {
+        if self.preview_load == PreviewLoad::Waiting {
             self.request_preview(cx);
         }
         // Upgrade a proxy only when this window actually needs more detail.
@@ -1065,7 +1093,7 @@ impl Render for CropWindow {
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(0x9A9A9F))
-                        .child(crate::i18n::t(if self.loading {
+                        .child(crate::i18n::t(if self.preview_load == PreviewLoad::Loading {
                             "Loading…"
                         } else {
                             "Image unavailable"
@@ -1073,7 +1101,7 @@ impl Render for CropWindow {
                         .into_any_element()
                 }),
         );
-        if !self.review
+        if !self.phase.is_review()
             && self.preview.is_some()
             && let Some(overlay) = self.render_overlay(cx)
         {
@@ -1094,19 +1122,19 @@ impl Render for CropWindow {
             .on_action(
                 cx.listener(|this, _: &crate::actions::SaveImageAs, window, cx| {
                     cx.stop_propagation();
-                    if this.review && !this.preparing_overwrite {
+                    if this.phase == CropPhase::Review {
                         this.save_review_as(window, cx);
                     }
                 }),
             )
             .child(image)
-            .child(if self.review {
+            .child(if self.phase.is_review() {
                 self.render_review_toolbar(cx)
             } else {
                 self.render_toolbar(cx)
             });
 
-        if self.applying || self.preparing_overwrite {
+        if matches!(self.phase, CropPhase::Applying | CropPhase::PreparingOverwrite) {
             root = root.child(
                 div()
                     .absolute()
@@ -1123,7 +1151,7 @@ impl Render for CropWindow {
                             .bg(gpui_kit::rgba(0x000000CC))
                             .text_size(px(12.))
                             .text_color(rgb(TEXT))
-                            .child(crate::i18n::t(if self.applying {
+                            .child(crate::i18n::t(if self.phase == CropPhase::Applying {
                                 "Cropping…"
                             } else {
                                 "Preparing…"
@@ -1132,7 +1160,7 @@ impl Render for CropWindow {
             );
         }
 
-        if !self.review && self.ratio_menu_open {
+        if !self.phase.is_review() && self.ratio_menu_open {
             let image_width = self.document.meta.width.max(1) as f32;
             let image_height = self.document.meta.height.max(1) as f32;
             // "Screen" means the window's image area, not the image's own fit.
@@ -1199,7 +1227,7 @@ impl Render for CropWindow {
         crate::ui::title_bar::wrap(
             window,
             root.into_any_element(),
-            crate::i18n::t(if self.review { "Preview" } else { "Crop" }),
+            crate::i18n::t(if self.phase.is_review() { "Preview" } else { "Crop" }),
             palette,
             palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
@@ -1271,6 +1299,14 @@ fn toolbar_button(
 mod tests {
     use super::save::{disk_changed, overwrite_format};
     use super::*;
+
+    #[test]
+    fn review_phase_covers_review_and_saving_stages() {
+        assert!(!CropPhase::Editing.is_review());
+        assert!(!CropPhase::Applying.is_review());
+        assert!(CropPhase::Review.is_review());
+        assert!(CropPhase::PreparingOverwrite.is_review());
+    }
 
     #[test]
     fn ratio_changes_keep_the_selection_centered_and_inside_the_image() {
