@@ -53,7 +53,7 @@ impl ThumbKey {
 /// Thumbnail cache, drag state and laid-out bounds for one window.
 #[derive(Default)]
 pub(super) struct NavigatorController {
-    thumb: Option<(ThumbKey, Arc<RenderImage>)>,
+    thumb: TextureSlot<ThumbKey>,
     pending: Option<ThumbKey>,
     generation: u64,
     task: Option<Task<()>>,
@@ -82,9 +82,7 @@ impl NavigatorController {
             // cancels it, so it cannot fire a stale notify after a switch.
             self.throttle_timer = None;
         }
-        if let Some((_, previous)) = std::mem::replace(&mut self.thumb, value) {
-            release_images(vec![previous], cx);
-        }
+        self.thumb.replace(value, cx);
     }
 }
 

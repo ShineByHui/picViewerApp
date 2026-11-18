@@ -406,7 +406,7 @@ impl MainWindow {
                     self.service.clear_cache();
                 }
                 if let Some(previous) = self.session.document.replace(transformed.clone()) {
-                    release_images(gpu_all(previous.render_images()), cx);
+                    release_document_images(&previous, cx);
                 }
                 self.service
                     .set_current_document_bytes(transformed.memory_estimate());
@@ -443,7 +443,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(previous) = self.session.proxy_backup.take() {
-            release_images(gpu_all(previous.render_images()), cx);
+            release_document_images(&previous, cx);
         }
         let bytes = backup
             .as_ref()
@@ -551,8 +551,8 @@ impl MainWindow {
                             .set_current_document_bytes(document.memory_estimate());
                         this.reset_display_texture(cx);
                         if let Some(prescaled) = prescaled {
-                            this.apply_prescaled(prescaled);
-                            release_images(gpu_all(document.render_images()), cx);
+                            this.apply_prescaled(prescaled, cx);
+                            release_document_images(&document, cx);
                         }
                         this.resample.clear_animation_resamples(cx);
                         crate::log_debug!(
@@ -676,7 +676,7 @@ impl MainWindow {
         let bytes = backup.memory_estimate();
         if let Some(previous) = self.session.document.replace(backup) {
             // The full-resolution texture goes back to the GPU atlas.
-            release_images(gpu_all(previous.render_images()), cx);
+            release_document_images(&previous, cx);
         }
         self.service.set_current_document_bytes(bytes);
         self.reset_display_texture(cx);
@@ -686,9 +686,9 @@ impl MainWindow {
                 self.chrome.last_scale_factor.to_bits(),
             );
             if prescaled.zoom == current {
-                self.apply_prescaled(prescaled);
+                self.apply_prescaled(prescaled, cx);
                 if let Some(document) = self.session.document.as_ref() {
-                    release_images(gpu_all(document.render_images()), cx);
+                    release_document_images(&document, cx);
                 }
             }
         }
@@ -1044,10 +1044,12 @@ impl MainWindow {
     }
 
     /// Install a display-sized texture prepared off the render thread.
-    fn apply_prescaled(&mut self, prescaled: Prescaled) {
+    fn apply_prescaled(&mut self, prescaled: Prescaled, cx: &mut Context<Self>) {
         self.resample.prescaled_installs = self.resample.prescaled_installs.wrapping_add(1);
         self.resample.target = Some(prescaled.target);
-        self.resample.resampled = Some((prescaled.key, prescaled.image));
+        self.resample
+            .resampled
+            .replace(Some((prescaled.key, prescaled.image)), cx);
         self.resample.last_zoom = Some(prescaled.zoom);
         self.resample.awaiting_first = false;
     }
@@ -1074,7 +1076,7 @@ impl MainWindow {
         if let Some(previous) = self.session.document.replace(document.clone()) {
             // Release the previous image's GPU texture; the next frame draws
             // the document installed here.
-            release_images(gpu_all(previous.render_images()), cx);
+            release_document_images(&previous, cx);
         }
         self.service
             .set_current_document_bytes(document.memory_estimate());
@@ -1086,8 +1088,8 @@ impl MainWindow {
             // Built while the previous document was still on screen, so the
             // swap below paints the new image directly instead of a loading
             // gap. The full-resolution frames were never painted.
-            self.apply_prescaled(prescaled);
-            release_images(gpu_all(document.render_images()), cx);
+            self.apply_prescaled(prescaled, cx);
+            release_document_images(&document, cx);
         }
         self.reset_animation(cx);
         self.viewport.view = ViewState::default();
@@ -1169,7 +1171,7 @@ impl MainWindow {
         self.adopt_pending_path();
         self.session.finish_load();
         if let Some(previous) = self.session.document.take() {
-            release_images(gpu_all(previous.render_images()), cx);
+            release_document_images(&previous, cx);
         }
         self.set_proxy_backup(None, cx);
         self.service.set_current_document_bytes(0);

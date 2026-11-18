@@ -45,6 +45,7 @@ mod playback;
 mod resample_controller;
 mod session;
 mod sidebar;
+mod texture;
 mod thumbnails;
 mod tool_bar;
 mod view;
@@ -59,6 +60,7 @@ use playback::*;
 use resample_controller::*;
 use session::*;
 use sidebar::*;
+use texture::*;
 use thumbnails::*;
 use viewport_controller::*;
 
@@ -908,6 +910,14 @@ fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
 /// The drop is deferred: callers run during render or an entity update, when
 /// the current window is leased out of `App::windows`, and the deferred effect
 /// runs after that with every window back in place.
+/// Return a document's installed textures to the sprite atlas.
+pub(super) fn release_document_images(
+    document: &ImageDocument,
+    cx: &mut Context<MainWindow>,
+) {
+    release_images(gpu_all(document.render_images()), cx);
+}
+
 pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<MainWindow>) {
     if images.is_empty() {
         return;

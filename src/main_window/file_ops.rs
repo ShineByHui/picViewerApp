@@ -126,7 +126,7 @@ impl MainWindow {
         self.session.pending_path = None;
         self.session.origin = None;
         if let Some(previous) = self.session.document.take() {
-            release_images(gpu_all(previous.render_images()), cx);
+            release_document_images(&previous, cx);
         }
         self.set_proxy_backup(None, cx);
         self.service.set_current_document_bytes(0);

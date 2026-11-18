@@ -190,6 +190,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - **纹理生命周期**：GPUI 的 `img()` 会把 `RenderImage` 常驻在窗口 sprite atlas 中，仅丢弃
   `Arc` 只释放 CPU 缓冲，不释放显存。换图、换缩放、动画帧淘汰、释放代理备份时都要调用
   `main_window::release_images()`（内部 `App::drop_image`，延迟到本帧更新结束执行）。
+  单显示纹理（重采样结果、导航缩略图）用 `main_window::texture::TextureSlot`，替换/清空即释放
+  旧纹理；文档整体纹理统一走 `release_document_images()`，避免漏掉 `gpu_all()`。
   显示缩放纹理时也会释放整张原图的 atlas 条目，避免 40MP 照片在适配视图下仍占一整张显存。
 - **动画按需解码**：超过 128 MiB 的 GIF/WebP/APNG，打开时只解析容器元数据并解前 6 帧，
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，

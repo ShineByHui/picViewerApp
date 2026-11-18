@@ -40,7 +40,7 @@ fn lookahead_for(resample_ms: Option<f64>, delay_ms: f64, speed: i32) -> usize {
 #[derive(Default)]
 pub(super) struct ResampleController {
     /// Texture resampled to the current display size (qView's `scaleExpensively`).
-    pub(super) resampled: Option<(ResampleKey, Arc<RenderImage>)>,
+    pub(super) resampled: TextureSlot<ResampleKey>,
     /// Target size requested for the current zoom, shared by stills and frames.
     pub(super) target: Option<(u32, u32, bool)>,
     /// Frames pre-resampled in the background for the current display size.
@@ -75,9 +75,7 @@ impl ResampleController {
         value: Option<(ResampleKey, Arc<RenderImage>)>,
         cx: &mut Context<MainWindow>,
     ) {
-        if let Some((_, previous)) = std::mem::replace(&mut self.resampled, value) {
-            release_images(vec![previous], cx);
-        }
+        self.resampled.replace(value, cx);
     }
 
     /// Debounced entry point for zoom/viewport changes.
@@ -230,7 +228,7 @@ impl ResampleController {
                         // now on; the document's full-resolution texture can leave
                         // the sprite atlas until a zoom falls back to it.
                         if let Some(document) = this.session.document.as_ref() {
-                            release_images(gpu_all(document.render_images()), cx);
+                            release_document_images(document, cx);
                         }
                     }
                     cx.notify();
@@ -276,7 +274,7 @@ impl ResampleController {
                     // now on; the document's full-resolution texture can leave
                     // the sprite atlas until a zoom falls back to it.
                     if let Some(document) = this.session.document.as_ref() {
-                        release_images(gpu_all(document.render_images()), cx);
+                        release_document_images(document, cx);
                     }
                 }
                 cx.notify();
@@ -325,7 +323,7 @@ impl ResampleController {
         let frame = gpu(&frame);
 
         if !animated {
-            if let Some((_, image)) = self.resampled.clone() {
+            if let Some(image) = self.resampled.image() {
                 return Some(image);
             }
             return Some(frame);
@@ -562,7 +560,7 @@ mod tests {
     #[test]
     fn resample_cache_starts_empty() {
         let resample = ResampleController::default();
-        assert!(resample.resampled.is_none());
+        assert!(resample.resampled.as_ref().is_none());
         assert!(resample.target.is_none());
         assert!(resample.animation.is_empty());
         assert_eq!(resample.generation, 0);
