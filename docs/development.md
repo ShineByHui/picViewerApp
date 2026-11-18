@@ -101,6 +101,9 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   `visible()` 恒为 false，所以文件顶部加了 `#![cfg(not(target_os = "macos"))]`，macOS 上是 0 例。
 - `tests/dialogs.rs` 在 macOS 与 Windows/Linux 都运行：macOS 断言隐藏窗口被复用，
   其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
+- `tests/multi_window.rs` 打开两个真实窗口同时请求同一文件，断言进程级解码只完成一次；
+  关闭启动解码的窗口后，新窗口仍能通过共享缓存打开邻图；最后验证 Settings 被销毁后能重建。
+  用例手动把测试窗口登记进 `AppState.main_windows`，与 `open_main_window` 的缓存归属一致。
 - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级（含预缩放纹理尺寸断言，
   `display_texture_size` / `prescaled_install_count` 观察器）、损坏缩略图不逐帧重试
   （`sidebar_thumbnail_attempts` / `sidebar_thumbnail_failures` 观察器）、键盘导航和

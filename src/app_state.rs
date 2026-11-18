@@ -180,6 +180,12 @@ impl AppState {
         }
     }
 
+    /// Finished decodes for `path`, used by multi-window regression tests.
+    #[doc(hidden)]
+    pub fn decode_completions_for_test(&self, path: &std::path::Path) -> u64 {
+        self.decode_jobs.completed_count(path)
+    }
+
     pub fn settings(&self) -> &crate::settings::Settings {
         &self.prefs.options
     }

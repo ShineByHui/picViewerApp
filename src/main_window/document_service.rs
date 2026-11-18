@@ -578,21 +578,39 @@ fn finish_load_job(
         if job.mode == current_mode
             && let Ok(document) = &result
         {
+            // The window that started the job may have closed. Fall back to
+            // any live window so a joined waiter still gets the cache entry.
             let owner = job.owner;
             let views = cx.global::<AppState>().main_windows.clone();
-            if let Some(view) = views
-                .into_iter()
-                .find(|view| view.entity_id().as_u64() == owner)
-            {
-                let _ = view.update(cx, |window, cx| {
-                    let _ = cx;
-                    window.service.record_preload_decode(elapsed);
-                    window.service.insert_cache(
-                        document.clone(),
-                        job.rotation,
-                        job.current_path.as_deref(),
-                    );
-                });
+            let mut ordered: Vec<_> = views
+                .iter()
+                .filter(|view| view.entity_id().as_u64() == owner)
+                .cloned()
+                .collect();
+            ordered.extend(
+                views
+                    .into_iter()
+                    .filter(|view| view.entity_id().as_u64() != owner),
+            );
+            for view in ordered {
+                let inserted = view
+                    .downgrade()
+                    .update(cx, |window, _cx| {
+                        if window.service.cache_budget == 0 {
+                            return false;
+                        }
+                        window.service.record_preload_decode(elapsed);
+                        window.service.insert_cache(
+                            document.clone(),
+                            job.rotation,
+                            job.current_path.as_deref(),
+                        );
+                        true
+                    })
+                    .unwrap_or(false);
+                if inserted {
+                    break;
+                }
             }
         }
     }

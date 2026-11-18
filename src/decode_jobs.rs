@@ -53,6 +53,8 @@ pub(crate) struct DecodeJobs {
     probes: HashSet<PathBuf>,
     /// Paths whose preload decode is queued/running.
     decodes: HashSet<PathBuf>,
+    /// Finished decodes per path, for multi-window regression tests.
+    completed: HashMap<PathBuf, u64>,
 }
 
 impl DecodeJobs {
@@ -100,7 +102,15 @@ impl DecodeJobs {
     /// Remove a finished job. The caller sends the result to its waiters.
     pub(crate) fn complete(&mut self, key: &LoadKey) -> Option<LoadJob> {
         self.decodes.remove(&key.0);
-        self.jobs.remove(key)
+        let job = self.jobs.remove(key);
+        if job.is_some() {
+            *self.completed.entry(key.0.clone()).or_default() += 1;
+        }
+        job
+    }
+
+    pub(crate) fn completed_count(&self, path: &Path) -> u64 {
+        self.completed.get(path).copied().unwrap_or(0)
     }
 
     pub(crate) fn begin_probe(&mut self, path: &Path) -> bool {
