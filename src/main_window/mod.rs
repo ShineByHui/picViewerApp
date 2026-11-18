@@ -45,6 +45,7 @@ mod playback;
 mod resample_controller;
 mod session;
 mod sidebar;
+mod thumbnails;
 mod tool_bar;
 mod view;
 mod viewport_controller;
@@ -58,6 +59,7 @@ use playback::*;
 use resample_controller::*;
 use session::*;
 use sidebar::*;
+use thumbnails::*;
 use viewport_controller::*;
 
 use crate::{

@@ -31,25 +31,12 @@ const MAX_INFLIGHT: usize = 4;
 /// the steady state does no disk I/O at all.
 const REVALIDATE_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Cached cover-cropped tiles, keyed by path and validated by mtime.
-type ThumbCache = Rc<RefCell<HashMap<PathBuf, (std::time::SystemTime, Arc<RenderImage>)>>>;
-
 /// Per-window thumbnail cache and scroll state for the sidebar.
 #[derive(Default)]
 pub(super) struct SidebarController {
-    /// Shared with the render closure: cloning the map every frame would copy
-    /// one `PathBuf` per cached tile.
-    thumbs: ThumbCache,
-    pending: HashSet<PathBuf>,
-    /// Files whose thumbnail decode failed (or that could not be read), keyed
-    /// by the mtime at the failure. `None` means stat itself failed. Skipped
-    /// until the mtime changes or the folder is re-read, so one corrupt file
-    /// cannot trigger a decode attempt on every frame.
-    failed: HashMap<PathBuf, Option<std::time::SystemTime>>,
-    /// Thumbnail decode attempts so far, for the failure-retry regression
-    /// test. Intentionally a lifetime counter: `clear()` does not reset it,
-    /// tests compare before/after readings.
-    thumb_attempts: u64,
+    /// Shared with the render closure; clones share the cache instead of
+    /// copying one `PathBuf` per cached tile.
+    thumbs: ThumbnailCache,
     /// Snapshot of the folder order the tiles are rendered in.
     entries: Rc<Vec<PathBuf>>,
     index_of: HashMap<PathBuf, usize>,
@@ -71,17 +58,11 @@ pub(super) struct SidebarController {
 
 impl SidebarController {
     fn clear(&mut self, cx: &mut Context<MainWindow>) {
-        let images: Vec<Arc<RenderImage>> = self
-            .thumbs
-            .borrow_mut()
-            .drain()
-            .map(|(_, (_, image))| image)
-            .collect();
+        let images = self.thumbs.drain();
+        self.thumbs.clear();
         if !images.is_empty() {
             release_images(images, cx);
         }
-        self.pending.clear();
-        self.failed.clear();
         self.entries = Rc::new(Vec::new());
         self.index_of.clear();
         self.dir = None;
@@ -167,17 +148,11 @@ impl MainWindow {
         if identity_changed {
             if self.sidebar.dir != dir {
                 // Another folder: the old tiles are useless, free them.
-                let images: Vec<Arc<RenderImage>> = self
-                    .sidebar
-                    .thumbs
-                    .borrow_mut()
-                    .drain()
-                    .map(|(_, (_, image))| image)
-                    .collect();
+                let images = self.sidebar.thumbs.drain();
                 if !images.is_empty() {
                     release_images(images, cx);
                 }
-                self.sidebar.pending.clear();
+                self.sidebar.thumbs.clear();
             }
             let entries = match folder {
                 Some(folder) => folder.entries().to_vec(),
@@ -188,8 +163,8 @@ impl MainWindow {
                 .enumerate()
                 .map(|(index, path)| (path.clone(), index))
                 .collect();
-            self.sidebar.failed.clear();
             self.sidebar.entries = Rc::new(entries);
+            self.sidebar.thumbs.clear_failures();
             self.sidebar.dir = dir;
             self.sidebar.network = self
                 .sidebar
@@ -223,22 +198,12 @@ impl MainWindow {
             let keep_from = top.saturating_sub(KEEP_MARGIN);
             let keep_to = (bottom + KEEP_MARGIN).min(len);
             let index_of = &self.sidebar.index_of;
-            let mut thumbs = self.sidebar.thumbs.borrow_mut();
-            let stale: Vec<PathBuf> = thumbs
-                .keys()
-                .filter(|path| {
-                    index_of.get(*path).is_some_and(|index| {
-                        (*index < keep_from || *index >= keep_to) && *index != current
-                    })
+            let images = self.sidebar.thumbs.retain(|path| {
+                index_of.get(path).is_none_or(|index| {
+                    *index == current || (*index >= keep_from && *index < keep_to)
                 })
-                .cloned()
-                .collect();
-            let images: Vec<Arc<RenderImage>> = stale
-                .iter()
-                .filter_map(|path| thumbs.remove(path).map(|(_, image)| image))
-                .collect();
-            drop(thumbs);
-            self.sidebar.failed.retain(|path, _| {
+            });
+            self.sidebar.thumbs.retain_failures(|path| {
                 index_of.get(path).is_some_and(|index| {
                     *index == current || (*index >= keep_from && *index < keep_to)
                 })
@@ -282,11 +247,11 @@ impl MainWindow {
             self.sidebar.last_validation = Some(now);
         }
         for index in top..bottom {
-            if self.sidebar.pending.len() >= MAX_INFLIGHT {
+            if self.sidebar.thumbs.pending_len() >= MAX_INFLIGHT {
                 break;
             }
             let path_ref = &self.sidebar.entries[index];
-            if self.sidebar.pending.contains(path_ref) {
+            if self.sidebar.thumbs.is_pending(path_ref) {
                 continue;
             }
             // A file that failed to decode (or disappeared) is not retried on
@@ -295,8 +260,8 @@ impl MainWindow {
             // file so a changed mtime can lift the block; it never retries a
             // decode while the mtime is unchanged.
             if !revalidate
-                && (self.sidebar.thumbs.borrow().contains_key(path_ref)
-                    || self.sidebar.failed.contains_key(path_ref))
+                && (self.sidebar.thumbs.contains(path_ref)
+                    || self.sidebar.thumbs.failure(path_ref).is_some())
             {
                 continue;
             }
@@ -304,76 +269,51 @@ impl MainWindow {
             let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
                 // The file vanished (or became unreadable) while cached: drop
                 // the tile instead of keeping a thumbnail for a missing file.
-                let previous = self.sidebar.thumbs.borrow_mut().remove(&path);
-                if let Some((_, previous)) = previous {
+                if let Some(previous) = self.sidebar.thumbs.remove(&path) {
                     release_images(vec![previous], cx);
                 }
-                self.sidebar.failed.insert(path, None);
+                self.sidebar.thumbs.mark_failed(path, None);
                 continue;
             };
-            if self.sidebar.failed.get(&path) == Some(&Some(modified)) {
+            if self.sidebar.thumbs.failure(&path) == Some(Some(modified)) {
                 continue;
             }
-            let cached = self
-                .sidebar
-                .thumbs
-                .borrow()
-                .get(&path)
-                .is_some_and(|(mtime, _)| *mtime == modified);
-            if cached {
+            if self.sidebar.thumbs.cached_at(&path, modified) {
                 continue;
             }
-            if !self.sidebar.pending.insert(path.clone()) {
+            if !self.sidebar.thumbs.begin(&path) {
                 continue;
             }
             // The old failure record is void now: a decode is in flight and
             // its callback will either remove the record or overwrite it with
             // the new mtime.
-            self.sidebar.failed.remove(&path);
-            self.sidebar.thumb_attempts = self.sidebar.thumb_attempts.wrapping_add(1);
+            self.sidebar.thumbs.clear_failure(&path);
+            self.sidebar.thumbs.bump_attempts();
             let background_path = path.clone();
-            let task = cx
-                .background_executor()
-                .spawn_with_priority(Priority::Low, async move {
-                    let document =
-                        ImageDocument::load_thumbnail(&background_path, mode, thumb_pixels).ok()?;
-                    let frame = document.first_render()?;
-                    // Cover-size at the source aspect; the tile centre-crops
-                    // it, so non-matching photos are never stretched.
-                    let (iw, ih) = frame.size();
-                    if iw == 0 || ih == 0 {
-                        return None;
-                    }
-                    let scale =
-                        (device_width as f32 / iw as f32).max(device_height as f32 / ih as f32);
-                    let tw = ((iw as f32 * scale).round() as u32).max(1);
-                    let th = ((ih as f32 * scale).round() as u32).max(1);
-                    let resized = crate::resample::resize_frame_image(
-                        &*frame,
-                        tw,
-                        th,
-                        crate::resample::Resample::Smooth,
-                    )?;
-                    Some(gpu(&resized))
-                });
+            let task = cx.background_executor().spawn_with_priority(
+                Priority::Low,
+                decode_cover(
+                    background_path,
+                    mode,
+                    thumb_pixels,
+                    device_width,
+                    device_height,
+                ),
+            );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.sidebar.pending.remove(&path);
+                    this.sidebar.thumbs.finish(&path);
                     if let Some(image) = result {
-                        this.sidebar.failed.remove(&path);
-                        let previous = this
-                            .sidebar
-                            .thumbs
-                            .borrow_mut()
-                            .insert(path, (modified, image));
-                        if let Some((_, previous)) = previous {
+                        if let Some(previous) =
+                            this.sidebar.thumbs.store(path.clone(), modified, image)
+                        {
                             release_images(vec![previous], cx);
                         }
                         cx.notify();
                     } else {
                         // Remember the failure so the next frames skip it.
-                        this.sidebar.failed.insert(path, Some(modified));
+                        this.sidebar.thumbs.mark_failed(path, Some(modified));
                     }
                 });
             })
@@ -385,14 +325,14 @@ impl MainWindow {
     /// corrupt file is not retried on every frame.
     #[doc(hidden)]
     pub fn sidebar_thumbnail_attempts(&self) -> u64 {
-        self.sidebar.thumb_attempts
+        self.sidebar.thumbs.attempts()
     }
 
     /// Files whose thumbnail decode is currently marked as failed. Used by UI
     /// tests together with [`Self::sidebar_thumbnail_attempts`].
     #[doc(hidden)]
     pub fn sidebar_thumbnail_failures(&self) -> usize {
-        self.sidebar.failed.len()
+        self.sidebar.thumbs.failed_count()
     }
 
     /// The left thumbnail strip, or None while disabled / without a folder.
@@ -458,7 +398,7 @@ impl MainWindow {
                     if !is_current {
                         tile = tile.hover(move |style| style.bg(gpui_kit::rgba(hover_border)));
                     }
-                    let thumb = thumbs.borrow().get(path).map(|(_, image)| image.clone());
+                    let thumb = thumbs.get(path);
                     if let Some(image) = thumb {
                         // Cover crops inside the img's own bounds and the
                         // corner radii apply to the visible sprite, so the

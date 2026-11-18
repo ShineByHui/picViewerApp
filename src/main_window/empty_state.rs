@@ -9,16 +9,11 @@ const ICON_SIZE: f32 = 128.;
 const THUMB_SIZE: f32 = 64.;
 const RECENT_LIMIT: usize = 10;
 
-/// Recent-file thumbnail cache for the empty state, keyed by path + mtime.
+/// Recent-file thumbnail cache for the empty state.
 #[derive(Default)]
 pub(super) struct EmptyStateController {
-    thumbs: HashMap<PathBuf, (std::time::SystemTime, Arc<RenderImage>)>,
-    pending: HashSet<PathBuf>,
-    /// Recent files whose thumbnail failed to decode, keyed by the mtime at
-    /// the failure. Not retried until the file changes or the recent list
-    /// changes, so one corrupt file cannot trigger a decode every frame.
-    failed: HashMap<PathBuf, std::time::SystemTime>,
-    /// Recent paths seen on the previous sync; a change resets `failed`.
+    thumbs: ThumbnailCache,
+    /// Recent paths seen on the previous sync; a change resets failures.
     last_paths: Vec<PathBuf>,
 }
 
@@ -89,21 +84,16 @@ impl MainWindow {
             .collect();
         if paths.is_empty() {
             if !self.empty_state.thumbs.is_empty() {
-                let images: Vec<Arc<RenderImage>> = self
-                    .empty_state
-                    .thumbs
-                    .drain()
-                    .map(|(_, (_, image))| image)
-                    .collect();
+                let images = self.empty_state.thumbs.drain();
                 release_images(images, cx);
             }
-            self.empty_state.failed.clear();
+            self.empty_state.thumbs.clear();
             self.empty_state.last_paths.clear();
             return;
         }
         if paths != self.empty_state.last_paths {
             self.empty_state.last_paths = paths.clone();
-            self.empty_state.failed.clear();
+            self.empty_state.thumbs.clear_failures();
         }
         let mode = color_mode(cx);
         let device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
@@ -121,53 +111,28 @@ impl MainWindow {
                 // a live directory listing.
                 continue;
             };
-            if self.empty_state.failed.get(&path) == Some(&modified) {
+            if self.empty_state.thumbs.failure(&path) == Some(Some(modified)) {
                 // Failed to decode at this mtime: skip until the file changes.
                 continue;
             }
-            if self
-                .empty_state
-                .thumbs
-                .get(&path)
-                .is_some_and(|(mtime, _)| *mtime == modified)
-            {
+            if self.empty_state.thumbs.cached_at(&path, modified) {
                 continue;
             }
-            if !self.empty_state.pending.insert(path.clone()) {
+            if !self.empty_state.thumbs.begin(&path) {
                 continue;
             }
             let background_path = path.clone();
-            let task = cx
-                .background_executor()
-                .spawn_with_priority(Priority::Low, async move {
-                    let document =
-                        ImageDocument::load_thumbnail(&background_path, mode, thumb_pixels).ok()?;
-                    let frame = document.first_render()?;
-                    // Cover-size at the source aspect; the tile centre-crops
-                    // it, so non-square photos are never stretched.
-                    let (iw, ih) = frame.size();
-                    if iw == 0 || ih == 0 {
-                        return None;
-                    }
-                    let scale = (device as f32 / iw as f32).max(device as f32 / ih as f32);
-                    let tw = ((iw as f32 * scale).round() as u32).max(1);
-                    let th = ((ih as f32 * scale).round() as u32).max(1);
-                    let resized = crate::resample::resize_frame_image(
-                        &*frame,
-                        tw,
-                        th,
-                        crate::resample::Resample::Smooth,
-                    )?;
-                    Some(gpu(&resized))
-                });
+            let task = cx.background_executor().spawn_with_priority(
+                Priority::Low,
+                decode_cover(background_path, mode, thumb_pixels, device, device),
+            );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.empty_state.pending.remove(&path);
+                    this.empty_state.thumbs.finish(&path);
                     if let Some(image) = result {
-                        this.empty_state.failed.remove(&path);
-                        if let Some((_, previous)) =
-                            this.empty_state.thumbs.insert(path, (modified, image))
+                        if let Some(previous) =
+                            this.empty_state.thumbs.store(path.clone(), modified, image)
                         {
                             release_images(vec![previous], cx);
                         }
@@ -175,7 +140,7 @@ impl MainWindow {
                     } else {
                         // Remember the failure at this mtime so later frames
                         // skip the file until it changes.
-                        this.empty_state.failed.insert(path, modified);
+                        this.empty_state.thumbs.mark_failed(path, Some(modified));
                     }
                 });
             })
@@ -326,11 +291,11 @@ impl MainWindow {
                             this.open_path_from_dialog(open_path.clone(), cx);
                         }),
                     );
-                if let Some((_, image)) = self.empty_state.thumbs.get(&path) {
+                if let Some(image) = self.empty_state.thumbs.get(&path) {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.
                     tile = tile.child(
-                        img(image.clone())
+                        img(image)
                             .size(px(THUMB_SIZE))
                             .object_fit(ObjectFit::Cover)
                             .rounded(px(TILE_RADIUS)),
