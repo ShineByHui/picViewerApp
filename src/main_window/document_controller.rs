@@ -1101,7 +1101,7 @@ impl MainWindow {
         // caching it there would only churn the budget; manual browsing keeps it.
         if !self.playback.active {
             self.service
-                .insert_cache(document.clone(), self.session.rotation, None, cx);
+                .insert_cache(document.clone(), self.session.rotation, None);
         }
 
         if origin.file_path().is_none() {

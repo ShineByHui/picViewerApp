@@ -77,6 +77,5 @@ pub use main_windows::save_active_window_geometry;
 pub use main_windows::save_dialog_directory;
 pub use main_windows::set_crop_active;
 pub use main_windows::set_crop_review;
-pub(crate) use main_windows::trim_other_window_caches;
 pub use main_windows::view_for_image_path;
 pub use startup::run;

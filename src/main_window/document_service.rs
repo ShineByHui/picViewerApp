@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::document_cache::SharedDocumentCache;
+
 pub(super) type LoadResult = Result<ImageDocument, ImageError>;
 pub(super) type LoadKey = (PathBuf, u16, ColorSpaceMode);
 
@@ -23,17 +25,12 @@ pub(super) enum PreloadProbe {
     Skip,
 }
 
-/// A prefetched document plus the rotation it was decoded with. Rotating the
-/// viewer invalidates every entry, because the cache stores rotated pixels.
-#[derive(Clone)]
-pub(super) struct CachedDocument {
-    pub(super) rotation: u16,
-    pub(super) document: ImageDocument,
-}
-
 /// Process-wide cap for decoded-image caches. A single window may use its own
 /// mode budget, but N windows must not multiply that into unbounded memory.
 pub(super) const GLOBAL_CACHE_BUDGET: u64 = PRELOAD_EXTENDED_BUDGET;
+/// Small-image entries a single window's budget may keep, matching the old
+/// per-window cache bound.
+const CACHE_ENTRIES_PER_WINDOW: usize = 32;
 static GLOBAL_CACHE_BYTES: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn global_cache_bytes() -> u64 {
@@ -56,9 +53,6 @@ fn adjust_global(previous: u64, next: u64) {
     }
 }
 
-pub(super) fn cache_over_global_budget() -> bool {
-    global_cache_bytes() > GLOBAL_CACHE_BUDGET
-}
 
 pub(super) fn preload_budget(mode: i32) -> u64 {
     match mode {
@@ -191,14 +185,16 @@ fn preload_offsets(
     offsets
 }
 
-/// Decoded-image cache, in-flight decodes and preload bookkeeping for one
-/// window. It owns the byte accounting; the window only decides what to load.
+/// Decoded-image cache view, in-flight decodes and preload bookkeeping for one
+/// window. The cache itself is shared through [`AppState`]; the window only
+/// owns its budget and the entries it contributed.
 #[derive(Default)]
 pub(super) struct DocumentService {
     pub(super) load_jobs: HashMap<LoadKey, LoadJob>,
-    pub(super) cache: HashMap<PathBuf, CachedDocument>,
-    pub(super) cache_order: VecDeque<PathBuf>,
-    pub(super) cache_bytes: u64,
+    /// Shared with every other main window.
+    pub(super) cache: SharedDocumentCache,
+    /// Entity id this window's preload budget is charged to.
+    pub(super) owner: u64,
     pub(super) cache_budget: u64,
     /// Bytes held by the currently displayed document (not the preload cache).
     pub(super) current_bytes: u64,
@@ -218,6 +214,13 @@ pub(super) struct DocumentService {
 }
 
 impl DocumentService {
+    pub(super) fn new(cache: SharedDocumentCache, owner: u64) -> Self {
+        let mut service = Self::default();
+        service.cache = cache;
+        service.owner = owner;
+        service
+    }
+
     /// Metadata probes plus preload decodes currently in flight.
     pub(super) fn preloads_in_flight(&self) -> usize {
         self.preload_inflight.len() + self.preload_decoding.len()
@@ -259,30 +262,21 @@ impl DocumentService {
         rotation: u16,
         mode: ColorSpaceMode,
     ) -> Option<ImageDocument> {
-        let cached = self.cache.get(path)?;
-        if cached.rotation != rotation || cached.document.color_mode != mode {
-            self.remove_cached(path);
-            return None;
-        }
-        let document = cached.document.clone();
-        self.remove_cached(path);
-        Some(document)
+        let (document, bytes) = self.cache.borrow_mut().take_matching(path, rotation, mode);
+        subtract_global_cache(bytes);
+        document
     }
 
     pub(super) fn remove_cached(&mut self, path: &Path) {
-        if let Some(cached) = self.cache.remove(path) {
-            let bytes = cached.document.memory_estimate();
-            self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
-            subtract_global_cache(bytes);
-        }
-        self.cache_order.retain(|entry| entry.as_path() != path);
+        let bytes = self.cache.borrow_mut().remove(path);
+        subtract_global_cache(bytes);
     }
 
+    /// Drop this window's cached neighbours; entries preloaded by other
+    /// windows stay available to them.
     pub(super) fn clear_cache(&mut self) {
-        subtract_global_cache(self.cache_bytes);
-        self.cache.clear();
-        self.cache_order.clear();
-        self.cache_bytes = 0;
+        let bytes = self.cache.borrow_mut().clear_owner(self.owner);
+        subtract_global_cache(bytes);
     }
 
     /// Account the displayed document in the process-wide budget.
@@ -306,7 +300,6 @@ impl DocumentService {
         document: ImageDocument,
         rotation: u16,
         current_path: Option<&Path>,
-        cx: &mut Context<MainWindow>,
     ) {
         let Some(path) = document.origin.file_path().map(Path::to_path_buf) else {
             return;
@@ -327,18 +320,13 @@ impl DocumentService {
         if document.is_animated() && bytes > MAX_PRELOADED_ANIMATION_BYTES {
             return;
         }
-        self.remove_cached(&path);
-        self.cache_bytes = self.cache_bytes.saturating_add(bytes);
+        let replaced = self
+            .cache
+            .borrow_mut()
+            .insert(self.owner, path.clone(), rotation, document);
+        subtract_global_cache(replaced);
         GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        self.cache
-            .insert(path.clone(), CachedDocument { rotation, document });
-        self.cache_order.push_back(path);
         self.trim_cache();
-
-        if cache_over_global_budget() {
-            let entity_id = cx.entity().entity_id();
-            cx.defer(move |cx| crate::windows::trim_other_window_caches(cx, entity_id));
-        }
     }
 
     /// One-line cache snapshot for memory diagnosis (`PICVIEWER_LOG=debug`).
@@ -349,11 +337,15 @@ impl DocumentService {
             .process_resident_bytes()
             .map(|bytes| bytes as f64 / 1_048_576.0)
             .unwrap_or(-1.0);
+        let (entries, cache_bytes) = {
+            let cache = self.cache.borrow();
+            (cache.len(), cache.bytes())
+        };
         crate::log_debug!(
             "cache [{}]: {} entries, {:.1} MiB cached + {:.1} MiB current + {:.1} MiB backup; {} live frame(s), {:.1} MiB global, {:.0} MiB budget; RSS {:.1} MiB",
             event,
-            self.cache.len(),
-            self.cache_bytes as f64 / 1_048_576.0,
+            entries,
+            cache_bytes as f64 / 1_048_576.0,
             self.current_bytes as f64 / 1_048_576.0,
             self.backup_bytes as f64 / 1_048_576.0,
             crate::frame_bridge::live_frame_count(),
@@ -363,20 +355,20 @@ impl DocumentService {
         );
     }
 
+    /// Trim this window's share, then the process-wide LRU. The displayed and
+    /// proxy bytes of every window are part of the global budget, so the cache
+    /// limit is reduced by whatever they already hold.
     pub(super) fn trim_cache(&mut self) {
-        while self.cache_bytes > self.cache_budget
-            || self.cache.len() > 32
-            || cache_over_global_budget()
-        {
-            let Some(oldest) = self.cache_order.pop_front() else {
-                break;
-            };
-            if let Some(cached) = self.cache.remove(&oldest) {
-                let bytes = cached.document.memory_estimate();
-                self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
-                subtract_global_cache(bytes);
-            }
-        }
+        let cache_bytes = self.cache.borrow().bytes();
+        let other_bytes = global_cache_bytes().saturating_sub(cache_bytes);
+        let global_limit = GLOBAL_CACHE_BUDGET.saturating_sub(other_bytes);
+        let released = self.cache.borrow_mut().trim(
+            self.owner,
+            self.cache_budget,
+            CACHE_ENTRIES_PER_WINDOW,
+            global_limit,
+        );
+        subtract_global_cache(released);
     }
 
     /// Join or start the shared decode for `path`.
@@ -469,7 +461,6 @@ impl DocumentService {
                         document.clone(),
                         rotation,
                         current_path.as_deref(),
-                        cx,
                     );
                 }
                 for waiter in job.waiters {
@@ -492,7 +483,7 @@ impl DocumentService {
         current_path: Option<PathBuf>,
         cx: &mut Context<MainWindow>,
     ) {
-        if self.cache.contains_key(&path)
+        if self.cache.borrow().contains(&path)
             || self.preload_inflight.contains(&path)
             || self.has_load_job(&path)
         {
@@ -548,7 +539,7 @@ impl DocumentService {
                 let PreloadProbe::Decode(meta) = probe else {
                     return;
                 };
-                if this.service.cache_budget == 0 || this.service.cache.contains_key(&path) {
+                if this.service.cache_budget == 0 || this.service.cache.borrow().contains(&path) {
                     return;
                 }
                 this.service.preload_decoding.insert(path.clone());
@@ -619,11 +610,9 @@ impl DocumentService {
 
 impl Drop for DocumentService {
     fn drop(&mut self) {
-        subtract_global_cache(
-            self.cache_bytes
-                .saturating_add(self.current_bytes)
-                .saturating_add(self.backup_bytes),
-        );
+        // Cached entries belong to the process-wide cache and stay available
+        // to other windows; only this window's displayed/proxy bytes go away.
+        subtract_global_cache(self.current_bytes.saturating_add(self.backup_bytes));
     }
 }
 
@@ -641,71 +630,56 @@ mod tests {
     fn cache_hit_returns_and_removes_the_document() {
         let (path, document) = demo_document();
         let mut service = DocumentService::default();
-        service.cache.insert(
-            path.clone(),
-            CachedDocument {
-                rotation: 0,
-                document: document.clone(),
-            },
-        );
+        service
+            .cache
+            .borrow_mut()
+            .insert(service.owner, path.clone(), 0, document.clone());
 
         let cached = service.take_cached(&path, 0, document.color_mode);
         assert!(cached.is_some());
-        assert!(service.cache.is_empty());
+        assert_eq!(service.cache.borrow().len(), 0);
     }
 
     #[test]
     fn rotation_and_color_mode_mismatches_invalidate_the_cache() {
         let (path, document) = demo_document();
         let mut service = DocumentService::default();
-        service.cache.insert(
-            path.clone(),
-            CachedDocument {
-                rotation: 0,
-                document: document.clone(),
-            },
-        );
+        service
+            .cache
+            .borrow_mut()
+            .insert(service.owner, path.clone(), 0, document.clone());
         assert!(
             service
                 .take_cached(&path, 90, document.color_mode)
                 .is_none()
         );
-        assert!(service.cache.is_empty());
+        assert_eq!(service.cache.borrow().len(), 0);
 
-        service.cache.insert(
-            path.clone(),
-            CachedDocument {
-                rotation: 0,
-                document: document.clone(),
-            },
-        );
+        service
+            .cache
+            .borrow_mut()
+            .insert(service.owner, path.clone(), 0, document.clone());
         let other_mode = match document.color_mode {
             ColorSpaceMode::Disabled => ColorSpaceMode::Srgb,
             _ => ColorSpaceMode::Disabled,
         };
         assert!(service.take_cached(&path, 0, other_mode).is_none());
-        assert!(service.cache.is_empty());
+        assert_eq!(service.cache.borrow().len(), 0);
     }
 
     #[test]
     fn clear_cache_empties_entries_and_accounting() {
         let (path, document) = demo_document();
         let mut service = DocumentService::default();
-        service.cache_bytes = document.memory_estimate();
-        service.cache.insert(
-            path.clone(),
-            CachedDocument {
-                rotation: 0,
-                document,
-            },
-        );
-        service.cache_order.push_back(path);
+        service
+            .cache
+            .borrow_mut()
+            .insert(service.owner, path.clone(), 0, document);
 
         service.clear_cache();
 
-        assert!(service.cache.is_empty());
-        assert!(service.cache_order.is_empty());
-        assert_eq!(service.cache_bytes, 0);
+        assert_eq!(service.cache.borrow().len(), 0);
+        assert_eq!(service.cache.borrow().bytes(), 0);
     }
 
     #[test]

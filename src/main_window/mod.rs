@@ -240,13 +240,15 @@ pub struct MainWindow {
 
 impl MainWindow {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let documents = app_state::state(cx).documents.clone();
+        let owner = cx.entity().entity_id().as_u64();
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
             color_mode: color_mode(cx),
             commands: CommandState::default(),
             session: DocumentSession::default(),
-            service: DocumentService::default(),
+            service: DocumentService::new(documents, owner),
             viewport: ViewportController::default(),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),

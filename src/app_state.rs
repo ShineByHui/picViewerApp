@@ -1,10 +1,15 @@
 //! Application-wide state: preferences plus handles to the open windows.
 
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, Global};
 
 use crate::{
+    document_cache::{DocumentCache, SharedDocumentCache},
     dialogs::{
         about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
         open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
@@ -124,6 +129,8 @@ pub struct Dialogs {
 
 pub struct AppState {
     pub prefs: Preferences,
+    /// Decoded neighbours shared by every viewer window.
+    pub(crate) documents: SharedDocumentCache,
     /// Menu enablement mirrored from the active window.
     pub commands: CommandState,
     /// The crop window is the active surface (mirrored into `commands`).
@@ -152,6 +159,7 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             prefs: Preferences::load(),
+            documents: Rc::new(RefCell::new(DocumentCache::default())),
             commands: CommandState::default(),
             crop_active: false,
             crop_review: false,
