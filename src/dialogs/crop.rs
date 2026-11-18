@@ -28,8 +28,9 @@ const ACCENT: u32 = 0x29B3E7;
 const HOVER_TINT: u32 = 0x24;
 const BAR_BG: u32 = 0x1C1C1EE6;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum CropRatio {
+    #[default]
     Freeform,
     Image,
     Screen,
@@ -102,12 +103,6 @@ impl CropRatio {
     }
 }
 
-impl Default for CropRatio {
-    fn default() -> Self {
-        Self::Freeform
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct RectF {
     x: f32,
@@ -169,6 +164,19 @@ fn resize_cursor(handle: CropHandle) -> CursorStyle {
     }
 }
 
+/// Whether the preview texture (fit × backing scale) needs more pixels than
+/// the proxy decode holds.
+fn needs_full_decode(
+    fit: (f32, f32),
+    scale_factor: f32,
+    image_size: (u32, u32),
+    proxy_scale: f32,
+) -> bool {
+    let decoded_width = image_size.0 as f32 * proxy_scale;
+    let decoded_height = image_size.1 as f32 * proxy_scale;
+    fit.0 * scale_factor > decoded_width * 1.1 || fit.1 * scale_factor > decoded_height * 1.1
+}
+
 /// Formats whose overwrite path re-encodes in-place. WebP is excluded: the
 /// `image` crate only has a lossless encoder, which can balloon a lossy source.
 fn overwrite_format(path: &std::path::Path) -> Option<image::ImageFormat> {
@@ -177,6 +185,23 @@ fn overwrite_format(path: &std::path::Path) -> Option<image::ImageFormat> {
         "jpg" | "jpeg" => Some(image::ImageFormat::Jpeg),
         _ => None,
     }
+}
+
+/// Whether the file on disk still matches what was decoded when it was opened.
+fn disk_changed(
+    metadata: Option<&std::fs::Metadata>,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+) -> bool {
+    !metadata.is_some_and(|metadata| metadata.len() == size && metadata.modified().ok() == modified)
+}
+
+/// Failure of the background encode/prepare step, split so the UI can show a
+/// translated message for the common case.
+enum OverwriteError {
+    ReadOnly,
+    CropUnreadable,
+    Encode(String),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -525,6 +550,9 @@ pub struct CropWindow {
     /// document cannot replace the current one.
     upgrade_generation: u64,
     upgrade_inflight: bool,
+    /// A failed full decode must not be retried on every render.
+    upgrade_failed: bool,
+    upgrade_attempts: u64,
     /// The cropped result is being encoded for the overwrite confirmation.
     preparing_overwrite: bool,
     rotation: u16,
@@ -575,6 +603,8 @@ impl CropWindow {
             apply_generation: 0,
             upgrade_generation: 0,
             upgrade_inflight: false,
+            upgrade_failed: false,
+            upgrade_attempts: 0,
             preparing_overwrite: false,
             rotation,
             layout,
@@ -623,6 +653,7 @@ impl CropWindow {
         self.base_document = document.clone();
         self.document = document;
         self.review = false;
+        crate::windows::set_crop_review(cx, false);
         self.applying = false;
         self.preparing_overwrite = false;
         self.apply_generation = self.apply_generation.wrapping_add(1);
@@ -632,6 +663,8 @@ impl CropWindow {
         self.preview_generation = self.preview_generation.wrapping_add(1);
         self.upgrade_generation = self.upgrade_generation.wrapping_add(1);
         self.upgrade_inflight = false;
+        self.upgrade_failed = false;
+        self.upgrade_attempts = 0;
         self.needs_preview = true;
         cx.notify();
     }
@@ -651,6 +684,7 @@ impl CropWindow {
         self.fit = (width * scale, height * scale);
         self.document = document;
         self.review = true;
+        crate::windows::set_crop_review(cx, true);
         self.drop_preview(cx);
         self.request_preview(cx);
         cx.notify();
@@ -699,7 +733,11 @@ impl CropWindow {
     /// more pixels than the proxy holds. The upgrade also feeds `apply`, so a
     /// confirm after it lands does not reload the file a second time.
     fn maybe_request_full_preview(&mut self, cx: &mut Context<Self>) {
-        if self.upgrade_inflight || !self.document.is_proxy() || !self.preview_needs_full() {
+        if self.upgrade_inflight
+            || self.upgrade_failed
+            || !self.document.is_proxy()
+            || !self.preview_needs_full()
+        {
             return;
         }
         let Some(path) = self.base_document.origin.file_path().map(PathBuf::from) else {
@@ -708,6 +746,7 @@ impl CropWindow {
         self.upgrade_generation = self.upgrade_generation.wrapping_add(1);
         let generation = self.upgrade_generation;
         self.upgrade_inflight = true;
+        self.upgrade_attempts = self.upgrade_attempts.wrapping_add(1);
         let rotation = self.rotation;
         let color_mode = self.base_document.color_mode;
         let task = cx.background_executor().spawn(async move {
@@ -721,8 +760,13 @@ impl CropWindow {
                     return;
                 }
                 this.upgrade_inflight = false;
-                let Ok(document) = result else {
-                    return;
+                let document = match result {
+                    Ok(document) => document,
+                    Err(error) => {
+                        crate::log_debug!("crop preview upgrade failed: {error:?}");
+                        this.upgrade_failed = true;
+                        return;
+                    }
                 };
                 if this.review {
                     return;
@@ -740,11 +784,12 @@ impl CropWindow {
     /// Whether the preview texture (fit × backing scale) is asking for more
     /// detail than the proxy decode holds.
     fn preview_needs_full(&self) -> bool {
-        let scale = self.document.proxy_scale();
-        let decoded_width = self.document.meta.width as f32 * scale;
-        let decoded_height = self.document.meta.height as f32 * scale;
-        self.fit.0 * self.scale_factor > decoded_width * 1.1
-            || self.fit.1 * self.scale_factor > decoded_height * 1.1
+        needs_full_decode(
+            self.fit,
+            self.scale_factor,
+            (self.document.meta.width, self.document.meta.height),
+            self.document.proxy_scale(),
+        )
     }
 
     /// Debounced resample for window resizes. The delayed call reads the final
@@ -812,6 +857,7 @@ impl CropWindow {
                         this.upgrade_generation = this.upgrade_generation.wrapping_add(1);
                         this.upgrade_inflight = false;
                         this.review = true;
+                        crate::windows::set_crop_review(cx, true);
                         this.ratio_menu_open = false;
                         this.drop_preview(cx);
                         this.request_preview(cx);
@@ -834,6 +880,7 @@ impl CropWindow {
             return;
         }
         self.review = false;
+        crate::windows::set_crop_review(cx, false);
         self.document = self.base_document.clone();
         let width = self.document.meta.width.max(1) as f32;
         let height = self.document.meta.height.max(1) as f32;
@@ -852,9 +899,9 @@ impl CropWindow {
         let document = self.document.clone();
         let source = self.base_document.origin.file_path().map(PathBuf::from);
         let main = self.main.clone();
-        crate::ui::window::hide_window(window);
-        // Switch the viewer to the written file only after the export lands on
-        // disk; cancelling or failing the dialog leaves it untouched.
+        let handle = window.window_handle();
+        // Keep the review on screen until the export actually succeeds; a
+        // cancelled or failed dialog leaves the user right where they were.
         crate::windows::open_export_window(
             cx,
             document,
@@ -864,9 +911,11 @@ impl CropWindow {
             Some("-cropped"),
             Some(Box::new(
                 move |cx: &mut gpui_kit::App, saved: &std::path::Path| {
+                    let _ =
+                        handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
+                    crate::windows::set_crop_active(cx, false);
                     if let Some(main) = main.upgrade() {
-                        let _ = main
-                            .update(cx, |main, cx| main.open_baked_crop(saved.to_path_buf(), cx));
+                        main.update(cx, |main, cx| main.open_baked_crop(saved.to_path_buf(), cx));
                     }
                 },
             )),
@@ -898,6 +947,8 @@ impl CropWindow {
         // Freeze the session identity at click time: the reused window may be
         // reset for another image before the encode finishes.
         let main = self.main.clone();
+        let expected_size = self.base_document.meta.file_size;
+        let expected_modified = self.base_document.meta.modified;
         self.overwrite_generation = self.overwrite_generation.wrapping_add(1);
         let generation = self.overwrite_generation;
         self.preparing_overwrite = true;
@@ -905,9 +956,24 @@ impl CropWindow {
         let encode_task = cx.background_executor().spawn({
             let path = path.clone();
             async move {
+                // One stat covers the read-only check, the old size and the
+                // "changed on disk" test; network shares can block here.
+                let metadata = std::fs::metadata(&path).ok();
+                if metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.permissions().readonly())
+                {
+                    return Err(OverwriteError::ReadOnly);
+                }
+                let original_size = metadata.as_ref().map(|metadata| metadata.len());
+                let changed_on_disk =
+                    disk_changed(metadata.as_ref(), expected_size, expected_modified);
+                let is_symlink = std::fs::symlink_metadata(&path)
+                    .map(|metadata| metadata.file_type().is_symlink())
+                    .unwrap_or(false);
                 let rgba = document
                     .frame_rgba(0)
-                    .ok_or_else(|| "Could not read the cropped image.".to_string())?;
+                    .ok_or(OverwriteError::CropUnreadable)?;
                 let bytes = crate::exporter::encode_rgba(
                     &rgba,
                     crate::exporter::ExportOptions {
@@ -916,9 +982,9 @@ impl CropWindow {
                         scale_percent: 100,
                         icc,
                     },
-                )?;
-                let original_size = std::fs::metadata(&path).ok().map(|meta| meta.len());
-                Ok::<_, String>((bytes, original_size))
+                )
+                .map_err(OverwriteError::Encode)?;
+                Ok::<_, OverwriteError>((bytes, original_size, changed_on_disk, is_symlink))
             }
         });
         cx.spawn(async move |this, cx| {
@@ -929,10 +995,28 @@ impl CropWindow {
                 }
                 this.preparing_overwrite = false;
                 cx.notify();
-                let (bytes, original_size) = match result {
+                let (bytes, original_size, changed_on_disk, is_symlink) = match result {
                     Ok(encoded) => encoded,
-                    Err(error) => {
-                        crate::windows::open_alert(cx, error);
+                    Err(OverwriteError::ReadOnly) => {
+                        crate::windows::open_alert(
+                            cx,
+                            crate::i18n::t("The file is read-only.").to_string(),
+                        );
+                        return;
+                    }
+                    Err(OverwriteError::CropUnreadable) => {
+                        crate::windows::open_alert(
+                            cx,
+                            crate::i18n::t("Could not read the cropped image.").to_string(),
+                        );
+                        return;
+                    }
+                    Err(OverwriteError::Encode(detail)) => {
+                        crate::log_debug!("crop overwrite encode failed: {detail}");
+                        crate::windows::open_alert(
+                            cx,
+                            crate::i18n::t("Could not encode the image.").to_string(),
+                        );
                         return;
                     }
                 };
@@ -944,9 +1028,12 @@ impl CropWindow {
                     original_size,
                     new_size,
                     jpeg_quality,
+                    changed_on_disk,
+                    is_symlink,
                     move |cx| {
                         // Hide before the write starts so the review toolbar
                         // cannot start a second overwrite while this one runs.
+                        crate::windows::set_crop_active(cx, false);
                         let _ = handle
                             .update(cx, |_, window, _| crate::ui::window::hide_window(window));
                         let target = path.clone();
@@ -961,8 +1048,7 @@ impl CropWindow {
                             cx.update(|cx| match result {
                                 Ok(()) => {
                                     if let Some(main) = main.upgrade() {
-                                        let _ = main
-                                            .update(cx, |main, cx| main.open_baked_crop(adopt, cx));
+                                        main.update(cx, |main, cx| main.open_baked_crop(adopt, cx));
                                     }
                                 }
                                 Err(error) => {
@@ -987,15 +1073,14 @@ impl CropWindow {
             self.document.meta.width, self.document.meta.height
         );
         let enabled = !self.preparing_overwrite;
-        let mut children: Vec<AnyElement> = Vec::new();
-        children.push(
+        let mut children: Vec<AnyElement> = vec![
             div()
                 .px(px(4.))
                 .text_size(px(12.))
                 .text_color(rgb(TEXT))
                 .child(dimensions)
                 .into_any_element(),
-        );
+        ];
         children.push(separator());
         children.push(toolbar_button(
             "crop-review-cancel",
@@ -1042,12 +1127,17 @@ impl CropWindow {
             .into_any_element()
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ratio_menu_open = false;
-        // Drop any overwrite confirmation still waiting on the background
-        // encode for this session.
+        // Drop every background job that would land in this now-hidden window.
         self.overwrite_generation = self.overwrite_generation.wrapping_add(1);
         self.preparing_overwrite = false;
+        self.apply_generation = self.apply_generation.wrapping_add(1);
+        self.applying = false;
+        self.upgrade_generation = self.upgrade_generation.wrapping_add(1);
+        self.upgrade_inflight = false;
+        self.upgrade_failed = false;
+        crate::windows::set_crop_active(cx, false);
         crate::ui::window::hide_window(window);
         cx.notify();
     }
@@ -1099,6 +1189,30 @@ impl CropWindow {
     #[doc(hidden)]
     pub fn review_for_test(&self) -> bool {
         self.review
+    }
+
+    /// Test-only view of whether the preview is still a downscaled proxy.
+    #[doc(hidden)]
+    pub fn is_proxy_for_test(&self) -> bool {
+        self.document.is_proxy()
+    }
+
+    /// Test-only view of the failed full-resolution upgrade.
+    #[doc(hidden)]
+    pub fn upgrade_failed_for_test(&self) -> bool {
+        self.upgrade_failed
+    }
+
+    /// Test-only count of full-resolution decode attempts.
+    #[doc(hidden)]
+    pub fn upgrade_attempts_for_test(&self) -> u64 {
+        self.upgrade_attempts
+    }
+
+    /// Test-only entry point for the overwrite path.
+    #[doc(hidden)]
+    pub fn overwrite_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overwrite_review(window, cx);
     }
 
     fn nudge_selection(&mut self, key: &str, step: f32, cx: &mut Context<Self>) {
@@ -1488,7 +1602,18 @@ impl Render for CropWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            crate::ui::window::install_hide_on_close(window, cx);
+            // Route the native close button through `close` so a pending
+            // overwrite confirmation is dropped and the menu state restored.
+            #[cfg(target_os = "macos")]
+            {
+                let this = cx.entity().downgrade();
+                window.on_window_should_close(cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.close(window, cx));
+                    false
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = cx;
             crate::ui::window::configure_dialog_window(window);
             // Creation happened at the restore size so AppKit has a valid
             // frame to zoom from; make sure the first painted frame is
@@ -1904,6 +2029,42 @@ mod tests {
         );
         assert_eq!(overwrite_format(Path::new("a.webp")), None);
         assert_eq!(overwrite_format(Path::new("a.gif")), None);
+    }
+
+    #[test]
+    fn disk_change_detection_tracks_size_and_mtime() {
+        let dir = std::env::temp_dir().join(format!(
+            "picviewer-crop-disk-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("photo.png");
+        std::fs::write(&path, b"one").unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        let size = metadata.len();
+        let modified = metadata.modified().ok();
+
+        assert!(!disk_changed(Some(&metadata), size, modified));
+
+        std::fs::write(&path, b"changed-longer").unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        assert!(disk_changed(Some(&metadata), size, modified));
+        assert!(disk_changed(None, size, modified));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn preview_upgrades_only_when_the_proxy_is_too_small() {
+        // A 48MP proxy still covers a 1000x700 preview at 2x backing scale.
+        assert!(!needs_full_decode((1000.0, 700.0), 2.0, (6000, 4200), 0.5));
+        // Wanting more pixels than the proxy holds triggers the upgrade.
+        assert!(needs_full_decode((2000.0, 1400.0), 2.0, (6000, 4200), 0.5));
+        // A tiny proxy always needs the full decode.
+        assert!(needs_full_decode((500.0, 350.0), 1.0, (6000, 4200), 0.05));
     }
 
     #[test]

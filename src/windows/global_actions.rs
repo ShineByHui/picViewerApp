@@ -14,17 +14,51 @@ fn close_window(cx: &mut App) {
     let Some(handle) = active_window(cx) else {
         return;
     };
+    let is_crop = cx
+        .global::<AppState>()
+        .dialogs
+        .crop
+        .window
+        .map(|crop| crop.window_id() == handle.window_id())
+        .unwrap_or(false);
+    if is_crop {
+        if close_crop_window(cx, handle) {
+            return;
+        }
+        crate::windows::set_crop_active(cx, false);
+    }
     if handle.root_entity_type_name().contains("MainWindow") {
         let _ = handle.update(cx, |_, window, cx| {
             crate::ui::window::close_main_window(window, cx);
         });
     } else {
+        crate::windows::mark_dialog_blocker(cx, handle.window_id(), false);
         let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
     }
 }
+/// Close the crop window through its own handler so pending overwrite
+/// confirmations are dropped and the viewer menu state is restored.
+fn close_crop_window(cx: &mut App, handle: gpui_kit::AnyWindowHandle) -> bool {
+    let Some(view) = cx.global::<AppState>().dialogs.crop.view.clone() else {
+        return false;
+    };
+    handle
+        .update(cx, |_, window, cx| {
+            view.update(cx, |this, cx| this.close(window, cx));
+        })
+        .is_ok()
+}
 fn close_all_windows(cx: &mut App) {
+    crate::windows::set_crop_active(cx, false);
+    crate::windows::clear_dialog_blockers(cx);
     let windows = cx.windows();
+    let crop_handle = cx.global::<AppState>().dialogs.crop.window;
     for handle in windows {
+        if crop_handle.map(|crop| crop.window_id() == handle.window_id()) == Some(true)
+            && close_crop_window(cx, handle)
+        {
+            continue;
+        }
         let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
     }
 }

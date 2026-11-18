@@ -97,6 +97,7 @@ pub fn open_export_window(
                 cx,
             )
         });
+        crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
         defer_show(window, cx);
         return;
     }
@@ -119,6 +120,7 @@ pub fn open_export_window(
     });
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.export, handle, Some(view));
+        crate::windows::mark_dialog_blocker(cx, handle.window_id(), true);
         defer_show(handle, cx);
     }
 }
@@ -188,6 +190,7 @@ fn dialog_window_options(
 }
 fn defer_show_maximized(handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
+        crate::windows::set_crop_active(cx, true);
         let _ = handle.update(cx, |_, window, cx| {
             crate::ui::window::configure_dialog_window(window);
             crate::ui::window::show_window(window);
@@ -278,6 +281,14 @@ pub fn open_crop_window(
         // editing in; opening Crop elsewhere must not discard that session.
         if visible && !view.read(cx).is_bound_to(&main) {
             defer_show_maximized(window, cx);
+            let message_window = cx.global::<AppState>().dialogs.message.window;
+            let message_visible = message_window
+                .and_then(|handle| handle.update(cx, |_, window, _| window.is_visible()).ok())
+                .unwrap_or(false);
+            if !message_visible {
+                let message = crate::i18n::t("Crop is already open in another window.").to_string();
+                cx.defer(move |cx| open_alert(cx, message));
+            }
             return;
         }
         view.update(cx, |this, cx| {
@@ -428,14 +439,19 @@ pub fn open_replace_confirmation(
 }
 
 /// Stronger confirmation used when cropping would rewrite the source file.
-/// `original_size`/`new_size` drive the re-encode size hint, and
-/// `jpeg_quality` is shown for JPEG targets.
+/// `original_size`/`new_size` drive the re-encode size hint,
+/// `jpeg_quality` is shown for JPEG targets, `changed_on_disk` warns when the
+/// file was modified or removed after it was opened, and `is_symlink` notes
+/// that the link's target is what gets rewritten.
+#[allow(clippy::too_many_arguments)]
 pub fn open_overwrite_confirmation(
     cx: &mut App,
     path: PathBuf,
     original_size: Option<u64>,
     new_size: u64,
     jpeg_quality: Option<u8>,
+    changed_on_disk: bool,
+    is_symlink: bool,
     action: impl FnOnce(&mut App) + 'static,
 ) {
     let file_name = file_name_of(&path);
@@ -443,6 +459,18 @@ pub fn open_overwrite_confirmation(
         "Overwrite {}? The image will be re-encoded (EXIF metadata is not kept) and this can't be undone.",
         &[&file_name],
     );
+    if changed_on_disk {
+        message.push(' ');
+        message.push_str(&crate::i18n::t(
+            "The file has changed on disk or no longer exists.",
+        ));
+    }
+    if is_symlink {
+        message.push(' ');
+        message.push_str(&crate::i18n::t(
+            "The symlink's target file will be rewritten.",
+        ));
+    }
     if let Some(original_size) = original_size {
         message.push(' ');
         message.push_str(&crate::i18n::tf(
@@ -488,21 +516,25 @@ fn open_confirm(
             .update(cx, |_, window, _| window.is_visible())
             .unwrap_or(false);
         if visible {
+            crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
             defer_show(window, cx);
             return;
         }
+        let window_height = message_window_height(&message, 430.);
         let _ = window.update(cx, |_, window, _| {
-            window.set_window_title(&crate::i18n::t(title))
+            window.set_window_title(&crate::i18n::t(title));
+            window.resize(size(px(430.), px(window_height)));
         });
         view.update(cx, |this, cx| {
             this.reset(message, None, confirm, cx);
             this.set_confirm_action(action);
         });
+        crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
         defer_show(window, cx);
         return;
     }
 
-    let options = dialog_options(title, 430., 162., cx);
+    let options = dialog_options(title, 430., message_dialog_height(&message, 430.), cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| {
             let mut dialog = MessageDialog::new(message, None, confirm, cx);
@@ -512,6 +544,7 @@ fn open_confirm(
     });
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.message, handle, Some(view));
+        crate::windows::mark_dialog_blocker(cx, handle.window_id(), true);
         defer_show(handle, cx);
     }
 }
@@ -526,22 +559,73 @@ pub fn open_alert(cx: &mut App, message: impl ToString) {
 pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<String>) {
     let message = message.to_string();
     if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.message) {
+        let window_height = message_window_height(&message, 460.);
         let _ = window.update(cx, |_, window, _| {
-            window.set_window_title(&crate::i18n::t("Error"))
+            window.set_window_title(&crate::i18n::t("Error"));
+            window.resize(size(px(460.), px(window_height)));
         });
         view.update(cx, |this, cx| {
             this.reset_alert_with_link(message.clone(), link.clone(), cx)
         });
+        crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
         defer_show(window, cx);
         return;
     }
 
-    let options = dialog_options("Error", 460., 170., cx);
+    let options = dialog_options("Error", 460., message_dialog_height(&message, 460.), cx);
     let opened = gpui_kit::open_window(options, cx, |_, cx| {
         cx.new(move |cx| MessageDialog::new_alert_with_link(message, link, cx))
     });
     if let Ok((handle, view)) = opened {
         remember_dialog(cx, |state| &mut state.dialogs.message, handle, Some(view));
         defer_show(handle, cx);
+    }
+}
+
+/// Estimated content height for a wrapped message at `width`, before the
+/// in-window title bar is added.
+fn message_dialog_height(message: &str, width: f32) -> f32 {
+    const LINE_HEIGHT: f32 = 19.0;
+    const CHROME: f32 = 88.0; // padding, gap and footer buttons
+    let usable = (width - 40.0).max(160.0);
+    let mut line_width = 0.0;
+    let mut lines = 1.0;
+    for ch in message.chars() {
+        if ch == '\n' {
+            lines += 1.0;
+            line_width = 0.0;
+            continue;
+        }
+        let advance = if ch.is_ascii() { 7.0 } else { 14.0 };
+        if line_width + advance > usable {
+            lines += 1.0;
+            line_width = 0.0;
+        }
+        line_width += advance;
+    }
+    (lines * LINE_HEIGHT + CHROME).clamp(162.0, 420.0)
+}
+
+fn message_window_height(message: &str, width: f32) -> f32 {
+    let height = message_dialog_height(message, width);
+    if crate::ui::title_bar::enabled() {
+        height + crate::ui::title_bar::HEIGHT
+    } else {
+        height
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_dialog_height;
+
+    #[test]
+    fn message_height_grows_with_long_messages() {
+        assert_eq!(message_dialog_height("Short.", 430.0), 162.0);
+        let long = "x".repeat(600);
+        assert!(message_dialog_height(&long, 430.0) > 200.0);
+        let cjk = "文件".repeat(100);
+        assert!(message_dialog_height(&cjk, 430.0) > 162.0);
+        assert!(message_dialog_height(&"x".repeat(5000), 430.0) <= 420.0);
     }
 }

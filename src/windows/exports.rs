@@ -9,6 +9,7 @@ use crate::{exporter::ExportOptions, image_document::ImageDocument};
 pub type ExportCompletion = Box<dyn FnOnce(&mut App, &std::path::Path)>;
 
 /// Encode (and optionally scale) the current frame, then write it to `path`.
+#[allow(clippy::too_many_arguments)]
 pub fn start_export(
     cx: &mut App,
     document: ImageDocument,
@@ -16,9 +17,11 @@ pub fn start_export(
     path: PathBuf,
     options: ExportOptions,
     rotation: u16,
+    inherit_metadata_from: Option<PathBuf>,
     after_export: Option<ExportCompletion>,
 ) {
     let path = crate::exporter::with_extension(&path, options.format);
+    let target_existed = path.exists();
     let saved_path = path.clone();
     let task = cx.background_executor().spawn(async move {
         let document = document
@@ -34,7 +37,13 @@ pub fn start_export(
         };
         let bytes = crate::exporter::encode_rgba(&rgba, options)?;
         crate::exporter::write_atomic(&path, &bytes)
-            .map_err(|error| crate::i18n::tf("Could not save image: {}", &[&error.to_string()]))
+            .map_err(|error| crate::i18n::tf("Could not save image: {}", &[&error.to_string()]))?;
+        // A brand-new file has no metadata of its own; inherit the source's
+        // tags/ACL. Replacing an existing file already keeps that file's own.
+        if !target_existed && let Some(source) = inherit_metadata_from {
+            crate::exporter::copy_file_metadata(&source, &path);
+        }
+        Ok::<(), String>(())
     });
     cx.spawn(async move |cx| match task.await {
         Ok(()) => {

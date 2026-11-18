@@ -16,6 +16,8 @@ pub(super) struct LoadJob {
     pub(super) cache_result: bool,
 }
 
+// The probe exists only for the duration of a preload decision.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum PreloadProbe {
     Decode(Option<ImageMeta>),
     Skip,

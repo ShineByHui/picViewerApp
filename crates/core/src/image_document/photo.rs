@@ -160,8 +160,10 @@ fn icc_description(tag: &[u8]) -> Option<String> {
             let offset = be_u32(tag, 24)? as usize;
             let text = tag.get(offset..offset.checked_add(len)?)?;
             let units: Vec<u16> = text
-                .chunks_exact(2)
-                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_be_bytes(*pair))
                 .collect();
             clean_text(&String::from_utf16_lossy(&units))
         }

@@ -26,9 +26,13 @@ pub struct ExportDialog {
     directory: PathBuf,
     /// Base name; the format extension is appended at export time.
     stem: String,
+    /// File the image came from; a brand-new target inherits its metadata.
+    source: Option<PathBuf>,
     /// Runs after the file is written; the crop window uses it to adopt the
     /// cropped document only once the save succeeded.
     after_export: Option<crate::windows::ExportCompletion>,
+    /// A background read-only check is in flight; ignore extra Export clicks.
+    preparing: bool,
     focus_handle: FocusHandle,
     first_frame: bool,
     applied_language: String,
@@ -122,7 +126,9 @@ impl ExportDialog {
             scale: 100,
             directory: crate::windows::save_dialog_directory(cx),
             stem: "image".to_string(),
+            source: None,
             after_export: None,
+            preparing: false,
             focus_handle: cx.focus_handle(),
             first_frame: true,
             applied_language: crate::i18n::language(),
@@ -131,6 +137,7 @@ impl ExportDialog {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn reset(
         &mut self,
         document: ImageDocument,
@@ -151,11 +158,13 @@ impl ExportDialog {
             })
             .unwrap_or("image");
         self.stem = suggested_stem(stem, name_suffix);
+        self.source = source.clone();
         self.directory = crate::windows::save_dialog_directory(cx);
         self.document = Some(document);
         self.frame = frame;
         self.rotation = rotation;
         self.after_export = after_export;
+        self.preparing = false;
         self.format_index = preferred_format_index(source.as_ref());
         self.quality = remembered_quality(cx);
         self.scale = 100;
@@ -365,7 +374,15 @@ impl ExportDialog {
         self.scale
     }
 
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::windows::mark_dialog_blocker(cx, window.window_handle().window_id(), false);
+        crate::ui::window::hide_window(window);
+    }
+
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preparing {
+            return;
+        }
         self.commit_number(ExportNumber::Quality);
         self.commit_number(ExportNumber::Scale);
         let Some(document) = self.document.clone() else {
@@ -389,32 +406,59 @@ impl ExportDialog {
         let target = self.target_path(format);
         let frame = self.frame;
         let rotation = self.rotation;
+        let source = self.source.clone();
         let after_export = self.after_export.take();
         crate::windows::remember_dialog_directory(cx, &target);
-        crate::ui::window::hide_window(window);
-        if target.exists() {
-            crate::windows::open_replace_confirmation(cx, target.clone(), move |cx| {
-                crate::windows::start_export(
-                    cx,
-                    document,
-                    frame,
-                    target,
-                    options,
-                    rotation,
-                    after_export,
-                );
+        let handle = window.window_handle();
+        self.preparing = true;
+        cx.notify();
+        let check_path = target.clone();
+        let read_only = cx.background_executor().spawn(async move {
+            std::fs::metadata(&check_path)
+                .ok()
+                .is_some_and(|metadata| metadata.permissions().readonly())
+        });
+        cx.spawn(async move |this, cx| {
+            let read_only = read_only.await;
+            let _ = this.update(cx, |this, cx| {
+                this.preparing = false;
+                cx.notify();
+                if read_only {
+                    crate::windows::open_alert(
+                        cx,
+                        crate::i18n::t("The file is read-only.").to_string(),
+                    );
+                    return;
+                }
+                let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
+                if target.exists() {
+                    crate::windows::open_replace_confirmation(cx, target.clone(), move |cx| {
+                        crate::windows::start_export(
+                            cx,
+                            document,
+                            frame,
+                            target,
+                            options,
+                            rotation,
+                            source,
+                            after_export,
+                        );
+                    });
+                } else {
+                    crate::windows::start_export(
+                        cx,
+                        document,
+                        frame,
+                        target,
+                        options,
+                        rotation,
+                        source,
+                        after_export,
+                    );
+                }
             });
-        } else {
-            crate::windows::start_export(
-                cx,
-                document,
-                frame,
-                target,
-                options,
-                rotation,
-                after_export,
-            );
-        }
+        })
+        .detach();
     }
 }
 
@@ -423,7 +467,16 @@ impl gpui_kit::Render for ExportDialog {
         if self.first_frame {
             self.first_frame = false;
             crate::ui::window::configure_dialog_window(window);
-            crate::ui::window::install_hide_on_close(window, cx);
+            #[cfg(target_os = "macos")]
+            {
+                let this = cx.entity().downgrade();
+                window.on_window_should_close(cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.close(window, cx));
+                    false
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = cx;
             window.focus(&self.focus_handle, cx);
         }
         let language = crate::i18n::language();
@@ -442,7 +495,7 @@ impl gpui_kit::Render for ExportDialog {
                 format!("export-format-{index}"),
                 exporter::format_label(*candidate),
                 index == self.format_index,
-                true,
+                !self.preparing,
                 palette,
                 move |this, _window, cx| {
                     this.format_index = index;
@@ -461,7 +514,7 @@ impl gpui_kit::Render for ExportDialog {
                 "export-quality-value",
                 "",
                 90.,
-                true,
+                !self.preparing,
             )
         } else {
             widgets::spin_box(
@@ -484,7 +537,7 @@ impl gpui_kit::Render for ExportDialog {
             "export-scale-value",
             "%",
             90.,
-            true,
+            !self.preparing,
         );
 
         crate::ui::title_bar::wrap(
@@ -497,9 +550,9 @@ impl gpui_kit::Render for ExportDialog {
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
                 .track_focus(&self.focus_handle)
-                .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
-                    if event.keystroke.key == "escape" {
-                        crate::ui::window::hide_window(window);
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && !this.preparing {
+                        this.close(window, cx);
                     }
                 }))
                 .p(px(18.))
@@ -540,7 +593,7 @@ impl gpui_kit::Render for ExportDialog {
                             "export-choose",
                             "Choose...",
                             false,
-                            true,
+                            !self.preparing,
                             palette,
                             |this, _window, cx| this.choose_path(cx),
                         ))
@@ -560,14 +613,14 @@ impl gpui_kit::Render for ExportDialog {
                             false,
                             true,
                             palette,
-                            |_this, window, _cx| crate::ui::window::hide_window(window),
+                            |this, window, cx| this.close(window, cx),
                         ))
                         .child(widgets::button(
                             cx,
                             "export-confirm",
                             "Export",
                             true,
-                            self.document.is_some(),
+                            self.document.is_some() && !self.preparing,
                             palette,
                             |this, window, cx| this.export(window, cx),
                         )),

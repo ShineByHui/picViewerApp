@@ -33,7 +33,8 @@
   超大图（代理图）在后台加载全分辨率供框选预览，确认裁剪时复用这份解码；
   确认后在后台按全分辨率裁剪，窗口标题切到「预览」并显示结果（小图按 100% 显示，不放大），
   可选择 取消（返回框选）/ 图片另存为…（建议名加 `-cropped` 后缀）/ 覆盖保存；覆盖保存会二次确认（原文件无法恢复），
-  确认框显示原/新文件大小、明显变大时额外提醒，JPEG 会注明质量；未确认前不改写任何文件；写盘统一走临时文件 + 重命名（失败不会截断原文件），
+  确认框显示原/新文件大小、明显变大时额外提醒，JPEG 会注明质量，文件在打开后被改动时额外提示；未确认前不改写任何文件；写盘统一走临时文件 + 重命名（失败不会截断原文件，
+  符号链接按目标写入、只读文件拒绝覆盖；xattr 与 ACL 在 macOS/Linux 上保留（Windows 不保留）），
   另存为/覆盖成功后查看器切到写出的文件（继承旋转清零、目录重扫），覆盖保存仅支持 png / jpg，WebP 文件裁剪后只能另存为 PNG/JPEG，
   JPEG 质量沿用最近一次导出选择，重编码会丢弃 EXIF 等附属元数据，但会写入工作空间 ICC（macOS 为 Display P3）。
 
@@ -43,7 +44,8 @@
   Show in Finder / Show File Info、Open Recent。
 - Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
-- Save Image As：导出对话框可选 PNG / JPEG、JPEG 质量与缩放百分比，默认格式跟随源文件
+- Save Image As：导出对话框可选 PNG / JPEG、JPEG 质量与缩放百分比；写出**新文件**时继承源文件的
+  xattr/ACL（替换已有文件则保留目标文件自己的元数据），默认格式跟随源文件
   （png/jpg，其余回退 PNG），JPEG 质量默认沿用上次使用的值（首次 92），并显示目标
   路径（首次使用为用户 Downloads，之后沿用上次选定/使用过的目录，可点 Choose… 改选）；
   动画导出当前帧；后台编码不阻塞界面；同名覆盖由应用内确认框二次确认；

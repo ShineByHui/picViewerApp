@@ -110,10 +110,128 @@ pub fn scale_rgba(rgba: &RgbaImage, percent: u32) -> RgbaImage {
     image::imageops::resize(rgba, width, height, image::imageops::FilterType::Lanczos3)
 }
 
+/// Copy extended attributes (and, on macOS, the ACL) between files.
+/// Best-effort: a failure only loses tags, never the write itself.
+/// Timestamps/mode are intentionally not copied, so a freshly written file
+/// still looks newly modified.
+pub fn copy_file_metadata(from: &Path, to: &Path) {
+    #[cfg(target_os = "macos")]
+    copy_metadata_with_copyfile(from, to);
+    #[cfg(target_os = "linux")]
+    copy_metadata_with_xattr(from, to);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = (from, to);
+}
+
+#[cfg(target_os = "macos")]
+fn copy_metadata_with_copyfile(from: &Path, to: &Path) {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let (Ok(from), Ok(to)) = (
+        CString::new(from.as_os_str().as_bytes()),
+        CString::new(to.as_os_str().as_bytes()),
+    ) else {
+        return;
+    };
+    unsafe {
+        let state = libc::copyfile_state_alloc();
+        // No COPYFILE_STAT: copying stat would restore the old mtime.
+        let flags = libc::COPYFILE_ACL | libc::COPYFILE_XATTR;
+        let result = libc::copyfile(from.as_ptr(), to.as_ptr(), state, flags);
+        if !state.is_null() {
+            libc::copyfile_state_free(state);
+        }
+        if result != 0 {
+            crate::log_debug!(
+                "could not copy ACL/xattrs onto the temp file: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn copy_metadata_with_xattr(from: &Path, to: &Path) {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let (Ok(from), Ok(to)) = (
+        CString::new(from.as_os_str().as_bytes()),
+        CString::new(to.as_os_str().as_bytes()),
+    ) else {
+        return;
+    };
+    unsafe {
+        let size = libc::listxattr(from.as_ptr(), std::ptr::null_mut(), 0);
+        if size > 0 {
+            let mut names = vec![0u8; size as usize];
+            let read = libc::listxattr(
+                from.as_ptr(),
+                names.as_mut_ptr().cast::<libc::c_char>(),
+                names.len(),
+            );
+            if read > 0 {
+                names.truncate(read as usize);
+                for name in names.split(|byte| *byte == 0) {
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let Ok(name) = CString::new(name) else {
+                        continue;
+                    };
+                    copy_one_xattr(from.as_ptr(), to.as_ptr(), &name);
+                }
+            }
+        }
+        // POSIX ACLs live in system.* xattrs that listxattr does not always
+        // report; try them explicitly.
+        for acl in ["system.posix_acl_access", "system.posix_acl_default"] {
+            if let Ok(name) = CString::new(acl) {
+                copy_one_xattr(from.as_ptr(), to.as_ptr(), &name);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn copy_one_xattr(
+    from: *const libc::c_char,
+    to: *const libc::c_char,
+    name: &std::ffi::CStr,
+) {
+    let size = libc::getxattr(from, name.as_ptr(), std::ptr::null_mut(), 0);
+    if size < 0 {
+        return;
+    }
+    let mut value = vec![0u8; size as usize];
+    let read = libc::getxattr(from, name.as_ptr(), value.as_mut_ptr().cast(), value.len());
+    if read < 0 {
+        return;
+    }
+    value.truncate(read as usize);
+    let _ = libc::setxattr(to, name.as_ptr(), value.as_ptr().cast(), value.len(), 0);
+}
+
 /// Write `bytes` through a sibling temp file and rename it into place, so an
 /// interrupted write can never truncate the file it replaces.
+///
+/// A symlinked target is resolved first so the link survives and its target is
+/// rewritten; read-only targets are refused instead of being silently
+/// replaced. Extended attributes and ACLs are not copied.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let path = match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => std::fs::canonicalize(path)?,
+        _ => path.to_path_buf(),
+    };
+    let path = path.as_path();
+    if let Ok(metadata) = std::fs::metadata(path)
+        && metadata.permissions().readonly()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
     let name = path.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
     })?;
@@ -134,6 +252,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         // Keep the original's mode; File::create would otherwise reset it.
         if let Ok(metadata) = std::fs::metadata(path) {
             let _ = std::fs::set_permissions(&temp, metadata.permissions());
+            copy_file_metadata(path, &temp);
         }
         std::fs::rename(&temp, path)
     })();
@@ -147,6 +266,86 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
+
+    #[cfg(unix)]
+    fn set_test_xattr(path: &std::path::Path, name: &str, value: &[u8]) -> bool {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+        let (Ok(path), Ok(name)) = (
+            CString::new(path.as_os_str().as_bytes()),
+            CString::new(name),
+        ) else {
+            return false;
+        };
+        #[cfg(target_os = "macos")]
+        let result = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        #[cfg(not(target_os = "macos"))]
+        let result = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            )
+        };
+        result == 0
+    }
+
+    #[cfg(unix)]
+    fn get_test_xattr(path: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+        let (Ok(path), Ok(name)) = (
+            CString::new(path.as_os_str().as_bytes()),
+            CString::new(name),
+        ) else {
+            return None;
+        };
+        #[cfg(target_os = "macos")]
+        let size =
+            unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
+        #[cfg(not(target_os = "macos"))]
+        let size = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
+        if size < 0 {
+            return None;
+        }
+        let mut value = vec![0u8; size as usize];
+        #[cfg(target_os = "macos")]
+        let read = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        #[cfg(not(target_os = "macos"))]
+        let read = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+            )
+        };
+        if read < 0 {
+            return None;
+        }
+        value.truncate(read as usize);
+        Some(value)
+    }
 
     fn sample() -> RgbaImage {
         RgbaImage::from_pixel(3, 2, Rgba([10, 20, 30, 255]))
@@ -259,6 +458,108 @@ mod tests {
         // A directory in place of the temp file makes the rename fail.
         assert!(write_atomic(&path.join("child"), b"new").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "picviewer-write-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_rewrites_the_symlink_target() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_dir("atomic-symlink");
+        let target = dir.join("real.png");
+        std::fs::write(&target, b"old").unwrap();
+        let link = dir.join("link.png");
+        symlink(&target, &link).unwrap();
+
+        write_atomic(&link, b"new").unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link itself should survive"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_preserves_extended_attributes() {
+        let dir = temp_dir("atomic-xattr");
+        let path = dir.join("image.png");
+        std::fs::write(&path, b"old").unwrap();
+        let name = "user.picviewer.test";
+        if !set_test_xattr(&path, name, b"kept") {
+            // Filesystem without xattr support; nothing to verify.
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+
+        write_atomic(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(
+            get_test_xattr(&path, name).as_deref(),
+            Some(b"kept".as_slice())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_file_metadata_carries_extended_attributes() {
+        let dir = temp_dir("copy-meta");
+        let from = dir.join("source.png");
+        let to = dir.join("target.png");
+        std::fs::write(&from, b"source").unwrap();
+        std::fs::write(&to, b"target").unwrap();
+        let name = "user.picviewer.copy";
+        if !set_test_xattr(&from, name, b"tag") {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+
+        copy_file_metadata(&from, &to);
+
+        assert_eq!(
+            get_test_xattr(&to, name).as_deref(),
+            Some(b"tag".as_slice())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_refuses_read_only_files() {
+        let dir = temp_dir("atomic-readonly");
+        let path = dir.join("locked.png");
+        std::fs::write(&path, b"old").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+
+        let error = write_atomic(&path, b"new").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&path, permissions).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

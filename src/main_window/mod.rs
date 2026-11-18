@@ -550,7 +550,7 @@ impl MainWindow {
         }
     }
 
-    fn command_state(&self) -> CommandState {
+    fn command_state(&self, cx: &gpui_kit::App) -> CommandState {
         CommandState {
             has_image: self.session.origin.is_some(),
             has_file: self.session.file_path().is_some(),
@@ -571,15 +571,18 @@ impl MainWindow {
             fullscreen: self.commands.fullscreen,
             active_slideshow: self.playback.active,
             always_on_top: self.always_on_top,
+            crop_active: app_state::state(cx).crop_active,
+            crop_review: app_state::state(cx).crop_review,
+            dialog_active: !app_state::state(cx).blocking_dialogs.is_empty(),
             active_image_path: self.session.file_path_owned(),
         }
     }
 
     /// Keep the global (active-window) command snapshot in sync.
-    fn publish_menu_state(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn publish_menu_state(&mut self, cx: &mut Context<Self>) {
         let entity = cx.entity();
         let entity_id = entity.entity_id();
-        let desired = self.command_state();
+        let desired = self.command_state(cx);
         let (active, active_id) = {
             let state = cx.global::<AppState>();
             (

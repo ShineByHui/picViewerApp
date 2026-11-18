@@ -54,6 +54,12 @@ pub struct CommandState {
     pub fullscreen: bool,
     pub active_slideshow: bool,
     pub always_on_top: bool,
+    /// The crop window is the active surface; viewer commands cannot run.
+    pub crop_active: bool,
+    /// The crop window has reached its preview stage (Save Image As works).
+    pub crop_review: bool,
+    /// A dialog window (export/message) owns the keyboard.
+    pub dialog_active: bool,
     pub active_image_path: Option<std::path::PathBuf>,
 }
 
@@ -68,6 +74,9 @@ impl CommandState {
             && self.fullscreen == other.fullscreen
             && self.active_slideshow == other.active_slideshow
             && self.always_on_top == other.always_on_top
+            && self.crop_active == other.crop_active
+            && self.crop_review == other.crop_review
+            && self.dialog_active == other.dialog_active
     }
 
     /// The Open With submenu is built from the file's extension, so moving
@@ -117,6 +126,12 @@ pub struct AppState {
     pub prefs: Preferences,
     /// Menu enablement mirrored from the active window.
     pub commands: CommandState,
+    /// The crop window is the active surface (mirrored into `commands`).
+    pub crop_active: bool,
+    /// The crop window is showing the post-crop preview.
+    pub crop_review: bool,
+    /// Windows of dialogs that currently block viewer commands.
+    pub blocking_dialogs: std::collections::HashSet<gpui_kit::WindowId>,
     pub quit_subscription: Option<gpui_kit::Subscription>,
     pub active_main: Option<Entity<MainWindow>>,
     pub main_windows: Vec<Entity<MainWindow>>,
@@ -138,6 +153,9 @@ impl AppState {
         Self {
             prefs: Preferences::load(),
             commands: CommandState::default(),
+            crop_active: false,
+            crop_review: false,
+            blocking_dialogs: std::collections::HashSet::new(),
             quit_subscription: None,
             active_main: None,
             main_windows: Vec::new(),
@@ -182,6 +200,23 @@ pub fn init(cx: &mut App) {
         if handled {
             cx.stop_propagation();
         }
+    })
+    .detach();
+    // Windows/Linux destroy a hidden window; drop the crop-active menu state
+    // when that window goes away.
+    cx.on_window_closed(|cx, window_id| {
+        let is_crop = cx
+            .global::<AppState>()
+            .dialogs
+            .crop
+            .window
+            .map(|handle| handle.window_id() == window_id)
+            .unwrap_or(false);
+        if is_crop {
+            crate::windows::set_crop_active(cx, false);
+        }
+        // Windows/Linux destroy a hidden dialog; drop its menu blocker.
+        crate::windows::mark_dialog_blocker(cx, window_id, false);
     })
     .detach();
 }

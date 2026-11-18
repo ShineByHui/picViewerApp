@@ -570,11 +570,7 @@ mod tests {
         assert_eq!(labels[9], "Color Profile");
         assert_eq!(labels.last(), Some(&"Exposure Bias"));
 
-        let rows: std::collections::HashMap<_, _> = info
-            .rows()
-            .into_iter()
-            .map(|(label, value)| (label, value))
-            .collect();
+        let rows: std::collections::HashMap<_, _> = info.rows().into_iter().collect();
         assert_eq!(rows["Dimensions"], "5152 x 7728");
         assert_eq!(rows["Megapixels"], "39.814656");
         assert_eq!(rows["Focal Length"], "18.0mm");

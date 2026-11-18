@@ -181,7 +181,7 @@ impl super::OptionsDialog {
                 .w_full()
                 .bg(rgb(if selected {
                     palette.selection
-                } else if stripe % 2 == 0 {
+                } else if stripe.is_multiple_of(2) {
                     palette.control_bg
                 } else {
                     palette.table_header

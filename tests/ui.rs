@@ -23,6 +23,31 @@ fn flatten_menu(entries: &[MenuEntry], out: &mut Vec<(String, bool)>) {
     }
 }
 
+fn app_menu_disabled(cx: &mut TestAppContext, action_name: &str) -> Option<bool> {
+    let menus = cx.update(|cx| picviewer::app_menu::build(cx));
+    fn find(items: &[gpui_kit::MenuItem], action_name: &str) -> Option<bool> {
+        for item in items {
+            match item {
+                gpui_kit::MenuItem::Action {
+                    action, disabled, ..
+                } => {
+                    if action.name().rsplit("::").next() == Some(action_name) {
+                        return Some(*disabled);
+                    }
+                }
+                gpui_kit::MenuItem::Submenu(menu) => {
+                    if let Some(found) = find(&menu.items, action_name) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    menus.iter().find_map(|menu| find(&menu.items, action_name))
+}
+
 fn menu_state(entries: &[(String, bool)], label: &str) -> Option<bool> {
     entries
         .iter()
@@ -612,6 +637,23 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         let _ = window.draw(cx);
     })
     .unwrap();
+    assert!(
+        cx.update(|cx| cx
+            .global::<picviewer::app_state::AppState>()
+            .commands
+            .crop_active),
+        "viewer commands should be disabled while the crop window is active"
+    );
+    assert_eq!(
+        app_menu_disabled(cx, "RotateRight"),
+        Some(true),
+        "rotate should be disabled while cropping"
+    );
+    assert_eq!(
+        app_menu_disabled(cx, "SaveImageAs"),
+        Some(true),
+        "Save Image As is disabled while framing"
+    );
 
     let before = cx
         .update(|cx| crop_view.read(cx).selection_for_test())
@@ -625,6 +667,11 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
 
     // Escape in the review stage goes back to the selection, then hides.
     cx.update(|cx| crop_view.update(cx, |this, cx| this.preview_review(cx)));
+    assert_eq!(
+        app_menu_disabled(cx, "SaveImageAs"),
+        Some(false),
+        "Save Image As becomes available in the review stage"
+    );
     assert!(
         cx.update(|cx| crop_view.read(cx).review_for_test()),
         "the crop should be in the review stage"
@@ -635,6 +682,18 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         "escape should return to the selection"
     );
     cx.simulate_keystrokes(crop_handle, "escape");
+    assert!(
+        !cx.update(|cx| cx
+            .global::<picviewer::app_state::AppState>()
+            .commands
+            .crop_active),
+        "closing the crop window should restore the viewer commands"
+    );
+    assert_eq!(
+        app_menu_disabled(cx, "RotateRight"),
+        Some(false),
+        "closing the crop window should re-enable rotate"
+    );
 
     // Reopen, jump to the review stage, and save through the same action the
     // menu and key bindings dispatch.

@@ -35,6 +35,10 @@ avif-rust = "0.1"
 qcms = "0.3"
 fast_image_resize = { version = "6.1", optional = true }
 
+# Extended attribute / ACL copying on Unix (macOS copyfile, Linux xattr).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError", "NSUserDefaults", "NSValue", "NSArray"] }

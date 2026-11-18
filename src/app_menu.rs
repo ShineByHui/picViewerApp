@@ -63,6 +63,16 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let has_file = state.commands.has_file;
     let has_folder = state.commands.has_folder;
     let has_animation = state.commands.has_animation;
+    // While the crop window owns the keyboard, viewer/file commands cannot act.
+    let crop = state.commands.crop_active;
+    let blocked = crop || state.commands.dialog_active;
+    let viewer = has_image && !blocked;
+    let viewer_file = has_file && !blocked;
+    let folder = has_folder && !blocked;
+    let animation = has_animation && !blocked;
+    // Save Image As is the one viewer command the crop review stage offers.
+    let save_as_allowed =
+        has_image && !state.commands.dialog_active && (!crop || state.commands.crop_review);
     let platform = platform::current();
     let macos = cfg!(target_os = "macos");
 
@@ -99,8 +109,8 @@ pub fn build(cx: &App) -> Vec<Menu> {
         file_items.push(MenuItem::submenu(recents));
     }
     file_items.extend([
-        menu_action("Reload File", ReloadFile).disabled(!has_file),
-        menu_action("Save Image As...", SaveImageAs).disabled(!has_image),
+        menu_action("Reload File", ReloadFile).disabled(!viewer_file),
+        menu_action("Save Image As...", SaveImageAs).disabled(!save_as_allowed),
         MenuItem::separator(),
     ]);
     if macos {
@@ -111,8 +121,8 @@ pub fn build(cx: &App) -> Vec<Menu> {
     file_items.extend([
         MenuItem::submenu(open_with),
         menu_action(platform.show_in_file_manager_label(), OpenContainingFolder)
-            .disabled(!has_file),
-        menu_action("Show File Info", ShowFileInfo).disabled(!has_image),
+            .disabled(!viewer_file),
+        menu_action("Show File Info", ShowFileInfo).disabled(!viewer),
     ]);
     if !macos {
         file_items.push(MenuItem::separator());
@@ -122,28 +132,29 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let file_menu = menu("File").items(file_items);
 
     let edit_menu = menu("Edit").items([
-        menu_action(platform.restore_label(), RestoreFromTrash).disabled(!state.commands.has_undo),
+        menu_action(platform.restore_label(), RestoreFromTrash)
+            .disabled(!state.commands.has_undo || blocked),
         MenuItem::separator(),
-        menu_action("Copy", Copy).disabled(!has_image),
-        menu_action("Paste", Paste),
-        menu_action("Rename...", Rename).disabled(!has_file),
+        menu_action("Copy", Copy).disabled(!viewer),
+        menu_action("Paste", Paste).disabled(blocked),
+        menu_action("Rename...", Rename).disabled(!viewer_file),
         MenuItem::separator(),
-        menu_action(platform.move_to_trash_label(), MoveToTrash).disabled(!has_file),
-        menu_action("Delete Permanently", DeletePermanently).disabled(!has_file),
+        menu_action(platform.move_to_trash_label(), MoveToTrash).disabled(!viewer_file),
+        menu_action("Delete Permanently", DeletePermanently).disabled(!viewer_file),
     ]);
 
     let mut view_items = vec![
-        menu_action("Zoom In", ZoomIn).disabled(!has_image),
-        menu_action("Zoom Out", ZoomOut).disabled(!has_image),
-        menu_action("Reset Zoom", ResetZoom).disabled(!has_image),
-        menu_action("Original Size", OriginalSize).disabled(!has_image),
+        menu_action("Zoom In", ZoomIn).disabled(!viewer),
+        menu_action("Zoom Out", ZoomOut).disabled(!viewer),
+        menu_action("Reset Zoom", ResetZoom).disabled(!viewer),
+        menu_action("Original Size", OriginalSize).disabled(!viewer),
         MenuItem::separator(),
-        menu_action("Crop", Crop).disabled(!has_image),
-        menu_action("Rotate Right", RotateRight).disabled(!has_image),
-        menu_action("Rotate Left", RotateLeft).disabled(!has_image),
+        menu_action("Crop", Crop).disabled(!viewer),
+        menu_action("Rotate Right", RotateRight).disabled(!viewer),
+        menu_action("Rotate Left", RotateLeft).disabled(!viewer),
         MenuItem::separator(),
-        menu_action("Mirror", Mirror).disabled(!has_image),
-        menu_action("Flip", Flip).disabled(!has_image),
+        menu_action("Mirror", Mirror).disabled(!viewer),
+        menu_action("Flip", Flip).disabled(!viewer),
         MenuItem::separator(),
         menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.commands.always_on_top),
         menu_action("Sidebar", ToggleSidebar).checked(state.settings().sidebar_enabled),
@@ -166,15 +177,15 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let view_menu = menu("View").items(view_items);
 
     let go_menu = menu("Go").items([
-        menu_action("First File", FirstFile).disabled(!has_folder),
-        menu_action("Previous File", PreviousFile).disabled(!has_folder),
-        menu_action("Next File", NextFile).disabled(!has_folder),
-        menu_action("Last File", LastFile).disabled(!has_folder),
-        menu_action("Random File", RandomFile).disabled(!has_folder),
+        menu_action("First File", FirstFile).disabled(!folder),
+        menu_action("Previous File", PreviousFile).disabled(!folder),
+        menu_action("Next File", NextFile).disabled(!folder),
+        menu_action("Last File", LastFile).disabled(!folder),
+        menu_action("Random File", RandomFile).disabled(!folder),
     ]);
 
     let mut tools_items = vec![
-        menu_action("Save Frame As...", SaveFrameAs).disabled(!has_animation),
+        menu_action("Save Frame As...", SaveFrameAs).disabled(!animation),
         menu_action(
             if state.commands.animation_paused {
                 "Resume"
@@ -183,12 +194,12 @@ pub fn build(cx: &App) -> Vec<Menu> {
             },
             Pause,
         )
-        .disabled(!has_animation),
-        menu_action("Next Frame", NextFrame).disabled(!has_animation),
+        .disabled(!animation),
+        menu_action("Next Frame", NextFrame).disabled(!animation),
         MenuItem::separator(),
-        menu_action("Decrease Speed", DecreaseSpeed).disabled(!has_animation),
-        menu_action("Reset Speed", ResetSpeed).disabled(!has_animation),
-        menu_action("Increase Speed", IncreaseSpeed).disabled(!has_animation),
+        menu_action("Decrease Speed", DecreaseSpeed).disabled(!animation),
+        menu_action("Reset Speed", ResetSpeed).disabled(!animation),
+        menu_action("Increase Speed", IncreaseSpeed).disabled(!animation),
         MenuItem::separator(),
         menu_action(
             if state.commands.active_slideshow {
@@ -198,7 +209,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
             },
             ToggleSlideshow,
         )
-        .disabled(!has_folder),
+        .disabled(!folder),
     ];
     if !macos {
         tools_items.push(menu_action("Settings...", Settings));
