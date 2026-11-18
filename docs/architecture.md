@@ -181,8 +181,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 ### 解码、动画与缓存
 
 - **扫描与加载**：`Folder::scan` 在后台执行，用 generation 丢弃过期结果；打开与预加载
-  共用同一个 in-flight 解码任务（按 path + rotation + color mode 去重），
-  导航到正在预加载的文件不会重复解码。
+  共用进程级 in-flight 解码任务（`src/decode_jobs.rs`，按 path + rotation + color mode 去重），
+  多个窗口同时打开/预载同一文件也只解码一次；完成回调跑在 App 上下文，
+  启动任务的窗口关闭后其他窗口的等待者仍会收到结果。
 - **大图**：静态图用 mmap 解码；超过 8 GiB 拒绝。预加载按解码内存计预算
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
 - **缓存上限**：解码邻图缓存在 `AppState` 里由所有窗口共享（`src/document_cache.rs`）；

@@ -2,6 +2,7 @@ pub mod actions;
 pub mod app_menu;
 pub mod app_state;
 mod crash;
+mod decode_jobs;
 mod document_cache;
 pub mod dialogs;
 pub mod frame_bridge;

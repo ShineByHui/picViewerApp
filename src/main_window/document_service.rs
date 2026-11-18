@@ -1,22 +1,9 @@
 use super::*;
 
+use crate::decode_jobs::JobStart;
 use crate::document_cache::SharedDocumentCache;
 
-pub(super) type LoadResult = Result<ImageDocument, ImageError>;
-pub(super) type LoadKey = (PathBuf, u16, ColorSpaceMode);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LoadPurpose {
-    Open,
-    Preload,
-}
-
-/// One in-flight decode. Open and preload both join the same job, so a file
-/// that is already being preloaded is not decoded twice.
-pub(super) struct LoadJob {
-    pub(super) waiters: Vec<oneshot::Sender<LoadResult>>,
-    pub(super) cache_result: bool,
-}
+pub(super) use crate::decode_jobs::{LoadKey, LoadPurpose, LoadResult};
 
 // The probe exists only for the duration of a preload decision.
 #[allow(clippy::large_enum_variant)]
@@ -190,7 +177,6 @@ fn preload_offsets(
 /// owns its budget and the entries it contributed.
 #[derive(Default)]
 pub(super) struct DocumentService {
-    pub(super) load_jobs: HashMap<LoadKey, LoadJob>,
     /// Shared with every other main window.
     pub(super) cache: SharedDocumentCache,
     /// Entity id this window's preload budget is charged to.
@@ -200,10 +186,6 @@ pub(super) struct DocumentService {
     pub(super) current_bytes: u64,
     /// Bytes held by the proxy kept for zoom-out (not the preload cache).
     pub(super) backup_bytes: u64,
-    /// Paths currently probing metadata before a preload decode starts.
-    pub(super) preload_inflight: HashSet<PathBuf>,
-    /// Paths whose preload decode is now running.
-    pub(super) preload_decoding: HashSet<PathBuf>,
     /// EWMA of metadata-probe duration; `None` until one has been measured.
     pub(super) preload_probe_ms: Option<f64>,
     /// EWMA of preload decode duration; `None` until one has completed.
@@ -221,9 +203,9 @@ impl DocumentService {
         service
     }
 
-    /// Metadata probes plus preload decodes currently in flight.
-    pub(super) fn preloads_in_flight(&self) -> usize {
-        self.preload_inflight.len() + self.preload_decoding.len()
+    /// Metadata probes plus preload decodes currently in flight, process-wide.
+    pub(super) fn preloads_in_flight(&self, cx: &Context<MainWindow>) -> usize {
+        cx.global::<AppState>().decode_jobs.preloads_in_flight()
     }
 
     /// Feed one probe duration into the EWMA used to throttle network
@@ -245,10 +227,8 @@ impl DocumentService {
         });
     }
 
-    pub(super) fn has_load_job(&self, path: &Path) -> bool {
-        self.load_jobs
-            .keys()
-            .any(|(job_path, _, _)| job_path == path)
+    pub(super) fn has_load_job(&self, path: &Path, cx: &Context<MainWindow>) -> bool {
+        cx.global::<AppState>().decode_jobs.has_preload_work(path)
     }
 
     /// Take a cached document if rotation and color mode still match.
@@ -384,32 +364,18 @@ impl DocumentService {
         cx: &mut Context<MainWindow>,
     ) -> Option<oneshot::Receiver<LoadResult>> {
         let key = (path.clone(), rotation, mode);
-
-        if let Some(job) = self.load_jobs.get_mut(&key) {
-            if purpose == LoadPurpose::Preload {
-                job.cache_result = true;
-                return None;
-            }
-            let (sender, receiver) = oneshot::channel();
-            job.waiters.push(sender);
-            return Some(receiver);
-        }
-
-        let mut waiters = Vec::new();
-        let receiver = if purpose == LoadPurpose::Open {
-            let (sender, receiver) = oneshot::channel();
-            waiters.push(sender);
-            Some(receiver)
-        } else {
-            None
-        };
-        self.load_jobs.insert(
+        let start = cx.global_mut::<AppState>().decode_jobs.start_or_join(
             key.clone(),
-            LoadJob {
-                waiters,
-                cache_result: purpose == LoadPurpose::Preload,
-            },
+            rotation,
+            mode,
+            purpose,
+            self.owner,
+            current_path,
         );
+        let receiver = match start {
+            JobStart::Joined { receiver } => return receiver,
+            JobStart::Start { receiver } => receiver,
+        };
 
         let background_path = path.clone();
         // The file the user is opening must not queue behind preloads or scans.
@@ -443,31 +409,9 @@ impl DocumentService {
                 }
                 (result, elapsed)
             });
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_this, cx| {
             let (result, elapsed) = task.await;
-            this.update(cx, |this, cx| {
-                let Some(job) = this.service.load_jobs.remove(&key) else {
-                    return;
-                };
-                this.service.preload_decoding.remove(&key.0);
-                if job.cache_result {
-                    this.service.record_preload_decode(elapsed);
-                }
-                if job.cache_result
-                    && mode == color_mode(cx)
-                    && let Ok(document) = &result
-                {
-                    this.service.insert_cache(
-                        document.clone(),
-                        rotation,
-                        current_path.as_deref(),
-                    );
-                }
-                for waiter in job.waiters {
-                    let _ = waiter.send(result.clone());
-                }
-            })
-            .ok();
+            cx.update(|cx| finish_load_job(cx, key, result, elapsed));
         })
         .detach();
 
@@ -483,13 +427,16 @@ impl DocumentService {
         current_path: Option<PathBuf>,
         cx: &mut Context<MainWindow>,
     ) {
-        if self.cache.borrow().contains(&path)
-            || self.preload_inflight.contains(&path)
-            || self.has_load_job(&path)
+        if self.cache.borrow().contains(&path) || self.has_load_job(&path, cx) {
+            return;
+        }
+        if !cx
+            .global_mut::<AppState>()
+            .decode_jobs
+            .begin_probe(&path)
         {
             return;
         }
-        self.preload_inflight.insert(path.clone());
 
         let background_path = path.clone();
         let budget = self.cache_budget;
@@ -533,16 +480,19 @@ impl DocumentService {
 
         cx.spawn(async move |this, cx| {
             let (probe, elapsed) = task.await;
-            this.update(cx, |this, cx| {
+            // The probe marker must clear even if the owning window closed.
+            cx.update(|cx| {
+                cx.global_mut::<AppState>().decode_jobs.finish_probe(&path);
+            });
+            let _ = this.update(cx, |this, cx| {
                 this.service.record_preload_probe(elapsed);
-                this.service.preload_inflight.remove(&path);
                 let PreloadProbe::Decode(meta) = probe else {
                     return;
                 };
                 if this.service.cache_budget == 0 || this.service.cache.borrow().contains(&path) {
                     return;
                 }
-                this.service.preload_decoding.insert(path.clone());
+                cx.global_mut::<AppState>().decode_jobs.begin_decode(&path);
                 this.service.start_load_job(
                     path,
                     rotation,
@@ -552,8 +502,7 @@ impl DocumentService {
                     current_path,
                     cx,
                 );
-            })
-            .ok();
+            });
         })
         .detach();
     }
@@ -597,7 +546,7 @@ impl DocumentService {
             // A network share is a single link; keep the in-flight preload
             // count within the measured plan so it cannot compete with the
             // foreground load.
-            if self.preloads_in_flight() >= plan.in_flight {
+            if self.preloads_in_flight(cx) >= plan.in_flight {
                 break;
             }
             let Some(path) = folder.peek(offset, settings.loop_folders_enabled).cloned() else {
@@ -605,6 +554,50 @@ impl DocumentService {
             };
             self.spawn_preload(path, rotation, mode, current_path.clone(), cx);
         }
+    }
+}
+
+/// Drain a finished process-wide decode: cache it for the owning window when
+/// requested, then hand the result to every waiter. Runs on the app context so
+/// a closed owner window does not strand other windows' receivers.
+fn finish_load_job(
+    cx: &mut gpui_kit::App,
+    key: LoadKey,
+    result: LoadResult,
+    elapsed: Duration,
+) {
+    let Some(job) = cx.global_mut::<AppState>().decode_jobs.complete(&key) else {
+        return;
+    };
+    if job.cache_result {
+        let current_mode = ColorSpaceMode::from_setting(
+            cx.global::<AppState>()
+                .settings()
+                .color_space_conversion,
+        );
+        if job.mode == current_mode
+            && let Ok(document) = &result
+        {
+            let owner = job.owner;
+            let views = cx.global::<AppState>().main_windows.clone();
+            if let Some(view) = views
+                .into_iter()
+                .find(|view| view.entity_id().as_u64() == owner)
+            {
+                let _ = view.update(cx, |window, cx| {
+                    let _ = cx;
+                    window.service.record_preload_decode(elapsed);
+                    window.service.insert_cache(
+                        document.clone(),
+                        job.rotation,
+                        job.current_path.as_deref(),
+                    );
+                });
+            }
+        }
+    }
+    for waiter in job.waiters {
+        let _ = waiter.send(result.clone());
     }
 }
 

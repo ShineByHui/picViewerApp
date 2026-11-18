@@ -9,6 +9,7 @@ use std::{
 use gpui_kit::{AnyWindowHandle, App, Entity, Global};
 
 use crate::{
+    decode_jobs::DecodeJobs,
     document_cache::{DocumentCache, SharedDocumentCache},
     dialogs::{
         about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
@@ -131,6 +132,8 @@ pub struct AppState {
     pub prefs: Preferences,
     /// Decoded neighbours shared by every viewer window.
     pub(crate) documents: SharedDocumentCache,
+    /// In-flight decodes and preload markers shared by every viewer window.
+    pub(crate) decode_jobs: DecodeJobs,
     /// Menu enablement mirrored from the active window.
     pub commands: CommandState,
     /// The crop window is the active surface (mirrored into `commands`).
@@ -160,6 +163,7 @@ impl AppState {
         Self {
             prefs: Preferences::load(),
             documents: Rc::new(RefCell::new(DocumentCache::default())),
+            decode_jobs: DecodeJobs::default(),
             commands: CommandState::default(),
             crop_active: false,
             crop_review: false,
