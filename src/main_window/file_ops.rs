@@ -141,7 +141,8 @@ impl MainWindow {
         self.session.image_size_bytes = 0;
         self.viewport.view = ViewState::default();
         self.viewport.drag = None;
-        self.session.loading = false;
+        self.session.finish_load();
+        self.session.reset_proxy();
         self.chrome.pending_window_resize = false;
         self.publish_menu_state(cx);
         self.refresh_file_info(cx);

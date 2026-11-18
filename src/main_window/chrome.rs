@@ -183,7 +183,7 @@ impl MainWindow {
             let zoom_key = (zoom.to_bits(), scale_factor.to_bits());
             // While the proxy swap is being prepared, scaling the
             // full-resolution document for this zoom would only be discarded.
-            if !self.session.proxy_downgrade && self.resample.last_zoom != Some(zoom_key) {
+            if !self.session.proxy.is_downgrading() && self.resample.last_zoom != Some(zoom_key) {
                 // A new document (last_zoom was reset) builds its first texture
                 // in the background; loads normally prescale it before the
                 // swap, so this only runs when the window changed meanwhile.
@@ -211,7 +211,7 @@ impl MainWindow {
         // before. Its size is never written to the saved geometry. With the
         // setting off the guide page simply fills the current window.
         let idle_empty = self.session.document.is_none()
-            && !self.session.loading
+            && !self.session.is_loading()
             && self.session.image_error.is_none();
         let guide_fixed = settings.guide_fixed_size_enabled && idle_empty;
         if guide_fixed && !self.chrome.guide_active {
@@ -246,7 +246,7 @@ impl MainWindow {
         // counter look like it speeds up and stalls. qView keeps the old title
         // until the pixmap is in place (`waitingOnLoad`); hold it here too, as
         // long as there is a previous image whose title can stay on screen.
-        let waiting_over_previous = self.session.loading
+        let waiting_over_previous = self.session.is_loading()
             && self.session.pending_path.is_some()
             && self.session.document.is_some();
         let title_key = WindowTitleKey {

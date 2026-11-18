@@ -374,7 +374,7 @@ impl MainWindow {
         // bitmaps would be resident at once, and on a slow share the next
         // file's transfer competes with the one being opened. `install_document`
         // schedules the preload as soon as the foreground load finishes.
-        if self.session.loading {
+        if self.session.is_loading() {
             return;
         }
         let settings = app_state::state(cx).settings().clone();
@@ -778,7 +778,7 @@ impl MainWindow {
     /// Whether a decoded document is installed and no load is in flight.
     #[doc(hidden)]
     pub fn image_ready(&self) -> bool {
-        self.session.document.is_some() && !self.session.loading
+        self.session.document.is_some() && !self.session.is_loading()
     }
 
     /// Whether the installed document is a downscaled proxy. Used by UI tests.

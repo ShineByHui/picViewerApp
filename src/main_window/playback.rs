@@ -58,7 +58,7 @@ impl MainWindow {
                 let mut waited_ms = 0u32;
                 loop {
                     let Some((active, loading)) = this
-                        .update(cx, |this, _cx| (this.playback.active, this.session.loading))
+                        .update(cx, |this, _cx| (this.playback.active, this.session.is_loading()))
                         .ok()
                     else {
                         return;
@@ -151,12 +151,12 @@ impl MainWindow {
         // and hold the viewer in the new document's loading state — the stop
         // then feels delayed by a whole decode. Drop it (and any proxy upgrade
         // it triggered) instead of waiting it out.
-        if self.session.loading && self.playback.step_token == Some(self.session.load_token) {
+        if self.session.is_loading() && self.playback.step_token == Some(self.session.load_token) {
             self.session.load_task = None;
             self.session.prescale_task = None;
-            self.session.loading = false;
+            self.session.finish_load();
             self.session.pending_path = None;
-            self.session.proxy_upgrade = None;
+            self.session.reset_proxy();
             self.session.load_token = self.session.load_token.wrapping_add(1);
         }
         self.playback.step_token = None;

@@ -292,7 +292,7 @@ impl MainWindow {
                 ));
             }
             viewport = viewport.child(error_view);
-        } else if self.session.loading || self.resample.awaiting_first {
+        } else if self.session.is_loading() || self.resample.awaiting_first {
             viewport = viewport.child(
                 div()
                     .size_full()
@@ -307,7 +307,7 @@ impl MainWindow {
             viewport = viewport.child(self.render_empty_state(window, cx));
         }
 
-        if self.session.proxy_upgrade.is_some() {
+        if self.session.proxy.is_upgrading() {
             viewport = viewport.child(
                 div()
                     .absolute()

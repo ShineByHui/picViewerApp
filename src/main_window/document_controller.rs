@@ -54,9 +54,7 @@ impl MainWindow {
         // once the new document is installed. Do the same here: only clear the
         // viewer when it has nothing to show in the first place.
         self.session.pending_path = Some(path.clone());
-        self.session.proxy_upgrade = None;
-        self.session.proxy_downgrade = false;
-        self.session.proxy_upgrade_failed = false;
+        self.session.reset_proxy();
         // A prescale for the previous image must not land after this load.
         self.session.prescale_task = None;
         self.set_proxy_backup(None, cx);
@@ -75,11 +73,10 @@ impl MainWindow {
         }
         self.session.image_error = None;
         self.stop_animation(cx);
-        self.session.loading = true;
         self.viewport.drag = None;
         self.chrome.pending_window_resize = false;
         self.session.load_task = None;
-        self.session.load_token = self.session.load_token.wrapping_add(1);
+        self.session.begin_load();
 
         self.request_folder_scan(&path, rescan_folder, cx);
         self.service.preload_mode = settings.preloading_mode;
@@ -459,10 +456,7 @@ impl MainWindow {
     /// Reload a proxied document at full resolution when the current zoom
     /// needs more detail. The proxy stays on screen until the swap.
     pub(super) fn start_proxy_upgrade(&mut self, cx: &mut Context<Self>) {
-        if self.session.loading
-            || self.session.proxy_upgrade.is_some()
-            || self.session.proxy_upgrade_failed
-        {
+        if self.session.is_loading() || self.session.proxy != ProxyMigration::Idle {
             return;
         }
         let Some(document) = &self.session.document else {
@@ -486,7 +480,7 @@ impl MainWindow {
             self.chrome.last_scale_factor,
             cx,
         );
-        self.session.proxy_upgrade = Some((token, rotation));
+        self.session.begin_proxy_upgrade(token, rotation);
 
         let started = Instant::now();
         let background_path = path.clone();
@@ -521,10 +515,9 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let loaded = task.await;
             this.update(cx, |this, cx| {
-                if this.session.proxy_upgrade != Some((token, rotation)) {
+                if !this.session.finish_proxy_upgrade(token, rotation) {
                     return;
                 }
-                this.session.proxy_upgrade = None;
                 match loaded {
                     Ok((document, mut prescaled)) => {
                         if this.session.load_token != token
@@ -570,7 +563,7 @@ impl MainWindow {
                         cx.notify();
                     }
                     Err(error) => {
-                        this.session.proxy_upgrade_failed = true;
+                        this.session.proxy_upgrade_failed();
                         crate::log_warn!(
                             "could not reload full resolution for {}: {error}",
                             path.display()
@@ -594,7 +587,7 @@ impl MainWindow {
         pixel_ratio: f32,
         cx: &mut Context<Self>,
     ) {
-        if self.session.proxy_downgrade {
+        if self.session.proxy.is_downgrading() {
             return;
         }
         let (plan, frame) = {
@@ -620,7 +613,7 @@ impl MainWindow {
             return;
         };
         let token = self.session.load_token;
-        self.session.proxy_downgrade = true;
+        self.session.begin_proxy_downgrade(token);
         let task = cx
             .background_executor()
             .spawn_with_priority(Priority::High, async move {
@@ -647,11 +640,11 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let prescaled = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.session.load_token != token {
-                    this.session.proxy_downgrade = false;
+                if this.session.load_token != token
+                    || !this.session.finish_proxy_downgrade(token)
+                {
                     return;
                 }
-                this.session.proxy_downgrade = false;
                 // The user may have zoomed back in while the proxy scaled.
                 let current = this.viewport.view.scale * this.chrome.last_scale_factor;
                 let still_out = this
@@ -795,7 +788,7 @@ impl MainWindow {
     ) {
         self.session.pending_path = None;
         self.session.prescale_task = None;
-        self.session.proxy_downgrade = false;
+        self.session.reset_proxy();
         self.session.origin = Some(DocumentOrigin::Memory {
             name: name.clone(),
             source,
@@ -807,11 +800,9 @@ impl MainWindow {
             self.session.image_size_bytes = 0;
             self.viewport.view = ViewState::default();
         }
-        self.session.loading = true;
         self.session.image_error = None;
         self.stop_animation(cx);
-        self.session.load_token = self.session.load_token.wrapping_add(1);
-        let token = self.session.load_token;
+        let token = self.session.begin_load();
         let mode = color_mode(cx);
         let path_hint = PathBuf::from(&name);
         let task = cx.background_executor().spawn(async move {
@@ -924,6 +915,7 @@ impl MainWindow {
     /// changed meanwhile the texture is dropped and the first render rebuilds
     /// it in the background behind the loading state.
     fn install_document(&mut self, document: ImageDocument, cx: &mut Context<Self>) {
+        self.session.begin_install();
         let Some(plan) = self.first_frame_plan(&document, cx) else {
             self.commit_document(document, None, cx);
             return;
@@ -1101,7 +1093,7 @@ impl MainWindow {
         self.viewport.view = ViewState::default();
         self.chrome.pending_window_resize = self.should_resize_window(cx);
         self.chrome.first_image_loaded = true;
-        self.session.loading = false;
+        self.session.finish_load();
         self.trim_cache();
         // qView adds the loaded image to its cache too, so the neighbour behind
         // the cursor is a cache hit on the next step instead of a re-decode.
@@ -1160,7 +1152,7 @@ impl MainWindow {
         // A superseded or aborted load must not replace the image on screen
         // with an error screen; that path is only used when the job vanished.
         if error.kind() == ImageErrorKind::Cancelled {
-            self.session.loading = false;
+            self.session.finish_load();
             self.session.pending_path = None;
             self.publish_menu_state(cx);
             cx.notify();
@@ -1175,7 +1167,7 @@ impl MainWindow {
             .unwrap_or_default();
         crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();
-        self.session.loading = false;
+        self.session.finish_load();
         if let Some(previous) = self.session.document.take() {
             release_images(gpu_all(previous.render_images()), cx);
         }
