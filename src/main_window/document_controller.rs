@@ -26,6 +26,19 @@ struct FirstFramePlan {
 }
 
 impl MainWindow {
+    /// Synchronously load an image for the headless snapshot example, where
+    /// the first render must already have the picture installed.
+    #[cfg(feature = "snapshot")]
+    pub fn set_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = self.prepare_open(path, true, cx);
+        let token = self.session.load_token;
+        let mode = color_mode(cx);
+        let rotation = self.session.rotation;
+        let result =
+            ImageDocument::load_with(&path, mode).and_then(|document| document.rotated(rotation));
+        self.finish_load(path, token, rotation, result, cx);
+    }
+
     fn prepare_open(
         &mut self,
         path: PathBuf,
