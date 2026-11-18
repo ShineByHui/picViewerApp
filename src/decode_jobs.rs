@@ -6,7 +6,7 @@
 //! its job is still running does not strand another window's waiter.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
 };
 
@@ -53,8 +53,9 @@ pub(crate) struct DecodeJobs {
     probes: HashSet<PathBuf>,
     /// Paths whose preload decode is queued/running.
     decodes: HashSet<PathBuf>,
-    /// Finished decodes per path, for multi-window regression tests.
-    completed: HashMap<PathBuf, u64>,
+    /// Recent finished decodes per path, for multi-window regression tests.
+    /// Bounded so a long browsing session does not retain every path.
+    completed: VecDeque<(PathBuf, u64)>,
 }
 
 impl DecodeJobs {
@@ -104,13 +105,28 @@ impl DecodeJobs {
         self.decodes.remove(&key.0);
         let job = self.jobs.remove(key);
         if job.is_some() {
-            *self.completed.entry(key.0.clone()).or_default() += 1;
+            if let Some((_, count)) = self
+                .completed
+                .iter_mut()
+                .find(|(candidate, _)| candidate == &key.0)
+            {
+                *count += 1;
+            } else {
+                self.completed.push_back((key.0.clone(), 1));
+                while self.completed.len() > 64 {
+                    self.completed.pop_front();
+                }
+            }
         }
         job
     }
 
     pub(crate) fn completed_count(&self, path: &Path) -> u64 {
-        self.completed.get(path).copied().unwrap_or(0)
+        self.completed
+            .iter()
+            .find(|(candidate, _)| candidate == path)
+            .map(|(_, count)| *count)
+            .unwrap_or(0)
     }
 
     pub(crate) fn begin_probe(&mut self, path: &Path) -> bool {
