@@ -139,7 +139,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - 语言切换：`OptionsDialog::apply` 调用 `i18n::init` 换表，重建原生菜单并
   `refresh_windows()`；所有标签在下一帧按新语言重新查表，各对话框在 render 里检测语言变化后
   同步自己的窗口标题（标题只在创建时设置，不像标签那样每帧重查）。
-- 对话框通过 `raise_existing` / 存储 handle 复用；显示统一走 `defer_show`。
+- 对话框统一走 `windows/dialogs.rs` 的 `reuse_dialog` / `open_dialog`：
+  复用前探测句柄存活（macOS 隐藏、Windows/Linux 销毁），新开、缓存句柄、blocker 登记与
+  `defer_show` 在一个入口完成；需要模态的对话框用 `block` 标志或 `LiveDialog::block`。
 
 ### 进程级状态与初始化顺序
 

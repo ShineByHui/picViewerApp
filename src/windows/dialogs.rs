@@ -42,26 +42,83 @@ fn remember_dialog<T: 'static>(
     slot.view = view;
 }
 
-pub fn open_options_window(cx: &mut App) {
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.options) {
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
-        if !visible {
-            view.update(cx, |this, cx| this.reload(cx));
+/// A cached dialog window that is still alive, plus whether it is on screen.
+struct LiveDialog<T> {
+    window: AnyWindowHandle,
+    view: Entity<T>,
+    visible: bool,
+}
+
+impl<T: 'static> LiveDialog<T> {
+    fn block(&self, cx: &mut App) {
+        crate::windows::mark_dialog_blocker(cx, self.window.window_id(), true);
+    }
+}
+
+fn reuse_dialog<T: 'static>(
+    cx: &mut App,
+    slot: impl Fn(&mut AppState) -> &mut DialogSlot<T>,
+) -> Option<LiveDialog<T>> {
+    let (window, view) = take_live_dialog(cx, slot)?;
+    let visible = window
+        .update(cx, |_, window, _| window.is_visible())
+        .unwrap_or(false);
+    Some(LiveDialog {
+        window,
+        view,
+        visible,
+    })
+}
+
+/// Open a new dialog window, remember it for reuse, and show it.
+///
+/// Dismissed dialogs are rebuilt through this path on Windows/Linux, where
+/// closing really destroys the window; on macOS the same slot is re-shown by
+/// [`reuse_dialog`] because the window is only hidden.
+fn open_dialog<T: 'static + gpui_kit::Render>(
+    cx: &mut App,
+    slot: impl Fn(&mut AppState) -> &mut DialogSlot<T>,
+    options: WindowOptions,
+    label: &'static str,
+    block: bool,
+    maximize: bool,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<T>,
+) {
+    match gpui_kit::open_window(options, cx, build) {
+        Ok((handle, view)) => {
+            remember_dialog(cx, slot, handle, Some(view));
+            if block {
+                crate::windows::mark_dialog_blocker(cx, handle.window_id(), true);
+            }
+            if maximize {
+                defer_show_maximized(handle, cx);
+            } else {
+                defer_show(handle, cx);
+            }
         }
-        defer_show(window, cx);
+        Err(error) => crate::log_error!("could not open {label} window: {error:?}"),
+    }
+}
+
+pub fn open_options_window(cx: &mut App) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.options) {
+        if !dialog.visible {
+            dialog.view.update(cx, |this, cx| this.reload(cx));
+        }
+        defer_show(dialog.window, cx);
         return;
     }
 
     let options = dialog_options("Settings", 640., 530., cx);
-    match gpui_kit::open_window(options, cx, |_, cx| cx.new(OptionsDialog::new)) {
-        Ok((handle, view)) => {
-            remember_dialog(cx, |state| &mut state.dialogs.options, handle, Some(view));
-            defer_show(handle, cx);
-        }
-        Err(error) => crate::log_error!("could not open Settings window: {error:?}"),
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.options,
+        options,
+        "Settings",
+        false,
+        false,
+        |_, cx| cx.new(OptionsDialog::new),
+    );
 }
 /// Show the "Save Image As" options dialog for `document`.
 ///
@@ -76,17 +133,14 @@ pub fn open_export_window(
     name_suffix: Option<&'static str>,
     after_export: Option<crate::windows::ExportCompletion>,
 ) {
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.export) {
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.export) {
         // A crop window's Save As is waiting on this dialog; resetting it for
         // another document would drop the callback and never install the crop.
-        if visible && view.read(cx).has_pending_completion() {
-            defer_show(window, cx);
+        if dialog.visible && dialog.view.read(cx).has_pending_completion() {
+            defer_show(dialog.window, cx);
             return;
         }
-        view.update(cx, |this, cx| {
+        dialog.view.update(cx, |this, cx| {
             this.reset(
                 document,
                 source,
@@ -97,32 +151,35 @@ pub fn open_export_window(
                 cx,
             )
         });
-        crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
-        defer_show(window, cx);
+        dialog.block(cx);
+        defer_show(dialog.window, cx);
         return;
     }
 
     let options = dialog_options("Export Image", 480., 300., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| {
-            let mut dialog = ExportDialog::new(cx);
-            dialog.reset(
-                document,
-                source,
-                frame,
-                rotation,
-                name_suffix,
-                after_export,
-                cx,
-            );
-            dialog
-        })
-    });
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.export, handle, Some(view));
-        crate::windows::mark_dialog_blocker(cx, handle.window_id(), true);
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.export,
+        options,
+        "Export Image",
+        true,
+        false,
+        |_, cx| {
+            cx.new(move |cx| {
+                let mut dialog = ExportDialog::new(cx);
+                dialog.reset(
+                    document,
+                    source,
+                    frame,
+                    rotation,
+                    name_suffix,
+                    after_export,
+                    cx,
+                );
+                dialog
+            })
+        },
+    );
 }
 
 pub(super) fn dialog_options(
@@ -242,28 +299,36 @@ fn dialog_window_alive(handle: gpui_kit::AnyWindowHandle, cx: &mut App) -> bool 
     handle.update(cx, |_, _, _| {}).is_ok()
 }
 pub fn open_welcome_window(cx: &mut App) {
-    if let Some((window, _)) = take_live_dialog(cx, |state| &mut state.dialogs.welcome) {
-        defer_show(window, cx);
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.welcome) {
+        defer_show(dialog.window, cx);
         return;
     }
     let options = dialog_options("Welcome", 432., 310., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(WelcomeDialog::new));
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.welcome, handle, Some(view));
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.welcome,
+        options,
+        "Welcome",
+        false,
+        false,
+        |_, cx| cx.new(WelcomeDialog::new),
+    );
 }
 pub fn open_about_window(cx: &mut App) {
-    if let Some((window, _)) = take_live_dialog(cx, |state| &mut state.dialogs.about) {
-        defer_show(window, cx);
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.about) {
+        defer_show(dialog.window, cx);
         return;
     }
     let options = dialog_options("About", 380., 320., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(AboutDialog::new));
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.about, handle, Some(view));
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.about,
+        options,
+        "About",
+        false,
+        false,
+        |_, cx| cx.new(AboutDialog::new),
+    );
 }
 pub fn open_crop_window(
     cx: &mut App,
@@ -273,14 +338,11 @@ pub fn open_crop_window(
     rotation: u16,
     scale_factor: f32,
 ) {
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.crop) {
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.crop) {
         // A visible crop window belongs to the main window the user is
         // editing in; opening Crop elsewhere must not discard that session.
-        if visible && !view.read(cx).is_bound_to(&main) {
-            defer_show_maximized(window, cx);
+        if dialog.visible && !dialog.view.read(cx).is_bound_to(&main) {
+            defer_show_maximized(dialog.window, cx);
             let message_window = cx.global::<AppState>().dialogs.message.window;
             let message_visible = message_window
                 .and_then(|handle| handle.update(cx, |_, window, _| window.is_visible()).ok())
@@ -291,82 +353,90 @@ pub fn open_crop_window(
             }
             return;
         }
-        view.update(cx, |this, cx| {
+        dialog.view.update(cx, |this, cx| {
             this.reset(main, document, token, rotation, scale_factor, cx)
         });
-        defer_show_maximized(window, cx);
+        defer_show_maximized(dialog.window, cx);
         return;
     }
     let (width, height) = crate::dialogs::crop::crop_window_size(&document);
     let options = maximized_dialog_options("Crop", width, height, cx);
-    let opened = gpui_kit::open_window(options, cx, move |_, cx| {
-        cx.new(move |cx| CropWindow::new(main, document, token, rotation, scale_factor, cx))
-    });
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.crop, handle, Some(view));
-        defer_show_maximized(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.crop,
+        options,
+        "Crop",
+        false,
+        true,
+        move |_, cx| {
+            cx.new(move |cx| CropWindow::new(main, document, token, rotation, scale_factor, cx))
+        },
+    );
 }
 
 pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.prompt) {
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
-        if !visible {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.prompt) {
+        if !dialog.visible {
             let file_name = file_name.clone();
             let path = path.clone();
-            view.update(cx, |this, cx| this.reset_rename(path, file_name, cx));
+            dialog
+                .view
+                .update(cx, |this, cx| this.reset_rename(path, file_name, cx));
         }
-        defer_show(window, cx);
+        defer_show(dialog.window, cx);
         return;
     }
     let options = dialog_options("Rename...", 380., 140., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| PromptDialog::rename(path, file_name, cx))
-    });
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.prompt, handle, Some(view));
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.prompt,
+        options,
+        "Rename",
+        false,
+        false,
+        |_, cx| cx.new(move |cx| PromptDialog::rename(path, file_name, cx)),
+    );
 }
 pub fn open_open_url_window(cx: &mut App) {
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.prompt) {
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
-        if !visible {
-            view.update(cx, |this, cx| this.reset_open_url(cx));
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.prompt) {
+        if !dialog.visible {
+            dialog.view.update(cx, |this, cx| this.reset_open_url(cx));
         }
-        defer_show(window, cx);
+        defer_show(dialog.window, cx);
         return;
     }
     let options = dialog_options("Open URL...", 430., 140., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(PromptDialog::open_url));
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.prompt, handle, Some(view));
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.prompt,
+        options,
+        "Open URL",
+        false,
+        false,
+        |_, cx| cx.new(PromptDialog::open_url),
+    );
 }
 pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
     let apps = crate::platform::current().list_open_with_apps(&path, None);
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.open_with) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.open_with) {
         let apps = apps.clone();
         let path = path.clone();
-        view.update(cx, |this, cx| this.reset(apps, path, cx));
-        defer_show(window, cx);
+        dialog.view.update(cx, |this, cx| this.reset(apps, path, cx));
+        defer_show(dialog.window, cx);
         return;
     }
     let options = dialog_options("Open With", 460., 380., cx);
-    let apps_for_new = apps.clone();
-    let path_for_new = path.clone();
-    let opened = gpui_kit::open_window(options, cx, move |_, cx| {
-        cx.new(move |cx| OpenWithDialog::new(apps_for_new.clone(), path_for_new.clone(), cx))
-    });
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.open_with, handle, Some(view));
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.open_with,
+        options,
+        "Open With",
+        false,
+        false,
+        move |_, cx| {
+            cx.new(move |cx| OpenWithDialog::new(apps.clone(), path.clone(), cx))
+        },
+    );
 }
 pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, permanent: bool) {
     let platform = crate::platform::current();
@@ -389,40 +459,41 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         platform.move_to_trash_label()
     };
 
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.message) {
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
-        if visible {
-            defer_show(window, cx);
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.message) {
+        if dialog.visible {
+            defer_show(dialog.window, cx);
             return;
         }
         let message = message.clone();
         let checkbox = checkbox.clone();
         let path = path.clone();
-        let _ = window.update(cx, |_, window, _| {
+        let _ = dialog.window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Delete"))
         });
-        view.update(cx, |this, cx| {
+        dialog.view.update(cx, |this, cx| {
             this.reset(message, checkbox, confirm, cx);
             this.set_delete_action(path, permanent);
         });
-        defer_show(window, cx);
+        defer_show(dialog.window, cx);
         return;
     }
 
     let options = dialog_options("Delete", 430., 162., cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| {
-            let mut dialog = MessageDialog::new(message, checkbox, confirm, cx);
-            dialog.set_delete_action(path, permanent);
-            dialog
-        })
-    });
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.message, handle, Some(view));
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.message,
+        options,
+        "Delete",
+        false,
+        false,
+        |_, cx| {
+            cx.new(move |cx| {
+                let mut dialog = MessageDialog::new(message, checkbox, confirm, cx);
+                dialog.set_delete_action(path, permanent);
+                dialog
+            })
+        },
+    );
 }
 /// Ask whether an existing file may be overwritten, then run `action` on Yes.
 pub fn open_replace_confirmation(
@@ -511,42 +582,42 @@ fn open_confirm(
     confirm: &'static str,
     action: impl FnOnce(&mut App) + 'static,
 ) {
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.message) {
-        let visible = window
-            .update(cx, |_, window, _| window.is_visible())
-            .unwrap_or(false);
-        if visible {
-            crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
-            defer_show(window, cx);
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.message) {
+        if dialog.visible {
+            dialog.block(cx);
+            defer_show(dialog.window, cx);
             return;
         }
         let window_height = message_window_height(&message, 430.);
-        let _ = window.update(cx, |_, window, _| {
+        let _ = dialog.window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t(title));
             window.resize(size(px(430.), px(window_height)));
         });
-        view.update(cx, |this, cx| {
+        dialog.view.update(cx, |this, cx| {
             this.reset(message, None, confirm, cx);
             this.set_confirm_action(action);
         });
-        crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
-        defer_show(window, cx);
+        dialog.block(cx);
+        defer_show(dialog.window, cx);
         return;
     }
 
     let options = dialog_options(title, 430., message_dialog_height(&message, 430.), cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| {
-            let mut dialog = MessageDialog::new(message, None, confirm, cx);
-            dialog.set_confirm_action(action);
-            dialog
-        })
-    });
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.message, handle, Some(view));
-        crate::windows::mark_dialog_blocker(cx, handle.window_id(), true);
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.message,
+        options,
+        title,
+        true,
+        false,
+        |_, cx| {
+            cx.new(move |cx| {
+                let mut dialog = MessageDialog::new(message, None, confirm, cx);
+                dialog.set_confirm_action(action);
+                dialog
+            })
+        },
+    );
 }
 
 /// Show a simple OK-only error dialog, reusing the message window slot.
@@ -558,28 +629,30 @@ pub fn open_alert(cx: &mut App, message: impl ToString) {
 /// in the browser (used by the update check).
 pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<String>) {
     let message = message.to_string();
-    if let Some((window, view)) = take_live_dialog(cx, |state| &mut state.dialogs.message) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.message) {
         let window_height = message_window_height(&message, 460.);
-        let _ = window.update(cx, |_, window, _| {
+        let _ = dialog.window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Error"));
             window.resize(size(px(460.), px(window_height)));
         });
-        view.update(cx, |this, cx| {
-            this.reset_alert_with_link(message.clone(), link.clone(), cx)
-        });
-        crate::windows::mark_dialog_blocker(cx, window.window_id(), true);
-        defer_show(window, cx);
+        dialog
+            .view
+            .update(cx, |this, cx| this.reset_alert_with_link(message.clone(), link.clone(), cx));
+        dialog.block(cx);
+        defer_show(dialog.window, cx);
         return;
     }
 
     let options = dialog_options("Error", 460., message_dialog_height(&message, 460.), cx);
-    let opened = gpui_kit::open_window(options, cx, |_, cx| {
-        cx.new(move |cx| MessageDialog::new_alert_with_link(message, link, cx))
-    });
-    if let Ok((handle, view)) = opened {
-        remember_dialog(cx, |state| &mut state.dialogs.message, handle, Some(view));
-        defer_show(handle, cx);
-    }
+    open_dialog(
+        cx,
+        |state| &mut state.dialogs.message,
+        options,
+        "Error",
+        false,
+        false,
+        |_, cx| cx.new(move |cx| MessageDialog::new_alert_with_link(message, link, cx)),
+    );
 }
 
 /// Estimated content height for a wrapped message at `width`, before the
