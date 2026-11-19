@@ -846,6 +846,38 @@ mod tests {
     }
 
     #[test]
+    fn clearing_one_window_cache_keeps_another_windows_pinned_document() {
+        let (path, document) = demo_document();
+        let mode = document.color_mode;
+        let cache = Rc::new(RefCell::new(crate::document_cache::DocumentCache::default()));
+        let mut first = DocumentService::new(cache.clone(), 1);
+        first.cache_budget = 1 << 40;
+        let first_pin = first
+            .insert_current_cache(&document, 0)
+            .expect("first window pins the document");
+
+        let mut second = DocumentService::new(cache.clone(), 2);
+        let pinned = second
+            .take_cached(&path, 0, mode)
+            .expect("second window shares the entry");
+        let bytes = cache.borrow().bytes();
+
+        first.clear_cache();
+        assert!(
+            cache.borrow().contains_path(&path),
+            "the other window's pinned entry must survive"
+        );
+        assert_eq!(cache.borrow().bytes(), bytes);
+
+        drop(first_pin);
+        drop(pinned);
+        drop(second);
+        first.clear_cache();
+        assert!(!cache.borrow().contains_path(&path));
+        assert_eq!(cache.borrow().bytes(), 0);
+    }
+
+    #[test]
     fn pinned_current_document_is_counted_by_the_cache() {
         let (_, document) = demo_document();
         let bytes = document.memory_estimate();
