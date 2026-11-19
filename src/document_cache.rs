@@ -11,6 +11,7 @@ use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
+    time::SystemTime,
 };
 
 use crate::image_document::{ColorSpaceMode, ImageDocument};
@@ -20,15 +21,27 @@ pub(crate) struct DocumentKey {
     path: PathBuf,
     rotation: u16,
     mode: ColorSpaceMode,
+    size: u64,
+    modified: Option<SystemTime>,
 }
 
 impl DocumentKey {
-    pub(crate) fn new(path: impl Into<PathBuf>, rotation: u16, mode: ColorSpaceMode) -> Self {
+    fn from_document(
+        path: impl Into<PathBuf>,
+        rotation: u16,
+        document: &ImageDocument,
+    ) -> Self {
         Self {
             path: path.into(),
             rotation,
-            mode,
+            mode: document.color_mode,
+            size: document.meta.file_size,
+            modified: document.meta.modified,
         }
+    }
+
+    fn base_matches(&self, path: &Path, rotation: u16, mode: ColorSpaceMode) -> bool {
+        self.path == path && self.rotation == rotation && self.mode == mode
     }
 }
 
@@ -81,7 +94,12 @@ impl DocumentCache {
         rotation: u16,
         mode: ColorSpaceMode,
     ) -> Option<(ImageDocument, DocumentKey, u64)> {
-        let key = DocumentKey::new(path.to_path_buf(), rotation, mode);
+        let key = self
+            .entries
+            .keys()
+            .filter(|key| key.base_matches(path, rotation, mode))
+            .max_by_key(|key| (key.modified, key.size))
+            .cloned()?;
         let entry = self.entries.get_mut(&key)?;
         entry.pins = entry.pins.saturating_add(1);
         Some((entry.document.clone(), key, entry.id))
@@ -98,7 +116,7 @@ impl DocumentCache {
         document: ImageDocument,
         pin: bool,
     ) -> Option<(u64, DocumentKey, u64)> {
-        let key = DocumentKey::new(path, rotation, document.color_mode);
+        let key = DocumentKey::from_document(path, rotation, &document);
         if let Some(entry) = self.entries.get(&key)
             && entry.pins > 0
             && !pin
@@ -138,13 +156,14 @@ impl DocumentCache {
         bytes
     }
 
-    /// Force-remove every rotation/mode variant of one path.
-    pub(crate) fn remove_path(&mut self, path: &Path) -> u64 {
+    /// Remove unpinned versions of one path; a displayed old version stays
+    /// pinned until its owner releases the lease.
+    pub(crate) fn remove_unpinned_path(&mut self, path: &Path) -> u64 {
         let keys: Vec<DocumentKey> = self
             .entries
-            .keys()
-            .filter(|key| key.path == path)
-            .cloned()
+            .iter()
+            .filter(|(key, entry)| key.path == path && entry.pins == 0)
+            .map(|(key, _)| key.clone())
             .collect();
         let mut released: u64 = 0;
         for key in keys {
@@ -391,17 +410,69 @@ mod tests {
     }
 
     #[test]
-    fn force_remove_path_drops_pinned_variants() {
-        let document = demo_document();
+    fn file_versions_coexist_and_take_prefers_the_newest() {
+        use image::{ImageBuffer, Rgba};
+
+        let dir = std::env::temp_dir().join(format!(
+            "picviewer-cache-version-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image_path = dir.join("versioned.png");
+        ImageBuffer::from_pixel(2, 2, Rgba([200u8, 0, 0, 255]))
+            .save(&image_path)
+            .unwrap();
+        let old = ImageDocument::load(&image_path).unwrap();
+        ImageBuffer::from_pixel(4, 3, Rgba([0u8, 0, 200, 255]))
+            .save(&image_path)
+            .unwrap();
+        let fresh = ImageDocument::load(&image_path).unwrap();
+
         let mut cache = DocumentCache::default();
         cache
-            .insert(1, path("force.jpg"), 0, document.clone(), true)
+            .insert(1, image_path.clone(), 0, old, false)
             .unwrap();
         cache
-            .insert(1, path("force.jpg"), 90, document.clone(), true)
+            .insert(1, image_path.clone(), 0, fresh, false)
             .unwrap();
-        let released = cache.remove_path(&path("force.jpg"));
-        assert_eq!(released, document.memory_estimate() * 2);
-        assert!(!cache.contains_path(&path("force.jpg")));
+        assert_eq!(cache.len(), 2, "both file versions stay cached");
+
+        let (taken, _, _) = cache
+            .take_matching(&image_path, 0, demo_document().color_mode)
+            .expect("cache hit");
+        assert_eq!((taken.meta.width, taken.meta.height), (4, 3));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remove_unpinned_path_keeps_pinned_variants() {
+        let document = demo_document();
+        let cache = Rc::new(RefCell::new(DocumentCache::default()));
+        let (_, key, id) = cache
+            .borrow_mut()
+            .insert(1, path("old-version.jpg"), 0, document.clone(), true)
+            .unwrap();
+        let pin = CachePin::new(cache.clone(), key, id);
+        cache
+            .borrow_mut()
+            .insert(1, path("old-version.jpg"), 90, document, false)
+            .unwrap();
+
+        cache
+            .borrow_mut()
+            .remove_unpinned_path(&path("old-version.jpg"));
+        assert!(
+            cache.borrow().contains_path(&path("old-version.jpg")),
+            "the pinned old version must stay"
+        );
+        drop(pin);
+        cache
+            .borrow_mut()
+            .remove_unpinned_path(&path("old-version.jpg"));
+        assert!(!cache.borrow().contains_path(&path("old-version.jpg")));
     }
 }

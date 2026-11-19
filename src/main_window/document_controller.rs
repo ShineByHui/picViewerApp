@@ -733,8 +733,7 @@ impl MainWindow {
                 if file_matches(&path, expected_size, expected_modified) {
                     self.finish_load(path, token, rotation, Ok(document), cx);
                 } else {
-                    self.service.discard_pending_pin();
-                    self.service.remove_cached(&path);
+                    self.service.discard_pending_entry();
                     self.start_load(path, token, rotation, cx);
                 }
                 return;
@@ -757,8 +756,7 @@ impl MainWindow {
                     if unchanged {
                         this.finish_load(path, token, rotation, Ok(document), cx);
                     } else {
-                        this.service.discard_pending_pin();
-                        this.service.remove_cached(&path);
+                        this.service.discard_pending_entry();
                         this.start_load(path, token, rotation, cx);
                     }
                 })

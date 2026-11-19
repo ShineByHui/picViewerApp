@@ -184,6 +184,9 @@ pub(super) struct DocumentService {
     pub(super) cache_budget: u64,
     /// Pin for a document taken from the cache, not yet committed.
     pending_pin: Option<CachePin>,
+    /// Cache key selected for a pending open, kept so a stale version can be
+    /// removed without touching another window's variants.
+    pending_key: Option<crate::document_cache::DocumentKey>,
     /// Pin for the displayed document; when set, the cache owns its bytes.
     current_pin: Option<CachePin>,
     /// Pin for the proxy kept for zoom-out.
@@ -252,12 +255,13 @@ impl DocumentService {
             .cache
             .borrow_mut()
             .take_matching(path, rotation, mode)?;
+        self.pending_key = Some(key.clone());
         self.pending_pin = Some(CachePin::new(self.cache.clone(), key, id));
         Some(document)
     }
 
     pub(super) fn remove_cached(&mut self, path: &Path) {
-        let bytes = self.cache.borrow_mut().remove_path(path);
+        let bytes = self.cache.borrow_mut().remove_unpinned_path(path);
         subtract_global_cache(bytes);
     }
 
@@ -287,9 +291,21 @@ impl DocumentService {
 
     pub(super) fn discard_pending_pin(&mut self) {
         self.pending_pin = None;
+        self.pending_key = None;
+    }
+
+    /// Drop the pending lease and remove the exact cache version that failed
+    /// the file-identity check. Other versions/rotations stay available.
+    pub(super) fn discard_pending_entry(&mut self) {
+        self.pending_pin = None;
+        if let Some(key) = self.pending_key.take() {
+            let bytes = self.cache.borrow_mut().remove(&key);
+            subtract_global_cache(bytes);
+        }
     }
 
     pub(super) fn take_pending_pin(&mut self) -> Option<CachePin> {
+        self.pending_key = None;
         self.pending_pin.take()
     }
 

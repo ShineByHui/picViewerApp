@@ -190,11 +190,12 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
 - **缓存上限**：解码邻图缓存在 `AppState` 里由所有窗口共享（`src/document_cache.rs`）；
   条目记录预加载它的窗口，按该窗口的模式预算与 32 条上限裁剪，再加进程级 2 GiB 上限。
-  条目按 path + rotation + color mode 分条存储，不同窗口可以各自显示不同朝向；
+  条目按 path + rotation + color mode + size/mtime 分条存储，不同窗口可以各自显示不同朝向，
+  同一路径的旧文件版本可以和新版本共存；
   窗口打开时用 `CachePin` 租约固定条目并 clone 文档，显示中的条目不会被 LRU 淘汰，
   多个窗口可同时复用同一份像素；缓存负责 pinned 条目的字节记账，窗口的 current/backup
-  计 0，租约释放后条目重新参与淘汰。`clear_cache` 只清 unpinned 条目；文件 size/mtime
-  变化或 Reload 才用 `remove_path` 强制丢弃该路径的所有变体。窗口关闭不会清空共享缓存。单个预加载文档可以占满
+  计 0，租约释放后条目重新参与淘汰。`clear_cache` 只清 unpinned 条目；文件失配时只移除选中的旧版本，
+  Reload 只清该路径的 unpinned 版本，pinned 的旧版本留到租约释放。窗口关闭不会清空共享缓存。单个预加载文档可以占满
   窗口预算（相机原图常超过预算的一半），否则会解码后立即丢弃、每次调度都重来一遍。
 - **纹理生命周期**：GPUI 的 `img()` 会把 `RenderImage` 常驻在窗口 sprite atlas 中，仅丢弃
   `Arc` 只释放 CPU 缓冲，不释放显存。换图、换缩放、动画帧淘汰、释放代理备份时都要调用
