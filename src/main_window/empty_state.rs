@@ -313,7 +313,10 @@ impl MainWindow {
                 if let Some(image) = self
                     .empty_state
                     .thumbs
-                    .get(&ThumbKey::new(&path, thumb_device, thumb_device))
+                    .get(
+                        self.empty_state.owner,
+                        &ThumbKey::new(&path, thumb_device, thumb_device),
+                    )
                 {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.

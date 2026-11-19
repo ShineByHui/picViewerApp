@@ -55,7 +55,8 @@ fn image_bytes(image: &Arc<RenderImage>) -> u64 {
 }
 
 struct ThumbEntry {
-    owner: u64,
+    /// Every window currently displaying this tile.
+    owners: HashSet<u64>,
     modified: SystemTime,
     image: Arc<RenderImage>,
     bytes: u64,
@@ -86,12 +87,13 @@ struct ThumbnailState {
 }
 
 impl ThumbnailCache {
-    pub(crate) fn get(&self, key: &ThumbKey) -> Option<Arc<RenderImage>> {
+    pub(crate) fn get(&self, owner: u64, key: &ThumbKey) -> Option<Arc<RenderImage>> {
         let mut state = self.state.borrow_mut();
         let image = state.images.get(key).map(|entry| entry.image.clone())?;
         let stamp = next_stamp(&mut state);
         if let Some(entry) = state.images.get_mut(key) {
             entry.last_used = stamp;
+            entry.owners.insert(owner);
         }
         Some(image)
     }
@@ -239,13 +241,23 @@ impl ThumbnailCache {
         let stale: Vec<ThumbKey> = state
             .images
             .iter()
-            .filter(|(key, entry)| entry.owner == owner && !keep(key))
+            .filter(|(key, entry)| entry.owners.contains(&owner) && !keep(key))
             .map(|(key, _)| key.clone())
             .collect();
-        stale
-            .into_iter()
-            .filter_map(|key| remove_entry(&mut state, &key))
-            .collect()
+        let mut released = Vec::new();
+        for key in stale {
+            let empty = {
+                let Some(entry) = state.images.get_mut(&key) else {
+                    continue;
+                };
+                entry.owners.remove(&owner);
+                entry.owners.is_empty()
+            };
+            if empty && let Some(image) = remove_entry(&mut state, &key) {
+                released.push(image);
+            }
+        }
+        released
     }
 
     pub(crate) fn retain_failures_owner(
@@ -266,19 +278,29 @@ impl ThumbnailCache {
             .retain(|_, (candidate, _)| *candidate != owner);
     }
 
-    /// Drop every entry, pending marker and failure belonging to `owner`.
+    /// Stop one window's interest in its tiles. A tile still referenced by
+    /// another window stays cached; only an empty owner set removes it.
     pub(crate) fn clear_owner(&self, owner: u64) -> Vec<Arc<RenderImage>> {
         let mut state = self.state.borrow_mut();
         let keys: Vec<ThumbKey> = state
             .images
             .iter()
-            .filter(|(_, entry)| entry.owner == owner)
+            .filter(|(_, entry)| entry.owners.contains(&owner))
             .map(|(key, _)| key.clone())
             .collect();
-        let images = keys
-            .into_iter()
-            .filter_map(|key| remove_entry(&mut state, &key))
-            .collect();
+        let mut images = Vec::new();
+        for key in keys {
+            let empty = {
+                let Some(entry) = state.images.get_mut(&key) else {
+                    continue;
+                };
+                entry.owners.remove(&owner);
+                entry.owners.is_empty()
+            };
+            if empty && let Some(image) = remove_entry(&mut state, &key) {
+                images.push(image);
+            }
+        }
         state
             .pending
             .retain(|_, (candidate, _)| *candidate != owner);
@@ -293,14 +315,22 @@ impl ThumbnailCache {
         let mut state = self.state.borrow_mut();
         let keys: Vec<ThumbKey> = state
             .images
-            .iter()
-            .filter(|(_, entry)| !alive.contains(&entry.owner))
-            .map(|(key, _)| key.clone())
+            .keys()
+            .cloned()
             .collect();
-        let images = keys
-            .into_iter()
-            .filter_map(|key| remove_entry(&mut state, &key))
-            .collect();
+        let mut images = Vec::new();
+        for key in keys {
+            let empty = {
+                let Some(entry) = state.images.get_mut(&key) else {
+                    continue;
+                };
+                entry.owners.retain(|owner| alive.contains(owner));
+                entry.owners.is_empty()
+            };
+            if empty && let Some(image) = remove_entry(&mut state, &key) {
+                images.push(image);
+            }
+        }
         state.pending.retain(|_, (owner, _)| alive.contains(owner));
         state.failed.retain(|_, (owner, _)| alive.contains(owner));
         state.attempts.retain(|owner, _| alive.contains(owner));
@@ -319,7 +349,7 @@ impl ThumbnailCache {
             .borrow()
             .images
             .values()
-            .filter(|entry| entry.owner == owner)
+            .filter(|entry| entry.owners.contains(&owner))
             .count()
     }
 
@@ -341,6 +371,10 @@ fn store_locked(
     image: Arc<RenderImage>,
 ) -> Vec<Arc<RenderImage>> {
     state.failed.remove(&key);
+    let mut owners = HashSet::from([owner]);
+    if let Some(previous) = state.images.get(&key) {
+        owners.extend(previous.owners.iter().copied());
+    }
     let mut released = Vec::new();
     if let Some(previous) = remove_entry(state, &key) {
         released.push(previous);
@@ -351,7 +385,7 @@ fn store_locked(
     state.images.insert(
         key,
         ThumbEntry {
-            owner,
+            owners,
             modified,
             image,
             bytes,
@@ -464,12 +498,30 @@ mod tests {
             cache.store_for_test(1, key(&format!("{index}.png")), epoch, image(index));
         }
         // Touching the oldest entry makes the middle one the LRU victim.
-        assert!(cache.get(&key("0.png")).is_some());
+        assert!(cache.get(1, &key("0.png")).is_some());
         let evicted = cache.trim_to(u64::MAX, 2);
         assert_eq!(evicted.len(), 1);
         assert!(cache.contains(&key("0.png")));
         assert!(!cache.contains(&key("1.png")));
         assert!(cache.contains(&key("2.png")));
+    }
+
+    #[test]
+    fn shared_tile_survives_one_owner_clear() {
+        let cache = ThumbnailCache::default();
+        let epoch = SystemTime::UNIX_EPOCH;
+        cache.store_for_test(1, key("shared.png"), epoch, image(1));
+        // The second window renders the tile and registers interest.
+        assert!(cache.get(2, &key("shared.png")).is_some());
+
+        assert!(cache.clear_owner(1).is_empty());
+        assert!(
+            cache.contains(&key("shared.png")),
+            "the second window still references the tile"
+        );
+        let released = cache.clear_owner(2);
+        assert_eq!(released.len(), 1);
+        assert!(!cache.contains(&key("shared.png")));
     }
 
     #[test]

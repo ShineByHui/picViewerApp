@@ -376,6 +376,7 @@ impl MainWindow {
 
         let entries = self.sidebar.entries.clone();
         let thumbs = self.sidebar.thumbs.clone();
+        let owner = self.sidebar.owner;
         let device = (TILE_SIZE * window.scale_factor()).round().max(1.0) as u32;
         let current = self.session.folder.as_ref().map(Folder::index).unwrap_or(0);
         let handle = self.sidebar.scroll.clone();
@@ -417,7 +418,7 @@ impl MainWindow {
                     if !is_current {
                         tile = tile.hover(move |style| style.bg(gpui_kit::rgba(hover_border)));
                     }
-                    let thumb = thumbs.get(&ThumbKey::new(path, device, device));
+                    let thumb = thumbs.get(owner, &ThumbKey::new(path, device, device));
                     if let Some(image) = thumb {
                         // Cover crops inside the img's own bounds and the
                         // corner radii apply to the visible sprite, so the
