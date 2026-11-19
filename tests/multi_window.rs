@@ -52,7 +52,7 @@ fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, E
 /// directly must do the same for cache-owner fallback to find a live window.
 fn register(cx: &mut TestAppContext, view: &Entity<MainWindow>) {
     cx.update(|cx| {
-        cx.global_mut::<AppState>().main_windows.push(view.clone());
+        cx.global_mut::<AppState>().windows.main_windows.push(view.clone());
     });
 }
 

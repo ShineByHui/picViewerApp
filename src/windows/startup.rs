@@ -59,7 +59,7 @@ pub fn run() {
             save_active_window_geometry(cx);
             async {}
         });
-        cx.global_mut::<AppState>().quit_subscription = Some(quit_subscription);
+        cx.global_mut::<AppState>().windows.quit_subscription = Some(quit_subscription);
         rebind_keys(cx);
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;

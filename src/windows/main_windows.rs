@@ -7,7 +7,7 @@ use super::*;
 /// another main window becomes active.
 pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<MainWindow>> {
     cx.global::<AppState>()
-        .main_windows
+        .windows.main_windows
         .clone()
         .into_iter()
         .find(|view| {
@@ -72,13 +72,13 @@ pub fn remember_dialog_directory(cx: &mut App, path: &std::path::Path) {
 /// recently rendered while active, then the most recently opened one.
 pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     let state = cx.global::<AppState>();
-    if let Some(view) = state.active_main.clone()
+    if let Some(view) = state.windows.active_main.clone()
         && entity_is_alive(&view, cx)
     {
         return Some(view);
     }
     state
-        .main_windows
+        .windows.main_windows
         .iter()
         .rev()
         .find(|view| entity_is_alive(view, cx))
@@ -169,7 +169,7 @@ pub fn open_recent(cx: &mut App, index: usize) {
 /// window for Open URL / Open Recent so an existing image is not replaced.
 pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     cx.global::<AppState>()
-        .main_windows
+        .windows.main_windows
         .clone()
         .into_iter()
         .filter(|view| entity_is_alive(view, cx))
@@ -188,7 +188,7 @@ pub fn entity_is_alive(view: &Entity<MainWindow>, cx: &App) -> bool {
 }
 /// Drop references to closed main windows and repair `active_main`.
 pub fn prune_main_windows(cx: &mut App) {
-    let windows = cx.global::<AppState>().main_windows.clone();
+    let windows = cx.global::<AppState>().windows.main_windows.clone();
     let alive: Vec<Entity<MainWindow>> = windows
         .into_iter()
         .filter(|view| view.downgrade().read_with(cx, |_, _| ()).is_ok())
@@ -200,10 +200,10 @@ pub fn prune_main_windows(cx: &mut App) {
         .collect();
     let stale_thumbnails = {
         let state = cx.global_mut::<AppState>();
-        state.window_titles.retain(|id, _| alive_ids.contains(id));
-        state.main_windows = alive.clone();
+        state.windows.window_titles.retain(|id, _| alive_ids.contains(id));
+        state.windows.main_windows = alive.clone();
         let active_alive = state
-            .active_main
+            .windows.active_main
             .as_ref()
             .map(|view| {
                 alive
@@ -212,9 +212,9 @@ pub fn prune_main_windows(cx: &mut App) {
             })
             .unwrap_or(false);
         if !active_alive {
-            state.active_main = alive.last().cloned();
+            state.windows.active_main = alive.last().cloned();
         }
-        state.thumbnails.clear_owners_not(&alive_owners)
+        state.services.thumbnails.clear_owners_not(&alive_owners)
     };
     for image in stale_thumbnails {
         cx.drop_image(image, None);
@@ -224,14 +224,14 @@ pub fn prune_main_windows(cx: &mut App) {
 pub fn focus_main_window(cx: &mut App, index: usize) {
     let target = cx
         .global::<AppState>()
-        .main_windows
+        .windows.main_windows
         .get(index)
         .cloned()
         .filter(|view| entity_is_alive(view, cx));
     let Some(target) = target else {
         return;
     };
-    cx.global_mut::<AppState>().active_main = Some(target.clone());
+    cx.global_mut::<AppState>().windows.active_main = Some(target.clone());
     // No `Window` handle is available from an app-level action, so fall back to
     // the App-level update that only re-renders; AppKit already knows the window
     // from the menu item's target.
@@ -338,13 +338,13 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
 
     {
         let state = cx.global_mut::<AppState>();
-        state.active_main = Some(view.clone());
+        state.windows.active_main = Some(view.clone());
         if !state
-            .main_windows
+            .windows.main_windows
             .iter()
             .any(|existing| existing.entity_id() == view.entity_id())
         {
-            state.main_windows.push(view.clone());
+            state.windows.main_windows.push(view.clone());
         }
     }
     if has_file {

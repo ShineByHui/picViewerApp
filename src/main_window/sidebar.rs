@@ -311,7 +311,7 @@ impl MainWindow {
                 let result = task.await;
                 // Clear the pending marker even if the window closed while
                 // decoding; otherwise this key would be skipped process-wide.
-                cx.update(|cx| cx.global::<AppState>().thumbnails.finish(&key));
+                cx.update(|cx| cx.global::<AppState>().services.thumbnails.finish(&key));
                 let _ = this.update(cx, |this, cx| {
                     if let Some(image) = result {
                         let released = this.sidebar.thumbs.store(
@@ -545,7 +545,7 @@ impl MainWindow {
         // Defer past the update, like release_images does.
         cx.defer(|cx| {
             crate::windows::refresh_menus(cx);
-            let windows = cx.global::<AppState>().main_windows.clone();
+            let windows = cx.global::<AppState>().windows.main_windows.clone();
             for view in windows {
                 view.update(cx, |_, cx| cx.notify());
             }

@@ -129,14 +129,31 @@ pub struct Dialogs {
     pub open_with: DialogSlot<OpenWithDialog>,
 }
 
-pub struct AppState {
-    pub prefs: Preferences,
+/// Process-wide services shared by every viewer window.
+#[derive(Default)]
+pub struct SharedServices {
     /// Decoded neighbours shared by every viewer window.
     pub(crate) documents: SharedDocumentCache,
     /// In-flight decodes and preload markers shared by every viewer window.
     pub(crate) decode_jobs: DecodeJobs,
     /// Sidebar / guide-page thumbnails shared by every viewer window.
     pub(crate) thumbnails: ThumbnailCache,
+}
+
+/// Main-window registry and the state derived from it.
+#[derive(Default)]
+pub struct WindowRegistry {
+    pub quit_subscription: Option<gpui_kit::Subscription>,
+    pub active_main: Option<Entity<MainWindow>>,
+    pub main_windows: Vec<Entity<MainWindow>>,
+    /// Window titles for the Window menu, keyed by entity id.
+    pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
+}
+
+pub struct AppState {
+    pub prefs: Preferences,
+    pub services: SharedServices,
+    pub windows: WindowRegistry,
     /// Menu enablement mirrored from the active window.
     pub commands: CommandState,
     /// The crop window is the active surface (mirrored into `commands`).
@@ -145,11 +162,6 @@ pub struct AppState {
     pub crop_review: bool,
     /// Windows of dialogs that currently block viewer commands.
     pub blocking_dialogs: std::collections::HashSet<gpui_kit::WindowId>,
-    pub quit_subscription: Option<gpui_kit::Subscription>,
-    pub active_main: Option<Entity<MainWindow>>,
-    pub main_windows: Vec<Entity<MainWindow>>,
-    /// Window titles for the Window menu, keyed by entity id.
-    pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
     pub dialogs: Dialogs,
 }
 
@@ -165,17 +177,16 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             prefs: Preferences::load(),
-            documents: Rc::new(RefCell::new(DocumentCache::default())),
-            decode_jobs: DecodeJobs::default(),
-            thumbnails: ThumbnailCache::default(),
+            services: SharedServices {
+                documents: Rc::new(RefCell::new(DocumentCache::default())),
+                decode_jobs: DecodeJobs::default(),
+                thumbnails: ThumbnailCache::default(),
+            },
+            windows: WindowRegistry::default(),
             commands: CommandState::default(),
             crop_active: false,
             crop_review: false,
             blocking_dialogs: std::collections::HashSet::new(),
-            quit_subscription: None,
-            active_main: None,
-            main_windows: Vec::new(),
-            window_titles: std::collections::HashMap::new(),
             dialogs: Dialogs::default(),
         }
     }
@@ -183,7 +194,7 @@ impl AppState {
     /// Finished decodes for `path`, used by multi-window regression tests.
     #[doc(hidden)]
     pub fn decode_completions_for_test(&self, path: &std::path::Path) -> u64 {
-        self.decode_jobs.completed_count(path)
+        self.services.decode_jobs.completed_count(path)
     }
 
     pub fn settings(&self) -> &crate::settings::Settings {

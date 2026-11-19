@@ -142,7 +142,7 @@ impl MainWindow {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                cx.update(|cx| cx.global::<AppState>().thumbnails.finish(&key));
+                cx.update(|cx| cx.global::<AppState>().services.thumbnails.finish(&key));
                 let _ = this.update(cx, |this, cx| {
                     if let Some(image) = result {
                         let released = this.empty_state.thumbs.store(

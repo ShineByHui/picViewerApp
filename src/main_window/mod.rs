@@ -242,8 +242,8 @@ pub struct MainWindow {
 
 impl MainWindow {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let documents = app_state::state(cx).documents.clone();
-        let thumbnails = app_state::state(cx).thumbnails.clone();
+        let documents = app_state::state(cx).services.documents.clone();
+        let thumbnails = app_state::state(cx).services.thumbnails.clone();
         let owner = cx.entity().entity_id().as_u64();
         Self {
             focus_handle: cx.focus_handle(),
@@ -593,21 +593,21 @@ impl MainWindow {
         let (active, active_id) = {
             let state = cx.global::<AppState>();
             (
-                state.active_main.is_none()
+                state.windows.active_main.is_none()
                     || state
-                        .active_main
+                        .windows.active_main
                         .as_ref()
                         .map(|view| view.entity_id() == entity_id)
                         .unwrap_or(false),
-                state.active_main.as_ref().map(|view| view.entity_id()),
+                state.windows.active_main.as_ref().map(|view| view.entity_id()),
             )
         };
         // Keep the Window menu list in sync even for background windows.
         {
             let title = self.session.title_text.to_string();
             let state = cx.global_mut::<AppState>();
-            if state.window_titles.get(&entity_id) != Some(&title) {
-                state.window_titles.insert(entity_id, title);
+            if state.windows.window_titles.get(&entity_id) != Some(&title) {
+                state.windows.window_titles.insert(entity_id, title);
             }
         }
         self.commands = desired.clone();
@@ -620,7 +620,7 @@ impl MainWindow {
         }
         {
             let state = cx.global_mut::<AppState>();
-            state.active_main = Some(entity);
+            state.windows.active_main = Some(entity);
             state.commands = desired.clone();
         }
         // A slideshow advances the image every tick. Rebuilding the native menu

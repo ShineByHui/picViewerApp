@@ -130,8 +130,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 
 ### 状态与设置
 
-- 全局 `AppState`：`prefs`、`active_main`、`main_windows`、`window_titles`、对话框句柄、
-  `has_image`、`fullscreen`、`any_slideshow`。
+- 全局 `AppState` 拆成 `services`（`documents`/`decode_jobs`/`thumbnails`）、
+  `windows`（`active_main`/`main_windows`/`window_titles`/退出订阅）、`prefs`、
+  命令与裁剪/模态状态以及 `dialogs` 句柄。窗口注册表和共享服务不再和偏好/界面状态混在一起。
 - 每窗口的加载流水线用 `session::LoadPhase`（Idle / Decoding / Preparing）表达，
   代理升降级用 `session::ProxyMigration`（Idle / Upgrading / Downgrading / Failed）表达；
   控制器只通过 `begin_load` / `begin_install` / `finish_load` 与 `begin_proxy_*` /

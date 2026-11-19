@@ -211,7 +211,7 @@ impl DocumentService {
 
     /// Metadata probes plus preload decodes currently in flight, process-wide.
     pub(super) fn preloads_in_flight(&self, cx: &Context<MainWindow>) -> usize {
-        cx.global::<AppState>().decode_jobs.preloads_in_flight()
+        cx.global::<AppState>().services.decode_jobs.preloads_in_flight()
     }
 
     /// Feed one probe duration into the EWMA used to throttle network
@@ -234,7 +234,7 @@ impl DocumentService {
     }
 
     pub(super) fn has_load_job(&self, path: &Path, cx: &Context<MainWindow>) -> bool {
-        cx.global::<AppState>().decode_jobs.has_preload_work(path)
+        cx.global::<AppState>().services.decode_jobs.has_preload_work(path)
     }
 
     /// Take a cached document if rotation and color mode still match.
@@ -459,7 +459,7 @@ impl DocumentService {
         cx: &mut Context<MainWindow>,
     ) -> Option<oneshot::Receiver<LoadResult>> {
         let key = (path.clone(), rotation, mode);
-        let start = cx.global_mut::<AppState>().decode_jobs.start_or_join(
+        let start = cx.global_mut::<AppState>().services.decode_jobs.start_or_join(
             key.clone(),
             rotation,
             mode,
@@ -527,7 +527,7 @@ impl DocumentService {
         }
         if !cx
             .global_mut::<AppState>()
-            .decode_jobs
+            .services.decode_jobs
             .begin_probe(&path)
         {
             return;
@@ -577,7 +577,7 @@ impl DocumentService {
             let (probe, elapsed) = task.await;
             // The probe marker must clear even if the owning window closed.
             cx.update(|cx| {
-                cx.global_mut::<AppState>().decode_jobs.finish_probe(&path);
+                cx.global_mut::<AppState>().services.decode_jobs.finish_probe(&path);
             });
             let _ = this.update(cx, |this, cx| {
                 this.service.record_preload_probe(elapsed);
@@ -587,7 +587,7 @@ impl DocumentService {
                 if this.service.cache_budget == 0 || this.service.cache.borrow().contains(&path) {
                     return;
                 }
-                cx.global_mut::<AppState>().decode_jobs.begin_decode(&path);
+                cx.global_mut::<AppState>().services.decode_jobs.begin_decode(&path);
                 this.service.start_load_job(
                     path,
                     rotation,
@@ -661,7 +661,7 @@ fn finish_load_job(
     result: LoadResult,
     elapsed: Duration,
 ) {
-    let Some(job) = cx.global_mut::<AppState>().decode_jobs.complete(&key) else {
+    let Some(job) = cx.global_mut::<AppState>().services.decode_jobs.complete(&key) else {
         return;
     };
     if job.cache_result {
@@ -676,7 +676,7 @@ fn finish_load_job(
             // The window that started the job may have closed. Fall back to
             // any live window so a joined waiter still gets the cache entry.
             let owner = job.owner;
-            let views = cx.global::<AppState>().main_windows.clone();
+            let views = cx.global::<AppState>().windows.main_windows.clone();
             let mut ordered: Vec<_> = views
                 .iter()
                 .filter(|view| view.entity_id().as_u64() == owner)

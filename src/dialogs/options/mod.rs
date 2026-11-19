@@ -165,7 +165,7 @@ impl OptionsDialog {
         crate::windows::rebind_keys(cx);
         crate::windows::refresh_menus(cx);
         self.bindings_suspended = false;
-        let windows = cx.global::<AppState>().main_windows.clone();
+        let windows = cx.global::<AppState>().windows.main_windows.clone();
         for view in windows {
             view.update(cx, |main, cx| {
                 main.apply_settings_changes(cx);

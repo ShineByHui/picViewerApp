@@ -253,7 +253,7 @@ pub fn install_hide_on_close(window: &mut Window, cx: &App) {
 pub fn close_main_window(window: &mut Window, cx: &mut gpui_kit::App) {
     let windows = cx
         .global::<crate::app_state::AppState>()
-        .main_windows
+        .windows.main_windows
         .clone();
     for view in windows {
         view.update(cx, |main, cx| main.stop_slideshow_on_close(cx));

@@ -274,13 +274,13 @@ pub fn build(cx: &App) -> Vec<Menu> {
 
 /// One entry per open main window, so the Window menu mirrors AppKit's list.
 fn window_list_menu(state: &AppState) -> Option<Vec<MenuItem>> {
-    if state.main_windows.is_empty() {
+    if state.windows.main_windows.is_empty() {
         return None;
     }
     let mut items = Vec::new();
-    for (index, window) in state.main_windows.iter().take(16).enumerate() {
+    for (index, window) in state.windows.main_windows.iter().take(16).enumerate() {
         let title = state
-            .window_titles
+            .windows.window_titles
             .get(&window.entity_id())
             .cloned()
             .unwrap_or_else(|| crate::theme::APP_DISPLAY_NAME.to_string());
