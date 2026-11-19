@@ -239,6 +239,8 @@ pub fn init(cx: &mut App) {
         }
         // Windows/Linux destroy a hidden dialog; drop its menu blocker.
         crate::windows::mark_dialog_blocker(cx, window_id, false);
+        // A destroyed main window no longer contributes thumbnails.
+        crate::windows::prune_main_windows(cx);
     })
     .detach();
 }

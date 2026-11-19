@@ -7,7 +7,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -36,10 +36,29 @@ impl ThumbKey {
     }
 }
 
+/// Process-wide thumbnail limits. Entries are small (a few KB each), but
+/// closed windows must not leave their strips cached forever.
+const MAX_ENTRIES: usize = 512;
+const MAX_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_FAILURES: usize = 256;
+
+fn image_bytes(image: &Arc<RenderImage>) -> u64 {
+    image
+        .as_bytes(0)
+        .map(|bytes| bytes.len() as u64)
+        .unwrap_or_else(|| {
+            let size = image.size(0);
+            (size.width.0.max(0) as u64)
+                .saturating_mul(size.height.0.max(0) as u64)
+                .saturating_mul(4)
+        })
+}
+
 struct ThumbEntry {
     owner: u64,
     modified: SystemTime,
     image: Arc<RenderImage>,
+    bytes: u64,
 }
 
 /// Decoded tiles plus the per-key state that keeps them from being retried on
@@ -52,6 +71,9 @@ pub(crate) struct ThumbnailCache {
 #[derive(Default)]
 struct ThumbnailState {
     images: HashMap<ThumbKey, ThumbEntry>,
+    /// Insertion order for the global LRU.
+    order: VecDeque<ThumbKey>,
+    bytes: u64,
     pending: HashMap<ThumbKey, u64>,
     /// Failed decodes keyed by the mtime at the failure. `None` means stat
     /// itself failed. Owner-scoped so one window's sweep keeps the other's.
@@ -90,10 +112,14 @@ impl ThumbnailCache {
     }
 
     pub(crate) fn mark_failed(&self, owner: u64, key: ThumbKey, modified: Option<SystemTime>) {
-        self.state
-            .borrow_mut()
-            .failed
-            .insert(key, (owner, modified));
+        let mut state = self.state.borrow_mut();
+        state.failed.insert(key, (owner, modified));
+        while state.failed.len() > MAX_FAILURES {
+            let Some(victim) = state.failed.keys().next().cloned() else {
+                break;
+            };
+            state.failed.remove(&victim);
+        }
     }
 
     pub(crate) fn clear_failure(&self, key: &ThumbKey) {
@@ -140,34 +166,39 @@ impl ThumbnailCache {
             .unwrap_or(0)
     }
 
+    /// Insert a tile and return every texture the caller must release: the
+    /// replaced tile plus any LRU victims.
     pub(crate) fn store(
         &self,
         owner: u64,
         key: ThumbKey,
         modified: SystemTime,
         image: Arc<RenderImage>,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Vec<Arc<RenderImage>> {
         let mut state = self.state.borrow_mut();
         state.failed.remove(&key);
-        state
-            .images
-            .insert(
-                key,
-                ThumbEntry {
-                    owner,
-                    modified,
-                    image,
-                },
-            )
-            .map(|entry| entry.image)
+        let mut released = Vec::new();
+        if let Some(previous) = remove_entry(&mut state, &key) {
+            released.push(previous);
+        }
+        let bytes = image_bytes(&image);
+        state.bytes = state.bytes.saturating_add(bytes);
+        state.images.insert(
+            key.clone(),
+            ThumbEntry {
+                owner,
+                modified,
+                image,
+                bytes,
+            },
+        );
+        state.order.push_back(key);
+        released.extend(trim_locked(&mut state, MAX_BYTES, MAX_ENTRIES));
+        released
     }
 
     pub(crate) fn remove(&self, key: &ThumbKey) -> Option<Arc<RenderImage>> {
-        self.state
-            .borrow_mut()
-            .images
-            .remove(key)
-            .map(|entry| entry.image)
+        remove_entry(&mut self.state.borrow_mut(), key)
     }
 
     /// Drop one window's tiles whose key fails `keep`, returning the textures.
@@ -185,7 +216,7 @@ impl ThumbnailCache {
             .collect();
         stale
             .into_iter()
-            .filter_map(|key| state.images.remove(&key).map(|entry| entry.image))
+            .filter_map(|key| remove_entry(&mut state, &key))
             .collect()
     }
 
@@ -218,7 +249,7 @@ impl ThumbnailCache {
             .collect();
         let images = keys
             .into_iter()
-            .filter_map(|key| state.images.remove(&key).map(|entry| entry.image))
+            .filter_map(|key| remove_entry(&mut state, &key))
             .collect();
         state
             .pending
@@ -229,6 +260,30 @@ impl ThumbnailCache {
         images
     }
 
+    /// Remove everything owned by windows that no longer exist.
+    pub(crate) fn clear_owners_not(&self, alive: &HashSet<u64>) -> Vec<Arc<RenderImage>> {
+        let mut state = self.state.borrow_mut();
+        let keys: Vec<ThumbKey> = state
+            .images
+            .iter()
+            .filter(|(_, entry)| !alive.contains(&entry.owner))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let images = keys
+            .into_iter()
+            .filter_map(|key| remove_entry(&mut state, &key))
+            .collect();
+        state.pending.retain(|_, owner| alive.contains(owner));
+        state.failed.retain(|_, (owner, _)| alive.contains(owner));
+        state.attempts.retain(|owner, _| alive.contains(owner));
+        images
+    }
+
+    #[cfg(test)]
+    fn trim_to(&self, max_bytes: u64, max_entries: usize) -> Vec<Arc<RenderImage>> {
+        trim_locked(&mut self.state.borrow_mut(), max_bytes, max_entries)
+    }
+
     pub(crate) fn failed_count(&self, owner: u64) -> usize {
         self.state
             .borrow()
@@ -237,6 +292,31 @@ impl ThumbnailCache {
             .filter(|(candidate, _)| *candidate == owner)
             .count()
     }
+}
+
+fn remove_entry(state: &mut ThumbnailState, key: &ThumbKey) -> Option<Arc<RenderImage>> {
+    state.order.retain(|candidate| candidate != key);
+    let entry = state.images.remove(key)?;
+    state.bytes = state.bytes.saturating_sub(entry.bytes);
+    Some(entry.image)
+}
+
+fn trim_locked(
+    state: &mut ThumbnailState,
+    max_bytes: u64,
+    max_entries: usize,
+) -> Vec<Arc<RenderImage>> {
+    let mut evicted = Vec::new();
+    while state.images.len() > max_entries || state.bytes > max_bytes {
+        let Some(key) = state.order.pop_front() else {
+            break;
+        };
+        if let Some(entry) = state.images.remove(&key) {
+            state.bytes = state.bytes.saturating_sub(entry.bytes);
+            evicted.push(entry.image);
+        }
+    }
+    evicted
 }
 
 /// Decode `path` straight to a cover-sized tile for the given device size.
@@ -268,8 +348,54 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    use gpui_kit::RenderImage;
+    use image::{Frame, Rgba, RgbaImage};
+
     fn key(name: &str) -> ThumbKey {
         ThumbKey::new(name, 40, 40)
+    }
+
+    fn image(fill: u8) -> Arc<RenderImage> {
+        Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::from_pixel(
+            2,
+            2,
+            Rgba([fill, 0, 0, 255]),
+        ))]))
+    }
+
+    #[test]
+    fn store_evicts_oldest_when_the_entry_limit_is_hit() {
+        let cache = ThumbnailCache::default();
+        let epoch = SystemTime::UNIX_EPOCH;
+        for index in 0..4 {
+            cache.store(1, key(&format!("{index}.png")), epoch, image(index));
+        }
+        let evicted = cache.trim_to(u64::MAX, 2);
+        assert_eq!(evicted.len(), 2);
+        assert!(!cache.contains(&key("0.png")));
+        assert!(!cache.contains(&key("1.png")));
+        assert!(cache.contains(&key("2.png")));
+        assert!(cache.contains(&key("3.png")));
+    }
+
+    #[test]
+    fn dead_owners_are_swept_with_their_pending_and_failures() {
+        let cache = ThumbnailCache::default();
+        let epoch = SystemTime::UNIX_EPOCH;
+        cache.store(1, key("dead.png"), epoch, image(1));
+        cache.store(2, key("alive.png"), epoch, image(2));
+        cache.mark_failed(1, key("dead-fail.png"), None);
+        cache.begin(1, &key("dead-pending.png"));
+        cache.begin(2, &key("alive-pending.png"));
+
+        let alive = HashSet::from([2]);
+        let released = cache.clear_owners_not(&alive);
+        assert_eq!(released.len(), 1);
+        assert!(!cache.contains(&key("dead.png")));
+        assert!(cache.contains(&key("alive.png")));
+        assert_eq!(cache.failure(&key("dead-fail.png")), None);
+        assert!(!cache.is_pending(&key("dead-pending.png")));
+        assert!(cache.is_pending(&key("alive-pending.png")));
     }
 
     #[test]

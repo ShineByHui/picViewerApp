@@ -309,17 +309,18 @@ impl MainWindow {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
+                // Clear the pending marker even if the window closed while
+                // decoding; otherwise this key would be skipped process-wide.
+                cx.update(|cx| cx.global::<AppState>().thumbnails.finish(&key));
                 let _ = this.update(cx, |this, cx| {
-                    this.sidebar.thumbs.finish(&key);
                     if let Some(image) = result {
-                        if let Some(previous) = this.sidebar.thumbs.store(
+                        let released = this.sidebar.thumbs.store(
                             this.sidebar.owner,
                             key.clone(),
                             modified,
                             image,
-                        ) {
-                            release_images(vec![previous], cx);
-                        }
+                        );
+                        release_images(released, cx);
                         cx.notify();
                     } else {
                         // Remember the failure so the next frames skip it.

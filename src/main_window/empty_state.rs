@@ -142,17 +142,16 @@ impl MainWindow {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
+                cx.update(|cx| cx.global::<AppState>().thumbnails.finish(&key));
                 let _ = this.update(cx, |this, cx| {
-                    this.empty_state.thumbs.finish(&key);
                     if let Some(image) = result {
-                        if let Some(previous) = this.empty_state.thumbs.store(
+                        let released = this.empty_state.thumbs.store(
                             this.empty_state.owner,
                             key.clone(),
                             modified,
                             image,
-                        ) {
-                            release_images(vec![previous], cx);
-                        }
+                        );
+                        release_images(released, cx);
                         cx.notify();
                     } else {
                         // Remember the failure at this mtime so later frames

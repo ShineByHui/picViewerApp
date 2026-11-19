@@ -194,20 +194,30 @@ pub fn prune_main_windows(cx: &mut App) {
         .filter(|view| view.downgrade().read_with(cx, |_, _| ()).is_ok())
         .collect();
     let alive_ids: Vec<_> = alive.iter().map(|view| view.entity_id()).collect();
-    let state = cx.global_mut::<AppState>();
-    state.window_titles.retain(|id, _| alive_ids.contains(id));
-    state.main_windows = alive.clone();
-    let active_alive = state
-        .active_main
-        .as_ref()
-        .map(|view| {
-            alive
-                .iter()
-                .any(|candidate| candidate.entity_id() == view.entity_id())
-        })
-        .unwrap_or(false);
-    if !active_alive {
-        state.active_main = alive.last().cloned();
+    let alive_owners: std::collections::HashSet<u64> = alive_ids
+        .iter()
+        .map(|id| id.as_u64())
+        .collect();
+    let stale_thumbnails = {
+        let state = cx.global_mut::<AppState>();
+        state.window_titles.retain(|id, _| alive_ids.contains(id));
+        state.main_windows = alive.clone();
+        let active_alive = state
+            .active_main
+            .as_ref()
+            .map(|view| {
+                alive
+                    .iter()
+                    .any(|candidate| candidate.entity_id() == view.entity_id())
+            })
+            .unwrap_or(false);
+        if !active_alive {
+            state.active_main = alive.last().cloned();
+        }
+        state.thumbnails.clear_owners_not(&alive_owners)
+    };
+    for image in stale_thumbnails {
+        cx.drop_image(image, None);
     }
 }
 /// Raise the Nth main window, mirroring AppKit's Window menu entries.
