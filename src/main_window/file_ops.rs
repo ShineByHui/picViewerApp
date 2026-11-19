@@ -125,9 +125,7 @@ impl MainWindow {
         self.resample.generation = self.resample.generation.wrapping_add(1);
         self.session.pending_path = None;
         self.session.origin = None;
-        if let Some(previous) = self.session.document.take() {
-            release_document_images(&previous, cx);
-        }
+        self.clear_displayed_document(cx);
         self.set_proxy_backup(None, None, cx);
         self.service.clear_current_and_backup();
         self.stop_animation(cx);

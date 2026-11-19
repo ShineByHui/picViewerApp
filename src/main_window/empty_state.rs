@@ -125,7 +125,12 @@ impl MainWindow {
                 continue;
             };
             let key = ThumbKey::new(&path, device, device);
-            if self.empty_state.thumbs.failure(&key) == Some(Some(modified)) {
+            if self
+                .empty_state
+                .thumbs
+                .failure(self.empty_state.owner, &key)
+                == Some(Some(modified))
+            {
                 // Failed to decode at this mtime: skip until the file changes.
                 continue;
             }

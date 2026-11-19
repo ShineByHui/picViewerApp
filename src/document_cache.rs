@@ -5,10 +5,13 @@
 //! rotation and color mode, so two windows showing different orientations can
 //! coexist. A displayed document pins its entry; pinned entries are never
 //! evicted and are only removed by an explicit file-change/reload path.
+//! Entries track every window that has reused them, are evicted in access
+//! order, and charge their bytes to each owner so per-window budgets stay
+//! honest across shared caches.
 
 use std::{
-    cell::RefCell,
-    collections::{HashMap, VecDeque},
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
     time::SystemTime,
@@ -26,11 +29,7 @@ pub(crate) struct DocumentKey {
 }
 
 impl DocumentKey {
-    fn from_document(
-        path: impl Into<PathBuf>,
-        rotation: u16,
-        document: &ImageDocument,
-    ) -> Self {
+    fn from_document(path: impl Into<PathBuf>, rotation: u16, document: &ImageDocument) -> Self {
         Self {
             path: path.into(),
             rotation,
@@ -46,10 +45,17 @@ impl DocumentKey {
 }
 
 struct CachedDocument {
-    owner: u64,
+    /// Windows that may still reuse this entry. Entry bytes are charged to
+    /// every owner, so a second window cannot display another window's pixels
+    /// without counting them against its own budget.
+    owners: HashSet<u64>,
     document: ImageDocument,
-    pins: usize,
-    id: u64,
+    /// Live leases for this exact entry instance. The counter lives outside
+    /// the cache `RefCell`, so dropping a lease never has to borrow the cache.
+    pins: Rc<Cell<usize>>,
+    bytes: u64,
+    /// Access order for eviction; higher is newer.
+    last_used: u64,
 }
 
 pub(crate) type SharedDocumentCache = Rc<RefCell<DocumentCache>>;
@@ -57,52 +63,84 @@ pub(crate) type SharedDocumentCache = Rc<RefCell<DocumentCache>>;
 #[derive(Default)]
 pub(crate) struct DocumentCache {
     entries: HashMap<DocumentKey, CachedDocument>,
-    order: VecDeque<DocumentKey>,
     bytes: u64,
     owner_bytes: HashMap<u64, u64>,
-    next_id: u64,
+    clock: u64,
 }
 
 /// Keeps a displayed document's cache entry from being evicted. Dropping the
-/// lease unpins it; if the entry was replaced meanwhile the id no longer
-/// matches and the drop is a no-op.
+/// lease releases the entry's pin count; if the entry was replaced meanwhile
+/// the old counter is simply discarded with it.
 pub(crate) struct CachePin {
-    cache: SharedDocumentCache,
-    key: DocumentKey,
-    id: u64,
+    pins: Rc<Cell<usize>>,
 }
 
 impl CachePin {
-    pub(crate) fn new(cache: SharedDocumentCache, key: DocumentKey, id: u64) -> Self {
-        Self { cache, key, id }
+    pub(crate) fn new(pins: Rc<Cell<usize>>) -> Self {
+        Self { pins }
     }
 }
 
 impl Drop for CachePin {
     fn drop(&mut self) {
-        if let Ok(mut cache) = self.cache.try_borrow_mut() {
-            cache.unpin(&self.key, self.id);
-        }
+        self.pins.set(self.pins.get().saturating_sub(1));
     }
 }
 
 impl DocumentCache {
-    /// Clone and pin an entry when it matches path/rotation/color mode.
+    fn next_stamp(&mut self) -> u64 {
+        let stamp = self.clock;
+        self.clock = self.clock.wrapping_add(1);
+        stamp
+    }
+
+    fn add_owner_bytes(&mut self, owner: u64, bytes: u64) {
+        let total = self.owner_bytes.entry(owner).or_default();
+        *total = total.saturating_add(bytes);
+    }
+
+    fn subtract_owner_bytes(&mut self, owner: u64, bytes: u64) {
+        let Some(total) = self.owner_bytes.get_mut(&owner) else {
+            return;
+        };
+        *total = total.saturating_sub(bytes);
+        if *total == 0 {
+            self.owner_bytes.remove(&owner);
+        }
+    }
+
+    /// Clone and pin an entry when it matches path/rotation/color mode. The
+    /// taker becomes an owner and the entry is marked as most recently used.
     pub(crate) fn take_matching(
         &mut self,
+        owner: u64,
         path: &Path,
         rotation: u16,
         mode: ColorSpaceMode,
-    ) -> Option<(ImageDocument, DocumentKey, u64)> {
+    ) -> Option<(ImageDocument, DocumentKey, Rc<Cell<usize>>)> {
         let key = self
             .entries
             .keys()
             .filter(|key| key.base_matches(path, rotation, mode))
             .max_by_key(|key| (key.modified, key.size))
             .cloned()?;
-        let entry = self.entries.get_mut(&key)?;
-        entry.pins = entry.pins.saturating_add(1);
-        Some((entry.document.clone(), key, entry.id))
+        let stamp = self.next_stamp();
+        let (document, pins, bytes, new_owner) = {
+            let entry = self.entries.get_mut(&key)?;
+            entry.pins.set(entry.pins.get().saturating_add(1));
+            entry.last_used = stamp;
+            let new_owner = entry.owners.insert(owner);
+            (
+                entry.document.clone(),
+                Rc::clone(&entry.pins),
+                entry.bytes,
+                new_owner,
+            )
+        };
+        if new_owner {
+            self.add_owner_bytes(owner, bytes);
+        }
+        Some((document, key, pins))
     }
 
     /// Insert or replace an entry. A preload (`pin == false`) leaves an
@@ -115,45 +153,43 @@ impl DocumentCache {
         rotation: u16,
         document: ImageDocument,
         pin: bool,
-    ) -> Option<(u64, DocumentKey, u64)> {
+    ) -> Option<(u64, DocumentKey, Rc<Cell<usize>>)> {
         let key = DocumentKey::from_document(path, rotation, &document);
         if let Some(entry) = self.entries.get(&key)
-            && entry.pins > 0
+            && entry.pins.get() > 0
             && !pin
         {
             return None;
         }
         let replaced = self.remove(&key);
         let bytes = document.memory_estimate();
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
+        let pins = Rc::new(Cell::new(usize::from(pin)));
+        let stamp = self.next_stamp();
         self.bytes = self.bytes.saturating_add(bytes);
-        *self.owner_bytes.entry(owner).or_default() += bytes;
+        self.add_owner_bytes(owner, bytes);
         self.entries.insert(
             key.clone(),
             CachedDocument {
-                owner,
+                owners: HashSet::from([owner]),
                 document,
-                pins: usize::from(pin),
-                id,
+                pins: Rc::clone(&pins),
+                bytes,
+                last_used: stamp,
             },
         );
-        self.order.push_back(key.clone());
-        Some((replaced, key, id))
+        Some((replaced, key, pins))
     }
 
     /// Force-remove one entry, regardless of pins. Used for file changes.
     pub(crate) fn remove(&mut self, key: &DocumentKey) -> u64 {
-        self.order.retain(|candidate| candidate != key);
         let Some(entry) = self.entries.remove(key) else {
             return 0;
         };
-        let bytes = entry.document.memory_estimate();
-        self.bytes = self.bytes.saturating_sub(bytes);
-        if let Some(owner) = self.owner_bytes.get_mut(&entry.owner) {
-            *owner = owner.saturating_sub(bytes);
+        self.bytes = self.bytes.saturating_sub(entry.bytes);
+        for owner in &entry.owners {
+            self.subtract_owner_bytes(*owner, entry.bytes);
         }
-        bytes
+        entry.bytes
     }
 
     /// Remove unpinned versions of one path; a displayed old version stays
@@ -162,7 +198,7 @@ impl DocumentCache {
         let keys: Vec<DocumentKey> = self
             .entries
             .iter()
-            .filter(|(key, entry)| key.path == path && entry.pins == 0)
+            .filter(|(key, entry)| key.path == path && entry.pins.get() == 0)
             .map(|(key, _)| key.clone())
             .collect();
         let mut released: u64 = 0;
@@ -172,28 +208,43 @@ impl DocumentCache {
         released
     }
 
-    /// Drop one window's unpinned entries, returning the bytes released.
-    /// A displayed document keeps its pinned entry.
+    /// Drop one window's claims on its entries, returning the bytes released.
+    /// A displayed entry keeps its claim until the lease is released; entries
+    /// still referenced by another window keep their pixels.
     pub(crate) fn clear_owner(&mut self, owner: u64) -> u64 {
         let keys: Vec<DocumentKey> = self
             .entries
             .iter()
-            .filter(|(_, entry)| entry.owner == owner && entry.pins == 0)
+            .filter(|(_, entry)| entry.owners.contains(&owner) && entry.pins.get() == 0)
             .map(|(key, _)| key.clone())
             .collect();
         let mut released: u64 = 0;
         for key in keys {
-            released = released.saturating_add(self.remove(&key));
+            let (bytes, empty) = {
+                let Some(entry) = self.entries.get_mut(&key) else {
+                    continue;
+                };
+                entry.owners.remove(&owner);
+                (entry.bytes, entry.owners.is_empty())
+            };
+            self.subtract_owner_bytes(owner, bytes);
+            if empty {
+                released = released.saturating_add(self.remove(&key));
+            }
+        }
+        if self.owner_entries(owner) == 0 {
+            self.owner_bytes.remove(&owner);
         }
         released
     }
 
-    fn unpin(&mut self, key: &DocumentKey, id: u64) {
-        if let Some(entry) = self.entries.get_mut(key)
-            && entry.id == id
-        {
-            entry.pins = entry.pins.saturating_sub(1);
+    /// Forget a closed window without dropping cache entries: cached pixels
+    /// stay available for other/new windows and only global LRU evicts them.
+    pub(crate) fn detach_owner(&mut self, owner: u64) {
+        for entry in self.entries.values_mut() {
+            entry.owners.remove(&owner);
         }
+        self.owner_bytes.remove(&owner);
     }
 
     /// Evict one window's least-recently-used unpinned entries until its budget
@@ -207,34 +258,37 @@ impl DocumentCache {
         global_budget: u64,
     ) -> u64 {
         let mut released: u64 = 0;
-        while self
-            .owner_bytes
-            .get(&owner)
-            .copied()
-            .unwrap_or(0)
-            > owner_budget
+        while self.owner_bytes.get(&owner).copied().unwrap_or(0) > owner_budget
             || self.owner_entries(owner) > max_owner_entries
         {
             let Some(key) = self
-                .order
+                .entries
                 .iter()
-                .find(|key| {
-                    self.entries.get(*key).is_some_and(|entry| {
-                        entry.owner == owner && entry.pins == 0
-                    })
-                })
-                .cloned()
+                .filter(|(_, entry)| entry.pins.get() == 0 && entry.owners.contains(&owner))
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
             else {
                 break;
             };
-            released = released.saturating_add(self.remove(&key));
+            let (bytes, empty) = {
+                let Some(entry) = self.entries.get_mut(&key) else {
+                    continue;
+                };
+                entry.owners.remove(&owner);
+                (entry.bytes, entry.owners.is_empty())
+            };
+            self.subtract_owner_bytes(owner, bytes);
+            if empty {
+                released = released.saturating_add(self.remove(&key));
+            }
         }
         while self.bytes > global_budget {
             let Some(oldest) = self
-                .order
+                .entries
                 .iter()
-                .find(|key| self.entries.get(*key).is_some_and(|entry| entry.pins == 0))
-                .cloned()
+                .filter(|(_, entry)| entry.pins.get() == 0)
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
             else {
                 break;
             };
@@ -246,7 +300,7 @@ impl DocumentCache {
     fn owner_entries(&self, owner: u64) -> usize {
         self.entries
             .values()
-            .filter(|entry| entry.owner == owner)
+            .filter(|entry| entry.owners.contains(&owner))
             .count()
     }
 
@@ -288,14 +342,14 @@ mod tests {
             .unwrap();
         assert!(cache.borrow().contains_path(&path("a.jpg")));
 
-        let (document, taken_key, id) = cache
+        let (document, taken_key, pins) = cache
             .borrow_mut()
-            .take_matching(&path("a.jpg"), 0, mode)
+            .take_matching(1, &path("a.jpg"), 0, mode)
             .expect("cache hit");
         assert_eq!(taken_key, key);
         assert!(cache.borrow().contains_path(&path("a.jpg")));
 
-        let pin = CachePin::new(cache.clone(), taken_key, id);
+        let pin = CachePin::new(pins);
         cache.borrow_mut().trim(1, 0, 10, u64::MAX);
         assert!(
             cache.borrow().contains_path(&path("a.jpg")),
@@ -308,27 +362,115 @@ mod tests {
     }
 
     #[test]
+    fn dropping_a_pin_while_the_cache_is_borrowed_still_unpins() {
+        let document = demo_document();
+        let bytes = document.memory_estimate();
+        let cache = Rc::new(RefCell::new(DocumentCache::default()));
+        let (_, _key, pins) = cache
+            .borrow_mut()
+            .insert(1, path("borrowed-pin.jpg"), 0, document, true)
+            .unwrap();
+        let pin = CachePin::new(pins);
+
+        // Holding a mutable borrow used to make the pin drop skip unpinning,
+        // leaving the entry pinned forever.
+        let guard = cache.borrow_mut();
+        drop(pin);
+        drop(guard);
+
+        let released = cache
+            .borrow_mut()
+            .trim(1, bytes.saturating_sub(1), 10, u64::MAX);
+        assert_eq!(released, bytes);
+        assert!(!cache.borrow().contains_path(&path("borrowed-pin.jpg")));
+    }
+
+    #[test]
+    fn a_cache_hit_refreshes_eviction_order() {
+        let document = demo_document();
+        let bytes = document.memory_estimate();
+        let mut cache = DocumentCache::default();
+        cache
+            .insert(1, path("oldest.jpg"), 0, document.clone(), false)
+            .unwrap();
+        cache
+            .insert(1, path("newer.jpg"), 0, document.clone(), false)
+            .unwrap();
+
+        let (_, _, pins) = cache
+            .take_matching(1, &path("oldest.jpg"), 0, document.color_mode)
+            .expect("cache hit");
+        drop(CachePin::new(pins));
+
+        // One entry over budget: the untouched entry is now the LRU victim.
+        cache.trim(1, bytes, 10, u64::MAX);
+        assert!(cache.contains_path(&path("oldest.jpg")));
+        assert!(!cache.contains_path(&path("newer.jpg")));
+    }
+
+    #[test]
+    fn a_second_window_owns_the_entry_it_reuses() {
+        let document = demo_document();
+        let bytes = document.memory_estimate();
+        let mut cache = DocumentCache::default();
+        cache
+            .insert(1, path("shared.jpg"), 0, document.clone(), false)
+            .unwrap();
+        let (_, _, pins) = cache
+            .take_matching(2, &path("shared.jpg"), 0, document.color_mode)
+            .expect("second window reuses the entry");
+        drop(CachePin::new(pins));
+
+        // Clearing window 2 releases only its claim; window 1 still owns the
+        // pixels, so the entry survives.
+        assert_eq!(cache.trim(2, 0, 10, u64::MAX), 0);
+        assert!(cache.contains_path(&path("shared.jpg")));
+        assert_eq!(cache.bytes(), bytes);
+
+        assert_eq!(cache.trim(1, 0, 10, u64::MAX), bytes);
+        assert!(!cache.contains_path(&path("shared.jpg")));
+    }
+
+    #[test]
+    fn detaching_a_closed_window_keeps_the_cache_for_reuse() {
+        let document = demo_document();
+        let bytes = document.memory_estimate();
+        let mut cache = DocumentCache::default();
+        cache
+            .insert(7, path("reusable.jpg"), 0, document, false)
+            .unwrap();
+
+        cache.detach_owner(7);
+        assert!(
+            cache.contains_path(&path("reusable.jpg")),
+            "a closed window must not throw away the shared cache"
+        );
+        assert_eq!(cache.bytes(), bytes);
+
+        // The orphaned entry is still globally evictable.
+        cache.trim(1, u64::MAX, usize::MAX, 0);
+        assert!(!cache.contains_path(&path("reusable.jpg")));
+        assert_eq!(cache.bytes(), 0);
+    }
+
+    #[test]
     fn rotations_are_separate_entries() {
         let document = demo_document();
         let mode = document.color_mode;
         let mut cache = DocumentCache::default();
-        let (_, rotated_key, rotated_id) = cache
+        let (_, rotated_key, rotated_pins) = cache
             .insert(1, path("rot.jpg"), 0, document.clone(), true)
             .unwrap();
 
-        assert!(
-            cache
-                .take_matching(&path("rot.jpg"), 90, mode)
-                .is_none()
-        );
+        assert!(cache.take_matching(1, &path("rot.jpg"), 90, mode).is_none());
         assert!(
             cache.contains_path(&path("rot.jpg")),
             "asking for another rotation must not drop the pinned entry"
         );
-        assert!(cache.take_matching(&path("rot.jpg"), 0, mode).is_some());
+        assert!(cache.take_matching(1, &path("rot.jpg"), 0, mode).is_some());
 
         cache.remove(&rotated_key);
-        assert_eq!(rotated_id, rotated_id);
+        assert_eq!(rotated_pins.get(), 2);
     }
 
     #[test]
@@ -336,11 +478,11 @@ mod tests {
         let document = demo_document();
         let bytes = document.memory_estimate();
         let cache = Rc::new(RefCell::new(DocumentCache::default()));
-        let (_, key, id) = cache
+        let (_, _key, pins) = cache
             .borrow_mut()
             .insert(1, path("pinned-clear.jpg"), 0, document, true)
             .unwrap();
-        let pin = CachePin::new(cache.clone(), key, id);
+        let pin = CachePin::new(pins);
 
         assert_eq!(cache.borrow_mut().clear_owner(1), 0);
         assert_eq!(cache.borrow().bytes(), bytes);
@@ -360,7 +502,7 @@ mod tests {
             .unwrap();
         assert!(
             cache
-                .take_matching(&path("rot-mismatch.jpg"), 90, document.color_mode)
+                .take_matching(1, &path("rot-mismatch.jpg"), 90, document.color_mode)
                 .is_none()
         );
         assert!(cache.contains_path(&path("rot-mismatch.jpg")));
@@ -433,16 +575,14 @@ mod tests {
         let fresh = ImageDocument::load(&image_path).unwrap();
 
         let mut cache = DocumentCache::default();
-        cache
-            .insert(1, image_path.clone(), 0, old, false)
-            .unwrap();
+        cache.insert(1, image_path.clone(), 0, old, false).unwrap();
         cache
             .insert(1, image_path.clone(), 0, fresh, false)
             .unwrap();
         assert_eq!(cache.len(), 2, "both file versions stay cached");
 
         let (taken, _, _) = cache
-            .take_matching(&image_path, 0, demo_document().color_mode)
+            .take_matching(1, &image_path, 0, demo_document().color_mode)
             .expect("cache hit");
         assert_eq!((taken.meta.width, taken.meta.height), (4, 3));
         let _ = std::fs::remove_dir_all(dir);
@@ -452,11 +592,11 @@ mod tests {
     fn remove_unpinned_path_keeps_pinned_variants() {
         let document = demo_document();
         let cache = Rc::new(RefCell::new(DocumentCache::default()));
-        let (_, key, id) = cache
+        let (_, _key, pins) = cache
             .borrow_mut()
             .insert(1, path("old-version.jpg"), 0, document.clone(), true)
             .unwrap();
-        let pin = CachePin::new(cache.clone(), key, id);
+        let pin = CachePin::new(pins);
         cache
             .borrow_mut()
             .insert(1, path("old-version.jpg"), 90, document, false)

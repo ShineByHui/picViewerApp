@@ -104,12 +104,12 @@ impl DocumentService {
         rotation: u16,
         mode: ColorSpaceMode,
     ) -> Option<ImageDocument> {
-        let (document, key, id) = self
+        let (document, key, pins) = self
             .cache
             .borrow_mut()
-            .take_matching(path, rotation, mode)?;
-        self.pending_key = Some(key.clone());
-        self.pending_pin = Some(CachePin::new(self.cache.clone(), key, id));
+            .take_matching(self.owner, path, rotation, mode)?;
+        self.pending_key = Some(key);
+        self.pending_pin = Some(CachePin::new(pins));
         Some(document)
     }
 
@@ -240,7 +240,7 @@ impl DocumentService {
         // A fresh decode replaces the same path/rotation/mode entry; other
         // rotations pinned by other windows stay available.
         let bytes = document.memory_estimate();
-        let (replaced, key, id) = self.cache.borrow_mut().insert(
+        let (replaced, _key, pins) = self.cache.borrow_mut().insert(
             self.owner,
             path,
             rotation,
@@ -250,7 +250,7 @@ impl DocumentService {
         subtract_global_cache(replaced);
         GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
         self.trim_cache();
-        Some(CachePin::new(self.cache.clone(), key, id))
+        Some(CachePin::new(pins))
     }
 
     fn cache_accepts(&self, document: &ImageDocument) -> bool {
@@ -582,6 +582,12 @@ impl Drop for DocumentService {
         // Cached entries belong to the process-wide cache and stay available
         // to other windows; only this window's displayed/proxy bytes go away.
         subtract_global_cache(self.current_bytes.saturating_add(self.backup_bytes));
+        // Drop this window's claims so its per-owner budget cannot keep
+        // counting bytes after the entity is gone. The pixels themselves stay
+        // cached for reuse and are released by the global LRU.
+        if let Ok(mut cache) = self.cache.try_borrow_mut() {
+            cache.detach_owner(self.owner);
+        }
     }
 }
 
@@ -702,7 +708,7 @@ mod tests {
         let (cached, _, _) = service
             .cache
             .borrow_mut()
-            .take_matching(&path, 0, fresh.color_mode)
+            .take_matching(service.owner, &path, 0, fresh.color_mode)
             .expect("cache still holds the path");
         assert_eq!(
             (cached.meta.width, cached.meta.height),

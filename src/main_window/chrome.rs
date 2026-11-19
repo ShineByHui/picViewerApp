@@ -29,6 +29,10 @@ pub(super) struct WindowChrome {
     pub(super) guide_active: bool,
     pub(super) guide_saved_bounds: Option<Bounds<Pixels>>,
     pub(super) first_frame: bool,
+    /// Re-publishes menu state when this window gains or loses focus, so the
+    /// native menu follows the active main window without doing that work on
+    /// every repaint.
+    pub(super) activation_subscription: Option<gpui_kit::Subscription>,
     pub(super) applied_dark_mode: Option<bool>,
     pub(super) window_title_key: Option<WindowTitleKey>,
 }
@@ -51,6 +55,7 @@ impl Default for WindowChrome {
             guide_active: false,
             guide_saved_bounds: None,
             first_frame: true,
+            activation_subscription: None,
             applied_dark_mode: None,
             window_title_key: None,
         }
@@ -63,6 +68,7 @@ impl MainWindow {
     pub(super) fn toggle_always_on_top(&mut self, cx: &mut Context<Self>) {
         self.always_on_top = !self.always_on_top;
         crate::platform::current().set_always_on_top(self.always_on_top);
+        self.publish_menu_state(cx);
         cx.notify();
     }
 
@@ -82,8 +88,15 @@ impl MainWindow {
             self.chrome.first_frame = false;
             crate::ui::window::install_main_window_close(window, cx);
             window.focus(&self.focus_handle, cx);
-        }
-        if window.is_window_active() {
+            self.chrome.activation_subscription =
+                Some(cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() {
+                        cx.global_mut::<AppState>().windows.active_main = Some(cx.entity());
+                    }
+                    this.publish_menu_state(cx);
+                }));
+            // The initial activation happened before the observer was in
+            // place; publish once so the first frame still owns the menus.
             self.publish_menu_state(cx);
         }
 

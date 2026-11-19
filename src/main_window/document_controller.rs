@@ -1,29 +1,20 @@
 use super::*;
-use crate::document_cache::CachePin;
-use crate::folder::FolderReadError;
-
-/// Result of a folder-scan task. Reusing the installed folder skips the walk
-/// when the directory mtime has not changed since the previous scan.
-enum ScanWork {
-    Reuse,
-    Scanned(Option<Folder>),
-}
 
 /// Display-sized texture built before its document is swapped in, so the
 /// previous image stays on screen until the new one is ready to paint.
-struct Prescaled {
-    key: ResampleKey,
-    target: (u32, u32, bool),
-    zoom: (u32, u32),
-    image: Arc<RenderImage>,
+pub(super) struct Prescaled {
+    pub(super) key: ResampleKey,
+    pub(super) target: (u32, u32, bool),
+    pub(super) zoom: (u32, u32),
+    pub(super) image: Arc<RenderImage>,
 }
 
 /// What [`MainWindow::first_frame_plan`] decided to build ahead of install.
 #[derive(Clone, Copy)]
-struct FirstFramePlan {
-    key: ResampleKey,
-    target: (u32, u32, bool),
-    zoom: (u32, u32),
+pub(super) struct FirstFramePlan {
+    pub(super) key: ResampleKey,
+    pub(super) target: (u32, u32, bool),
+    pub(super) zoom: (u32, u32),
 }
 
 impl MainWindow {
@@ -140,204 +131,6 @@ impl MainWindow {
         }
     }
 
-    /// Start (or coalesce) a background scan for the folder containing `path`.
-    ///
-    /// Scanning can touch every entry in a directory and, with MIME detection
-    /// enabled, read file contents — never do that on the UI thread. While a
-    /// scan for a *different* directory is running the old folder is dropped so
-    /// navigation cannot wander through the previous folder; when the scan
-    /// finishes it is re-selected on the image that is on screen now.
-    fn request_folder_scan(&mut self, path: &Path, rescan: bool, cx: &mut Context<Self>) {
-        let settings = app_state::state(cx).settings().clone();
-        let key = FolderScanKey::new(path, &settings);
-        let same_key = self.session.folder_scan.key.as_ref() == Some(&key);
-
-        if same_key && self.session.folder_scan.is_scanning() {
-            return;
-        }
-        if same_key && !rescan && self.session.folder.is_some() {
-            return;
-        }
-
-        // A new scan supersedes the previous one; let it stop early.
-        self.session.folder_scan.cancel();
-
-        // Opening another file in the same directory should not re-walk a large
-        // folder when nothing changed. Revalidation only needs one stat; a
-        // folder that failed to read is never reused, so granting permission
-        // and reopening retries the scan.
-        let force = self.session.folder_scan.take_force();
-        let reuse = if rescan && same_key && !force {
-            self.session.folder.as_ref().and_then(|folder| {
-                if folder.read_error().is_some()
-                    || folder.dir.as_path() != key.dir.as_path()
-                    || !folder.contains(path)
-                {
-                    return None;
-                }
-                folder.dir_modified()
-            })
-        } else {
-            None
-        };
-
-        // Keep the old folder only while rescanning the same directory; it is
-        // still valid for navigation until the new entries arrive.
-        if self
-            .session
-            .folder
-            .as_ref()
-            .map(|folder| folder.dir.as_path())
-            != Some(key.dir.as_path())
-        {
-            self.session.folder = None;
-        }
-
-        self.session.folder_scan.key = Some(key);
-        let cancel = self.session.folder_scan.begin();
-        let generation = self.session.folder_scan.generation;
-        self.publish_menu_state(cx);
-        let (progress_tx, mut progress_rx) = futures::channel::mpsc::unbounded::<(usize, usize)>();
-        let scan_path = path.to_path_buf();
-        let scan_dir = self
-            .session
-            .folder_scan
-            .key
-            .as_ref()
-            .map(|key| key.dir.clone());
-        // Directory walks can be long on network folders; keep them below the
-        // foreground decode/resample work that the user is waiting on.
-        let task = cx
-            .background_executor()
-            .spawn_with_priority(Priority::Low, async move {
-                let started = Instant::now();
-                let mut report = |done: usize, total: usize| {
-                    let _ = progress_tx.unbounded_send((done, total));
-                };
-                let work = match reuse {
-                    Some(previous) => {
-                        let unchanged = scan_dir
-                            .and_then(|dir| std::fs::metadata(dir).ok())
-                            .and_then(|meta| meta.modified().ok())
-                            == Some(previous);
-                        if unchanged {
-                            ScanWork::Reuse
-                        } else {
-                            ScanWork::Scanned(Folder::scan_with_progress(
-                                &scan_path,
-                                &settings,
-                                cancel.as_ref(),
-                                &mut report,
-                            ))
-                        }
-                    }
-                    None => ScanWork::Scanned(Folder::scan_with_progress(
-                        &scan_path,
-                        &settings,
-                        cancel.as_ref(),
-                        &mut report,
-                    )),
-                };
-                crate::log_debug!(
-                    "folder scan {} took {:?} (reuse={})",
-                    scan_path.display(),
-                    started.elapsed(),
-                    matches!(work, ScanWork::Reuse)
-                );
-                work
-            });
-
-        // The scan reports coarse progress from its thread; mirror it into the
-        // title while this generation is still current.
-        cx.spawn(async move |this, cx| {
-            use futures::StreamExt as _;
-            while let Some((done, total)) = progress_rx.next().await {
-                let current = this
-                    .update(cx, |this, cx| {
-                        if this.session.folder_scan.generation != generation
-                            || !this.session.folder_scan.is_scanning()
-                        {
-                            return false;
-                        }
-                        this.session.folder_scan.set_progress(done, total);
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !current {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-            let work = task.await;
-            this.update(cx, |this, cx| {
-                if this.session.folder_scan.generation != generation {
-                    return;
-                }
-                this.session.folder_scan.finish();
-                match work {
-                    ScanWork::Reuse => {
-                        let current = this
-                            .session
-                            .pending_path
-                            .clone()
-                            .or_else(|| this.session.file_path_owned());
-                        if let Some(current) = current
-                            && let Some(folder) = this.session.folder.as_mut()
-                        {
-                            folder.select(&current);
-                        }
-                    }
-                    ScanWork::Scanned(Some(mut folder)) => {
-                        // The user may have navigated while the scan ran.
-                        if let Some(current) = this
-                            .session
-                            .pending_path
-                            .as_deref()
-                            .or(this.session.file_path())
-                        {
-                            folder.select(current);
-                        }
-                        crate::log_debug!(
-                            "folder scan {}: {} entries (read error: {:?})",
-                            folder.dir.display(),
-                            folder.len(),
-                            folder.read_error()
-                        );
-                        let read_error = folder.read_error().cloned();
-                        let dir = folder.dir.clone();
-                        this.session.folder = Some(folder);
-                        match read_error {
-                            Some(error) => this.report_folder_read_error(&dir, &error, cx),
-                            None => this.session.folder_scan.read_error_dir = None,
-                        }
-                    }
-                    ScanWork::Scanned(None) => this.session.folder = None,
-                }
-                this.publish_menu_state(cx);
-                this.schedule_preload(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Stop the folder scan in flight. Superseding scans cancel their
-    /// predecessor automatically; Esc lets the user do it while the title
-    /// shows "Scanning…".
-    pub(super) fn cancel_folder_scan(&mut self, cx: &mut Context<Self>) {
-        if !self.session.folder_scan.is_scanning() {
-            return;
-        }
-        crate::log_debug!("folder scan cancelled");
-        self.session.folder_scan.cancel();
-        self.publish_menu_state(cx);
-        cx.notify();
-    }
-
     /// Open the separate crop window for the current still image.
     pub(super) fn start_crop(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(document) = &self.session.document else {
@@ -397,9 +190,7 @@ impl MainWindow {
                     // Cached neighbours were decoded with the old orientation.
                     self.service.clear_cache();
                 }
-                if let Some(previous) = self.session.document.replace(transformed.clone()) {
-                    release_document_images(&previous, cx);
-                }
+                self.set_displayed_document(transformed.clone(), cx);
                 self.service.set_current_document(&transformed, None);
                 if let Some(backup) = self.session.proxy_backup.take() {
                     // Rotating rebuilds every pixel, so the old backup's
@@ -424,293 +215,6 @@ impl MainWindow {
                 crate::windows::open_alert(cx, crate::ui::error_text::image_message(&error))
             }
         }
-    }
-
-    /// Replace the proxy kept for zoom-out and keep global memory accounting
-    /// in sync. The previous backup's atlas entries are released here.
-    pub(super) fn set_proxy_backup(
-        &mut self,
-        backup: Option<ImageDocument>,
-        pin: Option<CachePin>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(previous) = self.session.proxy_backup.take() {
-            release_document_images(&previous, cx);
-        }
-        self.service.set_backup_document(backup.as_ref(), pin);
-        self.session.proxy_backup = backup;
-    }
-
-    /// Reload a proxied document at full resolution when the current zoom
-    /// needs more detail. The proxy stays on screen until the swap.
-    pub(super) fn start_proxy_upgrade(&mut self, cx: &mut Context<Self>) {
-        if self.session.is_loading() || self.session.proxy != ProxyMigration::Idle {
-            return;
-        }
-        let Some(document) = &self.session.document else {
-            return;
-        };
-        if !document.is_proxy() {
-            return;
-        }
-        let Some(path) = document.origin.file_path().map(Path::to_path_buf) else {
-            return;
-        };
-        let mode = document.color_mode;
-        let rotation = self.session.rotation;
-        let token = self.session.load_token;
-        // Build the display-sized texture at the current zoom in the same
-        // background task, so the proxy stays on screen until the sharp frame
-        // is ready instead of flashing a loading state.
-        let plan = self.frame_plan_for(
-            document,
-            self.viewport.view.scale,
-            self.chrome.last_scale_factor,
-            cx,
-        );
-        self.session.begin_proxy_upgrade(token, rotation);
-
-        let started = Instant::now();
-        let background_path = path.clone();
-        let task = cx
-            .background_executor()
-            .spawn_with_priority(Priority::High, async move {
-                let document = ImageDocument::load_full(&background_path, mode)
-                    .and_then(|document| document.rotated(rotation))?;
-                let prescaled = plan.and_then(|plan| {
-                    let frame = document.first_render()?;
-                    let resample = if plan.target.2 {
-                        crate::resample::Resample::Smooth
-                    } else {
-                        crate::resample::Resample::Nearest
-                    };
-                    let image = crate::resample::resize_frame_image(
-                        &*frame,
-                        plan.target.0,
-                        plan.target.1,
-                        resample,
-                    )?;
-                    crate::log_debug!("prescale upgrade to {}x{}", plan.target.0, plan.target.1);
-                    Some(Prescaled {
-                        key: plan.key,
-                        target: plan.target,
-                        zoom: plan.zoom,
-                        image: gpu(&image),
-                    })
-                });
-                Ok::<_, ImageError>((document, prescaled))
-            });
-        cx.spawn(async move |this, cx| {
-            let loaded = task.await;
-            this.update(cx, |this, cx| {
-                if !this.session.finish_proxy_upgrade(token, rotation) {
-                    return;
-                }
-                match loaded {
-                    Ok((document, mut prescaled)) => {
-                        if this.session.load_token != token
-                            || this.session.rotation != rotation
-                            || this.session.document.as_ref().is_none_or(|current| {
-                                !current.is_proxy()
-                                    || current.origin.file_path() != Some(path.as_path())
-                            })
-                        {
-                            // Superseded while decoding; the next frame retries
-                            // with the current state.
-                            return;
-                        }
-                        // The zoom may have changed while the full image was
-                        // decoding; a texture built for another zoom would be
-                        // visibly wrong, so fall back to the first-render path.
-                        let current = (
-                            this.viewport.view.scale.to_bits(),
-                            this.chrome.last_scale_factor.to_bits(),
-                        );
-                        if prescaled.as_ref().is_some_and(|plan| plan.zoom != current) {
-                            prescaled = None;
-                        }
-                        // Keep the proxy for an inexpensive zoom-out. The
-                        // full-resolution document this replaces was never
-                        // displayed, so it has no atlas entries yet.
-                        let backup_pin = this.service.take_current_pin();
-                        let backup = this.session.document.take();
-                        this.set_proxy_backup(backup, backup_pin, cx);
-                        this.session.document = Some(document.clone());
-                        this.service.set_current_document(&document, None);
-                        this.reset_display_texture(cx);
-                        if let Some(prescaled) = prescaled {
-                            this.apply_prescaled(prescaled, cx);
-                            release_document_images(&document, cx);
-                        }
-                        this.resample.clear_animation_resamples(cx);
-                        crate::log_debug!(
-                            "full-resolution upgrade {} took {:?}",
-                            path.display(),
-                            started.elapsed()
-                        );
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        this.session.proxy_upgrade_failed();
-                        crate::log_warn!(
-                            "could not reload full resolution for {}: {error}",
-                            path.display()
-                        );
-                    }
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Release the full-resolution pixels when the zoom falls back below the
-    /// proxy density, restoring the saved proxy without another decode.
-    ///
-    /// The proxy's display-sized texture is built first so the full image stays
-    /// on screen until the swap, instead of flashing the loading state.
-    pub(super) fn maybe_downgrade_proxy(
-        &mut self,
-        scale: f32,
-        pixel_ratio: f32,
-        cx: &mut Context<Self>,
-    ) {
-        if self.session.proxy.is_downgrading() {
-            return;
-        }
-        let (plan, frame) = {
-            let Some(backup) = self.session.proxy_backup.as_ref() else {
-                return;
-            };
-            let Some(document) = self.session.document.as_ref() else {
-                return;
-            };
-            if document.is_proxy()
-                || backup.origin.file_path() != document.origin.file_path()
-                || scale * pixel_ratio >= backup.proxy_scale() * 0.8
-            {
-                return;
-            }
-            (
-                self.frame_plan_for(backup, scale, self.chrome.last_scale_factor, cx),
-                backup.first_render(),
-            )
-        };
-        let Some(frame) = frame else {
-            self.swap_to_proxy_backup(None, cx);
-            return;
-        };
-        let token = self.session.load_token;
-        self.session.begin_proxy_downgrade(token);
-        let task = cx
-            .background_executor()
-            .spawn_with_priority(Priority::High, async move {
-                let plan = plan?;
-                let resample = if plan.target.2 {
-                    crate::resample::Resample::Smooth
-                } else {
-                    crate::resample::Resample::Nearest
-                };
-                let image = crate::resample::resize_frame_image(
-                    &*frame,
-                    plan.target.0,
-                    plan.target.1,
-                    resample,
-                )?;
-                crate::log_debug!("prescale downgrade to {}x{}", plan.target.0, plan.target.1);
-                Some(Prescaled {
-                    key: plan.key,
-                    target: plan.target,
-                    zoom: plan.zoom,
-                    image: gpu(&image),
-                })
-            });
-        cx.spawn(async move |this, cx| {
-            let prescaled = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.session.load_token != token
-                    || !this.session.finish_proxy_downgrade(token)
-                {
-                    return;
-                }
-                // The user may have zoomed back in while the proxy scaled.
-                let current = this.viewport.view.scale * this.chrome.last_scale_factor;
-                let still_out = this
-                    .session
-                    .document
-                    .as_ref()
-                    .is_some_and(|document| !document.is_proxy())
-                    && this
-                        .session
-                        .proxy_backup
-                        .as_ref()
-                        .is_some_and(|backup| current < backup.proxy_scale() * 0.8);
-                if !still_out {
-                    return;
-                }
-                this.swap_to_proxy_backup(prescaled, cx);
-            });
-        })
-        .detach();
-    }
-
-    /// Replace the full-resolution document with its saved proxy and install
-    /// the texture prepared for it when the zoom still matches.
-    fn swap_to_proxy_backup(&mut self, prescaled: Option<Prescaled>, cx: &mut Context<Self>) {
-        let Some(backup) = self.session.proxy_backup.take() else {
-            return;
-        };
-        let pin = self.service.take_backup_pin();
-        self.service.set_backup_document(None, None);
-        if let Some(previous) = self.session.document.replace(backup) {
-            // The full-resolution texture goes back to the GPU atlas.
-            release_document_images(&previous, cx);
-        }
-        if let Some(current) = self.session.document.as_ref() {
-            self.service.set_current_document(current, pin);
-        }
-        self.reset_display_texture(cx);
-        if let Some(prescaled) = prescaled {
-            let current = (
-                self.viewport.view.scale.to_bits(),
-                self.chrome.last_scale_factor.to_bits(),
-            );
-            if prescaled.zoom == current {
-                self.apply_prescaled(prescaled, cx);
-                if let Some(document) = self.session.document.as_ref() {
-                    release_document_images(&document, cx);
-                }
-            }
-        }
-        self.resample.clear_animation_resamples(cx);
-        crate::log_debug!("released full-resolution pixels; back to proxy");
-        cx.notify();
-    }
-
-    /// Tell the user why the folder only contains the opened file. Repeated
-    /// scans of the same directory (every Finder open) report the error once.
-    fn report_folder_read_error(
-        &mut self,
-        dir: &Path,
-        error: &FolderReadError,
-        cx: &mut Context<Self>,
-    ) {
-        crate::log_warn!("could not read folder {}: {}", dir.display(), error.message);
-        if self.session.folder_scan.read_error_dir.as_deref() == Some(dir) {
-            return;
-        }
-        self.session.folder_scan.read_error_dir = Some(dir.to_path_buf());
-        let mut message = crate::i18n::tf(
-            "Could not read the folder {}: {}",
-            &[&dir.display().to_string(), &error.message],
-        );
-        if error.kind == std::io::ErrorKind::PermissionDenied
-            && let Some(hint) = crate::platform::current().folder_access_hint()
-        {
-            message.push_str("\n\n");
-            message.push_str(&crate::i18n::t(hint));
-        }
-        crate::windows::open_alert(cx, message);
     }
 
     pub(super) fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
@@ -894,7 +398,7 @@ impl MainWindow {
     /// The generation bump discards a background scale still in flight for the
     /// old document; `awaiting_first` must go with it so the next document does
     /// not inherit a loading state it never entered.
-    fn reset_display_texture(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reset_display_texture(&mut self, cx: &mut Context<Self>) {
         self.resample.target = None;
         self.resample.last_zoom = None;
         self.resample.awaiting_first = false;
@@ -1003,7 +507,7 @@ impl MainWindow {
 
     /// Display-sized texture plan for `document` at an explicit zoom. Shared by
     /// the load path (fit zoom) and proxy upgrades/downgrades (current zoom).
-    fn frame_plan_for(
+    pub(super) fn frame_plan_for(
         &self,
         document: &ImageDocument,
         zoom: f32,
@@ -1041,8 +545,10 @@ impl MainWindow {
         })
     }
 
-    /// Install a display-sized texture prepared off the render thread.
-    fn apply_prescaled(&mut self, prescaled: Prescaled, cx: &mut Context<Self>) {
+    /// Install a display-sized texture prepared off the render thread. The
+    /// document's own full-resolution frames were never painted, so their
+    /// atlas entries are released here; the next frame draws the texture.
+    pub(super) fn apply_prescaled(&mut self, prescaled: Prescaled, cx: &mut Context<Self>) {
         self.resample.prescaled_installs = self.resample.prescaled_installs.wrapping_add(1);
         self.resample.target = Some(prescaled.target);
         self.resample
@@ -1050,6 +556,34 @@ impl MainWindow {
             .replace(Some((prescaled.key, prescaled.image)), cx);
         self.resample.last_zoom = Some(prescaled.zoom);
         self.resample.awaiting_first = false;
+        self.release_displayed_document_images(cx);
+    }
+
+    /// Swap the displayed document, returning the previous one's atlas
+    /// entries to the sprite atlas.
+    pub(super) fn set_displayed_document(
+        &mut self,
+        document: ImageDocument,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(previous) = self.session.document.replace(document) {
+            release_document_images(&previous, cx);
+        }
+    }
+
+    /// Remove the displayed document and release its atlas entries.
+    pub(super) fn clear_displayed_document(&mut self, cx: &mut Context<Self>) {
+        if let Some(previous) = self.session.document.take() {
+            release_document_images(&previous, cx);
+        }
+    }
+
+    /// The display-sized texture replaced the document's own frames; release
+    /// whatever the document still holds in the atlas.
+    pub(super) fn release_displayed_document_images(&self, cx: &mut Context<Self>) {
+        if let Some(document) = self.session.document.as_ref() {
+            release_document_images(document, cx);
+        }
     }
 
     fn commit_document(
@@ -1071,11 +605,7 @@ impl MainWindow {
         self.session.image_height = document.meta.height;
         self.session.image_size_bytes = document.meta.file_size;
         self.session.image_error = None;
-        if let Some(previous) = self.session.document.replace(document.clone()) {
-            // Release the previous image's GPU texture; the next frame draws
-            // the document installed here.
-            release_document_images(&previous, cx);
-        }
+        self.set_displayed_document(document.clone(), cx);
         let pin = self.service.take_pending_pin().or_else(|| {
             if self.playback.active {
                 None
@@ -1094,7 +624,6 @@ impl MainWindow {
             // swap below paints the new image directly instead of a loading
             // gap. The full-resolution frames were never painted.
             self.apply_prescaled(prescaled, cx);
-            release_document_images(&document, cx);
         }
         self.reset_animation(cx);
         self.viewport.view = ViewState::default();
@@ -1165,9 +694,7 @@ impl MainWindow {
         crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();
         self.session.finish_load();
-        if let Some(previous) = self.session.document.take() {
-            release_document_images(&previous, cx);
-        }
+        self.clear_displayed_document(cx);
         self.set_proxy_backup(None, None, cx);
         self.service.clear_current_and_backup();
         // Nothing will paint the new document, so drop a resize still in

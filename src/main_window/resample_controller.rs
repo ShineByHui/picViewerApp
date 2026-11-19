@@ -227,9 +227,7 @@ impl ResampleController {
                         // The display-sized texture is what `img()` paints from
                         // now on; the document's full-resolution texture can leave
                         // the sprite atlas until a zoom falls back to it.
-                        if let Some(document) = this.session.document.as_ref() {
-                            release_document_images(document, cx);
-                        }
+                        this.release_displayed_document_images(cx);
                     }
                     cx.notify();
                 });
@@ -273,9 +271,7 @@ impl ResampleController {
                     // The display-sized texture is what `img()` paints from
                     // now on; the document's full-resolution texture can leave
                     // the sprite atlas until a zoom falls back to it.
-                    if let Some(document) = this.session.document.as_ref() {
-                        release_document_images(document, cx);
-                    }
+                    this.release_displayed_document_images(cx);
                 }
                 cx.notify();
             });

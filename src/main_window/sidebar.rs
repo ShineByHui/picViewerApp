@@ -272,7 +272,11 @@ impl MainWindow {
             // decode while the mtime is unchanged.
             if !revalidate
                 && (self.sidebar.thumbs.contains(&key)
-                    || self.sidebar.thumbs.failure(&key).is_some())
+                    || self
+                        .sidebar
+                        .thumbs
+                        .failure(self.sidebar.owner, &key)
+                        .is_some())
             {
                 continue;
             }
@@ -288,7 +292,7 @@ impl MainWindow {
                     .mark_failed(self.sidebar.owner, key, None);
                 continue;
             };
-            if self.sidebar.thumbs.failure(&key) == Some(Some(modified)) {
+            if self.sidebar.thumbs.failure(self.sidebar.owner, &key) == Some(Some(modified)) {
                 continue;
             }
             if self.sidebar.thumbs.cached_at(&key, modified) {
@@ -300,7 +304,7 @@ impl MainWindow {
             // The old failure record is void now: a decode is in flight and
             // its callback will either remove the record or overwrite it with
             // the new mtime.
-            self.sidebar.thumbs.clear_failure(&key);
+            self.sidebar.thumbs.clear_failure(self.sidebar.owner, &key);
             self.sidebar.thumbs.bump_attempts(self.sidebar.owner);
             let owner = self.sidebar.owner;
             let background_path = path.clone();

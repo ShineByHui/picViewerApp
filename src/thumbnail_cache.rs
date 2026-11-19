@@ -108,14 +108,20 @@ struct ThumbnailState {
     pending: HashMap<ThumbKey, (ThumbOwner, u64)>,
     next_request: u64,
     /// Failed decodes keyed by the mtime at the failure. `None` means stat
-    /// itself failed. Owner-scoped so one window's sweep keeps the other's.
-    failed: HashMap<ThumbKey, (ThumbOwner, Option<SystemTime>)>,
+    /// itself failed. Per-owner so one window's failure never blocks another
+    /// window showing the same tile.
+    failed: HashMap<ThumbOwner, HashMap<ThumbKey, (Option<SystemTime>, u64)>>,
+    fail_clock: u64,
     /// Lifetime decode attempts per owner, used by regression tests.
     attempts: HashMap<ThumbOwner, u64>,
 }
 
 impl ThumbnailCache {
-    pub(crate) fn get(&self, owner: impl Into<ThumbOwner>, key: &ThumbKey) -> Option<Arc<RenderImage>> {
+    pub(crate) fn get(
+        &self,
+        owner: impl Into<ThumbOwner>,
+        key: &ThumbKey,
+    ) -> Option<Arc<RenderImage>> {
         let owner = owner.into();
         let mut state = self.state.borrow_mut();
         let image = state.images.get(key).map(|entry| entry.image.clone())?;
@@ -139,28 +145,42 @@ impl ThumbnailCache {
             .is_some_and(|entry| entry.modified == modified)
     }
 
-    pub(crate) fn failure(&self, key: &ThumbKey) -> Option<Option<SystemTime>> {
+    pub(crate) fn failure(
+        &self,
+        owner: impl Into<ThumbOwner>,
+        key: &ThumbKey,
+    ) -> Option<Option<SystemTime>> {
+        let owner = owner.into();
         self.state
             .borrow()
             .failed
-            .get(key)
-            .map(|(_, modified)| *modified)
+            .get(&owner)
+            .and_then(|failures| failures.get(key))
+            .map(|(modified, _)| *modified)
     }
 
-    pub(crate) fn mark_failed(&self, owner: impl Into<ThumbOwner>, key: ThumbKey, modified: Option<SystemTime>) {
+    pub(crate) fn mark_failed(
+        &self,
+        owner: impl Into<ThumbOwner>,
+        key: ThumbKey,
+        modified: Option<SystemTime>,
+    ) {
+        record_failure(&mut self.state.borrow_mut(), owner.into(), key, modified);
+    }
+
+    pub(crate) fn clear_failure(&self, owner: impl Into<ThumbOwner>, key: &ThumbKey) {
         let owner = owner.into();
         let mut state = self.state.borrow_mut();
-        state.failed.insert(key, (owner, modified));
-        while state.failed.len() > MAX_FAILURES {
-            let Some(victim) = state.failed.keys().next().cloned() else {
-                break;
-            };
-            state.failed.remove(&victim);
+        let empty = match state.failed.get_mut(&owner) {
+            Some(failures) => {
+                failures.remove(key);
+                failures.is_empty()
+            }
+            None => false,
+        };
+        if empty {
+            state.failed.remove(&owner);
         }
-    }
-
-    pub(crate) fn clear_failure(&self, key: &ThumbKey) {
-        self.state.borrow_mut().failed.remove(key);
     }
 
     /// Start a decode and return its request token, or None when another
@@ -210,13 +230,7 @@ impl ThumbnailCache {
             return false;
         }
         state.pending.remove(&key);
-        state.failed.insert(key, (owner, modified));
-        while state.failed.len() > MAX_FAILURES {
-            let Some(victim) = state.failed.keys().next().cloned() else {
-                break;
-            };
-            state.failed.remove(&victim);
-        }
+        record_failure(&mut state, owner, key, modified);
         true
     }
 
@@ -305,17 +319,21 @@ impl ThumbnailCache {
     ) {
         let owner = owner.into();
         let mut state = self.state.borrow_mut();
-        state
-            .failed
-            .retain(|key, (candidate, _)| *candidate != owner || keep(key));
+        let empty = match state.failed.get_mut(&owner) {
+            Some(failures) => {
+                failures.retain(|key, _| keep(key));
+                failures.is_empty()
+            }
+            None => false,
+        };
+        if empty {
+            state.failed.remove(&owner);
+        }
     }
 
     pub(crate) fn clear_failures_owner(&self, owner: impl Into<ThumbOwner>) {
         let owner = owner.into();
-        self.state
-            .borrow_mut()
-            .failed
-            .retain(|_, (candidate, _)| *candidate != owner);
+        self.state.borrow_mut().failed.remove(&owner);
     }
 
     /// Stop one window's interest in its tiles. A tile still referenced by
@@ -345,9 +363,7 @@ impl ThumbnailCache {
         state
             .pending
             .retain(|_, (candidate, _)| *candidate != owner);
-        state
-            .failed
-            .retain(|_, (candidate, _)| *candidate != owner);
+        state.failed.remove(&owner);
         images
     }
 
@@ -373,7 +389,7 @@ impl ThumbnailCache {
             .retain(|_, (owner, _)| alive.contains(&owner.window()));
         state
             .failed
-            .retain(|_, (owner, _)| alive.contains(&owner.window()));
+            .retain(|owner, _| alive.contains(&owner.window()));
         state
             .attempts
             .retain(|owner, _| alive.contains(&owner.window()));
@@ -402,9 +418,8 @@ impl ThumbnailCache {
         self.state
             .borrow()
             .failed
-            .values()
-            .filter(|(candidate, _)| *candidate == owner)
-            .count()
+            .get(&owner)
+            .map_or(0, |failures| failures.len())
     }
 }
 
@@ -415,7 +430,11 @@ fn store_locked(
     modified: SystemTime,
     image: Arc<RenderImage>,
 ) -> Vec<Arc<RenderImage>> {
-    state.failed.remove(&key);
+    // A successful decode invalidates every owner's failure for this tile.
+    state.failed.retain(|_, failures| {
+        failures.remove(&key);
+        !failures.is_empty()
+    });
     let mut owners = HashSet::from([owner]);
     if let Some(previous) = state.images.get(&key) {
         owners.extend(previous.owners.iter().copied());
@@ -445,6 +464,52 @@ fn remove_entry(state: &mut ThumbnailState, key: &ThumbKey) -> Option<Arc<Render
     let entry = state.images.remove(key)?;
     state.bytes = state.bytes.saturating_sub(entry.bytes);
     Some(entry.image)
+}
+
+fn record_failure(
+    state: &mut ThumbnailState,
+    owner: ThumbOwner,
+    key: ThumbKey,
+    modified: Option<SystemTime>,
+) {
+    let stamp = state.fail_clock;
+    state.fail_clock = state.fail_clock.wrapping_add(1);
+    state
+        .failed
+        .entry(owner)
+        .or_default()
+        .insert(key, (modified, stamp));
+    while state
+        .failed
+        .values()
+        .map(|failures| failures.len())
+        .sum::<usize>()
+        > MAX_FAILURES
+    {
+        let Some(oldest) = state
+            .failed
+            .iter()
+            .flat_map(|(owner, failures)| {
+                failures
+                    .iter()
+                    .map(move |(key, (_, stamp))| ((*owner, key.clone()), *stamp))
+            })
+            .min_by_key(|(_, stamp)| *stamp)
+            .map(|(entry, _)| entry)
+        else {
+            break;
+        };
+        let empty = match state.failed.get_mut(&oldest.0) {
+            Some(failures) => {
+                failures.remove(&oldest.1);
+                failures.is_empty()
+            }
+            None => false,
+        };
+        if empty {
+            state.failed.remove(&oldest.0);
+        }
+    }
 }
 
 fn next_stamp(state: &mut ThumbnailState) -> u64 {
@@ -601,7 +666,7 @@ mod tests {
         assert_eq!(released.len(), 1);
         assert!(!cache.contains(&key("dead.png")));
         assert!(cache.contains(&key("alive.png")));
-        assert_eq!(cache.failure(&key("dead-fail.png")), None);
+        assert_eq!(cache.failure(1, &key("dead-fail.png")), None);
         assert!(!cache.is_pending(&key("dead-pending.png")));
         assert!(cache.is_pending(&key("alive-pending.png")));
     }
@@ -673,14 +738,38 @@ mod tests {
         let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(5);
         cache.mark_failed(1, key("a.png"), Some(modified));
         cache.mark_failed(2, key("b.png"), None);
-        assert_eq!(cache.failure(&key("a.png")), Some(Some(modified)));
-        assert_eq!(cache.failure(&key("b.png")), Some(None));
+        assert_eq!(cache.failure(1, &key("a.png")), Some(Some(modified)));
+        assert_eq!(cache.failure(2, &key("b.png")), Some(None));
         assert_eq!(cache.failed_count(1), 1);
         assert_eq!(cache.failed_count(2), 1);
 
         cache.retain_failures_owner(2, |_| false);
-        assert_eq!(cache.failure(&key("a.png")), Some(Some(modified)));
-        assert_eq!(cache.failure(&key("b.png")), None);
+        assert_eq!(cache.failure(1, &key("a.png")), Some(Some(modified)));
+        assert_eq!(cache.failure(2, &key("b.png")), None);
+    }
+
+    #[test]
+    fn one_owners_failure_does_not_block_another_window() {
+        let cache = ThumbnailCache::default();
+        let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(5);
+        cache.mark_failed(1, key("shared.png"), Some(modified));
+
+        assert_eq!(cache.failure(1, &key("shared.png")), Some(Some(modified)));
+        assert_eq!(
+            cache.failure(2, &key("shared.png")),
+            None,
+            "a second window must retry the tile instead of inheriting the first failure"
+        );
+
+        // A successful decode by either owner clears every failure for the
+        // tile, because the pixels are now known to be readable.
+        let token = cache.begin(2, &key("shared.png")).expect("retry starts");
+        assert!(
+            cache
+                .complete(2, token, key("shared.png"), modified, image(1))
+                .is_some()
+        );
+        assert_eq!(cache.failure(1, &key("shared.png")), None);
     }
 
     #[test]

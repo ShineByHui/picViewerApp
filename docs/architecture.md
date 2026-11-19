@@ -46,7 +46,7 @@ src/
   frame_bridge.rs    GpuFrame 零拷贝桥：core 帧 → RenderImage（img()/drop_image），app_state::init 注入
   shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
   main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
-                     session/service/document_controller/viewport/resample/playback/chrome 控制器；
+                     session/service/document_controller/folder_scan/proxy/viewport/resample/playback/chrome 控制器；
                      navigator（Picview 式放大导航缩略图：后台缩略图缓存 + 白框拖拽/点击平移）；
                      tool_bar（Picview 式底部悬浮快捷操作栏）；
                      sidebar（Picview 式左侧缩略图侧边栏：虚拟化滚动 + 可见范围后台缩略图缓存）；
@@ -92,6 +92,10 @@ File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`
 Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列表会失效）。
 
 菜单是状态快照：图片加载、全屏切换、设置变化后要 `refresh_menus(cx)` / `cx.set_menus(...)`。
+不需要每次重绘都重算快照：窗口首帧注册 `observe_window_activation`，激活/失焦时把
+`active_main` 指向当前窗口并发布一次；其余命令状态变化由各自的 action 显式发布
+（例如 `toggle_always_on_top`）。这样 render 不再写全局菜单状态，也去掉每帧的标题
+`String` 与 `CommandState`（含 `PathBuf`）克隆。
 右键菜单与窗口内菜单栏的条目**在打开时构建一次并缓存**（`ContextMenuState` / `MenuBarState`
 里存 `Rc<Vec<MenuEntry>>`），悬停、幻灯片推进只改高亮，不再逐帧格式化快捷键或枚举 Open With；
 只有命令状态（`CommandState`）或语言变化才重建。菜单渲染因此改为借用条目，动作用
@@ -190,19 +194,26 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - **大图**：静态图用 mmap 解码；超过 8 GiB 拒绝。预加载按解码内存计预算
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
 - **缓存上限**：解码邻图缓存在 `AppState` 里由所有窗口共享（`src/document_cache.rs`）；
-  条目记录预加载它的窗口，按该窗口的模式预算与 32 条上限裁剪，再加进程级 2 GiB 上限。
+  条目记录所有复用过它的窗口（多 owner），按 owner 分别记账并采用访问序 LRU（命中会刷新顺序），
+  一个窗口的预算裁剪只会撤销自己的引用，另一窗口仍在使用时像素不会被释放；
+  单窗口按模式预算与 32 条上限裁剪，再加进程级 2 GiB 上限。
   条目按 path + rotation + color mode + size/mtime 分条存储，不同窗口可以各自显示不同朝向，
   同一路径的旧文件版本可以和新版本共存；
   窗口打开时用 `CachePin` 租约固定条目并 clone 文档，显示中的条目不会被 LRU 淘汰，
-  多个窗口可同时复用同一份像素；缓存负责 pinned 条目的字节记账，窗口的 current/backup
-  计 0，租约释放后条目重新参与淘汰。`clear_cache` 只清 unpinned 条目；文件失配时只移除选中的旧版本，
-  Reload 只清该路径的 unpinned 版本，pinned 的旧版本留到租约释放。窗口关闭不会清空共享缓存。单个预加载文档可以占满
-  窗口预算（相机原图常超过预算的一半），否则会解码后立即丢弃、每次调度都重来一遍。
+  多个窗口可同时复用同一份像素；租约的 pin 计数放在缓存 `RefCell` 之外，Drop 不依赖借用，
+  因此任何重入场景都不会丢失 unpin。缓存负责 pinned 条目的字节记账，窗口的 current/backup
+  计 0，租约释放后条目重新参与淘汰。窗口关闭只撤销 owner 引用（`detach_owner`），
+  缓存像素保留给新窗口复用，最终由全局 LRU 回收。`clear_cache` 只清该窗口未 pinned 的引用；
+  文件失配时只移除选中的旧版本，Reload 只清该路径的 unpinned 版本，pinned 的旧版本留到租约释放。
+  单个预加载文档可以占满窗口预算（相机原图常超过预算的一半），否则会解码后立即丢弃、每次调度都重来一遍。
 - **纹理生命周期**：GPUI 的 `img()` 会把 `RenderImage` 常驻在窗口 sprite atlas 中，仅丢弃
   `Arc` 只释放 CPU 缓冲，不释放显存。换图、换缩放、动画帧淘汰、释放代理备份时都要调用
   `main_window::release_images()`（内部 `App::drop_image`，延迟到本帧更新结束执行）。
   单显示纹理（重采样结果、导航缩略图）用 `main_window::texture::TextureSlot`，替换/清空即释放
-  旧纹理；文档整体纹理统一走 `release_document_images()`，避免漏掉 `gpu_all()`。
+  旧纹理；窗口里的文档槽只通过 `set_displayed_document` / `clear_displayed_document` /
+  `release_displayed_document_images` 三个入口释放整份文档纹理（内部统一
+  `release_document_images()` 并调用 `gpu_all()`），`apply_prescaled` 在安装显示纹理时自动释放
+  原图纹理，避免各调用点漏调；代理备份的纹理仍由 `set_proxy_backup` 负责。
   显示缩放纹理时也会释放整张原图的 atlas 条目，避免 40MP 照片在适配视图下仍占一整张显存。
 - **动画按需解码**：超过 128 MiB 的 GIF/WebP/APNG，打开时只解析容器元数据并解前 6 帧，
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
@@ -226,7 +237,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   按 path + 目标尺寸管理，每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
   两个窗口看同一目录可复用缩略图，侧边栏清目录只移除 sidebar 引用，不会清掉首页最近文件磁贴；
   全局有 512 条 / 64 MiB 的 LRU 上限（按 last_used 访问顺序淘汰，命中会刷新），
-  失败记录上限 256 条，窗口销毁时清理其 owner 条目；
+  失败记录按 owner 隔离（A 窗口解码失败不会阻塞 B 窗口重试同一磁贴，任一 owner 成功解码
+  会清掉该 key 的全部失败记录），上限 256 条并按记录时间淘汰；窗口销毁时清理其 owner 条目；
   解码请求在 pending 中记录 `(owner, token)`；完成/失败在 App 级校验 token 后原子更新缓存。
   窗口中途关闭不会让某个缩略图被永久跳过，同窗口或跨窗口的迟到旧请求也不会清掉/覆盖新请求。
   缓存内部用 `Rc<RefCell>` 共享，渲染不再每帧深拷贝 `PathBuf`。
@@ -277,7 +289,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 2. `RenderImage` 全程 BGRA；重采样直接对 BGRA 做，不要来回转 RGBA。
 3. SVG 固定 4096px/32× 栅格化，极限放大仍会糊。
 4. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须 `suppress_window_resize()`。
-5. `any_slideshow` 仍是应用级标志；窗口注册表已做失效 entity 清理。
+5. 窗口注册表会清理失效 entity；幻灯片状态属于各窗口的 `SlideshowController`。
 6. Window 菜单窗口列表由本项目生成（AppKit `setWindowsMenu:` 在翻译后失效），
    对话框另设 `setExcludedFromWindowsMenu:` 双保险，但隐藏对话框仍可能出现在自动列表。
 7. `--settings` / `--welcome` / `--about` 是开发开关。
