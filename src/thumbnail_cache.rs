@@ -7,7 +7,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -59,6 +59,7 @@ struct ThumbEntry {
     modified: SystemTime,
     image: Arc<RenderImage>,
     bytes: u64,
+    last_used: u64,
 }
 
 /// Decoded tiles plus the per-key state that keeps them from being retried on
@@ -71,8 +72,8 @@ pub(crate) struct ThumbnailCache {
 #[derive(Default)]
 struct ThumbnailState {
     images: HashMap<ThumbKey, ThumbEntry>,
-    /// Insertion order for the global LRU.
-    order: VecDeque<ThumbKey>,
+    /// Monotonic stamp used for access-order eviction.
+    clock: u64,
     bytes: u64,
     pending: HashMap<ThumbKey, u64>,
     /// Failed decodes keyed by the mtime at the failure. `None` means stat
@@ -84,11 +85,13 @@ struct ThumbnailState {
 
 impl ThumbnailCache {
     pub(crate) fn get(&self, key: &ThumbKey) -> Option<Arc<RenderImage>> {
-        self.state
-            .borrow()
-            .images
-            .get(key)
-            .map(|entry| entry.image.clone())
+        let mut state = self.state.borrow_mut();
+        let image = state.images.get(key).map(|entry| entry.image.clone())?;
+        let stamp = next_stamp(&mut state);
+        if let Some(entry) = state.images.get_mut(key) {
+            entry.last_used = stamp;
+        }
+        Some(image)
     }
 
     pub(crate) fn contains(&self, key: &ThumbKey) -> bool {
@@ -182,17 +185,18 @@ impl ThumbnailCache {
             released.push(previous);
         }
         let bytes = image_bytes(&image);
+        let last_used = next_stamp(&mut state);
         state.bytes = state.bytes.saturating_add(bytes);
         state.images.insert(
-            key.clone(),
+            key,
             ThumbEntry {
                 owner,
                 modified,
                 image,
                 bytes,
+                last_used,
             },
         );
-        state.order.push_back(key);
         released.extend(trim_locked(&mut state, MAX_BYTES, MAX_ENTRIES));
         released
     }
@@ -306,10 +310,15 @@ impl ThumbnailCache {
 }
 
 fn remove_entry(state: &mut ThumbnailState, key: &ThumbKey) -> Option<Arc<RenderImage>> {
-    state.order.retain(|candidate| candidate != key);
     let entry = state.images.remove(key)?;
     state.bytes = state.bytes.saturating_sub(entry.bytes);
     Some(entry.image)
+}
+
+fn next_stamp(state: &mut ThumbnailState) -> u64 {
+    let stamp = state.clock;
+    state.clock = state.clock.wrapping_add(1);
+    stamp
 }
 
 fn trim_locked(
@@ -319,7 +328,12 @@ fn trim_locked(
 ) -> Vec<Arc<RenderImage>> {
     let mut evicted = Vec::new();
     while state.images.len() > max_entries || state.bytes > max_bytes {
-        let Some(key) = state.order.pop_front() else {
+        let Some(key) = state
+            .images
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used)
+            .map(|(key, _)| key.clone())
+        else {
             break;
         };
         if let Some(entry) = state.images.remove(&key) {
@@ -387,6 +401,22 @@ mod tests {
         assert!(!cache.contains(&key("1.png")));
         assert!(cache.contains(&key("2.png")));
         assert!(cache.contains(&key("3.png")));
+    }
+
+    #[test]
+    fn recently_viewed_tile_survives_eviction() {
+        let cache = ThumbnailCache::default();
+        let epoch = SystemTime::UNIX_EPOCH;
+        for index in 0..3 {
+            cache.store(1, key(&format!("{index}.png")), epoch, image(index));
+        }
+        // Touching the oldest entry makes the middle one the LRU victim.
+        assert!(cache.get(&key("0.png")).is_some());
+        let evicted = cache.trim_to(u64::MAX, 2);
+        assert_eq!(evicted.len(), 1);
+        assert!(cache.contains(&key("0.png")));
+        assert!(!cache.contains(&key("1.png")));
+        assert!(cache.contains(&key("2.png")));
     }
 
     #[test]
