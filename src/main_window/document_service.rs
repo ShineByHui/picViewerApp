@@ -369,13 +369,9 @@ impl DocumentService {
         if self.cache_budget == 0 || !self.cache_accepts(document) {
             return None;
         }
-        if let Some(id) = self
-            .cache
-            .borrow_mut()
-            .pin_matching(&path, rotation, document.color_mode)
-        {
-            return Some(CachePin::new(self.cache.clone(), path, id));
-        }
+        // This is a fresh decode (the caller only gets here without a pending
+        // pin), so any older entry for the path must not be pinned again.
+        self.remove_cached(&path);
         let bytes = document.memory_estimate();
         let (replaced, id) = self.cache.borrow_mut().insert(
             self.owner,
@@ -798,6 +794,55 @@ mod tests {
         assert_eq!(service.backup_bytes, bytes);
         service.set_backup_document(None, None);
         assert_eq!(service.backup_bytes, 0);
+    }
+
+    #[test]
+    fn fresh_decoded_document_replaces_a_stale_cache_entry() {
+        use image::{ImageBuffer, Rgba};
+
+        let dir = std::env::temp_dir().join(format!(
+            "picviewer-stale-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("changed.png");
+        ImageBuffer::from_pixel(2, 2, Rgba([200u8, 0, 0, 255]))
+            .save(&path)
+            .unwrap();
+        let old = ImageDocument::load(&path).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        ImageBuffer::from_pixel(4, 3, Rgba([0u8, 0, 200, 255]))
+            .save(&path)
+            .unwrap();
+        let fresh = ImageDocument::load(&path).unwrap();
+        assert_ne!(old.meta.width, fresh.meta.width);
+
+        let mut service = DocumentService::default();
+        service.cache_budget = 1 << 40;
+        service
+            .cache
+            .borrow_mut()
+            .insert(service.owner, path.clone(), 0, old, false);
+        let pin = service
+            .insert_current_cache(&fresh, 0)
+            .expect("fresh document replaces the entry");
+        drop(pin);
+
+        let (taken, _) = service
+            .cache
+            .borrow_mut()
+            .take_matching(&path, 0, fresh.color_mode);
+        let (cached, _) = taken.expect("cache still holds the path");
+        assert_eq!(
+            (cached.meta.width, cached.meta.height),
+            (4, 3),
+            "the fresh decode must replace the stale pixels"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

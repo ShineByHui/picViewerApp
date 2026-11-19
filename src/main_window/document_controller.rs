@@ -734,6 +734,7 @@ impl MainWindow {
                     self.finish_load(path, token, rotation, Ok(document), cx);
                 } else {
                     self.service.discard_pending_pin();
+                    self.service.remove_cached(&path);
                     self.start_load(path, token, rotation, cx);
                 }
                 return;
@@ -757,6 +758,7 @@ impl MainWindow {
                         this.finish_load(path, token, rotation, Ok(document), cx);
                     } else {
                         this.service.discard_pending_pin();
+                        this.service.remove_cached(&path);
                         this.start_load(path, token, rotation, cx);
                     }
                 })
@@ -871,6 +873,11 @@ impl MainWindow {
                 // document was decoded with `decoded_rotation`, so apply the
                 // difference before installing it.
                 let delta = (self.session.rotation + 360 - decoded_rotation % 360) % 360;
+                // The cached pixels no longer match the displayed rotation;
+                // commit will insert the rotated document as a fresh entry.
+                if delta != 0 {
+                    self.service.discard_pending_pin();
+                }
                 let document = match document.rotated(delta) {
                     Ok(document) => document,
                     Err(error) => {

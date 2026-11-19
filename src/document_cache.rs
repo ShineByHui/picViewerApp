@@ -80,22 +80,6 @@ impl DocumentCache {
         (Some((document, id)), 0)
     }
 
-    /// Pin an entry that already holds matching pixels, so a second window
-    /// showing the same image does not replace the first window's lease.
-    pub(crate) fn pin_matching(
-        &mut self,
-        path: &Path,
-        rotation: u16,
-        mode: ColorSpaceMode,
-    ) -> Option<u64> {
-        let entry = self.entries.get_mut(path)?;
-        if entry.rotation != rotation || entry.document.color_mode != mode {
-            return None;
-        }
-        entry.pins = entry.pins.saturating_add(1);
-        Some(entry.id)
-    }
-
     /// Insert or replace an entry, returning the bytes of the replaced entry.
     pub(crate) fn insert(
         &mut self,
@@ -269,25 +253,6 @@ mod tests {
         drop(pin);
         cache.borrow_mut().trim(1, 0, 10, u64::MAX);
         assert!(!cache.borrow().contains(&path("a.jpg")));
-    }
-
-    #[test]
-    fn pinning_matching_entry_keeps_the_original_id() {
-        let document = demo_document();
-        let cache = Rc::new(RefCell::new(DocumentCache::default()));
-        let (_, id) = cache
-            .borrow_mut()
-            .insert(1, path("shared.jpg"), 0, document.clone(), true);
-        let second = cache
-            .borrow_mut()
-            .pin_matching(&path("shared.jpg"), 0, document.color_mode);
-        assert_eq!(second, Some(id));
-        drop(CachePin::new(cache.clone(), path("shared.jpg"), id));
-        cache.borrow_mut().trim(1, 0, 10, u64::MAX);
-        assert!(
-            cache.borrow().contains(&path("shared.jpg")),
-            "the second window must still pin the entry"
-        );
     }
 
     #[test]
