@@ -248,19 +248,16 @@ impl DocumentService {
         rotation: u16,
         mode: ColorSpaceMode,
     ) -> Option<ImageDocument> {
-        let (taken, bytes) = self.cache.borrow_mut().take_matching(path, rotation, mode);
-        subtract_global_cache(bytes);
-        let (document, id) = taken?;
-        self.pending_pin = Some(CachePin::new(
-            self.cache.clone(),
-            path.to_path_buf(),
-            id,
-        ));
+        let (document, key, id) = self
+            .cache
+            .borrow_mut()
+            .take_matching(path, rotation, mode)?;
+        self.pending_pin = Some(CachePin::new(self.cache.clone(), key, id));
         Some(document)
     }
 
     pub(super) fn remove_cached(&mut self, path: &Path) {
-        let bytes = self.cache.borrow_mut().remove(path);
+        let bytes = self.cache.borrow_mut().remove_path(path);
         subtract_global_cache(bytes);
     }
 
@@ -346,13 +343,15 @@ impl DocumentService {
             return;
         }
         let bytes = document.memory_estimate();
-        let (replaced, _) = self.cache.borrow_mut().insert(
+        let Some((replaced, _, _)) = self.cache.borrow_mut().insert(
             self.owner,
             path,
             rotation,
             document,
             false,
-        );
+        ) else {
+            return;
+        };
         subtract_global_cache(replaced);
         GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
         self.trim_cache();
@@ -369,21 +368,20 @@ impl DocumentService {
         if self.cache_budget == 0 || !self.cache_accepts(document) {
             return None;
         }
-        // This is a fresh decode (the caller only gets here without a pending
-        // pin), so any older entry for the path must not be pinned again.
-        self.remove_cached(&path);
+        // A fresh decode replaces the same path/rotation/mode entry; other
+        // rotations pinned by other windows stay available.
         let bytes = document.memory_estimate();
-        let (replaced, id) = self.cache.borrow_mut().insert(
+        let (replaced, key, id) = self.cache.borrow_mut().insert(
             self.owner,
-            path.clone(),
+            path,
             rotation,
             document.clone(),
             true,
-        );
+        )?;
         subtract_global_cache(replaced);
         GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
         self.trim_cache();
-        Some(CachePin::new(self.cache.clone(), path, id))
+        Some(CachePin::new(self.cache.clone(), key, id))
     }
 
     fn cache_accepts(&self, document: &ImageDocument) -> bool {
@@ -518,7 +516,7 @@ impl DocumentService {
         current_path: Option<PathBuf>,
         cx: &mut Context<MainWindow>,
     ) {
-        if self.cache.borrow().contains(&path) || self.has_load_job(&path, cx) {
+        if self.cache.borrow().contains_path(&path) || self.has_load_job(&path, cx) {
             return;
         }
         if !cx
@@ -580,7 +578,9 @@ impl DocumentService {
                 let PreloadProbe::Decode(meta) = probe else {
                     return;
                 };
-                if this.service.cache_budget == 0 || this.service.cache.borrow().contains(&path) {
+                if this.service.cache_budget == 0
+                    || this.service.cache.borrow().contains_path(&path)
+                {
                     return;
                 }
                 cx.global_mut::<AppState>().services.decode_jobs.begin_decode(&path);
@@ -744,10 +744,10 @@ mod tests {
     }
 
     #[test]
-    fn rotation_and_color_mode_mismatches_invalidate_the_cache() {
+    fn rotation_and_color_mode_mismatches_keep_other_variants() {
         let (path, document) = demo_document();
         let mut service = DocumentService::default();
-        service
+        let _ = service
             .cache
             .borrow_mut()
             .insert(service.owner, path.clone(), 0, document.clone(), false);
@@ -756,18 +756,18 @@ mod tests {
                 .take_cached(&path, 90, document.color_mode)
                 .is_none()
         );
-        assert_eq!(service.cache.borrow().len(), 0);
+        assert_eq!(
+            service.cache.borrow().len(),
+            1,
+            "another rotation must not drop the existing variant"
+        );
 
-        service
-            .cache
-            .borrow_mut()
-            .insert(service.owner, path.clone(), 0, document.clone(), false);
         let other_mode = match document.color_mode {
             ColorSpaceMode::Disabled => ColorSpaceMode::Srgb,
             _ => ColorSpaceMode::Disabled,
         };
         assert!(service.take_cached(&path, 0, other_mode).is_none());
-        assert_eq!(service.cache.borrow().len(), 0);
+        assert_eq!(service.cache.borrow().len(), 1);
     }
 
     #[test]
@@ -832,11 +832,11 @@ mod tests {
             .expect("fresh document replaces the entry");
         drop(pin);
 
-        let (taken, _) = service
+        let (cached, _, _) = service
             .cache
             .borrow_mut()
-            .take_matching(&path, 0, fresh.color_mode);
-        let (cached, _) = taken.expect("cache still holds the path");
+            .take_matching(&path, 0, fresh.color_mode)
+            .expect("cache still holds the path");
         assert_eq!(
             (cached.meta.width, cached.meta.height),
             (4, 3),
