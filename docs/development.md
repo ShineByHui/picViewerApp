@@ -35,7 +35,7 @@ cargo run --offline -- --about
 
 ## 性能冒烟
 
-`cargo run --release --offline --example bench`（目录扫描、6MP 解码、重采样耗时，
+`cargo run --release --offline --example bench`（目录扫描、6MP 解码、重采样、40px 缩略图解码耗时，
 所有耗时取 5 轮中位数以消除桌面背景负载的噪声）。
 加 `-- --large` 会额外生成 48MP JPEG 与同尺寸 PNG，测 DCT 代理解码、全图重载/代理升级，以及并发解码与
 重采样抢核时的解码耗时（`jpeg-decoder` 内部用 rayon）。macOS 8 核实测：代理约 315ms /

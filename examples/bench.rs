@@ -29,7 +29,7 @@ use std::{
 use image::{Frame as ImageFrame, ImageBuffer, Rgb, Rgba};
 use picviewer::{
     folder::Folder,
-    image_document::{ColorSpaceMode, ImageDocument},
+    image_document::{ColorSpaceMode, ImageDocument, thumbnail_budget},
     resample::{self, Resample},
     settings::Settings,
 };
@@ -109,6 +109,16 @@ fn scan_and_resample(dir: &Path) {
         let _ = resample::resize_frame(&frame, 1920, 1280, Resample::Smooth);
     });
     println!("resample:    {:>10?}", elapsed);
+
+    let elapsed = measure(|| {
+        let _ = ImageDocument::load_thumbnail(
+            &big_path,
+            ColorSpaceMode::Disabled,
+            thumbnail_budget(40),
+        )
+        .unwrap();
+    });
+    println!("thumb 40px:  {:>10?}", elapsed);
 }
 
 const LARGE_WIDTH: u32 = 8_000;
