@@ -54,7 +54,7 @@ src/
                      empty_state（Picview 式无图引导页：图标/拖放提示/最近缩略图）；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Crop（Picview 式独立裁剪窗口：
-                     crop/mod 会话与预览、crop/geometry 选区几何、crop/save 覆盖保存）/
+                     crop/mod 会话与预览、crop/geometry 选区几何、crop/save 覆盖保存、crop/render 元素树）/
                      Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
                      共享格式化（format）、自绘标题栏（title_bar：Wayland 全部窗口 + macOS 主窗口，
