@@ -640,7 +640,6 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     assert!(
         cx.update(|cx| cx
             .global::<picviewer::app_state::AppState>()
-            .ui.commands
             .ui.crop_active),
         "viewer commands should be disabled while the crop window is active"
     );
@@ -685,7 +684,6 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     assert!(
         !cx.update(|cx| cx
             .global::<picviewer::app_state::AppState>()
-            .ui.commands
             .ui.crop_active),
         "closing the crop window should restore the viewer commands"
     );
