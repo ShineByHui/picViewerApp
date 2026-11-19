@@ -11,6 +11,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Global};
 use crate::{
     decode_jobs::DecodeJobs,
     document_cache::{DocumentCache, SharedDocumentCache},
+    preload::PreloadMetrics,
     thumbnail_cache::ThumbnailCache,
     dialogs::{
         about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
@@ -138,6 +139,8 @@ pub struct SharedServices {
     pub(crate) decode_jobs: DecodeJobs,
     /// Sidebar / guide-page thumbnails shared by every viewer window.
     pub(crate) thumbnails: ThumbnailCache,
+    /// Shared preload probe/decode measurements.
+    pub(crate) preload: PreloadMetrics,
 }
 
 /// Main-window registry and the state derived from it.
@@ -181,6 +184,7 @@ impl AppState {
                 documents: Rc::new(RefCell::new(DocumentCache::default())),
                 decode_jobs: DecodeJobs::default(),
                 thumbnails: ThumbnailCache::default(),
+                preload: PreloadMetrics::default(),
             },
             windows: WindowRegistry::default(),
             commands: CommandState::default(),

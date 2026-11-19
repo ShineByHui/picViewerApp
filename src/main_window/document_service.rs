@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::decode_jobs::JobStart;
+use crate::preload::preload_offsets;
 use crate::document_cache::{CachePin, SharedDocumentCache};
 
 pub(super) use crate::decode_jobs::{LoadKey, LoadPurpose, LoadResult};
@@ -49,129 +50,6 @@ pub(super) fn preload_budget(mode: i32) -> u64 {
     }
 }
 
-/// A metadata probe faster than this suggests the share answers quickly.
-const FAST_NETWORK_PROBE_MS: f64 = 200.0;
-/// Probe plus decode below this lets a network preload widen to two images
-/// on each side and overlap three jobs.
-const FAST_NETWORK_PRELOAD_MS: f64 = 500.0;
-/// Above this a preload is too expensive to overlap at all.
-const SLOW_NETWORK_PRELOAD_MS: f64 = 1_500.0;
-
-/// How deep and how parallel the current preload window may be. Local folders
-/// use the configured distance with no artificial limit; network shares derive
-/// both from the measured cost of recent preloads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreloadPlan {
-    /// Neighbours to preload after the folder cursor.
-    ahead: usize,
-    /// Neighbours to preload before the folder cursor.
-    behind: usize,
-    /// Probes plus decodes allowed to overlap.
-    in_flight: usize,
-}
-
-impl PreloadPlan {
-    fn local(distance: isize) -> Self {
-        let depth = distance.max(0) as usize;
-        Self {
-            ahead: depth,
-            behind: depth,
-            in_flight: usize::MAX,
-        }
-    }
-
-    /// Measured latency picks a window:
-    ///
-    /// | probe + decode | ahead | behind | in flight |
-    /// | -------------- | ----- | ------ | --------- |
-    /// | none yet       | 1     | 0      | 1         |
-    /// | probe only     | 1     | 1 if fast | 2 if fast |
-    /// | <= 500 ms      | 2     | 2      | 3         |
-    /// | <= 1500 ms     | 1     | 1      | 2         |
-    /// | slower         | 1     | 0      | 1         |
-    ///
-    /// The depths are capped by the configured preload distance in
-    /// [`preload_offsets`], so Adjacent mode still only looks one away.
-    fn network(probe_ms: Option<f64>, decode_ms: Option<f64>) -> Self {
-        let Some(probe_ms) = probe_ms else {
-            return Self {
-                ahead: 1,
-                behind: 0,
-                in_flight: 1,
-            };
-        };
-        let Some(decode_ms) = decode_ms else {
-            // A quick probe proves the share is reachable, but until one
-            // decode has been measured keep the one-each-side window.
-            let quick = probe_ms < FAST_NETWORK_PROBE_MS;
-            return Self {
-                ahead: 1,
-                behind: usize::from(quick),
-                in_flight: if quick { 2 } else { 1 },
-            };
-        };
-        let cost = probe_ms + decode_ms;
-        if cost <= FAST_NETWORK_PRELOAD_MS {
-            Self {
-                ahead: 2,
-                behind: 2,
-                in_flight: 3,
-            }
-        } else if cost <= SLOW_NETWORK_PRELOAD_MS {
-            Self {
-                ahead: 1,
-                behind: 1,
-                in_flight: 2,
-            }
-        } else {
-            Self {
-                ahead: 1,
-                behind: 0,
-                in_flight: 1,
-            }
-        }
-    }
-}
-
-/// Offsets to preload around the folder cursor, nearest-first and forward
-/// before backward.
-///
-/// Local folders use the configured distance on both sides. Network shares
-/// use the measured window, never wider than the configured distance.
-/// `direction` restricts the result to one side while a slideshow runs: it only
-/// travels one way, and preloading the side it just left would re-decode images
-/// it will not revisit.
-fn preload_offsets(
-    network: bool,
-    distance: isize,
-    plan: PreloadPlan,
-    direction: Option<isize>,
-) -> Vec<isize> {
-    let mut offsets = if !network {
-        (-distance..=distance)
-            .filter(|offset| *offset != 0)
-            .collect::<Vec<_>>()
-    } else {
-        let limit = distance.max(0) as usize;
-        let ahead = plan.ahead.min(limit);
-        let behind = plan.behind.min(limit);
-        let mut offsets = Vec::with_capacity(ahead + behind);
-        for step in 1..=ahead.max(behind) as isize {
-            if step <= ahead as isize {
-                offsets.push(step);
-            }
-            if step <= behind as isize {
-                offsets.push(-step);
-            }
-        }
-        offsets
-    };
-    if let Some(direction) = direction {
-        offsets.retain(|offset| offset.signum() == direction);
-    }
-    offsets
-}
-
 /// Decoded-image cache view, in-flight decodes and preload bookkeeping for one
 /// window. The cache itself is shared through [`AppState`]; the window only
 /// owns its budget and the entries it contributed.
@@ -195,12 +73,6 @@ pub(super) struct DocumentService {
     pub(super) current_bytes: u64,
     /// Bytes held by the proxy kept for zoom-out (not the preload cache).
     pub(super) backup_bytes: u64,
-    /// EWMA of metadata-probe duration; `None` until one has been measured.
-    pub(super) preload_probe_ms: Option<f64>,
-    /// EWMA of preload decode duration; `None` until one has completed.
-    pub(super) preload_decode_ms: Option<f64>,
-    /// Whether the last preload schedule targeted a network share.
-    pub(super) preload_network: bool,
     pub(super) preload_mode: i32,
 }
 
@@ -215,25 +87,6 @@ impl DocumentService {
     /// Metadata probes plus preload decodes currently in flight, process-wide.
     pub(super) fn preloads_in_flight(&self, cx: &Context<MainWindow>) -> usize {
         cx.global::<AppState>().services.decode_jobs.preloads_in_flight()
-    }
-
-    /// Feed one probe duration into the EWMA used to throttle network
-    /// preloads.
-    pub(super) fn record_preload_probe(&mut self, elapsed: std::time::Duration) {
-        let millis = elapsed.as_secs_f64() * 1000.0;
-        self.preload_probe_ms = Some(match self.preload_probe_ms {
-            Some(previous) => previous * 0.7 + millis * 0.3,
-            None => millis,
-        });
-    }
-
-    /// Feed one preload decode duration into the same adaptive decision.
-    pub(super) fn record_preload_decode(&mut self, elapsed: std::time::Duration) {
-        let millis = elapsed.as_secs_f64() * 1000.0;
-        self.preload_decode_ms = Some(match self.preload_decode_ms {
-            Some(previous) => previous * 0.7 + millis * 0.3,
-            None => millis,
-        });
     }
 
     pub(super) fn has_load_job(&self, path: &Path, cx: &Context<MainWindow>) -> bool {
@@ -587,10 +440,11 @@ impl DocumentService {
             let (probe, elapsed) = task.await;
             // The probe marker must clear even if the owning window closed.
             cx.update(|cx| {
-                cx.global_mut::<AppState>().services.decode_jobs.finish_probe(&path);
+                let services = &mut cx.global_mut::<AppState>().services;
+                services.decode_jobs.finish_probe(&path);
+                services.preload.record_probe(elapsed);
             });
             let _ = this.update(cx, |this, cx| {
-                this.service.record_preload_probe(elapsed);
                 let PreloadProbe::Decode(meta) = probe else {
                     return;
                 };
@@ -638,17 +492,11 @@ impl DocumentService {
         };
         let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
         let network = crate::platform::current().is_network_path(&folder.dir);
-        if network && !self.preload_network {
-            // Measurements from a local folder say nothing about this share.
-            self.preload_probe_ms = None;
-            self.preload_decode_ms = None;
-        }
-        self.preload_network = network;
-        let plan = if network {
-            PreloadPlan::network(self.preload_probe_ms, self.preload_decode_ms)
-        } else {
-            PreloadPlan::local(distance)
-        };
+        let plan = cx
+            .global_mut::<AppState>()
+            .services
+            .preload
+            .plan(network, distance);
         for offset in preload_offsets(network, distance, plan, slideshow_direction) {
             // A network share is a single link; keep the in-flight preload
             // count within the measured plan so it cannot compete with the
@@ -677,6 +525,10 @@ fn finish_load_job(
         return;
     };
     if job.cache_result {
+        cx.global_mut::<AppState>()
+            .services
+            .preload
+            .record_decode(elapsed);
         let current_mode = ColorSpaceMode::from_setting(
             cx.global::<AppState>()
                 .settings()
@@ -706,7 +558,6 @@ fn finish_load_job(
                         if window.service.cache_budget == 0 {
                             return false;
                         }
-                        window.service.record_preload_decode(elapsed);
                         window.service.insert_cache(
                             document.clone(),
                             job.rotation,
@@ -910,103 +761,4 @@ mod tests {
         assert_eq!(service.current_bytes, 0);
     }
 
-    fn preload_plan(ahead: usize, behind: usize, in_flight: usize) -> PreloadPlan {
-        PreloadPlan {
-            ahead,
-            behind,
-            in_flight,
-        }
-    }
-
-    #[test]
-    fn network_plan_starts_conservative() {
-        let plan = PreloadPlan::network(None, None);
-        assert_eq!(plan, preload_plan(1, 0, 1));
-        assert_eq!(preload_offsets(true, 1, plan, None), vec![1]);
-        assert_eq!(preload_offsets(true, 4, plan, None), vec![1]);
-    }
-
-    #[test]
-    fn network_plan_keeps_one_each_side_until_a_decode_is_measured() {
-        assert_eq!(
-            PreloadPlan::network(Some(100.0), None),
-            preload_plan(1, 1, 2)
-        );
-        assert_eq!(
-            PreloadPlan::network(Some(300.0), None),
-            preload_plan(1, 0, 1)
-        );
-    }
-
-    #[test]
-    fn network_plan_widens_and_narrows_with_measured_cost() {
-        let fast = PreloadPlan::network(Some(100.0), Some(300.0));
-        assert_eq!(fast, preload_plan(2, 2, 3));
-        // Extended mode looks two ahead each way, forward before backward.
-        assert_eq!(preload_offsets(true, 4, fast, None), vec![1, -1, 2, -2]);
-        // Adjacent mode still only looks one image away.
-        assert_eq!(preload_offsets(true, 1, fast, None), vec![1, -1]);
-
-        let moderate = PreloadPlan::network(Some(150.0), Some(600.0));
-        assert_eq!(moderate, preload_plan(1, 1, 2));
-        assert_eq!(preload_offsets(true, 4, moderate, None), vec![1, -1]);
-
-        let slow = PreloadPlan::network(Some(300.0), Some(2_000.0));
-        assert_eq!(slow, preload_plan(1, 0, 1));
-        assert_eq!(preload_offsets(true, 4, slow, None), vec![1]);
-    }
-
-    #[test]
-    fn local_preload_checks_both_directions() {
-        assert_eq!(
-            preload_offsets(false, 1, PreloadPlan::local(1), None),
-            vec![-1, 1]
-        );
-        assert_eq!(
-            preload_offsets(false, 4, PreloadPlan::local(4), None),
-            vec![-4, -3, -2, -1, 1, 2, 3, 4]
-        );
-    }
-
-    #[test]
-    fn slideshow_preloads_only_the_travel_direction() {
-        // Forward slideshow: keep the ahead side, drop the side just left.
-        assert_eq!(
-            preload_offsets(false, 1, PreloadPlan::local(1), Some(1)),
-            vec![1]
-        );
-        assert_eq!(
-            preload_offsets(false, 4, PreloadPlan::local(4), Some(1)),
-            vec![1, 2, 3, 4]
-        );
-        // Reversed slideshow mirrors it.
-        assert_eq!(
-            preload_offsets(false, 4, PreloadPlan::local(4), Some(-1)),
-            vec![-4, -3, -2, -1]
-        );
-        // Network shares are filtered the same way.
-        let fast = PreloadPlan::network(Some(100.0), Some(300.0));
-        assert_eq!(preload_offsets(true, 4, fast, Some(1)), vec![1, 2]);
-        assert_eq!(preload_offsets(true, 4, fast, Some(-1)), vec![-1, -2]);
-    }
-
-    #[test]
-    fn preload_decode_ewma_smooths_the_measurement() {
-        let mut service = DocumentService::default();
-        service.record_preload_decode(std::time::Duration::from_millis(100));
-        assert_eq!(service.preload_decode_ms, Some(100.0));
-        service.record_preload_decode(std::time::Duration::from_millis(200));
-        let value = service.preload_decode_ms.unwrap();
-        assert!((value - 130.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn preload_probe_ewma_smooths_the_measurement() {
-        let mut service = DocumentService::default();
-        service.record_preload_probe(std::time::Duration::from_millis(100));
-        assert_eq!(service.preload_probe_ms, Some(100.0));
-        service.record_preload_probe(std::time::Duration::from_millis(200));
-        let value = service.preload_probe_ms.unwrap();
-        assert!((value - 130.0).abs() < 0.001);
-    }
 }

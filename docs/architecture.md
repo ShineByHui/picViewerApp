@@ -182,7 +182,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 ### 解码、动画与缓存
 
 - **扫描与加载**：`Folder::scan` 在后台执行，扫描 key/generation/取消标志/进度/force/
-  读目录错误目录收在 `session::FolderScanState`；打开与预加载
+  读目录错误目录收在 `session::FolderScanState`；预载窗口与 probe/decode EWMA 由
+  `src/preload.rs` 在 `SharedServices` 中全进程共享，在途上限对所有窗口一起生效；打开与预加载
   共用进程级 in-flight 解码任务（`src/decode_jobs.rs`，按 path + rotation + color mode 去重），
   多个窗口同时打开/预载同一文件也只解码一次；完成回调跑在 App 上下文，
   启动任务的窗口关闭后其他窗口的等待者仍会收到结果。

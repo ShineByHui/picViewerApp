@@ -4,6 +4,7 @@ pub mod app_state;
 mod crash;
 mod decode_jobs;
 mod document_cache;
+mod preload;
 pub mod dialogs;
 mod thumbnail_cache;
 pub mod frame_bridge;
