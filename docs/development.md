@@ -94,9 +94,6 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - CI 不排期，`scripts/check.sh` 就是提交前的门禁：fmt 必须干净、clippy 用
   `-D warnings`、snapshot feature 能编译、全量测试通过。推送前手动跑或装成 pre-push。
 
-- `examples/bench.rs` 是本机解码/缩略图计时入口：
-  `cargo run --offline --example bench -- docs/demo.jpg 10`，输出 full decode 与 40 px
-  thumbnail decode 的 min/median/mean；用于对比格式/素材，不是统计基准。
 - `examples/snapshot.rs` 带 `#![cfg(feature = "snapshot")]`，不开 feature 时不参与编译，
   普通 `--all-targets` 抓不到它对对话框/公开 API 签名的落伍；改签名后跑上面最后一条。
 
