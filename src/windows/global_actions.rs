@@ -16,7 +16,7 @@ fn close_window(cx: &mut App) {
     };
     let is_crop = cx
         .global::<AppState>()
-        .dialogs
+        .ui.dialogs
         .crop
         .window
         .map(|crop| crop.window_id() == handle.window_id())
@@ -39,7 +39,7 @@ fn close_window(cx: &mut App) {
 /// Close the crop window through its own handler so pending overwrite
 /// confirmations are dropped and the viewer menu state is restored.
 fn close_crop_window(cx: &mut App, handle: gpui_kit::AnyWindowHandle) -> bool {
-    let Some(view) = cx.global::<AppState>().dialogs.crop.view.clone() else {
+    let Some(view) = cx.global::<AppState>().ui.dialogs.crop.view.clone() else {
         return false;
     };
     handle
@@ -52,7 +52,7 @@ fn close_all_windows(cx: &mut App) {
     crate::windows::set_crop_active(cx, false);
     crate::windows::clear_dialog_blockers(cx);
     let windows = cx.windows();
-    let crop_handle = cx.global::<AppState>().dialogs.crop.window;
+    let crop_handle = cx.global::<AppState>().ui.dialogs.crop.window;
     for handle in windows {
         if crop_handle.map(|crop| crop.window_id() == handle.window_id()) == Some(true)
             && close_crop_window(cx, handle)

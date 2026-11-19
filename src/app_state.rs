@@ -153,10 +153,9 @@ pub struct WindowRegistry {
     pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
 }
 
-pub struct AppState {
-    pub prefs: Preferences,
-    pub services: SharedServices,
-    pub windows: WindowRegistry,
+/// Interface/focus state derived from windows and dialogs.
+#[derive(Default)]
+pub struct UiState {
     /// Menu enablement mirrored from the active window.
     pub commands: CommandState,
     /// The crop window is the active surface (mirrored into `commands`).
@@ -166,6 +165,13 @@ pub struct AppState {
     /// Windows of dialogs that currently block viewer commands.
     pub blocking_dialogs: std::collections::HashSet<gpui_kit::WindowId>,
     pub dialogs: Dialogs,
+}
+
+pub struct AppState {
+    pub prefs: Preferences,
+    pub services: SharedServices,
+    pub windows: WindowRegistry,
+    pub ui: UiState,
 }
 
 impl Default for AppState {
@@ -187,11 +193,7 @@ impl AppState {
                 preload: PreloadMetrics::default(),
             },
             windows: WindowRegistry::default(),
-            commands: CommandState::default(),
-            crop_active: false,
-            crop_review: false,
-            blocking_dialogs: std::collections::HashSet::new(),
-            dialogs: Dialogs::default(),
+            ui: UiState::default(),
         }
     }
 
@@ -244,7 +246,7 @@ pub fn init(cx: &mut App) {
     cx.on_window_closed(|cx, window_id| {
         let is_crop = cx
             .global::<AppState>()
-            .dialogs
+            .ui.dialogs
             .crop
             .window
             .map(|handle| handle.window_id() == window_id)

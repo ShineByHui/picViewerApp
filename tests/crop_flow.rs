@@ -116,12 +116,12 @@ fn open_crop(
         let state = cx.global::<AppState>();
         (
             state
-                .dialogs
+                .ui.dialogs
                 .crop
                 .window
                 .expect("the crop window should be created"),
             state
-                .dialogs
+                .ui.dialogs
                 .crop
                 .view
                 .clone()
@@ -191,20 +191,20 @@ async fn crop_overwrite_rewrites_the_file_and_resets_rotation(cx: &mut TestAppCo
     let (message_handle, message_view) = {
         wait_until(cx, |cx| {
             cx.update(|cx| {
-                cx.global::<AppState>().dialogs.message.view.is_some()
-                    && cx.global::<AppState>().dialogs.message.window.is_some()
+                cx.global::<AppState>().ui.dialogs.message.view.is_some()
+                    && cx.global::<AppState>().ui.dialogs.message.window.is_some()
             })
         });
         cx.update(|cx| {
             let state = cx.global::<AppState>();
             (
                 state
-                    .dialogs
+                    .ui.dialogs
                     .message
                     .window
                     .expect("the overwrite confirmation should open"),
                 state
-                    .dialogs
+                    .ui.dialogs
                     .message
                     .view
                     .clone()
@@ -349,11 +349,11 @@ async fn crop_overwrite_refuses_a_read_only_file(cx: &mut TestAppContext) {
     .unwrap();
 
     wait_until(cx, |cx| {
-        cx.update(|cx| cx.global::<AppState>().dialogs.message.view.is_some())
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.message.view.is_some())
     });
     let message_view = cx.update(|cx| {
         cx.global::<AppState>()
-            .dialogs
+            .ui.dialogs
             .message
             .view
             .clone()
@@ -414,7 +414,7 @@ async fn crop_keeps_the_session_of_another_window(cx: &mut TestAppContext) {
         "the other window's crop selection must survive"
     );
     wait_until(cx, |cx| {
-        cx.update(|cx| cx.global::<AppState>().dialogs.message.view.is_some())
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.message.view.is_some())
     });
 
     let _ = std::fs::remove_dir_all(dir);
@@ -454,12 +454,12 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
         let state = cx.global::<AppState>();
         (
             state
-                .dialogs
+                .ui.dialogs
                 .export
                 .window
                 .expect("Save Image As should open the export dialog"),
             state
-                .dialogs
+                .ui.dialogs
                 .export
                 .view
                 .clone()
@@ -473,11 +473,11 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
     .unwrap();
 
     wait_until(cx, |cx| {
-        cx.update(|cx| cx.global::<AppState>().dialogs.message.view.is_some())
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.message.view.is_some())
     });
     let message_view = cx.update(|cx| {
         cx.global::<AppState>()
-            .dialogs
+            .ui.dialogs
             .message
             .view
             .clone()
@@ -522,7 +522,7 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let export_handle = cx.update(|cx| {
         cx.global::<AppState>()
-            .dialogs
+            .ui.dialogs
             .export
             .window
             .expect("the export dialog should open")

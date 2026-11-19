@@ -57,12 +57,12 @@ async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext)
         let state = cx.global::<AppState>();
         (
             state
-                .dialogs
+                .ui.dialogs
                 .export
                 .window
                 .expect("the export window should be created"),
             state
-                .dialogs
+                .ui.dialogs
                 .export
                 .view
                 .clone()

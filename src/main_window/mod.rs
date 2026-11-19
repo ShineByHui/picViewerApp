@@ -578,9 +578,9 @@ impl MainWindow {
             fullscreen: self.commands.fullscreen,
             active_slideshow: self.playback.active,
             always_on_top: self.always_on_top,
-            crop_active: app_state::state(cx).crop_active,
-            crop_review: app_state::state(cx).crop_review,
-            dialog_active: !app_state::state(cx).blocking_dialogs.is_empty(),
+            crop_active: app_state::state(cx).ui.crop_active,
+            crop_review: app_state::state(cx).ui.crop_review,
+            dialog_active: !app_state::state(cx).ui.blocking_dialogs.is_empty(),
             active_image_path: self.session.file_path_owned(),
         }
     }
@@ -614,14 +614,14 @@ impl MainWindow {
         if !active {
             return;
         }
-        let current = cx.global::<AppState>().commands.clone();
+        let current = cx.global::<AppState>().ui.commands.clone();
         if active_id == Some(entity_id) && current == desired {
             return;
         }
         {
             let state = cx.global_mut::<AppState>();
             state.windows.active_main = Some(entity);
-            state.commands = desired.clone();
+            state.ui.commands = desired.clone();
         }
         // A slideshow advances the image every tick. Rebuilding the native menu
         // closes whatever menu the user has open, so while playback is running

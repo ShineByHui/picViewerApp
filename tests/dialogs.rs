@@ -52,7 +52,7 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
 
     let first = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().dialogs.options.window
+        cx.global::<AppState>().ui.dialogs.options.window
     });
     cx.run_until_parked();
     let first = first.expect("the first Settings window should be created");
@@ -67,7 +67,7 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
 
     let second = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().dialogs.options.window
+        cx.global::<AppState>().ui.dialogs.options.window
     });
     cx.run_until_parked();
     let second = second.expect("Settings should open again after being dismissed");
@@ -81,7 +81,7 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
         "macOS keeps the dialog window alive and reuses the same handle"
     );
     assert!(
-        cx.update(|cx| cx.global::<AppState>().dialogs.options.view.is_some()),
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.options.view.is_some()),
         "the reopened dialog keeps a live view for Apply/OK"
     );
 

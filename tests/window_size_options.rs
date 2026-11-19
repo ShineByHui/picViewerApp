@@ -49,7 +49,7 @@ async fn chosen_window_sizes_are_applied_and_keep_min_below_max(cx: &mut TestApp
     let view = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);
         cx.global::<AppState>()
-            .dialogs
+            .ui.dialogs
             .options
             .view
             .clone()

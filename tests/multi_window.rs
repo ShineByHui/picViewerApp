@@ -233,7 +233,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     // Dialogs are rebuilt after the headless platform destroys their window.
     let first_dialog = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().dialogs.options.window
+        cx.global::<AppState>().ui.dialogs.options.window
     });
     cx.run_until_parked();
     let first_dialog = first_dialog.expect("Settings opens");
@@ -242,7 +242,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
         .expect("dismiss Settings");
     let second_dialog = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().dialogs.options.window
+        cx.global::<AppState>().ui.dialogs.options.window
     });
     cx.run_until_parked();
     let second_dialog = second_dialog.expect("Settings reopens after dismissal");

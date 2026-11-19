@@ -616,12 +616,12 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         let state = cx.global::<picviewer::app_state::AppState>();
         (
             state
-                .dialogs
+                .ui.dialogs
                 .crop
                 .window
                 .expect("the crop window should be created"),
             state
-                .dialogs
+                .ui.dialogs
                 .crop
                 .view
                 .clone()
@@ -640,8 +640,8 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     assert!(
         cx.update(|cx| cx
             .global::<picviewer::app_state::AppState>()
-            .commands
-            .crop_active),
+            .ui.commands
+            .ui.crop_active),
         "viewer commands should be disabled while the crop window is active"
     );
     assert_eq!(
@@ -685,8 +685,8 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     assert!(
         !cx.update(|cx| cx
             .global::<picviewer::app_state::AppState>()
-            .commands
-            .crop_active),
+            .ui.commands
+            .ui.crop_active),
         "closing the crop window should restore the viewer commands"
     );
     assert_eq!(
@@ -716,12 +716,12 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         let state = cx.global::<picviewer::app_state::AppState>();
         (
             state
-                .dialogs
+                .ui.dialogs
                 .export
                 .window
                 .expect("Save Image As should open the export dialog"),
             state
-                .dialogs
+                .ui.dialogs
                 .export
                 .view
                 .clone()

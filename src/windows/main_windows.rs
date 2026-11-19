@@ -88,14 +88,14 @@ pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
 /// Mark the crop window as (in)active so viewer commands show as disabled
 /// while it owns the keyboard, then rebuild the menu snapshot.
 pub fn set_crop_active(cx: &mut App, active: bool) {
-    if cx.global::<AppState>().crop_active == active {
+    if cx.global::<AppState>().ui.crop_active == active {
         return;
     }
     {
         let state = cx.global_mut::<AppState>();
-        state.crop_active = active;
+        state.ui.crop_active = active;
         if !active {
-            state.crop_review = false;
+            state.ui.crop_review = false;
         }
     }
     republish_menu_state(cx);
@@ -104,11 +104,11 @@ pub fn set_crop_active(cx: &mut App, active: bool) {
 /// Track whether the crop window shows its preview stage (Save Image As is
 /// only meaningful there).
 pub fn set_crop_review(cx: &mut App, review: bool) {
-    if cx.global::<AppState>().crop_review == review {
+    if cx.global::<AppState>().ui.crop_review == review {
         return;
     }
-    cx.global_mut::<AppState>().crop_review = review;
-    if cx.global::<AppState>().crop_active {
+    cx.global_mut::<AppState>().ui.crop_review = review;
+    if cx.global::<AppState>().ui.crop_active {
         republish_menu_state(cx);
     }
 }
@@ -119,9 +119,9 @@ pub fn mark_dialog_blocker(cx: &mut App, id: gpui_kit::WindowId, blocked: bool) 
     let changed = {
         let state = cx.global_mut::<AppState>();
         if blocked {
-            state.blocking_dialogs.insert(id)
+            state.ui.blocking_dialogs.insert(id)
         } else {
-            state.blocking_dialogs.remove(&id)
+            state.ui.blocking_dialogs.remove(&id)
         }
     };
     if changed {
@@ -131,10 +131,10 @@ pub fn mark_dialog_blocker(cx: &mut App, id: gpui_kit::WindowId, blocked: bool) 
 
 /// Drop every dialog blocker, e.g. when all windows are hidden at once.
 pub fn clear_dialog_blockers(cx: &mut App) {
-    if cx.global::<AppState>().blocking_dialogs.is_empty() {
+    if cx.global::<AppState>().ui.blocking_dialogs.is_empty() {
         return;
     }
-    cx.global_mut::<AppState>().blocking_dialogs.clear();
+    cx.global_mut::<AppState>().ui.blocking_dialogs.clear();
     republish_menu_state(cx);
 }
 

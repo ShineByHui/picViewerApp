@@ -59,20 +59,20 @@ pub fn install(cx: &App) {
 
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
-    let has_image = state.commands.has_image;
-    let has_file = state.commands.has_file;
-    let has_folder = state.commands.has_folder;
-    let has_animation = state.commands.has_animation;
+    let has_image = state.ui.commands.has_image;
+    let has_file = state.ui.commands.has_file;
+    let has_folder = state.ui.commands.has_folder;
+    let has_animation = state.ui.commands.has_animation;
     // While the crop window owns the keyboard, viewer/file commands cannot act.
-    let crop = state.commands.crop_active;
-    let blocked = crop || state.commands.dialog_active;
+    let crop = state.ui.commands.crop_active;
+    let blocked = crop || state.ui.commands.dialog_active;
     let viewer = has_image && !blocked;
     let viewer_file = has_file && !blocked;
     let folder = has_folder && !blocked;
     let animation = has_animation && !blocked;
     // Save Image As is the one viewer command the crop review stage offers.
     let save_as_allowed =
-        has_image && !state.commands.dialog_active && (!crop || state.commands.crop_review);
+        has_image && !state.ui.commands.dialog_active && (!crop || state.ui.commands.crop_review);
     let platform = platform::current();
     let macos = cfg!(target_os = "macos");
 
@@ -81,7 +81,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     // qView's File menu fills Open With from the applications registered for
     // the current file; mirror that instead of only offering "Other...".
     let mut open_with_items: Vec<MenuItem> = Vec::new();
-    if has_image && let Some(path) = state.commands.active_image_path.as_deref() {
+    if has_image && let Some(path) = state.ui.commands.active_image_path.as_deref() {
         for (index, app) in platform
             .list_open_with_apps(path, Some(8))
             .iter()
@@ -133,7 +133,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
 
     let edit_menu = menu("Edit").items([
         menu_action(platform.restore_label(), RestoreFromTrash)
-            .disabled(!state.commands.has_undo || blocked),
+            .disabled(!state.ui.commands.has_undo || blocked),
         MenuItem::separator(),
         menu_action("Copy", Copy).disabled(!viewer),
         menu_action("Paste", Paste).disabled(blocked),
@@ -156,7 +156,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Mirror", Mirror).disabled(!viewer),
         menu_action("Flip", Flip).disabled(!viewer),
         MenuItem::separator(),
-        menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.commands.always_on_top),
+        menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.ui.commands.always_on_top),
         menu_action("Sidebar", ToggleSidebar).checked(state.settings().sidebar_enabled),
     ];
     if macos {
@@ -166,7 +166,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     } else {
         view_items.push(MenuItem::separator());
         view_items.push(menu_action(
-            if state.commands.fullscreen {
+            if state.ui.commands.fullscreen {
                 "Exit Full Screen"
             } else {
                 "Enter Full Screen"
@@ -187,7 +187,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let mut tools_items = vec![
         menu_action("Save Frame As...", SaveFrameAs).disabled(!animation),
         menu_action(
-            if state.commands.animation_paused {
+            if state.ui.commands.animation_paused {
                 "Resume"
             } else {
                 "Pause"
@@ -202,7 +202,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Increase Speed", IncreaseSpeed).disabled(!animation),
         MenuItem::separator(),
         menu_action(
-            if state.commands.active_slideshow {
+            if state.ui.commands.active_slideshow {
                 "Stop Slideshow"
             } else {
                 "Start Slideshow"

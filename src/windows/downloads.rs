@@ -154,18 +154,18 @@ fn open_download_progress(
     let cancelled = Arc::new(AtomicBool::new(false));
     let generation = {
         let state = cx.global_mut::<AppState>();
-        state.dialogs.progress.generation = state.dialogs.progress.generation.wrapping_add(1);
-        state.dialogs.progress.generation
+        state.ui.dialogs.progress.generation = state.ui.dialogs.progress.generation.wrapping_add(1);
+        state.ui.dialogs.progress.generation
     };
     // Abort whatever the window was showing before it is reused.
-    if let Some(previous) = cx.global::<AppState>().dialogs.progress.cancel.clone() {
+    if let Some(previous) = cx.global::<AppState>().ui.dialogs.progress.cancel.clone() {
         previous.store(true, Ordering::SeqCst);
     }
     let existing = {
         let state = cx.global::<AppState>();
         match (
-            state.dialogs.progress.slot.window,
-            state.dialogs.progress.slot.view.clone(),
+            state.ui.dialogs.progress.slot.window,
+            state.ui.dialogs.progress.slot.view.clone(),
         ) {
             (Some(window), Some(view)) => Some((window, view)),
             _ => None,
@@ -179,7 +179,7 @@ fn open_download_progress(
             dialog.reset(cancelled.clone(), generation, "Downloading image...");
             cx.notify();
         });
-        cx.global_mut::<AppState>().dialogs.progress.cancel = Some(cancelled.clone());
+        cx.global_mut::<AppState>().ui.dialogs.progress.cancel = Some(cancelled.clone());
         show_progress_when_ready(window, view.clone(), generation, cx);
         return (Some(window), Some(view), cancelled, generation);
     }
@@ -196,9 +196,9 @@ fn open_download_progress(
     match opened {
         Ok((window, view)) => {
             let state = cx.global_mut::<AppState>();
-            state.dialogs.progress.slot.window = Some(window);
-            state.dialogs.progress.slot.view = Some(view.clone());
-            state.dialogs.progress.cancel = Some(cancelled.clone());
+            state.ui.dialogs.progress.slot.window = Some(window);
+            state.ui.dialogs.progress.slot.view = Some(view.clone());
+            state.ui.dialogs.progress.cancel = Some(cancelled.clone());
             show_progress_when_ready(window, view.clone(), generation, cx);
             (Some(window), Some(view), cancelled, generation)
         }

@@ -101,7 +101,7 @@ fn open_dialog<T: 'static + gpui_kit::Render>(
 }
 
 pub fn open_options_window(cx: &mut App) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.options) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.options) {
         if !dialog.visible {
             dialog.view.update(cx, |this, cx| this.reload(cx));
         }
@@ -112,7 +112,7 @@ pub fn open_options_window(cx: &mut App) {
     let options = dialog_options("Settings", 640., 530., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.options,
+        |state| &mut state.ui.dialogs.options,
         options,
         "Settings",
         false,
@@ -133,7 +133,7 @@ pub fn open_export_window(
     name_suffix: Option<&'static str>,
     after_export: Option<crate::windows::ExportCompletion>,
 ) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.export) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.export) {
         // A crop window's Save As is waiting on this dialog; resetting it for
         // another document would drop the callback and never install the crop.
         if dialog.visible && dialog.view.read(cx).has_pending_completion() {
@@ -159,7 +159,7 @@ pub fn open_export_window(
     let options = dialog_options("Export Image", 480., 300., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.export,
+        |state| &mut state.ui.dialogs.export,
         options,
         "Export Image",
         true,
@@ -299,14 +299,14 @@ fn dialog_window_alive(handle: gpui_kit::AnyWindowHandle, cx: &mut App) -> bool 
     handle.update(cx, |_, _, _| {}).is_ok()
 }
 pub fn open_welcome_window(cx: &mut App) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.welcome) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.welcome) {
         defer_show(dialog.window, cx);
         return;
     }
     let options = dialog_options("Welcome", 432., 310., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.welcome,
+        |state| &mut state.ui.dialogs.welcome,
         options,
         "Welcome",
         false,
@@ -315,14 +315,14 @@ pub fn open_welcome_window(cx: &mut App) {
     );
 }
 pub fn open_about_window(cx: &mut App) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.about) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.about) {
         defer_show(dialog.window, cx);
         return;
     }
     let options = dialog_options("About", 380., 320., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.about,
+        |state| &mut state.ui.dialogs.about,
         options,
         "About",
         false,
@@ -338,12 +338,12 @@ pub fn open_crop_window(
     rotation: u16,
     scale_factor: f32,
 ) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.crop) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.crop) {
         // A visible crop window belongs to the main window the user is
         // editing in; opening Crop elsewhere must not discard that session.
         if dialog.visible && !dialog.view.read(cx).is_bound_to(&main) {
             defer_show_maximized(dialog.window, cx);
-            let message_window = cx.global::<AppState>().dialogs.message.window;
+            let message_window = cx.global::<AppState>().ui.dialogs.message.window;
             let message_visible = message_window
                 .and_then(|handle| handle.update(cx, |_, window, _| window.is_visible()).ok())
                 .unwrap_or(false);
@@ -363,7 +363,7 @@ pub fn open_crop_window(
     let options = maximized_dialog_options("Crop", width, height, cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.crop,
+        |state| &mut state.ui.dialogs.crop,
         options,
         "Crop",
         false,
@@ -375,7 +375,7 @@ pub fn open_crop_window(
 }
 
 pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.prompt) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.prompt) {
         if !dialog.visible {
             let file_name = file_name.clone();
             let path = path.clone();
@@ -389,7 +389,7 @@ pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
     let options = dialog_options("Rename...", 380., 140., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.prompt,
+        |state| &mut state.ui.dialogs.prompt,
         options,
         "Rename",
         false,
@@ -398,7 +398,7 @@ pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
     );
 }
 pub fn open_open_url_window(cx: &mut App) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.prompt) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.prompt) {
         if !dialog.visible {
             dialog.view.update(cx, |this, cx| this.reset_open_url(cx));
         }
@@ -408,7 +408,7 @@ pub fn open_open_url_window(cx: &mut App) {
     let options = dialog_options("Open URL...", 430., 140., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.prompt,
+        |state| &mut state.ui.dialogs.prompt,
         options,
         "Open URL",
         false,
@@ -418,7 +418,7 @@ pub fn open_open_url_window(cx: &mut App) {
 }
 pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
     let apps = crate::platform::current().list_open_with_apps(&path, None);
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.open_with) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.open_with) {
         let apps = apps.clone();
         let path = path.clone();
         dialog.view.update(cx, |this, cx| this.reset(apps, path, cx));
@@ -428,7 +428,7 @@ pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
     let options = dialog_options("Open With", 460., 380., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.open_with,
+        |state| &mut state.ui.dialogs.open_with,
         options,
         "Open With",
         false,
@@ -459,7 +459,7 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         platform.move_to_trash_label()
     };
 
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.message) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.message) {
         if dialog.visible {
             defer_show(dialog.window, cx);
             return;
@@ -481,7 +481,7 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
     let options = dialog_options("Delete", 430., 162., cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.message,
+        |state| &mut state.ui.dialogs.message,
         options,
         "Delete",
         false,
@@ -582,7 +582,7 @@ fn open_confirm(
     confirm: &'static str,
     action: impl FnOnce(&mut App) + 'static,
 ) {
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.message) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.message) {
         if dialog.visible {
             dialog.block(cx);
             defer_show(dialog.window, cx);
@@ -605,7 +605,7 @@ fn open_confirm(
     let options = dialog_options(title, 430., message_dialog_height(&message, 430.), cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.message,
+        |state| &mut state.ui.dialogs.message,
         options,
         title,
         true,
@@ -629,7 +629,7 @@ pub fn open_alert(cx: &mut App, message: impl ToString) {
 /// in the browser (used by the update check).
 pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<String>) {
     let message = message.to_string();
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.dialogs.message) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.message) {
         let window_height = message_window_height(&message, 460.);
         let _ = dialog.window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Error"));
@@ -646,7 +646,7 @@ pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<S
     let options = dialog_options("Error", 460., message_dialog_height(&message, 460.), cx);
     open_dialog(
         cx,
-        |state| &mut state.dialogs.message,
+        |state| &mut state.ui.dialogs.message,
         options,
         "Error",
         false,
