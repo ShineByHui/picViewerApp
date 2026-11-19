@@ -36,8 +36,8 @@ const REVALIDATE_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) struct SidebarController {
     /// Shared with the render closure and other windows; clones share it.
     thumbs: ThumbnailCache,
-    /// Window this strip's tiles are charged to when swept.
-    owner: u64,
+    /// Surface this strip's tiles are charged to when swept.
+    owner: ThumbOwner,
     /// Snapshot of the folder order the tiles are rendered in.
     entries: Rc<Vec<PathBuf>>,
     index_of: HashMap<PathBuf, usize>,
@@ -58,7 +58,7 @@ pub(super) struct SidebarController {
 }
 
 impl SidebarController {
-    pub(super) fn new(thumbs: ThumbnailCache, owner: u64) -> Self {
+    pub(super) fn new(thumbs: ThumbnailCache, owner: ThumbOwner) -> Self {
         Self {
             thumbs,
             owner,

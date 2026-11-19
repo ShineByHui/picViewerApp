@@ -62,7 +62,7 @@ use sidebar::*;
 use texture::*;
 use viewport_controller::*;
 
-use crate::thumbnail_cache::{ThumbKey, ThumbnailCache, decode_cover};
+use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache, decode_cover};
 
 use crate::{
     actions::*,
@@ -245,6 +245,8 @@ impl MainWindow {
         let documents = app_state::state(cx).services.documents.clone();
         let thumbnails = app_state::state(cx).services.thumbnails.clone();
         let owner = cx.entity().entity_id().as_u64();
+        let sidebar_owner = ThumbOwner::sidebar(owner);
+        let guide_owner = ThumbOwner::guide(owner);
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
@@ -255,8 +257,8 @@ impl MainWindow {
             viewport: ViewportController::default(),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
-            empty_state: EmptyStateController::new(thumbnails.clone(), owner),
-            sidebar: SidebarController::new(thumbnails, owner),
+            empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),
+            sidebar: SidebarController::new(thumbnails, sidebar_owner),
             inspector: Inspector::default(),
             playback: SlideshowController::default(),
             always_on_top: false,

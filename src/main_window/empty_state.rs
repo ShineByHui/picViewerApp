@@ -13,13 +13,13 @@ const RECENT_LIMIT: usize = 10;
 #[derive(Default)]
 pub(super) struct EmptyStateController {
     thumbs: ThumbnailCache,
-    owner: u64,
+    owner: ThumbOwner,
     /// Recent paths seen on the previous sync; a change resets failures.
     last_paths: Vec<PathBuf>,
 }
 
 impl EmptyStateController {
-    pub(super) fn new(thumbs: ThumbnailCache, owner: u64) -> Self {
+    pub(super) fn new(thumbs: ThumbnailCache, owner: ThumbOwner) -> Self {
         Self {
             thumbs,
             owner,

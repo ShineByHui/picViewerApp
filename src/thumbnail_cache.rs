@@ -36,6 +36,34 @@ impl ThumbKey {
     }
 }
 
+/// A window can own several thumbnail surfaces; sidebar and guide page must
+/// not clear each other when one changes folders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct ThumbOwner {
+    window: u64,
+    surface: u8,
+}
+
+impl ThumbOwner {
+    pub(crate) fn sidebar(window: u64) -> Self {
+        Self { window, surface: 0 }
+    }
+
+    pub(crate) fn guide(window: u64) -> Self {
+        Self { window, surface: 1 }
+    }
+
+    fn window(self) -> u64 {
+        self.window
+    }
+}
+
+impl From<u64> for ThumbOwner {
+    fn from(window: u64) -> Self {
+        Self::sidebar(window)
+    }
+}
+
 /// Process-wide thumbnail limits. Entries are small (a few KB each), but
 /// closed windows must not leave their strips cached forever.
 const MAX_ENTRIES: usize = 512;
@@ -56,7 +84,7 @@ fn image_bytes(image: &Arc<RenderImage>) -> u64 {
 
 struct ThumbEntry {
     /// Every window currently displaying this tile.
-    owners: HashSet<u64>,
+    owners: HashSet<ThumbOwner>,
     modified: SystemTime,
     image: Arc<RenderImage>,
     bytes: u64,
@@ -77,17 +105,18 @@ struct ThumbnailState {
     clock: u64,
     bytes: u64,
     /// One in-flight decode per key: (owner, request token).
-    pending: HashMap<ThumbKey, (u64, u64)>,
+    pending: HashMap<ThumbKey, (ThumbOwner, u64)>,
     next_request: u64,
     /// Failed decodes keyed by the mtime at the failure. `None` means stat
     /// itself failed. Owner-scoped so one window's sweep keeps the other's.
-    failed: HashMap<ThumbKey, (u64, Option<SystemTime>)>,
+    failed: HashMap<ThumbKey, (ThumbOwner, Option<SystemTime>)>,
     /// Lifetime decode attempts per owner, used by regression tests.
-    attempts: HashMap<u64, u64>,
+    attempts: HashMap<ThumbOwner, u64>,
 }
 
 impl ThumbnailCache {
-    pub(crate) fn get(&self, owner: u64, key: &ThumbKey) -> Option<Arc<RenderImage>> {
+    pub(crate) fn get(&self, owner: impl Into<ThumbOwner>, key: &ThumbKey) -> Option<Arc<RenderImage>> {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         let image = state.images.get(key).map(|entry| entry.image.clone())?;
         let stamp = next_stamp(&mut state);
@@ -118,7 +147,8 @@ impl ThumbnailCache {
             .map(|(_, modified)| *modified)
     }
 
-    pub(crate) fn mark_failed(&self, owner: u64, key: ThumbKey, modified: Option<SystemTime>) {
+    pub(crate) fn mark_failed(&self, owner: impl Into<ThumbOwner>, key: ThumbKey, modified: Option<SystemTime>) {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         state.failed.insert(key, (owner, modified));
         while state.failed.len() > MAX_FAILURES {
@@ -135,7 +165,8 @@ impl ThumbnailCache {
 
     /// Start a decode and return its request token, or None when another
     /// request already owns this key.
-    pub(crate) fn begin(&self, owner: u64, key: &ThumbKey) -> Option<u64> {
+    pub(crate) fn begin(&self, owner: impl Into<ThumbOwner>, key: &ThumbKey) -> Option<u64> {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         if state.pending.contains_key(key) {
             return None;
@@ -150,12 +181,13 @@ impl ThumbnailCache {
     /// leaves the newer request and cache untouched.
     pub(crate) fn complete(
         &self,
-        owner: u64,
+        owner: impl Into<ThumbOwner>,
         token: u64,
         key: ThumbKey,
         modified: SystemTime,
         image: Arc<RenderImage>,
     ) -> Option<Vec<Arc<RenderImage>>> {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         if state.pending.get(&key) != Some(&(owner, token)) {
             return None;
@@ -167,11 +199,12 @@ impl ThumbnailCache {
     /// Record a failed decode only when the owner/token still own the key.
     pub(crate) fn fail(
         &self,
-        owner: u64,
+        owner: impl Into<ThumbOwner>,
         token: u64,
         key: ThumbKey,
         modified: Option<SystemTime>,
     ) -> bool {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         if state.pending.get(&key) != Some(&(owner, token)) {
             return false;
@@ -191,7 +224,8 @@ impl ThumbnailCache {
         self.state.borrow().pending.contains_key(key)
     }
 
-    pub(crate) fn pending_len(&self, owner: u64) -> usize {
+    pub(crate) fn pending_len(&self, owner: impl Into<ThumbOwner>) -> usize {
+        let owner = owner.into();
         self.state
             .borrow()
             .pending
@@ -200,13 +234,15 @@ impl ThumbnailCache {
             .count()
     }
 
-    pub(crate) fn bump_attempts(&self, owner: u64) {
+    pub(crate) fn bump_attempts(&self, owner: impl Into<ThumbOwner>) {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         let attempts = state.attempts.entry(owner).or_default();
         *attempts = attempts.wrapping_add(1);
     }
 
-    pub(crate) fn attempts(&self, owner: u64) -> u64 {
+    pub(crate) fn attempts(&self, owner: impl Into<ThumbOwner>) -> u64 {
+        let owner = owner.into();
         self.state
             .borrow()
             .attempts
@@ -218,11 +254,12 @@ impl ThumbnailCache {
     #[cfg(test)]
     pub(crate) fn store_for_test(
         &self,
-        owner: u64,
+        owner: impl Into<ThumbOwner>,
         key: ThumbKey,
         modified: SystemTime,
         image: Arc<RenderImage>,
     ) -> Vec<Arc<RenderImage>> {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         store_locked(&mut state, owner, key, modified, image)
     }
@@ -234,9 +271,10 @@ impl ThumbnailCache {
     /// Drop one window's tiles whose key fails `keep`, returning the textures.
     pub(crate) fn retain_owner(
         &self,
-        owner: u64,
+        owner: impl Into<ThumbOwner>,
         mut keep: impl FnMut(&ThumbKey) -> bool,
     ) -> Vec<Arc<RenderImage>> {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         let stale: Vec<ThumbKey> = state
             .images
@@ -262,16 +300,18 @@ impl ThumbnailCache {
 
     pub(crate) fn retain_failures_owner(
         &self,
-        owner: u64,
+        owner: impl Into<ThumbOwner>,
         mut keep: impl FnMut(&ThumbKey) -> bool,
     ) {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         state
             .failed
             .retain(|key, (candidate, _)| *candidate != owner || keep(key));
     }
 
-    pub(crate) fn clear_failures_owner(&self, owner: u64) {
+    pub(crate) fn clear_failures_owner(&self, owner: impl Into<ThumbOwner>) {
+        let owner = owner.into();
         self.state
             .borrow_mut()
             .failed
@@ -280,7 +320,8 @@ impl ThumbnailCache {
 
     /// Stop one window's interest in its tiles. A tile still referenced by
     /// another window stays cached; only an empty owner set removes it.
-    pub(crate) fn clear_owner(&self, owner: u64) -> Vec<Arc<RenderImage>> {
+    pub(crate) fn clear_owner(&self, owner: impl Into<ThumbOwner>) -> Vec<Arc<RenderImage>> {
+        let owner = owner.into();
         let mut state = self.state.borrow_mut();
         let keys: Vec<ThumbKey> = state
             .images
@@ -313,27 +354,29 @@ impl ThumbnailCache {
     /// Remove everything owned by windows that no longer exist.
     pub(crate) fn clear_owners_not(&self, alive: &HashSet<u64>) -> Vec<Arc<RenderImage>> {
         let mut state = self.state.borrow_mut();
-        let keys: Vec<ThumbKey> = state
-            .images
-            .keys()
-            .cloned()
-            .collect();
+        let keys: Vec<ThumbKey> = state.images.keys().cloned().collect();
         let mut images = Vec::new();
         for key in keys {
             let empty = {
                 let Some(entry) = state.images.get_mut(&key) else {
                     continue;
                 };
-                entry.owners.retain(|owner| alive.contains(owner));
+                entry.owners.retain(|owner| alive.contains(&owner.window()));
                 entry.owners.is_empty()
             };
             if empty && let Some(image) = remove_entry(&mut state, &key) {
                 images.push(image);
             }
         }
-        state.pending.retain(|_, (owner, _)| alive.contains(owner));
-        state.failed.retain(|_, (owner, _)| alive.contains(owner));
-        state.attempts.retain(|owner, _| alive.contains(owner));
+        state
+            .pending
+            .retain(|_, (owner, _)| alive.contains(&owner.window()));
+        state
+            .failed
+            .retain(|_, (owner, _)| alive.contains(&owner.window()));
+        state
+            .attempts
+            .retain(|owner, _| alive.contains(&owner.window()));
         images
     }
 
@@ -344,7 +387,8 @@ impl ThumbnailCache {
 
     /// Cached entries currently owned by `owner`, used by UI tests.
     #[doc(hidden)]
-    pub(crate) fn owner_len(&self, owner: u64) -> usize {
+    pub(crate) fn owner_len(&self, owner: impl Into<ThumbOwner>) -> usize {
+        let owner = owner.into();
         self.state
             .borrow()
             .images
@@ -353,7 +397,8 @@ impl ThumbnailCache {
             .count()
     }
 
-    pub(crate) fn failed_count(&self, owner: u64) -> usize {
+    pub(crate) fn failed_count(&self, owner: impl Into<ThumbOwner>) -> usize {
+        let owner = owner.into();
         self.state
             .borrow()
             .failed
@@ -365,7 +410,7 @@ impl ThumbnailCache {
 
 fn store_locked(
     state: &mut ThumbnailState,
-    owner: u64,
+    owner: ThumbOwner,
     key: ThumbKey,
     modified: SystemTime,
     image: Arc<RenderImage>,
@@ -504,6 +549,23 @@ mod tests {
         assert!(cache.contains(&key("0.png")));
         assert!(!cache.contains(&key("1.png")));
         assert!(cache.contains(&key("2.png")));
+    }
+
+    #[test]
+    fn sidebar_clear_does_not_remove_guide_tiles() {
+        let cache = ThumbnailCache::default();
+        let epoch = SystemTime::UNIX_EPOCH;
+        let sidebar = ThumbOwner::sidebar(7);
+        let guide = ThumbOwner::guide(7);
+        cache.store_for_test(sidebar, ThumbKey::new("side.png", 40, 40), epoch, image(1));
+        cache.store_for_test(guide, ThumbKey::new("guide.png", 64, 64), epoch, image(2));
+
+        cache.clear_owner(sidebar);
+        assert!(!cache.contains(&ThumbKey::new("side.png", 40, 40)));
+        assert!(
+            cache.contains(&ThumbKey::new("guide.png", 64, 64)),
+            "the guide page must keep its own surface"
+        );
     }
 
     #[test]
