@@ -1,4 +1,5 @@
 use super::*;
+use crate::document_cache::CachePin;
 use crate::folder::FolderReadError;
 
 /// Result of a folder-scan task. Reusing the installed folder skips the walk
@@ -55,10 +56,12 @@ impl MainWindow {
         // once the new document is installed. Do the same here: only clear the
         // viewer when it has nothing to show in the first place.
         self.session.pending_path = Some(path.clone());
+        // A cache lease from a superseded open must not attach to this load.
+        self.service.discard_pending_pin();
         self.session.reset_proxy();
         // A prescale for the previous image must not land after this load.
         self.session.prescale_task = None;
-        self.set_proxy_backup(None, cx);
+        self.set_proxy_backup(None, None, cx);
         if self.session.document.is_none() {
             self.session.origin = Some(DocumentOrigin::File(path.clone()));
             self.session.title_text = path
@@ -409,15 +412,14 @@ impl MainWindow {
                 if let Some(previous) = self.session.document.replace(transformed.clone()) {
                     release_document_images(&previous, cx);
                 }
-                self.service
-                    .set_current_document_bytes(transformed.memory_estimate());
+                self.service.set_current_document(&transformed, None);
                 if let Some(backup) = self.session.proxy_backup.take() {
                     // Rotating rebuilds every pixel, so the old backup's
                     // textures can go as soon as the new one is ready.
                     let images = gpu_all(backup.render_images());
                     let transformed_backup = backup.transformed(transform).ok();
                     release_images(images, cx);
-                    self.set_proxy_backup(transformed_backup, cx);
+                    self.set_proxy_backup(transformed_backup, None, cx);
                 }
                 self.session.image_width = transformed.meta.width;
                 self.session.image_height = transformed.meta.height;
@@ -441,16 +443,13 @@ impl MainWindow {
     pub(super) fn set_proxy_backup(
         &mut self,
         backup: Option<ImageDocument>,
+        pin: Option<CachePin>,
         cx: &mut Context<Self>,
     ) {
         if let Some(previous) = self.session.proxy_backup.take() {
             release_document_images(&previous, cx);
         }
-        let bytes = backup
-            .as_ref()
-            .map(ImageDocument::memory_estimate)
-            .unwrap_or(0);
-        self.service.set_backup_document_bytes(bytes);
+        self.service.set_backup_document(backup.as_ref(), pin);
         self.session.proxy_backup = backup;
     }
 
@@ -545,11 +544,11 @@ impl MainWindow {
                         // Keep the proxy for an inexpensive zoom-out. The
                         // full-resolution document this replaces was never
                         // displayed, so it has no atlas entries yet.
+                        let backup_pin = this.service.take_current_pin();
                         let backup = this.session.document.take();
-                        this.set_proxy_backup(backup, cx);
+                        this.set_proxy_backup(backup, backup_pin, cx);
                         this.session.document = Some(document.clone());
-                        this.service
-                            .set_current_document_bytes(document.memory_estimate());
+                        this.service.set_current_document(&document, None);
                         this.reset_display_texture(cx);
                         if let Some(prescaled) = prescaled {
                             this.apply_prescaled(prescaled, cx);
@@ -673,13 +672,15 @@ impl MainWindow {
         let Some(backup) = self.session.proxy_backup.take() else {
             return;
         };
-        self.service.set_backup_document_bytes(0);
-        let bytes = backup.memory_estimate();
+        let pin = self.service.take_backup_pin();
+        self.service.set_backup_document(None, None);
         if let Some(previous) = self.session.document.replace(backup) {
             // The full-resolution texture goes back to the GPU atlas.
             release_document_images(&previous, cx);
         }
-        self.service.set_current_document_bytes(bytes);
+        if let Some(current) = self.session.document.as_ref() {
+            self.service.set_current_document(current, pin);
+        }
         self.reset_display_texture(cx);
         if let Some(prescaled) = prescaled {
             let current = (
@@ -744,6 +745,7 @@ impl MainWindow {
                 if file_matches(&path, expected_size, expected_modified) {
                     self.finish_load(path, token, rotation, Ok(document), cx);
                 } else {
+                    self.service.discard_pending_pin();
                     self.start_load(path, token, rotation, cx);
                 }
                 return;
@@ -766,6 +768,7 @@ impl MainWindow {
                     if unchanged {
                         this.finish_load(path, token, rotation, Ok(document), cx);
                     } else {
+                        this.service.discard_pending_pin();
                         this.start_load(path, token, rotation, cx);
                     }
                 })
@@ -789,6 +792,7 @@ impl MainWindow {
     ) {
         self.session.pending_path = None;
         self.session.prescale_task = None;
+        self.service.discard_pending_pin();
         self.session.reset_proxy();
         self.session.origin = Some(DocumentOrigin::Memory {
             name: name.clone(),
@@ -1079,8 +1083,15 @@ impl MainWindow {
             // the document installed here.
             release_document_images(&previous, cx);
         }
-        self.service
-            .set_current_document_bytes(document.memory_estimate());
+        let pin = self.service.take_pending_pin().or_else(|| {
+            if self.playback.active {
+                None
+            } else {
+                self.service
+                    .insert_current_cache(&document, self.session.rotation)
+            }
+        });
+        self.service.set_current_document(&document, pin);
         // The display-sized texture and its target belonged to the previous
         // document. The first render starts a background resize (the viewer
         // shows its loading state until the texture lands).
@@ -1098,14 +1109,6 @@ impl MainWindow {
         self.chrome.first_image_loaded = true;
         self.session.finish_load();
         self.trim_cache();
-        // qView adds the loaded image to its cache too, so the neighbour behind
-        // the cursor is a cache hit on the next step instead of a re-decode.
-        // A running one-way slideshow never revisits the current image, so
-        // caching it there would only churn the budget; manual browsing keeps it.
-        if !self.playback.active {
-            self.service
-                .insert_cache(document.clone(), self.session.rotation, None);
-        }
 
         if origin.file_path().is_none() {
             // Memory images have no folder to navigate and any scan for the
@@ -1174,8 +1177,8 @@ impl MainWindow {
         if let Some(previous) = self.session.document.take() {
             release_document_images(&previous, cx);
         }
-        self.set_proxy_backup(None, cx);
-        self.service.set_current_document_bytes(0);
+        self.set_proxy_backup(None, None, cx);
+        self.service.clear_current_and_backup();
         // Nothing will paint the new document, so drop a resize still in
         // flight for it instead of letting it land after the error screen.
         self.reset_display_texture(cx);

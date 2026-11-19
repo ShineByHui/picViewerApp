@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::decode_jobs::JobStart;
-use crate::document_cache::SharedDocumentCache;
+use crate::document_cache::{CachePin, SharedDocumentCache};
 
 pub(super) use crate::decode_jobs::{LoadKey, LoadPurpose, LoadResult};
 
@@ -182,6 +182,12 @@ pub(super) struct DocumentService {
     /// Entity id this window's preload budget is charged to.
     pub(super) owner: u64,
     pub(super) cache_budget: u64,
+    /// Pin for a document taken from the cache, not yet committed.
+    pending_pin: Option<CachePin>,
+    /// Pin for the displayed document; when set, the cache owns its bytes.
+    current_pin: Option<CachePin>,
+    /// Pin for the proxy kept for zoom-out.
+    backup_pin: Option<CachePin>,
     /// Bytes held by the currently displayed document (not the preload cache).
     pub(super) current_bytes: u64,
     /// Bytes held by the proxy kept for zoom-out (not the preload cache).
@@ -242,9 +248,15 @@ impl DocumentService {
         rotation: u16,
         mode: ColorSpaceMode,
     ) -> Option<ImageDocument> {
-        let (document, bytes) = self.cache.borrow_mut().take_matching(path, rotation, mode);
+        let (taken, bytes) = self.cache.borrow_mut().take_matching(path, rotation, mode);
         subtract_global_cache(bytes);
-        document
+        let (document, id) = taken?;
+        self.pending_pin = Some(CachePin::new(
+            self.cache.clone(),
+            path.to_path_buf(),
+            id,
+        ));
+        Some(document)
     }
 
     pub(super) fn remove_cached(&mut self, path: &Path) {
@@ -259,19 +271,62 @@ impl DocumentService {
         subtract_global_cache(bytes);
     }
 
-    /// Account the displayed document in the process-wide budget.
-    ///
-    /// The current image is not part of the preload cache, but it is still
-    /// decoded pixels; counting it keeps several windows with large images
-    /// from exceeding the global budget unchecked.
-    pub(super) fn set_current_document_bytes(&mut self, bytes: u64) {
+    /// Install the displayed document. A cache pin means the shared cache
+    /// already counts these bytes, so `current_bytes` stays zero.
+    pub(super) fn set_current_document(
+        &mut self,
+        document: &ImageDocument,
+        pin: Option<CachePin>,
+    ) {
+        let bytes = if pin.is_some() {
+            0
+        } else {
+            document.memory_estimate()
+        };
         let previous = std::mem::replace(&mut self.current_bytes, bytes);
+        self.current_pin = pin;
         adjust_global(previous, bytes);
     }
 
-    /// Account the proxy kept for zoom-out in the process-wide budget.
-    pub(super) fn set_backup_document_bytes(&mut self, bytes: u64) {
+    pub(super) fn discard_pending_pin(&mut self) {
+        self.pending_pin = None;
+    }
+
+    pub(super) fn take_pending_pin(&mut self) -> Option<CachePin> {
+        self.pending_pin.take()
+    }
+
+    pub(super) fn take_current_pin(&mut self) -> Option<CachePin> {
+        self.current_pin.take()
+    }
+
+    pub(super) fn take_backup_pin(&mut self) -> Option<CachePin> {
+        self.backup_pin.take()
+    }
+
+    pub(super) fn clear_current_and_backup(&mut self) {
+        self.pending_pin = None;
+        self.current_pin = None;
+        self.backup_pin = None;
+        let previous = std::mem::replace(&mut self.current_bytes, 0);
+        adjust_global(previous, 0);
+        let previous = std::mem::replace(&mut self.backup_bytes, 0);
+        adjust_global(previous, 0);
+    }
+
+    /// Account the proxy kept for zoom-out. A pin means the cache counts it.
+    pub(super) fn set_backup_document(
+        &mut self,
+        backup: Option<&ImageDocument>,
+        pin: Option<CachePin>,
+    ) {
+        let bytes = if pin.is_some() {
+            0
+        } else {
+            backup.map(ImageDocument::memory_estimate).unwrap_or(0)
+        };
         let previous = std::mem::replace(&mut self.backup_bytes, bytes);
+        self.backup_pin = pin;
         adjust_global(previous, bytes);
     }
 
@@ -287,26 +342,59 @@ impl DocumentService {
         if self.cache_budget == 0 || current_path == Some(path.as_path()) {
             return;
         }
+        if !self.cache_accepts(&document) {
+            return;
+        }
+        let bytes = document.memory_estimate();
+        let (replaced, _) = self.cache.borrow_mut().insert(
+            self.owner,
+            path,
+            rotation,
+            document,
+            false,
+        );
+        subtract_global_cache(replaced);
+        GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+        self.trim_cache();
+    }
+
+    /// Insert the displayed document pinned, so other windows can reuse it and
+    /// the LRU cannot evict it. Returns None when the cache does not take it.
+    pub(super) fn insert_current_cache(
+        &mut self,
+        document: &ImageDocument,
+        rotation: u16,
+    ) -> Option<CachePin> {
+        let path = document.origin.file_path().map(Path::to_path_buf)?;
+        if self.cache_budget == 0 || !self.cache_accepts(document) {
+            return None;
+        }
+        let bytes = document.memory_estimate();
+        let (replaced, id) = self.cache.borrow_mut().insert(
+            self.owner,
+            path.clone(),
+            rotation,
+            document.clone(),
+            true,
+        );
+        subtract_global_cache(replaced);
+        GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+        self.trim_cache();
+        Some(CachePin::new(self.cache.clone(), path, id))
+    }
+
+    fn cache_accepts(&self, document: &ImageDocument) -> bool {
         let bytes = document.memory_estimate();
         // One document may use the whole budget: film-size photos decode to
         // more than half of Adjacent's 256 MiB, and rejecting them meant every
         // preload was decoded and thrown away again.
         if bytes == 0 || bytes > self.cache_budget {
-            return;
+            return false;
         }
         // Preloading a long animation would pin hundreds of megabytes for a
         // file the user may never open; above 32 MiB decoded it is re-decoded.
         const MAX_PRELOADED_ANIMATION_BYTES: u64 = 32 * 1024 * 1024;
-        if document.is_animated() && bytes > MAX_PRELOADED_ANIMATION_BYTES {
-            return;
-        }
-        let replaced = self
-            .cache
-            .borrow_mut()
-            .insert(self.owner, path.clone(), rotation, document);
-        subtract_global_cache(replaced);
-        GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        self.trim_cache();
+        !(document.is_animated() && bytes > MAX_PRELOADED_ANIMATION_BYTES)
     }
 
     /// One-line cache snapshot for memory diagnosis (`PICVIEWER_LOG=debug`).
@@ -644,11 +732,12 @@ mod tests {
         service
             .cache
             .borrow_mut()
-            .insert(service.owner, path.clone(), 0, document.clone());
+            .insert(service.owner, path.clone(), 0, document.clone(), false);
 
         let cached = service.take_cached(&path, 0, document.color_mode);
         assert!(cached.is_some());
-        assert_eq!(service.cache.borrow().len(), 0);
+        assert_eq!(service.cache.borrow().len(), 1);
+        assert!(service.pending_pin.is_some());
     }
 
     #[test]
@@ -658,7 +747,7 @@ mod tests {
         service
             .cache
             .borrow_mut()
-            .insert(service.owner, path.clone(), 0, document.clone());
+            .insert(service.owner, path.clone(), 0, document.clone(), false);
         assert!(
             service
                 .take_cached(&path, 90, document.color_mode)
@@ -669,7 +758,7 @@ mod tests {
         service
             .cache
             .borrow_mut()
-            .insert(service.owner, path.clone(), 0, document.clone());
+            .insert(service.owner, path.clone(), 0, document.clone(), false);
         let other_mode = match document.color_mode {
             ColorSpaceMode::Disabled => ColorSpaceMode::Srgb,
             _ => ColorSpaceMode::Disabled,
@@ -685,7 +774,7 @@ mod tests {
         service
             .cache
             .borrow_mut()
-            .insert(service.owner, path.clone(), 0, document);
+            .insert(service.owner, path.clone(), 0, document, false);
 
         service.clear_cache();
 
@@ -695,23 +784,29 @@ mod tests {
 
     #[test]
     fn backup_document_bytes_replace_instead_of_accumulating() {
+        let (_, document) = demo_document();
+        let bytes = document.memory_estimate();
         let mut service = DocumentService::default();
-        service.set_backup_document_bytes(100);
-        assert_eq!(service.backup_bytes, 100);
-        service.set_backup_document_bytes(40);
-        assert_eq!(service.backup_bytes, 40);
-        service.set_backup_document_bytes(0);
+        service.set_backup_document(Some(&document), None);
+        assert_eq!(service.backup_bytes, bytes);
+        service.set_backup_document(None, None);
         assert_eq!(service.backup_bytes, 0);
     }
 
     #[test]
-    fn current_document_bytes_replace_instead_of_accumulating() {
+    fn pinned_current_document_is_counted_by_the_cache() {
+        let (_, document) = demo_document();
+        let bytes = document.memory_estimate();
         let mut service = DocumentService::default();
-        service.set_current_document_bytes(100);
-        assert_eq!(service.current_bytes, 100);
-        service.set_current_document_bytes(40);
-        assert_eq!(service.current_bytes, 40);
-        service.set_current_document_bytes(0);
+        service.cache_budget = bytes * 2;
+        let pin = service
+            .insert_current_cache(&document, 0)
+            .expect("cache accepts the document");
+        service.set_current_document(&document, Some(pin));
+        assert_eq!(service.current_bytes, 0);
+        assert_eq!(service.cache.borrow().bytes(), bytes);
+
+        service.clear_current_and_backup();
         assert_eq!(service.current_bytes, 0);
     }
 

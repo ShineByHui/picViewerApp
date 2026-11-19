@@ -128,8 +128,8 @@ impl MainWindow {
         if let Some(previous) = self.session.document.take() {
             release_document_images(&previous, cx);
         }
-        self.set_proxy_backup(None, cx);
-        self.service.set_current_document_bytes(0);
+        self.set_proxy_backup(None, None, cx);
+        self.service.clear_current_and_backup();
         self.stop_animation(cx);
         if self.playback.active {
             self.stop_slideshow(cx);
