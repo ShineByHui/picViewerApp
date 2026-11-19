@@ -132,9 +132,9 @@ impl MainWindow {
             if self.empty_state.thumbs.cached_at(&key, modified) {
                 continue;
             }
-            if !self.empty_state.thumbs.begin(self.empty_state.owner, &key) {
+            let Some(request) = self.empty_state.thumbs.begin(self.empty_state.owner, &key) else {
                 continue;
-            }
+            };
             let owner = self.empty_state.owner;
             let background_path = path.clone();
             let task = cx.background_executor().spawn_with_priority(
@@ -144,31 +144,23 @@ impl MainWindow {
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 cx.update(|cx| {
-                    cx.global::<AppState>()
-                        .services
-                        .thumbnails
-                        .finish(owner, &key)
-                });
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(image) = result {
-                        let released = this.empty_state.thumbs.store(
-                            this.empty_state.owner,
-                            key.clone(),
-                            modified,
-                            image,
-                        );
-                        release_images(released, cx);
-                        cx.notify();
-                    } else {
-                        // Remember the failure at this mtime so later frames
-                        // skip the file until it changes.
-                        this.empty_state.thumbs.mark_failed(
-                            this.empty_state.owner,
-                            key,
-                            Some(modified),
-                        );
+                    let released = {
+                        let cache = &cx.global::<AppState>().services.thumbnails;
+                        match result {
+                            Some(image) => cache.complete(owner, request, key, modified, image),
+                            None => {
+                                cache.fail(owner, request, key, Some(modified));
+                                None
+                            }
+                        }
+                    };
+                    if let Some(released) = released {
+                        for image in released {
+                            cx.drop_image(image, None);
+                        }
                     }
                 });
+                let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
         }

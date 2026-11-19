@@ -224,8 +224,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   按 path + 目标尺寸 + 所属窗口管理：两个窗口看同一目录可复用缩略图，一个窗口换目录只清自己的条目；
   全局有 512 条 / 64 MiB 的 LRU 上限（按 last_used 访问顺序淘汰，命中会刷新），
   失败记录上限 256 条，窗口销毁时清理其 owner 条目；
-  解码完成先在 App 级按 owner 清除 pending，窗口中途关闭不会让某个缩略图被永久跳过，
-  迟到的旧 owner 完成也不会清掉另一个窗口新开始的同 key 解码。
+  解码请求在 pending 中记录 `(owner, token)`；完成/失败在 App 级校验 token 后原子更新缓存。
+  窗口中途关闭不会让某个缩略图被永久跳过，同窗口或跨窗口的迟到旧请求也不会清掉/覆盖新请求。
   缓存内部用 `Rc<RefCell>` 共享，渲染不再每帧深拷贝 `PathBuf`。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。编排统一在

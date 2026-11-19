@@ -294,9 +294,9 @@ impl MainWindow {
             if self.sidebar.thumbs.cached_at(&key, modified) {
                 continue;
             }
-            if !self.sidebar.thumbs.begin(self.sidebar.owner, &key) {
+            let Some(request) = self.sidebar.thumbs.begin(self.sidebar.owner, &key) else {
                 continue;
-            }
+            };
             // The old failure record is void now: a decode is in flight and
             // its callback will either remove the record or overwrite it with
             // the new mtime.
@@ -310,31 +310,24 @@ impl MainWindow {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                // Clear only this owner's marker: a newer window may already
-                // have started decoding the same key after a folder change.
                 cx.update(|cx| {
-                    cx.global::<AppState>()
-                        .services
-                        .thumbnails
-                        .finish(owner, &key)
-                });
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(image) = result {
-                        let released = this.sidebar.thumbs.store(
-                            this.sidebar.owner,
-                            key.clone(),
-                            modified,
-                            image,
-                        );
-                        release_images(released, cx);
-                        cx.notify();
-                    } else {
-                        // Remember the failure so the next frames skip it.
-                        this.sidebar
-                            .thumbs
-                            .mark_failed(this.sidebar.owner, key, Some(modified));
+                    let released = {
+                        let cache = &cx.global::<AppState>().services.thumbnails;
+                        match result {
+                            Some(image) => cache.complete(owner, request, key, modified, image),
+                            None => {
+                                cache.fail(owner, request, key, Some(modified));
+                                None
+                            }
+                        }
+                    };
+                    if let Some(released) = released {
+                        for image in released {
+                            cx.drop_image(image, None);
+                        }
                     }
                 });
+                let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
         }

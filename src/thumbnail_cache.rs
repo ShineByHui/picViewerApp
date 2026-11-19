@@ -75,7 +75,9 @@ struct ThumbnailState {
     /// Monotonic stamp used for access-order eviction.
     clock: u64,
     bytes: u64,
-    pending: HashMap<ThumbKey, u64>,
+    /// One in-flight decode per key: (owner, request token).
+    pending: HashMap<ThumbKey, (u64, u64)>,
+    next_request: u64,
     /// Failed decodes keyed by the mtime at the failure. `None` means stat
     /// itself failed. Owner-scoped so one window's sweep keeps the other's.
     failed: HashMap<ThumbKey, (u64, Option<SystemTime>)>,
@@ -129,22 +131,58 @@ impl ThumbnailCache {
         self.state.borrow_mut().failed.remove(key);
     }
 
-    pub(crate) fn begin(&self, owner: u64, key: &ThumbKey) -> bool {
-        self.state
-            .borrow_mut()
-            .pending
-            .insert(key.clone(), owner)
-            .is_none()
+    /// Start a decode and return its request token, or None when another
+    /// request already owns this key.
+    pub(crate) fn begin(&self, owner: u64, key: &ThumbKey) -> Option<u64> {
+        let mut state = self.state.borrow_mut();
+        if state.pending.contains_key(key) {
+            return None;
+        }
+        let token = state.next_request;
+        state.next_request = state.next_request.wrapping_add(1);
+        state.pending.insert(key.clone(), (owner, token));
+        Some(token)
     }
 
-    /// Clear the pending marker only when `owner` still owns it. A late
-    /// completion from a closed/cleared window must not cancel a newer decode
-    /// started by another window for the same key.
-    pub(crate) fn finish(&self, owner: u64, key: &ThumbKey) {
+    /// Atomically accept a finished decode and store it. A stale owner/token
+    /// leaves the newer request and cache untouched.
+    pub(crate) fn complete(
+        &self,
+        owner: u64,
+        token: u64,
+        key: ThumbKey,
+        modified: SystemTime,
+        image: Arc<RenderImage>,
+    ) -> Option<Vec<Arc<RenderImage>>> {
         let mut state = self.state.borrow_mut();
-        if state.pending.get(key) == Some(&owner) {
-            state.pending.remove(key);
+        if state.pending.get(&key) != Some(&(owner, token)) {
+            return None;
         }
+        state.pending.remove(&key);
+        Some(store_locked(&mut state, owner, key, modified, image))
+    }
+
+    /// Record a failed decode only when the owner/token still own the key.
+    pub(crate) fn fail(
+        &self,
+        owner: u64,
+        token: u64,
+        key: ThumbKey,
+        modified: Option<SystemTime>,
+    ) -> bool {
+        let mut state = self.state.borrow_mut();
+        if state.pending.get(&key) != Some(&(owner, token)) {
+            return false;
+        }
+        state.pending.remove(&key);
+        state.failed.insert(key, (owner, modified));
+        while state.failed.len() > MAX_FAILURES {
+            let Some(victim) = state.failed.keys().next().cloned() else {
+                break;
+            };
+            state.failed.remove(&victim);
+        }
+        true
     }
 
     pub(crate) fn is_pending(&self, key: &ThumbKey) -> bool {
@@ -156,7 +194,7 @@ impl ThumbnailCache {
             .borrow()
             .pending
             .values()
-            .filter(|candidate| **candidate == owner)
+            .filter(|(candidate, _)| *candidate == owner)
             .count()
     }
 
@@ -175,9 +213,8 @@ impl ThumbnailCache {
             .unwrap_or(0)
     }
 
-    /// Insert a tile and return every texture the caller must release: the
-    /// replaced tile plus any LRU victims.
-    pub(crate) fn store(
+    #[cfg(test)]
+    pub(crate) fn store_for_test(
         &self,
         owner: u64,
         key: ThumbKey,
@@ -185,26 +222,7 @@ impl ThumbnailCache {
         image: Arc<RenderImage>,
     ) -> Vec<Arc<RenderImage>> {
         let mut state = self.state.borrow_mut();
-        state.failed.remove(&key);
-        let mut released = Vec::new();
-        if let Some(previous) = remove_entry(&mut state, &key) {
-            released.push(previous);
-        }
-        let bytes = image_bytes(&image);
-        let last_used = next_stamp(&mut state);
-        state.bytes = state.bytes.saturating_add(bytes);
-        state.images.insert(
-            key,
-            ThumbEntry {
-                owner,
-                modified,
-                image,
-                bytes,
-                last_used,
-            },
-        );
-        released.extend(trim_locked(&mut state, MAX_BYTES, MAX_ENTRIES));
-        released
+        store_locked(&mut state, owner, key, modified, image)
     }
 
     pub(crate) fn remove(&self, key: &ThumbKey) -> Option<Arc<RenderImage>> {
@@ -263,7 +281,7 @@ impl ThumbnailCache {
             .collect();
         state
             .pending
-            .retain(|_, candidate| *candidate != owner);
+            .retain(|_, (candidate, _)| *candidate != owner);
         state
             .failed
             .retain(|_, (candidate, _)| *candidate != owner);
@@ -283,7 +301,7 @@ impl ThumbnailCache {
             .into_iter()
             .filter_map(|key| remove_entry(&mut state, &key))
             .collect();
-        state.pending.retain(|_, owner| alive.contains(owner));
+        state.pending.retain(|_, (owner, _)| alive.contains(owner));
         state.failed.retain(|_, (owner, _)| alive.contains(owner));
         state.attempts.retain(|owner, _| alive.contains(owner));
         images
@@ -313,6 +331,35 @@ impl ThumbnailCache {
             .filter(|(candidate, _)| *candidate == owner)
             .count()
     }
+}
+
+fn store_locked(
+    state: &mut ThumbnailState,
+    owner: u64,
+    key: ThumbKey,
+    modified: SystemTime,
+    image: Arc<RenderImage>,
+) -> Vec<Arc<RenderImage>> {
+    state.failed.remove(&key);
+    let mut released = Vec::new();
+    if let Some(previous) = remove_entry(state, &key) {
+        released.push(previous);
+    }
+    let bytes = image_bytes(&image);
+    let last_used = next_stamp(state);
+    state.bytes = state.bytes.saturating_add(bytes);
+    state.images.insert(
+        key,
+        ThumbEntry {
+            owner,
+            modified,
+            image,
+            bytes,
+            last_used,
+        },
+    );
+    released.extend(trim_locked(state, MAX_BYTES, MAX_ENTRIES));
+    released
 }
 
 fn remove_entry(state: &mut ThumbnailState, key: &ThumbKey) -> Option<Arc<RenderImage>> {
@@ -399,7 +446,7 @@ mod tests {
         let cache = ThumbnailCache::default();
         let epoch = SystemTime::UNIX_EPOCH;
         for index in 0..4 {
-            cache.store(1, key(&format!("{index}.png")), epoch, image(index));
+            cache.store_for_test(1, key(&format!("{index}.png")), epoch, image(index));
         }
         let evicted = cache.trim_to(u64::MAX, 2);
         assert_eq!(evicted.len(), 2);
@@ -414,7 +461,7 @@ mod tests {
         let cache = ThumbnailCache::default();
         let epoch = SystemTime::UNIX_EPOCH;
         for index in 0..3 {
-            cache.store(1, key(&format!("{index}.png")), epoch, image(index));
+            cache.store_for_test(1, key(&format!("{index}.png")), epoch, image(index));
         }
         // Touching the oldest entry makes the middle one the LRU victim.
         assert!(cache.get(&key("0.png")).is_some());
@@ -429,8 +476,8 @@ mod tests {
     fn dead_owners_are_swept_with_their_pending_and_failures() {
         let cache = ThumbnailCache::default();
         let epoch = SystemTime::UNIX_EPOCH;
-        cache.store(1, key("dead.png"), epoch, image(1));
-        cache.store(2, key("alive.png"), epoch, image(2));
+        cache.store_for_test(1, key("dead.png"), epoch, image(1));
+        cache.store_for_test(2, key("alive.png"), epoch, image(2));
         cache.mark_failed(1, key("dead-fail.png"), None);
         cache.begin(1, &key("dead-pending.png"));
         cache.begin(2, &key("alive-pending.png"));
@@ -448,31 +495,62 @@ mod tests {
     #[test]
     fn pending_entries_are_per_key_and_owner() {
         let cache = ThumbnailCache::default();
-        assert!(cache.begin(1, &key("a.png")));
-        assert!(!cache.begin(1, &key("a.png")));
+        let token = cache.begin(1, &key("a.png")).expect("first request starts");
+        assert!(cache.begin(1, &key("a.png")).is_none());
         assert!(cache.is_pending(&key("a.png")));
         assert_eq!(cache.pending_len(1), 1);
         assert_eq!(cache.pending_len(2), 0);
-        cache.finish(1, &key("a.png"));
+        assert!(
+            cache
+                .complete(1, token, key("a.png"), SystemTime::UNIX_EPOCH, image(1))
+                .is_some()
+        );
         assert!(!cache.is_pending(&key("a.png")));
     }
 
     #[test]
-    fn late_finish_from_an_old_owner_keeps_the_new_pending() {
+    fn stale_request_cannot_clear_or_replace_a_newer_one() {
         let cache = ThumbnailCache::default();
-        assert!(cache.begin(1, &key("shared.png")));
-        // The first window changed folders and cleared its pending marker.
+        let key = key("shared.png");
+        let old = cache.begin(1, &key).expect("old request starts");
+        // The same window changed folders and starts the key again.
         cache.clear_owner(1);
-        assert!(!cache.is_pending(&key("shared.png")));
+        let current = cache.begin(1, &key).expect("new request starts");
 
-        assert!(cache.begin(2, &key("shared.png")));
-        // The first window's decode finishes late and must not cancel B's job.
-        cache.finish(1, &key("shared.png"));
-        assert!(cache.is_pending(&key("shared.png")));
+        assert!(
+            cache
+                .complete(1, old, key.clone(), SystemTime::UNIX_EPOCH, image(1))
+                .is_none(),
+            "a stale result must not be stored"
+        );
+        assert!(!cache.contains(&key));
+        assert!(cache.is_pending(&key));
+        assert!(!cache.fail(1, old, key.clone(), None));
+
+        assert!(
+            cache
+                .complete(1, current, key.clone(), SystemTime::UNIX_EPOCH, image(2))
+                .is_some()
+        );
+        assert!(cache.contains(&key));
+    }
+
+    #[test]
+    fn another_windows_late_finish_keeps_the_new_pending() {
+        let cache = ThumbnailCache::default();
+        let key = key("other.png");
+        let old = cache.begin(1, &key).expect("old request starts");
+        cache.clear_owner(1);
+        let current = cache.begin(2, &key).expect("new request starts");
+
+        assert!(!cache.fail(1, old, key.clone(), None));
+        assert!(cache.is_pending(&key));
         assert_eq!(cache.pending_len(2), 1);
-
-        cache.finish(2, &key("shared.png"));
-        assert!(!cache.is_pending(&key("shared.png")));
+        assert!(
+            cache
+                .complete(2, current, key, SystemTime::UNIX_EPOCH, image(2))
+                .is_some()
+        );
     }
 
     #[test]
