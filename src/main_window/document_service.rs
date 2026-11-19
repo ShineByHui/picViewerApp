@@ -369,6 +369,13 @@ impl DocumentService {
         if self.cache_budget == 0 || !self.cache_accepts(document) {
             return None;
         }
+        if let Some(id) = self
+            .cache
+            .borrow_mut()
+            .pin_matching(&path, rotation, document.color_mode)
+        {
+            return Some(CachePin::new(self.cache.clone(), path, id));
+        }
         let bytes = document.memory_estimate();
         let (replaced, id) = self.cache.borrow_mut().insert(
             self.owner,

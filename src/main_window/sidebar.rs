@@ -348,6 +348,12 @@ impl MainWindow {
         self.sidebar.thumbs.failed_count(self.sidebar.owner)
     }
 
+    /// Cached sidebar tiles for this window. Used by multi-window tests.
+    #[doc(hidden)]
+    pub fn sidebar_thumbnail_cache_len(&self) -> usize {
+        self.sidebar.thumbs.owner_len(self.sidebar.owner)
+    }
+
     /// The left thumbnail strip, or None while disabled / without a folder.
     pub(super) fn render_sidebar(
         &self,

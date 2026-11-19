@@ -70,6 +70,24 @@ fn dismiss(window: &mut gpui_kit::Window) {
     window.remove_window();
 }
 
+fn wait_drawing(
+    cx: &mut TestAppContext,
+    handles: &[WindowHandle<Root>],
+    mut predicate: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..200 {
+        for handle in handles {
+            draw(cx, *handle);
+        }
+        cx.run_until_parked();
+        if predicate(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(predicate(cx), "timed out waiting for a drawn UI state");
+}
+
 fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..200 {
         cx.run_until_parked();
@@ -117,6 +135,37 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
         cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&a)),
         1,
         "both windows should share one in-flight decode"
+    );
+
+    // A later window reuses the pinned cache entry instead of decoding again.
+    let (fourth_handle, fourth) = open_window(cx, a.clone());
+    register(cx, &fourth);
+    draw(cx, fourth_handle);
+    wait_until(cx, |cx| cx.update(|cx| fourth.read(cx).image_ready()));
+    assert_eq!(
+        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&a)),
+        1,
+        "a later window should reuse the pinned cache entry"
+    );
+
+    // The sidebar caches tiles process-wide: a later window on the same folder
+    // must not decode them again.
+    wait_drawing(cx, &[first_handle, fourth_handle], |cx| {
+        cx.update(|cx| {
+            first.read(cx).folder_ready() && first.read(cx).sidebar_thumbnail_cache_len() > 0
+        })
+    });
+    let (fifth_handle, fifth) = open_window(cx, a.clone());
+    register(cx, &fifth);
+    draw(cx, fifth_handle);
+    wait_until(cx, |cx| cx.update(|cx| fifth.read(cx).image_ready()));
+    wait_drawing(cx, &[fifth_handle], |cx| {
+        cx.update(|cx| fifth.read(cx).folder_ready())
+    });
+    assert_eq!(
+        cx.update(|cx| fifth.read(cx).sidebar_thumbnail_attempts()),
+        0,
+        "a later window should reuse the sidebar tiles instead of decoding them"
     );
 
     // Closing one window must not remove the process-wide decoded cache.

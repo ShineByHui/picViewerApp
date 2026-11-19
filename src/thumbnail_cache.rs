@@ -284,6 +284,17 @@ impl ThumbnailCache {
         trim_locked(&mut self.state.borrow_mut(), max_bytes, max_entries)
     }
 
+    /// Cached entries currently owned by `owner`, used by UI tests.
+    #[doc(hidden)]
+    pub(crate) fn owner_len(&self, owner: u64) -> usize {
+        self.state
+            .borrow()
+            .images
+            .values()
+            .filter(|entry| entry.owner == owner)
+            .count()
+    }
+
     pub(crate) fn failed_count(&self, owner: u64) -> usize {
         self.state
             .borrow()
