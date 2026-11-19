@@ -408,7 +408,7 @@ impl MainWindow {
         self.service.remove_cached(&path);
         // Reload is the user's "refresh from disk" action: ignore the
         // directory-mtime reuse fast path.
-        self.session.force_folder_rescan = true;
+        self.session.folder_scan.force = true;
         self.open_path(path, true, cx);
     }
 
@@ -770,7 +770,7 @@ impl MainWindow {
     /// depend on folder navigation being available.
     #[doc(hidden)]
     pub fn folder_ready(&self) -> bool {
-        !self.session.folder_scan_inflight && self.session.folder.is_some()
+        !self.session.folder_scan.is_scanning() && self.session.folder.is_some()
     }
 
     /// Number of entries in the installed folder. Used by UI tests that check

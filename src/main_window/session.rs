@@ -45,6 +45,81 @@ impl ProxyMigration {
     }
 }
 
+/// Folder scan bookkeeping: key of the installed/running scan, its generation,
+/// a one-shot force flag and the current phase.
+#[derive(Default)]
+pub(super) struct FolderScanState {
+    pub(super) key: Option<FolderScanKey>,
+    pub(super) generation: u64,
+    /// Set by Reload so the next scan ignores the directory-mtime fast path.
+    pub(super) force: bool,
+    /// Directory whose read failed, so the error dialog is shown once.
+    pub(super) read_error_dir: Option<PathBuf>,
+    phase: FolderScanPhase,
+}
+
+#[derive(Default)]
+enum FolderScanPhase {
+    #[default]
+    Idle,
+    Scanning {
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        progress: Option<(usize, usize)>,
+    },
+}
+
+impl FolderScanState {
+    pub(super) fn is_scanning(&self) -> bool {
+        matches!(self.phase, FolderScanPhase::Scanning { .. })
+    }
+
+    pub(super) fn progress(&self) -> Option<(usize, usize)> {
+        match &self.phase {
+            FolderScanPhase::Scanning { progress, .. } => *progress,
+            FolderScanPhase::Idle => None,
+        }
+    }
+
+    /// Start a new generation and return its cancellation flag.
+    pub(super) fn begin(&mut self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.generation = self.generation.wrapping_add(1);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.phase = FolderScanPhase::Scanning {
+            cancel: cancel.clone(),
+            progress: None,
+        };
+        cancel
+    }
+
+    pub(super) fn set_progress(&mut self, done: usize, total: usize) {
+        if let FolderScanPhase::Scanning { progress, .. } = &mut self.phase {
+            *progress = Some((done, total));
+        }
+    }
+
+    /// Stop the running generation and invalidate its callbacks.
+    pub(super) fn cancel(&mut self) {
+        if let FolderScanPhase::Scanning { cancel, .. } = &self.phase {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.discard();
+    }
+
+    /// Invalidate the current generation without keeping a cancel flag.
+    pub(super) fn discard(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.phase = FolderScanPhase::Idle;
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.phase = FolderScanPhase::Idle;
+    }
+
+    pub(super) fn take_force(&mut self) -> bool {
+        std::mem::take(&mut self.force)
+    }
+}
+
 /// Per-window document, folder and file-operation state.
 pub(super) struct DocumentSession {
     /// File or memory origin of the current image.
@@ -62,24 +137,14 @@ pub(super) struct DocumentSession {
     /// the orientation carries over while browsing (qView's `currentRotation`).
     pub(super) rotation: u16,
     pub(super) folder: Option<Folder>,
-    /// Key of the installed folder or the scan currently running.
-    pub(super) folder_scan_key: Option<FolderScanKey>,
-    pub(super) folder_scan_generation: u64,
-    pub(super) folder_scan_inflight: bool,
-    /// Cancellation flag of the scan currently running.
-    pub(super) folder_scan_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// `(done, total)` candidates reported by the running scan.
-    pub(super) folder_scan_progress: Option<(usize, usize)>,
-    /// Set by Reload so the next folder scan ignores the mtime-reuse fast path.
-    pub(super) force_folder_rescan: bool,
+    /// Key, generation and phase of the installed/running folder scan.
+    pub(super) folder_scan: FolderScanState,
     /// Proxy ↔ full-resolution migration; replaces the old upgrade/downgrade
     /// booleans and failure latch.
     pub(super) proxy: ProxyMigration,
     /// Proxy document kept while the full-resolution version is displayed, so
     /// zooming back out can release the full pixels without another decode.
     pub(super) proxy_backup: Option<ImageDocument>,
-    /// Last directory whose scan failed, so the error dialog is shown once.
-    pub(super) folder_read_error_dir: Option<PathBuf>,
     pub(super) load: LoadPhase,
     pub(super) load_token: u64,
     pub(super) load_task: Option<Task<()>>,
@@ -108,15 +173,9 @@ impl Default for DocumentSession {
             document: None,
             rotation: 0,
             folder: None,
-            folder_scan_key: None,
-            folder_scan_generation: 0,
-            folder_scan_inflight: false,
-            folder_scan_cancel: None,
-            folder_scan_progress: None,
+            folder_scan: FolderScanState::default(),
             proxy: ProxyMigration::Idle,
             proxy_backup: None,
-            force_folder_rescan: false,
-            folder_read_error_dir: None,
             load: LoadPhase::Idle,
             load_token: 0,
             load_task: None,
@@ -215,6 +274,34 @@ mod tests {
         assert!(!session.is_loading());
         assert_eq!(session.proxy, ProxyMigration::Idle);
         assert!(session.document.is_none());
+    }
+
+    #[test]
+    fn folder_scan_phase_tracks_progress_and_cancellation() {
+        let mut scan = FolderScanState::default();
+        assert!(!scan.is_scanning());
+        assert_eq!(scan.progress(), None);
+
+        let cancel = scan.begin();
+        let generation = scan.generation;
+        assert!(scan.is_scanning());
+        scan.set_progress(3, 10);
+        assert_eq!(scan.progress(), Some((3, 10)));
+        assert!(!cancel.load(std::sync::atomic::Ordering::Relaxed));
+
+        scan.cancel();
+        assert!(!scan.is_scanning());
+        assert_eq!(scan.progress(), None);
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert_ne!(scan.generation, generation);
+    }
+
+    #[test]
+    fn folder_scan_force_is_one_shot() {
+        let mut scan = FolderScanState::default();
+        scan.force = true;
+        assert!(scan.take_force());
+        assert!(!scan.take_force());
     }
 
     #[test]

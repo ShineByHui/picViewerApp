@@ -236,8 +236,8 @@ impl MainWindow {
             .as_ref()
             .map(|folder| (folder.index() + 1, folder.len()))
             .unwrap_or((1, 1));
-        let scanning = self.session.folder.is_none() && self.session.folder_scan_inflight;
-        let scan_progress = self.session.folder_scan_progress;
+        let scanning = self.session.folder.is_none() && self.session.folder_scan.is_scanning();
+        let scan_progress = self.session.folder_scan.progress();
         // A step advances the folder cursor immediately, but the new name,
         // dimensions and file size only arrive with the document. Publishing the
         // title in between writes it twice per step — the counter jumps to the
@@ -285,9 +285,9 @@ impl MainWindow {
             // While a new folder is being scanned there is no position yet;
             // "1/1" would look like the folder has a single image.
             let position_label =
-                if self.session.folder.is_none() && self.session.folder_scan_inflight {
+                if self.session.folder.is_none() && self.session.folder_scan.is_scanning() {
                     let label = crate::i18n::t("Scanning...").to_string();
-                    match self.session.folder_scan_progress {
+                    match self.session.folder_scan.progress() {
                         Some((done, total)) if total > 0 => format!("{label} {done}/{total}"),
                         _ => label,
                     }

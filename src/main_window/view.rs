@@ -174,7 +174,7 @@ impl MainWindow {
                     } else if window.is_fullscreen() {
                         cx.stop_propagation();
                         this.toggle_full_screen(window, cx);
-                    } else if this.session.folder_scan_inflight {
+                    } else if this.session.folder_scan.is_scanning() {
                         cx.stop_propagation();
                         this.cancel_folder_scan(cx);
                     }

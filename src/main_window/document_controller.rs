@@ -129,7 +129,7 @@ impl MainWindow {
             }
         }
 
-        let folder_settings_changed = self.session.folder_scan_key.as_ref().is_none_or(|key| {
+        let folder_settings_changed = self.session.folder_scan.key.as_ref().is_none_or(|key| {
             key.sort_mode != settings.sort_mode
                 || key.sort_descending != settings.sort_descending
                 || key.skip_hidden != settings.skip_hidden
@@ -150,9 +150,9 @@ impl MainWindow {
     fn request_folder_scan(&mut self, path: &Path, rescan: bool, cx: &mut Context<Self>) {
         let settings = app_state::state(cx).settings().clone();
         let key = FolderScanKey::new(path, &settings);
-        let same_key = self.session.folder_scan_key.as_ref() == Some(&key);
+        let same_key = self.session.folder_scan.key.as_ref() == Some(&key);
 
-        if same_key && self.session.folder_scan_inflight {
+        if same_key && self.session.folder_scan.is_scanning() {
             return;
         }
         if same_key && !rescan && self.session.folder.is_some() {
@@ -160,15 +160,13 @@ impl MainWindow {
         }
 
         // A new scan supersedes the previous one; let it stop early.
-        if let Some(previous) = self.session.folder_scan_cancel.take() {
-            previous.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        self.session.folder_scan.cancel();
 
         // Opening another file in the same directory should not re-walk a large
         // folder when nothing changed. Revalidation only needs one stat; a
         // folder that failed to read is never reused, so granting permission
         // and reopening retries the scan.
-        let force = std::mem::take(&mut self.session.force_folder_rescan);
+        let force = self.session.folder_scan.take_force();
         let reuse = if rescan && same_key && !force {
             self.session.folder.as_ref().and_then(|folder| {
                 if folder.read_error().is_some()
@@ -195,19 +193,16 @@ impl MainWindow {
             self.session.folder = None;
         }
 
-        self.session.folder_scan_key = Some(key);
-        self.session.folder_scan_inflight = true;
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.session.folder_scan_cancel = Some(cancel.clone());
-        self.session.folder_scan_progress = None;
-        self.session.folder_scan_generation = self.session.folder_scan_generation.wrapping_add(1);
-        let generation = self.session.folder_scan_generation;
+        self.session.folder_scan.key = Some(key);
+        let cancel = self.session.folder_scan.begin();
+        let generation = self.session.folder_scan.generation;
         self.publish_menu_state(cx);
         let (progress_tx, mut progress_rx) = futures::channel::mpsc::unbounded::<(usize, usize)>();
         let scan_path = path.to_path_buf();
         let scan_dir = self
             .session
-            .folder_scan_key
+            .folder_scan
+            .key
             .as_ref()
             .map(|key| key.dir.clone());
         // Directory walks can be long on network folders; keep them below the
@@ -259,12 +254,12 @@ impl MainWindow {
             while let Some((done, total)) = progress_rx.next().await {
                 let current = this
                     .update(cx, |this, cx| {
-                        if this.session.folder_scan_generation != generation
-                            || !this.session.folder_scan_inflight
+                        if this.session.folder_scan.generation != generation
+                            || !this.session.folder_scan.is_scanning()
                         {
                             return false;
                         }
-                        this.session.folder_scan_progress = Some((done, total));
+                        this.session.folder_scan.set_progress(done, total);
                         cx.notify();
                         true
                     })
@@ -278,12 +273,10 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let work = task.await;
             this.update(cx, |this, cx| {
-                if this.session.folder_scan_generation != generation {
+                if this.session.folder_scan.generation != generation {
                     return;
                 }
-                this.session.folder_scan_inflight = false;
-                this.session.folder_scan_cancel = None;
-                this.session.folder_scan_progress = None;
+                this.session.folder_scan.finish();
                 match work {
                     ScanWork::Reuse => {
                         let current = this
@@ -318,7 +311,7 @@ impl MainWindow {
                         this.session.folder = Some(folder);
                         match read_error {
                             Some(error) => this.report_folder_read_error(&dir, &error, cx),
-                            None => this.session.folder_read_error_dir = None,
+                            None => this.session.folder_scan.read_error_dir = None,
                         }
                     }
                     ScanWork::Scanned(None) => this.session.folder = None,
@@ -336,16 +329,11 @@ impl MainWindow {
     /// predecessor automatically; Esc lets the user do it while the title
     /// shows "Scanning…".
     pub(super) fn cancel_folder_scan(&mut self, cx: &mut Context<Self>) {
-        if !self.session.folder_scan_inflight {
+        if !self.session.folder_scan.is_scanning() {
             return;
         }
         crate::log_debug!("folder scan cancelled");
-        if let Some(cancel) = self.session.folder_scan_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        self.session.folder_scan_generation = self.session.folder_scan_generation.wrapping_add(1);
-        self.session.folder_scan_inflight = false;
-        self.session.folder_scan_progress = None;
+        self.session.folder_scan.cancel();
         self.publish_menu_state(cx);
         cx.notify();
     }
@@ -708,10 +696,10 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         crate::log_warn!("could not read folder {}: {}", dir.display(), error.message);
-        if self.session.folder_read_error_dir.as_deref() == Some(dir) {
+        if self.session.folder_scan.read_error_dir.as_deref() == Some(dir) {
             return;
         }
-        self.session.folder_read_error_dir = Some(dir.to_path_buf());
+        self.session.folder_scan.read_error_dir = Some(dir.to_path_buf());
         let mut message = crate::i18n::tf(
             "Could not read the folder {}: {}",
             &[&dir.display().to_string(), &error.message],
@@ -1114,10 +1102,8 @@ impl MainWindow {
             // Memory images have no folder to navigate and any scan for the
             // previous file must not select them later.
             self.session.folder = None;
-            self.session.folder_scan_key = None;
-            self.session.folder_scan_inflight = false;
-            self.session.folder_scan_generation =
-                self.session.folder_scan_generation.wrapping_add(1);
+            self.session.folder_scan.key = None;
+            self.session.folder_scan.discard();
         }
         self.service.log_cache_stats("image installed");
 

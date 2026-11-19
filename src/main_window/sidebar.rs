@@ -118,7 +118,7 @@ impl MainWindow {
         let (dir, generation, len, first) = match folder {
             Some(folder) if !folder.is_empty() => (
                 Some(folder.dir.clone()),
-                self.session.folder_scan_generation,
+                self.session.folder_scan.generation,
                 folder.len(),
                 folder.entries().first().cloned(),
             ),
