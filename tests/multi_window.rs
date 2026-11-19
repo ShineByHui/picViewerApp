@@ -25,7 +25,11 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn write_png(path: &PathBuf, color: [u8; 4]) {
-    ImageBuffer::from_pixel(8, 6, Rgba(color))
+    write_png_sized(path, 8, 6, color);
+}
+
+fn write_png_sized(path: &PathBuf, width: u32, height: u32, color: [u8; 4]) {
+    ImageBuffer::from_pixel(width, height, Rgba(color))
         .save(path)
         .unwrap();
 }
@@ -182,6 +186,48 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
         cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&b)),
         1,
         "a fresh window still decodes through the shared job registry"
+    );
+
+    // A file changed on disk must replace the pinned cache entry; a later
+    // window must see the new pixels without decoding a third time.
+    let changed = dir.join("changed.png");
+    write_png_sized(&changed, 8, 6, [10, 80, 30, 255]);
+    let (changed_handle, changed_view) = open_window(cx, changed.clone());
+    register(cx, &changed_view);
+    draw(cx, changed_handle);
+    wait_until(cx, |cx| cx.update(|cx| changed_view.read(cx).image_ready()));
+    assert_eq!(
+        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&changed)),
+        1
+    );
+
+    write_png_sized(&changed, 10, 4, [80, 10, 30, 255]);
+    let (changed_two_handle, changed_two) = open_window(cx, changed.clone());
+    register(cx, &changed_two);
+    draw(cx, changed_two_handle);
+    wait_until(cx, |cx| cx.update(|cx| changed_two.read(cx).image_ready()));
+    assert_eq!(
+        cx.update(|cx| changed_two.read(cx).image_size_for_test()),
+        (10, 4)
+    );
+    assert_eq!(
+        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&changed)),
+        2,
+        "the changed file should be decoded once"
+    );
+
+    let (changed_three_handle, changed_three) = open_window(cx, changed.clone());
+    register(cx, &changed_three);
+    draw(cx, changed_three_handle);
+    wait_until(cx, |cx| cx.update(|cx| changed_three.read(cx).image_ready()));
+    assert_eq!(
+        cx.update(|cx| changed_three.read(cx).image_size_for_test()),
+        (10, 4)
+    );
+    assert_eq!(
+        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&changed)),
+        2,
+        "a later window must reuse the replaced cache entry"
     );
 
     // Dialogs are rebuilt after the headless platform destroys their window.

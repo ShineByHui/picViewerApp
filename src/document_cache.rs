@@ -256,6 +256,24 @@ mod tests {
     }
 
     #[test]
+    fn clearing_a_pinned_entry_releases_bytes_and_the_late_pin_is_a_noop() {
+        let document = demo_document();
+        let bytes = document.memory_estimate();
+        let cache = Rc::new(RefCell::new(DocumentCache::default()));
+        let (_, id) = cache
+            .borrow_mut()
+            .insert(1, path("pinned-clear.jpg"), 0, document, true);
+        let pin = CachePin::new(cache.clone(), path("pinned-clear.jpg"), id);
+        assert_eq!(cache.borrow().bytes(), bytes);
+
+        let released = cache.borrow_mut().clear_owner(1);
+        assert_eq!(released, bytes);
+        assert_eq!(cache.borrow().bytes(), 0);
+        drop(pin);
+        assert_eq!(cache.borrow().bytes(), 0);
+    }
+
+    #[test]
     fn mismatched_rotation_drops_the_entry() {
         let document = demo_document();
         let mut cache = DocumentCache::default();

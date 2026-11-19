@@ -103,6 +103,7 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   其他平台断言销毁后能重建；无头截图冒烟检查见上文的 `--check`。
 - `tests/multi_window.rs` 打开两个真实窗口同时请求同一文件，断言进程级解码只完成一次；
   后续窗口复用 pinned 缓存条目不重复解码；同目录的新窗口复用侧边栏缩略图（attempts 为 0）；
+  文件 size/mtime 改变后旧缓存条目被替换，后续窗口看到新像素且不重复解码；
   关闭启动解码的窗口后，新窗口仍能通过共享缓存打开邻图；最后验证 Settings 被销毁后能重建。
   用例手动把测试窗口登记进 `AppState.main_windows`，与 `open_main_window` 的缓存归属一致。
 - `tests/ui.rs` 用 GPUI test harness 打开真实窗口，覆盖大图代理升降级（含预缩放纹理尺寸断言，
