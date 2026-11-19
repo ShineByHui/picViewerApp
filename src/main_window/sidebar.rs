@@ -302,6 +302,7 @@ impl MainWindow {
             // the new mtime.
             self.sidebar.thumbs.clear_failure(&key);
             self.sidebar.thumbs.bump_attempts(self.sidebar.owner);
+            let owner = self.sidebar.owner;
             let background_path = path.clone();
             let task = cx.background_executor().spawn_with_priority(
                 Priority::Low,
@@ -309,9 +310,14 @@ impl MainWindow {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                // Clear the pending marker even if the window closed while
-                // decoding; otherwise this key would be skipped process-wide.
-                cx.update(|cx| cx.global::<AppState>().services.thumbnails.finish(&key));
+                // Clear only this owner's marker: a newer window may already
+                // have started decoding the same key after a folder change.
+                cx.update(|cx| {
+                    cx.global::<AppState>()
+                        .services
+                        .thumbnails
+                        .finish(owner, &key)
+                });
                 let _ = this.update(cx, |this, cx| {
                     if let Some(image) = result {
                         let released = this.sidebar.thumbs.store(

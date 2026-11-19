@@ -137,8 +137,14 @@ impl ThumbnailCache {
             .is_none()
     }
 
-    pub(crate) fn finish(&self, key: &ThumbKey) {
-        self.state.borrow_mut().pending.remove(key);
+    /// Clear the pending marker only when `owner` still owns it. A late
+    /// completion from a closed/cleared window must not cancel a newer decode
+    /// started by another window for the same key.
+    pub(crate) fn finish(&self, owner: u64, key: &ThumbKey) {
+        let mut state = self.state.borrow_mut();
+        if state.pending.get(key) == Some(&owner) {
+            state.pending.remove(key);
+        }
     }
 
     pub(crate) fn is_pending(&self, key: &ThumbKey) -> bool {
@@ -447,8 +453,26 @@ mod tests {
         assert!(cache.is_pending(&key("a.png")));
         assert_eq!(cache.pending_len(1), 1);
         assert_eq!(cache.pending_len(2), 0);
-        cache.finish(&key("a.png"));
+        cache.finish(1, &key("a.png"));
         assert!(!cache.is_pending(&key("a.png")));
+    }
+
+    #[test]
+    fn late_finish_from_an_old_owner_keeps_the_new_pending() {
+        let cache = ThumbnailCache::default();
+        assert!(cache.begin(1, &key("shared.png")));
+        // The first window changed folders and cleared its pending marker.
+        cache.clear_owner(1);
+        assert!(!cache.is_pending(&key("shared.png")));
+
+        assert!(cache.begin(2, &key("shared.png")));
+        // The first window's decode finishes late and must not cancel B's job.
+        cache.finish(1, &key("shared.png"));
+        assert!(cache.is_pending(&key("shared.png")));
+        assert_eq!(cache.pending_len(2), 1);
+
+        cache.finish(2, &key("shared.png"));
+        assert!(!cache.is_pending(&key("shared.png")));
     }
 
     #[test]

@@ -135,6 +135,7 @@ impl MainWindow {
             if !self.empty_state.thumbs.begin(self.empty_state.owner, &key) {
                 continue;
             }
+            let owner = self.empty_state.owner;
             let background_path = path.clone();
             let task = cx.background_executor().spawn_with_priority(
                 Priority::Low,
@@ -142,7 +143,12 @@ impl MainWindow {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                cx.update(|cx| cx.global::<AppState>().services.thumbnails.finish(&key));
+                cx.update(|cx| {
+                    cx.global::<AppState>()
+                        .services
+                        .thumbnails
+                        .finish(owner, &key)
+                });
                 let _ = this.update(cx, |this, cx| {
                     if let Some(image) = result {
                         let released = this.empty_state.thumbs.store(
