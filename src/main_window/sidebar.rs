@@ -26,10 +26,6 @@ const KEEP_MARGIN: usize = 60;
 /// Concurrent thumbnail decodes; full-resolution decodes of large photos are
 /// memory-hungry, so the strip feeds itself a few at a time.
 const MAX_INFLIGHT: usize = 4;
-/// How often cached tiles are re-checked against the filesystem. Between
-/// ticks (and while the window is inactive) a cache hit needs no `stat`, so
-/// the steady state does no disk I/O at all.
-const REVALIDATE_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Per-window thumbnail cache and scroll state for the sidebar.
 #[derive(Default)]
@@ -55,6 +51,8 @@ pub(super) struct SidebarController {
     /// Folder lives on a network volume: skip periodic revalidation, where a
     /// burst of stats would stall the UI thread for hundreds of milliseconds.
     network: bool,
+    /// Color mode the cached tiles were decoded with; a change drops them.
+    mode: Option<ColorSpaceMode>,
 }
 
 impl SidebarController {
@@ -78,19 +76,10 @@ impl SidebarController {
         self.last_index = None;
         self.last_range = None;
         self.last_validation = None;
+        self.mode = None;
         self.was_active = false;
         self.network = false;
     }
-}
-
-/// Whether cached tile mtimes should be checked against the filesystem again.
-///
-/// Cache hits are trusted between ticks: a steady viewer, a slideshow or an
-/// animation playing at 60 fps otherwise issues one `stat` per visible tile per
-/// frame, which on SMB/NFS can stall the whole window.
-fn revalidation_due(focus_gained: bool, last: Option<Instant>, now: Instant) -> bool {
-    focus_gained
-        || last.is_none_or(|checked| now.saturating_duration_since(checked) >= REVALIDATE_INTERVAL)
 }
 
 /// The plain scroll handle inside a uniform list handle, for offset/bounds.
@@ -111,8 +100,12 @@ pub(super) fn mix(a: u32, b: u32, t: f32) -> u32 {
 impl MainWindow {
     /// Keep the thumbnail cache fed for the visible scroll range and follow
     /// the folder cursor. Cheap per-frame key checks; decodes stay background.
-    pub(super) fn sync_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let settings = app_state::state(cx).settings().clone();
+    pub(super) fn sync_sidebar(
+        &mut self,
+        settings: &RenderSettings,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let folder = self.session.folder.as_ref();
         let single = self.session.file_path_owned();
         let (dir, generation, len, first) = match folder {
@@ -186,6 +179,15 @@ impl MainWindow {
         }
 
         let mode = color_mode(cx);
+        // Tiles decoded for another color mode are not interchangeable; drop
+        // this surface's claims instead of letting them linger until the LRU.
+        if self.sidebar.mode != Some(mode) {
+            let images = self.sidebar.thumbs.clear_owner(self.sidebar.owner);
+            release_images(images, cx);
+            self.sidebar.mode = Some(mode);
+            self.sidebar.last_validation = None;
+            self.sidebar.last_range = None;
+        }
         let ratio = window.scale_factor();
         let device = (TILE_SIZE * ratio).round().max(1.0) as u32;
         // Decode straight to the tile, not to a full-screen proxy: a folder of
@@ -257,84 +259,25 @@ impl MainWindow {
         if revalidate {
             self.sidebar.last_validation = Some(now);
         }
+        let thumbs = self.sidebar.thumbs.clone();
+        let owner = self.sidebar.owner;
         for index in top..bottom {
-            if self.sidebar.thumbs.pending_len(self.sidebar.owner) >= MAX_INFLIGHT {
+            if thumbs.pending_len(owner) >= MAX_INFLIGHT {
                 break;
             }
-            let key = ThumbKey::new(&self.sidebar.entries[index], device, device);
-            if self.sidebar.thumbs.is_pending(&key) {
-                continue;
-            }
-            // A file that failed to decode (or disappeared) is not retried on
-            // every frame: the failure is remembered until its mtime changes
-            // or the folder is re-read. A revalidation tick only re-stats the
-            // file so a changed mtime can lift the block; it never retries a
-            // decode while the mtime is unchanged.
-            if !revalidate
-                && (self.sidebar.thumbs.contains(&key)
-                    || self
-                        .sidebar
-                        .thumbs
-                        .failure(self.sidebar.owner, &key)
-                        .is_some())
-            {
-                continue;
-            }
-            let path = key.path.clone();
-            let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
-                // The file vanished (or became unreadable) while cached: drop
-                // the tile instead of keeping a thumbnail for a missing file.
-                if let Some(previous) = self.sidebar.thumbs.remove(&key) {
-                    release_images(vec![previous], cx);
-                }
-                self.sidebar
-                    .thumbs
-                    .mark_failed(self.sidebar.owner, key, None);
-                continue;
-            };
-            if self.sidebar.thumbs.failure(self.sidebar.owner, &key) == Some(Some(modified)) {
-                continue;
-            }
-            if self.sidebar.thumbs.cached_at(&key, modified) {
-                continue;
-            }
-            let Some(request) = self.sidebar.thumbs.begin(self.sidebar.owner, &key) else {
-                continue;
-            };
-            // The old failure record is void now: a decode is in flight and
-            // its callback will either remove the record or overwrite it with
-            // the new mtime.
-            self.sidebar.thumbs.clear_failure(self.sidebar.owner, &key);
-            #[cfg(debug_assertions)]
-            self.sidebar.thumbs.bump_attempts(self.sidebar.owner);
-            let owner = self.sidebar.owner;
-            let background_path = path.clone();
-            let task = cx.background_executor().spawn_with_priority(
-                Priority::Low,
-                decode_cover(background_path, mode, thumb_pixels, device, device),
+            let path = self.sidebar.entries[index].clone();
+            let key = ThumbKey::new(path, mode, device, device);
+            self.pump_thumbnail(
+                &thumbs,
+                owner,
+                key,
+                mode,
+                thumb_pixels,
+                device,
+                revalidate,
+                MissingTile::Drop,
+                cx,
             );
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                cx.update(|cx| {
-                    let released = {
-                        let cache = &cx.global::<AppState>().services.thumbnails;
-                        match result {
-                            Some(image) => cache.complete(owner, request, key, modified, image),
-                            None => {
-                                cache.fail(owner, request, key, Some(modified));
-                                None
-                            }
-                        }
-                    };
-                    if let Some(released) = released {
-                        for image in released {
-                            cx.drop_image(image, None);
-                        }
-                    }
-                });
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
         }
     }
 
@@ -383,6 +326,7 @@ impl MainWindow {
         let entries = self.sidebar.entries.clone();
         let thumbs = self.sidebar.thumbs.clone();
         let owner = self.sidebar.owner;
+        let mode = self.sidebar.mode.unwrap_or_else(|| color_mode(cx));
         let device = (TILE_SIZE * window.scale_factor()).round().max(1.0) as u32;
         let current = self.session.folder.as_ref().map(Folder::index).unwrap_or(0);
         let handle = self.sidebar.scroll.clone();
@@ -424,7 +368,7 @@ impl MainWindow {
                     if !is_current {
                         tile = tile.hover(move |style| style.bg(gpui_kit::rgba(hover_border)));
                     }
-                    let thumb = thumbs.get(owner, &ThumbKey::new(path, device, device));
+                    let thumb = thumbs.get(owner, &ThumbKey::new(path, mode, device, device));
                     if let Some(image) = thumb {
                         // Cover crops inside the img's own bounds and the
                         // corner radii apply to the visible sprite, so the

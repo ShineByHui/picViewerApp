@@ -12,8 +12,6 @@ pub(super) struct WindowChrome {
     pub(super) menu_bar_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) applied_represented: Option<Option<PathBuf>>,
     pub(super) pending_geometry: Option<crate::settings::WindowGeometry>,
-    pub(super) geometry_save_version: u64,
-    pub(super) geometry_save_task: Option<Task<()>>,
     pub(super) last_window_bounds: Option<(f32, f32, f32, f32)>,
     /// Content area of the last rendered frame (logical pixels) and its scale
     /// factor. A load uses these to build its display-sized texture before the
@@ -45,8 +43,6 @@ impl Default for WindowChrome {
             menu_bar_bounds: Rc::new(RefCell::new(Vec::new())),
             applied_represented: None,
             pending_geometry: None,
-            geometry_save_version: 0,
-            geometry_save_task: None,
             last_window_bounds: None,
             last_viewport_size: None,
             last_scale_factor: 1.0,
@@ -218,9 +214,9 @@ impl MainWindow {
                 }
             }
         }
-        self.sync_navigator(window, cx);
+        self.sync_navigator(&settings, window, cx);
         self.sync_empty_state(window, cx);
-        self.sync_sidebar(window, cx);
+        self.sync_sidebar(&settings, window, cx);
         // Optional Picview-style guide window: fixed-size and not resizable
         // while idle empty; opening an image restores the size the user had
         // before. Its size is never written to the saved geometry. With the

@@ -304,7 +304,7 @@ impl MainWindow {
                     .child(crate::i18n::t("Loading…")),
             );
         } else {
-            viewport = viewport.child(self.render_empty_state(window, cx));
+            viewport = viewport.child(self.render_empty_state(&settings, window, cx));
         }
 
         if self.session.proxy.is_upgrading() {

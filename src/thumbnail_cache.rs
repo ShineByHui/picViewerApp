@@ -1,9 +1,10 @@
 //! Process-wide thumbnail cache for the sidebar strip and the guide page.
 //!
-//! Tiles are keyed by path plus target device size: the sidebar decodes 40 px
-//! squares and the guide page 64 px ones, and two windows showing the same
-//! folder reuse each other's tiles. Entries remember the window that created
-//! them so one window changing folders does not evict the other's strip.
+//! Tiles are keyed by path, color mode and target device size: the sidebar
+//! decodes 40 px squares and the guide page 64 px ones, and two windows
+//! showing the same folder reuse each other's tiles. Entries remember the
+//! window that created them so one window changing folders does not evict the
+//! other's strip.
 
 use std::{
     cell::RefCell,
@@ -22,14 +23,24 @@ use crate::image_document::{ColorSpaceMode, ImageDocument};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ThumbKey {
     pub(crate) path: PathBuf,
+    /// Decoding converts into the window's working space, so tiles decoded for
+    /// another color mode are not interchangeable (the document cache keys on
+    /// the mode for the same reason).
+    pub(crate) mode: ColorSpaceMode,
     pub(crate) width: u32,
     pub(crate) height: u32,
 }
 
 impl ThumbKey {
-    pub(crate) fn new(path: impl Into<PathBuf>, width: u32, height: u32) -> Self {
+    pub(crate) fn new(
+        path: impl Into<PathBuf>,
+        mode: ColorSpaceMode,
+        width: u32,
+        height: u32,
+    ) -> Self {
         Self {
             path: path.into(),
+            mode,
             width,
             height,
         }
@@ -134,18 +145,12 @@ impl ThumbnailCache {
         Some(image)
     }
 
+    #[cfg(test)]
     pub(crate) fn contains(&self, key: &ThumbKey) -> bool {
         self.state.borrow().images.contains_key(key)
     }
 
-    pub(crate) fn cached_at(&self, key: &ThumbKey, modified: SystemTime) -> bool {
-        self.state
-            .borrow()
-            .images
-            .get(key)
-            .is_some_and(|entry| entry.modified == modified)
-    }
-
+    #[cfg(test)]
     pub(crate) fn failure(
         &self,
         owner: impl Into<ThumbOwner>,
@@ -169,23 +174,14 @@ impl ThumbnailCache {
         record_failure(&mut self.state.borrow_mut(), owner.into(), key, modified);
     }
 
-    pub(crate) fn clear_failure(&self, owner: impl Into<ThumbOwner>, key: &ThumbKey) {
+    pub(crate) fn clear_failures_owner(&self, owner: impl Into<ThumbOwner>) {
         let owner = owner.into();
-        let mut state = self.state.borrow_mut();
-        let empty = match state.failed.get_mut(&owner) {
-            Some(failures) => {
-                failures.remove(key);
-                failures.is_empty()
-            }
-            None => false,
-        };
-        if empty {
-            state.failed.remove(&owner);
-        }
+        self.state.borrow_mut().failed.remove(&owner);
     }
 
     /// Start a decode and return its request token, or None when another
     /// request already owns this key.
+    #[cfg(test)]
     pub(crate) fn begin(&self, owner: impl Into<ThumbOwner>, key: &ThumbKey) -> Option<u64> {
         let owner = owner.into();
         let mut state = self.state.borrow_mut();
@@ -196,6 +192,65 @@ impl ThumbnailCache {
         state.next_request = state.next_request.wrapping_add(1);
         state.pending.insert(key.clone(), (owner, token));
         Some(token)
+    }
+
+    /// Claim a tile for decoding when it is neither cached at `modified` nor
+    /// already failed at it. A successful claim clears the owner's stale
+    /// failure record; the completion callback re-records it on error.
+    pub(crate) fn request(
+        &self,
+        owner: impl Into<ThumbOwner>,
+        key: &ThumbKey,
+        modified: SystemTime,
+    ) -> Option<u64> {
+        let owner = owner.into();
+        let mut state = self.state.borrow_mut();
+        if state.pending.contains_key(key) {
+            return None;
+        }
+        if state.images.get(key).is_some_and(|entry| entry.modified == modified) {
+            return None;
+        }
+        if state
+            .failed
+            .get(&owner)
+            .and_then(|failures| failures.get(key))
+            .is_some_and(|(failed_at, _)| *failed_at == Some(modified))
+        {
+            return None;
+        }
+        let token = state.next_request;
+        state.next_request = state.next_request.wrapping_add(1);
+        state.pending.insert(key.clone(), (owner, token));
+        let empty = match state.failed.get_mut(&owner) {
+            Some(failures) => {
+                failures.remove(key);
+                failures.is_empty()
+            }
+            None => false,
+        };
+        if empty {
+            state.failed.remove(&owner);
+        }
+        #[cfg(debug_assertions)]
+        {
+            *state.attempts.entry(owner).or_default() += 1;
+        }
+        Some(token)
+    }
+
+    /// Whether a tile can be trusted without a `stat`: it is in flight, already
+    /// cached, or failed for this owner. Used to keep steady-state frames off
+    /// the filesystem between revalidation ticks.
+    pub(crate) fn trust_without_stat(&self, owner: impl Into<ThumbOwner>, key: &ThumbKey) -> bool {
+        let owner = owner.into();
+        let state = self.state.borrow();
+        state.pending.contains_key(key)
+            || state.images.contains_key(key)
+            || state
+                .failed
+                .get(&owner)
+                .is_some_and(|failures| failures.contains_key(key))
     }
 
     /// Atomically accept a finished decode and store it. A stale owner/token
@@ -235,6 +290,7 @@ impl ThumbnailCache {
         true
     }
 
+    #[cfg(test)]
     pub(crate) fn is_pending(&self, key: &ThumbKey) -> bool {
         self.state.borrow().pending.contains_key(key)
     }
@@ -247,14 +303,6 @@ impl ThumbnailCache {
             .values()
             .filter(|(candidate, _)| *candidate == owner)
             .count()
-    }
-
-    #[cfg(debug_assertions)]
-    pub(crate) fn bump_attempts(&self, owner: impl Into<ThumbOwner>) {
-        let owner = owner.into();
-        let mut state = self.state.borrow_mut();
-        let attempts = state.attempts.entry(owner).or_default();
-        *attempts = attempts.wrapping_add(1);
     }
 
     #[cfg(debug_assertions)]
@@ -332,11 +380,6 @@ impl ThumbnailCache {
         if empty {
             state.failed.remove(&owner);
         }
-    }
-
-    pub(crate) fn clear_failures_owner(&self, owner: impl Into<ThumbOwner>) {
-        let owner = owner.into();
-        self.state.borrow_mut().failed.remove(&owner);
     }
 
     /// Stop one window's interest in its tiles. A tile still referenced by
@@ -578,7 +621,7 @@ mod tests {
     use image::{Frame, Rgba, RgbaImage};
 
     fn key(name: &str) -> ThumbKey {
-        ThumbKey::new(name, 40, 40)
+        ThumbKey::new(name, ColorSpaceMode::Disabled, 40, 40)
     }
 
     fn image(fill: u8) -> Arc<RenderImage> {
@@ -626,13 +669,33 @@ mod tests {
         let epoch = SystemTime::UNIX_EPOCH;
         let sidebar = ThumbOwner::sidebar(7);
         let guide = ThumbOwner::guide(7);
-        cache.store_for_test(sidebar, ThumbKey::new("side.png", 40, 40), epoch, image(1));
-        cache.store_for_test(guide, ThumbKey::new("guide.png", 64, 64), epoch, image(2));
+        cache.store_for_test(
+            sidebar,
+            ThumbKey::new("side.png", ColorSpaceMode::Disabled, 40, 40),
+            epoch,
+            image(1),
+        );
+        cache.store_for_test(
+            guide,
+            ThumbKey::new("guide.png", ColorSpaceMode::Disabled, 64, 64),
+            epoch,
+            image(2),
+        );
 
         cache.clear_owner(sidebar);
-        assert!(!cache.contains(&ThumbKey::new("side.png", 40, 40)));
+        assert!(!cache.contains(&ThumbKey::new(
+            "side.png",
+            ColorSpaceMode::Disabled,
+            40,
+            40
+        )));
         assert!(
-            cache.contains(&ThumbKey::new("guide.png", 64, 64)),
+            cache.contains(&ThumbKey::new(
+                "guide.png",
+                ColorSpaceMode::Disabled,
+                64,
+                64
+            )),
             "the guide page must keep its own surface"
         );
     }
@@ -779,9 +842,10 @@ mod tests {
     #[test]
     fn attempts_are_lifetime_counters_per_owner() {
         let cache = ThumbnailCache::default();
-        cache.bump_attempts(1);
-        cache.bump_attempts(1);
-        cache.bump_attempts(2);
+        let epoch = SystemTime::UNIX_EPOCH;
+        cache.request(1, &key("a.png"), epoch);
+        cache.request(1, &key("b.png"), epoch);
+        cache.request(2, &key("c.png"), epoch);
         cache.clear_owner(1);
         assert_eq!(cache.attempts(1), 2);
         assert_eq!(cache.attempts(2), 1);

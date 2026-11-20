@@ -198,6 +198,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - **大图**：静态图用 mmap 解码；超过 8 GiB 拒绝。预加载按解码内存计预算
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
 - **缓存上限**：解码邻图缓存在 `AppState` 里由所有窗口共享（`src/document_cache.rs`）；
+  进程级字节账本只有一份：`DocumentCache` 同时记录缓存条目与各窗口当前显示/代理文档的字节
+  （`external_bytes`），2 GiB 上限、按窗口裁剪和 debug 日志都从这里取数；
   条目记录所有复用过它的窗口（多 owner），按 owner 分别记账并采用访问序 LRU（命中会刷新顺序），
   一个窗口的预算裁剪只会撤销自己的引用，另一窗口仍在使用时像素不会被释放；
   单窗口按模式预算与 32 条上限裁剪，再加进程级 2 GiB 上限。
@@ -237,8 +239,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   但落地的文档只有磁贴大小。缓存采用「命中即信任」：本地目录只在窗口重新聚焦或 2 秒定时器
   触发时批量校验 mtime，网络卷跳过定时校验（由 Reload 兜底），新进入可视范围的项在入队时
   校验一次；稳定浏览/动画播放时每帧零系统调用。侧边栏与引导页共用进程级
-  `src/thumbnail_cache.rs` 的 `ThumbnailCache`（mtime、失败记忆、后台解码与纹理释放一套实现），
-  按 path + 目标尺寸管理，每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
+  `src/thumbnail_cache.rs` 的 `ThumbnailCache`（按 path + 色彩模式 + 目标尺寸管理；mtime、
+  失败记忆、后台解码与纹理释放一套实现），校验与请求流程统一在 `main_window/thumbnails.rs`
+  （聚焦或 2 秒 tick 才 `stat`，网络卷跳过定时校验）。每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
   两个窗口看同一目录可复用缩略图，侧边栏清目录只移除 sidebar 引用，不会清掉首页最近文件磁贴；
   全局有 512 条 / 64 MiB 的 LRU 上限（按 last_used 访问顺序淘汰，命中会刷新），
   失败记录按 owner 隔离（A 窗口解码失败不会阻塞 B 窗口重试同一磁贴，任一 owner 成功解码

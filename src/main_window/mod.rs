@@ -9,10 +9,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -48,6 +45,7 @@ mod resample_controller;
 mod session;
 mod sidebar;
 mod texture;
+mod thumbnails;
 mod tool_bar;
 mod transform;
 mod view;
@@ -63,6 +61,7 @@ use resample_controller::*;
 use session::*;
 use sidebar::*;
 use texture::*;
+use thumbnails::*;
 use viewport_controller::*;
 
 use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache, decode_cover};
@@ -646,8 +645,52 @@ impl MainWindow {
         if !self.inspector.open {
             return;
         }
-        self.inspector.info = self.current_file_info();
-        cx.notify();
+        let Some(path) = self.session.file_path_owned() else {
+            // Memory-backed images have no filesystem snapshot to read.
+            self.inspector.info = self.current_file_info();
+            cx.notify();
+            return;
+        };
+        self.inspector.generation = self.inspector.generation.wrapping_add(1);
+        let generation = self.inspector.generation;
+        // Decoded pixels already carry the dimensions and photo metadata; a
+        // header read is only needed when the load failed.
+        let need_header = self.session.document.is_none();
+        let background_path = path.clone();
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                let metadata = std::fs::metadata(&background_path).ok();
+                let header = need_header
+                    .then(|| ImageMeta::read(&background_path).ok())
+                    .flatten();
+                (metadata, header)
+            });
+        cx.spawn(async move |this, cx| {
+            let (metadata, header) = task.await;
+            this.update(cx, |this, cx| {
+                if !this.inspector.open
+                    || this.inspector.generation != generation
+                    || this.session.file_path() != Some(path.as_path())
+                {
+                    return;
+                }
+                let mut info = match this.session.document.as_ref() {
+                    Some(document) => FileInfo::from_document(document),
+                    None => FileInfo::from_path_name(&path),
+                };
+                if let Some(metadata) = &metadata {
+                    info.apply_stat(metadata);
+                }
+                if let Some(header) = header {
+                    info.apply_meta(&header);
+                }
+                this.inspector.info = info;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn record_current_recent(&mut self, cx: &mut Context<Self>) {
@@ -668,30 +711,43 @@ impl MainWindow {
         if system_recents {
             crate::platform::current().note_recent_document(&path);
         }
-        self.schedule_recents_save(cx);
+        self.schedule_persist_save(cx);
     }
 
-    fn schedule_recents_save(&mut self, cx: &mut Context<Self>) {
-        self.session.recents_dirty = true;
-        self.session.recents_save_version = self.session.recents_save_version.wrapping_add(1);
-        let mut version = self.session.recents_save_version;
-        if self.session.recents_save_task.is_some() {
+    /// Queue one settings write after 500 ms of quiet.
+    ///
+    /// Recents and window geometry share this debounce: both are `Preferences`
+    /// fields, and the background writer already coalesces snapshots across
+    /// windows.
+    fn schedule_persist_save(&mut self, cx: &mut Context<Self>) {
+        self.session.persist.dirty = true;
+        self.session.persist.version = self.session.persist.version.wrapping_add(1);
+        let mut version = self.session.persist.version;
+        if self.session.persist.task.is_some() {
             return;
         }
-        self.session.recents_save_task = Some(cx.spawn(async move |this, cx| {
+        self.session.persist.task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(500))
                     .await;
                 let next = this.update(cx, |this, cx| {
-                    if this.session.recents_save_version != version {
-                        return Some(this.session.recents_save_version);
+                    if this.session.persist.version != version {
+                        return Some(this.session.persist.version);
                     }
-                    this.session.recents_save_task = None;
-                    if this.session.recents_dirty {
-                        this.session.recents_dirty = false;
-                        cx.global_mut::<AppState>().save();
+                    this.session.persist.task = None;
+                    if !this.session.persist.dirty {
+                        return None;
                     }
+                    this.session.persist.dirty = false;
+                    let geometry = this.chrome.pending_geometry.take();
+                    let state = cx.global_mut::<AppState>();
+                    if let Some(geometry) = geometry
+                        && state.prefs.window_geometry.as_ref() != Some(&geometry)
+                    {
+                        state.prefs.window_geometry = Some(geometry);
+                    }
+                    state.save();
                     None
                 });
                 match next {
@@ -707,44 +763,19 @@ impl MainWindow {
         bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let geometry = crate::settings::WindowGeometry {
+        self.chrome.pending_geometry = Some(Self::geometry_from(bounds));
+        self.schedule_persist_save(cx);
+    }
+
+    fn geometry_from(
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+    ) -> crate::settings::WindowGeometry {
+        crate::settings::WindowGeometry {
             x: bounds.origin.x.as_f32(),
             y: bounds.origin.y.as_f32(),
             width: bounds.size.width.as_f32(),
             height: bounds.size.height.as_f32(),
-        };
-        self.chrome.pending_geometry = Some(geometry);
-        self.chrome.geometry_save_version = self.chrome.geometry_save_version.wrapping_add(1);
-        let mut version = self.chrome.geometry_save_version;
-        if self.chrome.geometry_save_task.is_some() {
-            return;
         }
-        self.chrome.geometry_save_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(500))
-                    .await;
-                let next = this.update(cx, |this, cx| {
-                    if this.chrome.geometry_save_version != version {
-                        return Some(this.chrome.geometry_save_version);
-                    }
-                    this.chrome.geometry_save_task = None;
-                    let Some(geometry) = this.chrome.pending_geometry.take() else {
-                        return None;
-                    };
-                    let state = cx.global_mut::<AppState>();
-                    if state.prefs.window_geometry.as_ref() != Some(&geometry) {
-                        state.prefs.window_geometry = Some(geometry);
-                        state.save();
-                    }
-                    None
-                });
-                match next {
-                    Ok(Some(newer)) => version = newer,
-                    _ => break,
-                }
-            }
-        }));
     }
 
     pub fn save_window_geometry(
@@ -752,12 +783,7 @@ impl MainWindow {
         bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let geometry = crate::settings::WindowGeometry {
-            x: bounds.origin.x.as_f32(),
-            y: bounds.origin.y.as_f32(),
-            width: bounds.size.width.as_f32(),
-            height: bounds.size.height.as_f32(),
-        };
+        let geometry = Self::geometry_from(bounds);
         let state = cx.global_mut::<AppState>();
         if state.prefs.window_geometry.as_ref() != Some(&geometry) {
             state.prefs.window_geometry = Some(geometry);

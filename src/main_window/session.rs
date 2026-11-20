@@ -160,14 +160,22 @@ pub(super) struct DocumentSession {
     pub(super) transform_task: Option<Task<()>>,
     pub(super) record_recents: bool,
     pub(super) deleted_files: Vec<DeletedFile>,
-    pub(super) recents_dirty: bool,
-    /// Bumped on every recents change; the save task waits for it to stop
-    /// moving so steady events (slideshow steps) do not fsync every second.
-    pub(super) recents_save_version: u64,
-    pub(super) recents_save_task: Option<Task<()>>,
+    /// Pending `Preferences` write. Recents and window geometry share one
+    /// debounce: both land in the same settings file, and the background
+    /// writer coalesces snapshots process-wide.
+    pub(super) persist: PersistDebounce,
     /// Bumped on every copy so a slow background PNG encode cannot overwrite a
     /// newer clipboard entry.
     pub(super) clipboard_generation: u64,
+}
+
+#[derive(Default)]
+pub(super) struct PersistDebounce {
+    pub(super) dirty: bool,
+    /// Bumped on every change; the save task waits for it to stop moving so
+    /// steady events (window drags, slideshow steps) do not rewrite the file.
+    pub(super) version: u64,
+    pub(super) task: Option<Task<()>>,
 }
 
 impl Default for DocumentSession {
@@ -195,9 +203,7 @@ impl Default for DocumentSession {
             transform_task: None,
             record_recents: true,
             deleted_files: Vec::new(),
-            recents_dirty: false,
-            recents_save_version: 0,
-            recents_save_task: None,
+            persist: PersistDebounce::default(),
             clipboard_generation: 0,
         }
     }

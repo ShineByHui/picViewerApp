@@ -186,8 +186,12 @@ fn device_size(image_width: u32, image_height: u32, pixel_ratio: f32) -> (u32, u
 impl MainWindow {
     /// Rebuild the overview thumbnail when the picture, the animation frame
     /// or the texture density changed. Cheap key check on every frame.
-    pub(super) fn sync_navigator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = app_state::state(cx).settings().clone();
+    pub(super) fn sync_navigator(
+        &mut self,
+        settings: &RenderSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(document) = &self.session.document else {
             self.navigator.set_thumb(None, cx);
             return;

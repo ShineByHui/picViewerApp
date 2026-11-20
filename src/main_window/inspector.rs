@@ -40,17 +40,28 @@ impl FileInfo {
     /// EXIF and ICC values arrive with [`FileInfo::apply_document`] from the
     /// decoded document, which avoids re-reading the file on every image switch.
     pub fn from_path(path: &Path) -> Self {
-        let mut info = Self {
+        let mut info = Self::from_path_name(path);
+        if let Ok(metadata) = std::fs::metadata(path) {
+            info.apply_stat(&metadata);
+        }
+        info
+    }
+
+    /// Name and format only; the filesystem snapshot arrives with
+    /// [`FileInfo::apply_stat`] so it can be read off the UI thread.
+    pub fn from_path_name(path: &Path) -> Self {
+        Self {
             name: file_stem(path),
             format: file_extension(path),
             ..Default::default()
-        };
-        if let Ok(metadata) = std::fs::metadata(path) {
-            info.size_bytes = metadata.len();
-            info.created = metadata.created().ok();
-            info.modified = metadata.modified().ok();
         }
-        info
+    }
+
+    /// Apply the result of a background `metadata` call.
+    pub fn apply_stat(&mut self, metadata: &std::fs::Metadata) {
+        self.size_bytes = metadata.len();
+        self.created = metadata.created().ok();
+        self.modified = metadata.modified().ok();
     }
 
     /// Snapshot for a memory-backed image: the name and size are known, and the
@@ -208,6 +219,8 @@ impl FileInfo {
 pub struct Inspector {
     pub open: bool,
     pub info: FileInfo,
+    /// Discards a background refresh whose image has already been replaced.
+    pub(super) generation: u64,
 }
 
 impl Inspector {

@@ -19,28 +19,6 @@ pub(super) const GLOBAL_CACHE_BUDGET: u64 = PRELOAD_EXTENDED_BUDGET;
 /// Small-image entries a single window's budget may keep, matching the old
 /// per-window cache bound.
 const CACHE_ENTRIES_PER_WINDOW: usize = 32;
-static GLOBAL_CACHE_BYTES: AtomicU64 = AtomicU64::new(0);
-
-pub(super) fn global_cache_bytes() -> u64 {
-    GLOBAL_CACHE_BYTES.load(Ordering::Relaxed)
-}
-
-fn subtract_global_cache(bytes: u64) {
-    let _ = GLOBAL_CACHE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-        Some(current.saturating_sub(bytes))
-    });
-}
-
-fn adjust_global(previous: u64, next: u64) {
-    match next.cmp(&previous) {
-        std::cmp::Ordering::Greater => {
-            GLOBAL_CACHE_BYTES.fetch_add(next - previous, Ordering::Relaxed);
-        }
-        std::cmp::Ordering::Less => subtract_global_cache(previous - next),
-        std::cmp::Ordering::Equal => {}
-    }
-}
-
 
 pub(super) fn preload_budget(mode: i32) -> u64 {
     match mode {
@@ -114,15 +92,13 @@ impl DocumentService {
     }
 
     pub(super) fn remove_cached(&mut self, path: &Path) {
-        let bytes = self.cache.borrow_mut().remove_unpinned_path(path);
-        subtract_global_cache(bytes);
+        self.cache.borrow_mut().remove_unpinned_path(path);
     }
 
     /// Drop this window's cached neighbours; entries preloaded by other
     /// windows stay available to them.
     pub(super) fn clear_cache(&mut self) {
-        let bytes = self.cache.borrow_mut().clear_owner(self.owner);
-        subtract_global_cache(bytes);
+        self.cache.borrow_mut().clear_owner(self.owner);
     }
 
     /// Install the displayed document. A cache pin means the shared cache
@@ -139,7 +115,7 @@ impl DocumentService {
         };
         let previous = std::mem::replace(&mut self.current_bytes, bytes);
         self.current_pin = pin;
-        adjust_global(previous, bytes);
+        self.cache.borrow_mut().adjust_external(previous, bytes);
     }
 
     pub(super) fn discard_pending_pin(&mut self) {
@@ -152,8 +128,7 @@ impl DocumentService {
     pub(super) fn discard_pending_entry(&mut self) {
         self.pending_pin = None;
         if let Some(key) = self.pending_key.take() {
-            let bytes = self.cache.borrow_mut().remove(&key);
-            subtract_global_cache(bytes);
+            self.cache.borrow_mut().remove(&key);
         }
     }
 
@@ -174,10 +149,11 @@ impl DocumentService {
         self.pending_pin = None;
         self.current_pin = None;
         self.backup_pin = None;
-        let previous = std::mem::replace(&mut self.current_bytes, 0);
-        adjust_global(previous, 0);
-        let previous = std::mem::replace(&mut self.backup_bytes, 0);
-        adjust_global(previous, 0);
+        let current = std::mem::replace(&mut self.current_bytes, 0);
+        let backup = std::mem::replace(&mut self.backup_bytes, 0);
+        self.cache
+            .borrow_mut()
+            .adjust_external(current.saturating_add(backup), 0);
     }
 
     /// Account the proxy kept for zoom-out. A pin means the cache counts it.
@@ -193,7 +169,29 @@ impl DocumentService {
         };
         let previous = std::mem::replace(&mut self.backup_bytes, bytes);
         self.backup_pin = pin;
-        adjust_global(previous, bytes);
+        self.cache.borrow_mut().adjust_external(previous, bytes);
+    }
+
+    fn insert_cache_entry(
+        &mut self,
+        document: ImageDocument,
+        rotation: u16,
+        current_path: Option<&Path>,
+        pin: bool,
+    ) -> Option<CachePin> {
+        let path = document.origin.file_path().map(Path::to_path_buf)?;
+        if self.cache_budget == 0
+            || current_path == Some(path.as_path())
+            || !self.cache_accepts(&document)
+        {
+            return None;
+        }
+        let (_, _, pins) = self
+            .cache
+            .borrow_mut()
+            .insert(self.owner, path, rotation, document, pin)?;
+        self.trim_cache();
+        pin.then(|| CachePin::new(pins))
     }
 
     pub(super) fn insert_cache(
@@ -202,28 +200,7 @@ impl DocumentService {
         rotation: u16,
         current_path: Option<&Path>,
     ) {
-        let Some(path) = document.origin.file_path().map(Path::to_path_buf) else {
-            return;
-        };
-        if self.cache_budget == 0 || current_path == Some(path.as_path()) {
-            return;
-        }
-        if !self.cache_accepts(&document) {
-            return;
-        }
-        let bytes = document.memory_estimate();
-        let Some((replaced, _, _)) = self.cache.borrow_mut().insert(
-            self.owner,
-            path,
-            rotation,
-            document,
-            false,
-        ) else {
-            return;
-        };
-        subtract_global_cache(replaced);
-        GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        self.trim_cache();
+        self.insert_cache_entry(document, rotation, current_path, false);
     }
 
     /// Insert the displayed document pinned, so other windows can reuse it and
@@ -233,24 +210,9 @@ impl DocumentService {
         document: &ImageDocument,
         rotation: u16,
     ) -> Option<CachePin> {
-        let path = document.origin.file_path().map(Path::to_path_buf)?;
-        if self.cache_budget == 0 || !self.cache_accepts(document) {
-            return None;
-        }
         // A fresh decode replaces the same path/rotation/mode entry; other
         // rotations pinned by other windows stay available.
-        let bytes = document.memory_estimate();
-        let (replaced, _key, pins) = self.cache.borrow_mut().insert(
-            self.owner,
-            path,
-            rotation,
-            document.clone(),
-            true,
-        )?;
-        subtract_global_cache(replaced);
-        GLOBAL_CACHE_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        self.trim_cache();
-        Some(CachePin::new(pins))
+        self.insert_cache_entry(document.clone(), rotation, None, true)
     }
 
     fn cache_accepts(&self, document: &ImageDocument) -> bool {
@@ -278,9 +240,9 @@ impl DocumentService {
             .process_resident_bytes()
             .map(|bytes| bytes as f64 / 1_048_576.0)
             .unwrap_or(-1.0);
-        let (entries, cache_bytes) = {
+        let (entries, cache_bytes, total_bytes) = {
             let cache = self.cache.borrow();
-            (cache.len(), cache.bytes())
+            (cache.len(), cache.bytes(), cache.total_bytes())
         };
         crate::log_debug!(
             "cache [{}]: {} entries, {:.1} MiB cached + {:.1} MiB current + {:.1} MiB backup; {} live frame(s), {:.1} MiB global, {:.0} MiB budget; RSS {:.1} MiB",
@@ -290,7 +252,7 @@ impl DocumentService {
             self.current_bytes as f64 / 1_048_576.0,
             self.backup_bytes as f64 / 1_048_576.0,
             crate::frame_bridge::live_frame_count(),
-            global_cache_bytes() as f64 / 1_048_576.0,
+            total_bytes as f64 / 1_048_576.0,
             self.cache_budget as f64 / 1_048_576.0,
             rss_mib,
         );
@@ -300,16 +262,18 @@ impl DocumentService {
     /// proxy bytes of every window are part of the global budget, so the cache
     /// limit is reduced by whatever they already hold.
     pub(super) fn trim_cache(&mut self) {
-        let cache_bytes = self.cache.borrow().bytes();
-        let other_bytes = global_cache_bytes().saturating_sub(cache_bytes);
+        let (cache_bytes, total_bytes) = {
+            let cache = self.cache.borrow();
+            (cache.bytes(), cache.total_bytes())
+        };
+        let other_bytes = total_bytes.saturating_sub(cache_bytes);
         let global_limit = GLOBAL_CACHE_BUDGET.saturating_sub(other_bytes);
-        let released = self.cache.borrow_mut().trim(
+        self.cache.borrow_mut().trim(
             self.owner,
             self.cache_budget,
             CACHE_ENTRIES_PER_WINDOW,
             global_limit,
         );
-        subtract_global_cache(released);
     }
 
     /// Join or start the shared decode for `path`.
@@ -588,11 +552,11 @@ impl Drop for DocumentService {
     fn drop(&mut self) {
         // Cached entries belong to the process-wide cache and stay available
         // to other windows; only this window's displayed/proxy bytes go away.
-        subtract_global_cache(self.current_bytes.saturating_add(self.backup_bytes));
         // Drop this window's claims so its per-owner budget cannot keep
         // counting bytes after the entity is gone. The pixels themselves stay
         // cached for reuse and are released by the global LRU.
         if let Ok(mut cache) = self.cache.try_borrow_mut() {
+            cache.adjust_external(self.current_bytes.saturating_add(self.backup_bytes), 0);
             cache.detach_owner(self.owner);
         }
     }
@@ -774,4 +738,21 @@ mod tests {
         assert_eq!(service.current_bytes, 0);
     }
 
+    #[test]
+    fn displayed_document_bytes_count_in_the_global_total() {
+        let (_, document) = demo_document();
+        let bytes = document.memory_estimate();
+        let mut service = DocumentService::default();
+
+        service.set_current_document(&document, None);
+        assert_eq!(service.cache.borrow().bytes(), 0);
+        assert_eq!(service.cache.borrow().total_bytes(), bytes);
+
+        // Reinstalling the same document replaces its bytes, not adds them.
+        service.set_current_document(&document, None);
+        assert_eq!(service.cache.borrow().total_bytes(), bytes);
+
+        service.clear_current_and_backup();
+        assert_eq!(service.cache.borrow().total_bytes(), 0);
+    }
 }

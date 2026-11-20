@@ -14,8 +14,20 @@ const RECENT_LIMIT: usize = 10;
 pub(super) struct EmptyStateController {
     thumbs: ThumbnailCache,
     owner: ThumbOwner,
-    /// Recent paths seen on the previous sync; a change resets failures.
-    last_paths: Vec<PathBuf>,
+    /// Recent list seen on the previous sync; a change resets failures and
+    /// rebuilds the folder-grouped strip.
+    last_recents: Vec<crate::settings::RecentFile>,
+    /// Folder-grouped recents handed to render; rebuilt only when the list
+    /// changes so a repaint does not re-group and re-allocate it.
+    grouped: Vec<crate::settings::RecentFile>,
+    /// Paths the sync loop feeds to the thumbnail cache.
+    paths: Vec<PathBuf>,
+    /// Last time cached mtimes were checked against the filesystem.
+    last_validation: Option<Instant>,
+    /// Whether the window was active on the previous sync.
+    was_active: bool,
+    /// Color mode the cached tiles were decoded with; a change drops them.
+    mode: Option<ColorSpaceMode>,
 }
 
 impl EmptyStateController {
@@ -23,7 +35,7 @@ impl EmptyStateController {
         Self {
             thumbs,
             owner,
-            last_paths: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -89,96 +101,78 @@ impl MainWindow {
             return;
         }
         let recents = app_state::state(cx).prefs.recents.clone();
-        let paths: Vec<PathBuf> = grouped_recents(&recents)
-            .into_iter()
-            .map(|recent| PathBuf::from(&recent.path))
-            .collect();
-        if paths.is_empty() {
-            let images = self
-                .empty_state
-                .thumbs
-                .clear_owner(self.empty_state.owner);
+        let owner = self.empty_state.owner;
+        let mode = color_mode(cx);
+        // Tiles decoded for another color mode are not interchangeable.
+        if self.empty_state.mode != Some(mode) {
+            let images = self.empty_state.thumbs.clear_owner(owner);
             release_images(images, cx);
-            self.empty_state.last_paths.clear();
+            self.empty_state.mode = Some(mode);
+            self.empty_state.last_validation = None;
+        }
+        if recents.is_empty() {
+            if !self.empty_state.paths.is_empty() {
+                let images = self.empty_state.thumbs.clear_owner(owner);
+                release_images(images, cx);
+            }
+            self.empty_state.last_recents.clear();
+            self.empty_state.grouped.clear();
+            self.empty_state.paths.clear();
             return;
         }
-        if paths != self.empty_state.last_paths {
-            self.empty_state.last_paths = paths.clone();
-            self.empty_state
-                .thumbs
-                .clear_failures_owner(self.empty_state.owner);
+        if recents != self.empty_state.last_recents {
+            self.empty_state.last_recents = recents;
+            self.empty_state.grouped = grouped_recents(&self.empty_state.last_recents);
+            self.empty_state.paths = self
+                .empty_state
+                .grouped
+                .iter()
+                .map(|recent| PathBuf::from(&recent.path))
+                .collect();
+            self.empty_state.thumbs.clear_failures_owner(owner);
         }
-        let mode = color_mode(cx);
         let device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
         // Same rule as the sidebar strip: decode at tile size, not full size.
         let thumb_pixels = crate::image_document::thumbnail_budget(device);
-        for path in paths {
-            // The guide page lists at most ten local paths, so a per-frame
-            // stat is cheap; the expensive part is the decode, which the
-            // mtime checks below keep from repeating for cached files and
-            // corrupt files alike.
-            let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
-                // Missing or unreadable: the recent list points at history,
-                // so keep showing the cached tile (opening it reports the
-                // error). The sidebar drops its tile instead, but it mirrors
-                // a live directory listing.
-                continue;
-            };
-            let key = ThumbKey::new(&path, device, device);
-            if self
-                .empty_state
-                .thumbs
-                .failure(self.empty_state.owner, &key)
-                == Some(Some(modified))
-            {
-                // Failed to decode at this mtime: skip until the file changes.
-                continue;
-            }
-            if self.empty_state.thumbs.cached_at(&key, modified) {
-                continue;
-            }
-            let Some(request) = self.empty_state.thumbs.begin(self.empty_state.owner, &key) else {
-                continue;
-            };
-            let owner = self.empty_state.owner;
-            let background_path = path.clone();
-            let task = cx.background_executor().spawn_with_priority(
-                Priority::Low,
-                decode_cover(background_path, mode, thumb_pixels, device, device),
+        // The page lists at most ten paths, but history can point at network
+        // shares; stat them on focus or the revalidation tick only.
+        let active = window.is_window_active();
+        let focus_gained = active && !self.empty_state.was_active;
+        self.empty_state.was_active = active;
+        let now = Instant::now();
+        let revalidate = revalidation_due(focus_gained, self.empty_state.last_validation, now);
+        if revalidate {
+            self.empty_state.last_validation = Some(now);
+        }
+        let thumbs = self.empty_state.thumbs.clone();
+        for index in 0..self.empty_state.paths.len() {
+            let path = self.empty_state.paths[index].clone();
+            let key = ThumbKey::new(path, mode, device, device);
+            self.pump_thumbnail(
+                &thumbs,
+                owner,
+                key,
+                mode,
+                thumb_pixels,
+                device,
+                revalidate,
+                MissingTile::Keep,
+                cx,
             );
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                cx.update(|cx| {
-                    let released = {
-                        let cache = &cx.global::<AppState>().services.thumbnails;
-                        match result {
-                            Some(image) => cache.complete(owner, request, key, modified, image),
-                            None => {
-                                cache.fail(owner, request, key, Some(modified));
-                                None
-                            }
-                        }
-                    };
-                    if let Some(released) = released {
-                        for image in released {
-                            cx.drop_image(image, None);
-                        }
-                    }
-                });
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
         }
     }
 
     /// The guide page filling the viewer while no image is open.
-    pub(super) fn render_empty_state(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_empty_state(
+        &self,
+        settings: &RenderSettings,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = Palette::for_window(window);
-        let recents = app_state::state(cx).prefs.recents.clone();
         // The page sits on the viewer background, which the user can set to
         // any colour; pick ink by its brightness like the viewer chrome does.
-        let settings = app_state::state(cx).settings().clone();
-        let bright = perceived_brightness(settings.background_rgb()) > 0.5;
+        let bright = perceived_brightness(settings.background) > 0.5;
         let ink = if bright { 0x000000 } else { 0xFFFFFF };
         let muted = if bright { 0x5A5A5F } else { 0xA8A8AD };
         let top_inset = crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
@@ -256,7 +250,7 @@ impl MainWindow {
             )
             .child(center);
 
-        if !recents.is_empty() {
+        if !self.empty_state.grouped.is_empty() {
             // Reference: the clear pill sits on the plain page background
             // above the tinted thumbnail band, with a single-layer tint.
             page = page.child(
@@ -298,7 +292,8 @@ impl MainWindow {
                 .flex()
                 .gap(px(8.))
                 .overflow_x_scroll();
-            for (index, recent) in grouped_recents(&recents).iter().enumerate() {
+            let mode = self.empty_state.mode.unwrap_or_else(|| color_mode(cx));
+            for (index, recent) in self.empty_state.grouped.iter().enumerate() {
                 let path = PathBuf::from(&recent.path);
                 let open_path = path.clone();
                 let mut tile = div()
@@ -320,7 +315,7 @@ impl MainWindow {
                     .thumbs
                     .get(
                         self.empty_state.owner,
-                        &ThumbKey::new(&path, thumb_device, thumb_device),
+                        &ThumbKey::new(&path, mode, thumb_device, thumb_device),
                     )
                 {
                     // Same as the sidebar: cover crops inside the img's own

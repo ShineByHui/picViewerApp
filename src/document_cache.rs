@@ -65,6 +65,9 @@ pub(crate) struct DocumentCache {
     entries: HashMap<DocumentKey, CachedDocument>,
     bytes: u64,
     owner_bytes: HashMap<u64, u64>,
+    /// Bytes held by displayed/proxy documents that are not cache entries.
+    /// Kept here so the process-wide budget has a single source of truth.
+    external_bytes: u64,
     clock: u64,
 }
 
@@ -314,6 +317,19 @@ impl DocumentCache {
 
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// Cache bytes plus displayed/proxy documents across every window.
+    pub(crate) fn total_bytes(&self) -> u64 {
+        self.bytes.saturating_add(self.external_bytes)
+    }
+
+    /// Replace one window's displayed/proxy bytes in the global total.
+    pub(crate) fn adjust_external(&mut self, previous: u64, next: u64) {
+        self.external_bytes = self
+            .external_bytes
+            .saturating_sub(previous)
+            .saturating_add(next);
     }
 }
 
