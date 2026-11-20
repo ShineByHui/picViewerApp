@@ -3,3 +3,7 @@
 # within one process. CLI `--test-threads` overrides this value if ever needed.
 [env]
 RUST_TEST_THREADS = "1"
+# libmalloc otherwise keeps freed large blocks (40MP frames, JPEG decode
+# temporaries) in its large-entry cache for minutes. The packaged app sets the
+# same variable through Info.plist LSEnvironment; a shell value overrides this.
+MallocLargeCache = "0"

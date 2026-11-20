@@ -13,7 +13,7 @@
 
 | 平台 | 命令 | 产物 |
 | --- | --- | --- |
-| macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app`、`picViewerApp-<版本>-macos.zip` |
+| macOS | `./scripts/bundle-macos.sh` | `dist/picViewerApp.app` |
 | macOS（dmg） | `./scripts/bundle-dmg.sh` | `dist/picViewerApp-<版本>-macos.dmg` |
 | Linux | `./scripts/bundle-linux.sh` | `dist/picViewerApp-<版本>-linux-<arch>/`、`.tar.gz` |
 | Linux（deb） | `./scripts/bundle-deb.sh` | `dist/picviewerapp_<版本>-1_<arch>.deb` |
@@ -21,7 +21,8 @@
 | Windows（安装包） | `.\scripts\bundle-windows-installer.ps1` | `dist\picViewerApp-<版本>-win64.exe` |
 
 `./scripts/bundle.sh` 按系统自动分派；`PROFILE=debug` 可打调试包，`SIGN=0` 跳过 macOS
-ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。
+ad-hoc 签名。版本号来自 `Cargo.toml`（`APP_VERSION` 单一来源）。macOS 默认只出 `.app`
+（分发用 DMG），需要 zip 时加 `MAKE_ZIP=1`；`bundle-dmg.sh` 同样尊重该变量。
 
 DMG 用系统自带 `hdiutil`/`ditto`，不需要第三方工具：默认先跑 `bundle-macos.sh`
 再封装（含 Applications 拖拽安装快捷方式，只读压缩 UDZO）；`SKIP_BUNDLE=1` 复用

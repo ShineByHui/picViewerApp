@@ -10,6 +10,7 @@ set -euo pipefail
 #   ./scripts/bundle-macos.sh                 # release, ad-hoc signed
 #   PROFILE=debug ./scripts/bundle-macos.sh   # debug build
 #   SIGN=0 ./scripts/bundle-macos.sh          # skip signing entirely
+#   MAKE_ZIP=1 ./scripts/bundle-macos.sh      # also write the distribution zip
 #   CODESIGN_IDENTITY="Developer ID Application: ..." ./scripts/bundle-macos.sh
 #   NOTARIZE=1 CODESIGN_IDENTITY=... ./scripts/bundle-macos.sh
 #
@@ -22,6 +23,7 @@ cd "$ROOT"
 
 PROFILE="${PROFILE:-release}"
 SIGN="${SIGN:-1}"
+MAKE_ZIP="${MAKE_ZIP:-0}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-picviewer-notary}"
 ENTITLEMENTS="$ROOT/scripts/entitlements.plist"
@@ -68,6 +70,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+  <key>LSEnvironment</key>
+  <dict>
+    <key>MallocLargeCache</key><string>0</string>
+  </dict>
   <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>NSDesktopFolderUsageDescription</key><string>picViewerApp needs access to your Desktop folder to open images stored there.</string>
@@ -132,11 +138,13 @@ if [[ "${NOTARIZE:-0}" == "1" ]]; then
   echo "Notarized and stapled $APP"
 fi
 
-# A zip is what most people expect to download. `--norsrc` drops the AppleDouble
-# `._` entries that `ditto` would otherwise add for extended attributes.
-ZIP="$ROOT/dist/picViewerApp-$VERSION-macos.zip"
-rm -f "$ZIP"
-ditto -c -k --keepParent --norsrc "$APP" "$ZIP"
+# The DMG is the default release artifact, so the zip is opt-in. `--norsrc`
+# drops the AppleDouble `._` entries that `ditto` would otherwise add.
+if [[ "$MAKE_ZIP" == "1" ]]; then
+  ZIP="$ROOT/dist/picViewerApp-$VERSION-macos.zip"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent --norsrc "$APP" "$ZIP"
+  echo "Zip     $ZIP"
+fi
 
 echo "Bundled $APP"
-echo "Zip     $ZIP"

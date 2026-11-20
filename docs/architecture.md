@@ -217,6 +217,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   代价是停止后立即回看上一张会重解码。解码帧的最后一个 CPU 引用释放时，macOS 对整页调用
   `madvise(MADV_FREE_REUSABLE)` 立即归还像素页——`malloc_zone_pressure_relief` 对 libmalloc
   的 Malloc Large 缓存无效，直接 advise 才不会让已死的 40MP 帧在 footprint 里停留几分钟。
+  macOS 构建还在启动环境里设 `MallocLargeCache=0`（`cargo` 的 `[env]` 与打包 `Info.plist` 的
+  `LSEnvironment`），让 libmalloc 的大块 free 直接 munmap，覆盖 madvise 管不到的解码临时缓冲；
+  代价是大图解码约慢 5–13%（JPEG 代理路径最明显），幻灯片 1 秒间隔下无感。
 - **纹理生命周期**：GPUI 的 `img()` 会把 `RenderImage` 常驻在窗口 sprite atlas 中，仅丢弃
   `Arc` 只释放 CPU 缓冲，不释放显存。换图、换缩放、动画帧淘汰、释放代理备份时都要调用
   `main_window::release_images()`（内部 `App::drop_image`，延迟到本帧更新结束执行）。
