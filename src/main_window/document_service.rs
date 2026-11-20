@@ -52,6 +52,10 @@ pub(super) struct DocumentService {
     /// Bytes held by the proxy kept for zoom-out (not the preload cache).
     pub(super) backup_bytes: u64,
     pub(super) preload_mode: i32,
+    /// Set when a slideshow stops: drop this window's preloaded entries and
+    /// discard results from preload decodes that were already running. The
+    /// next navigation schedules preload normally and clears the flag.
+    pub(super) preload_suppressed: bool,
 }
 
 impl DocumentService {
@@ -99,6 +103,23 @@ impl DocumentService {
     /// windows stay available to them.
     pub(super) fn clear_cache(&mut self) {
         self.cache.borrow_mut().clear_owner(self.owner);
+    }
+
+    /// After a slideshow stop, drop and release again once this window's last
+    /// in-flight probe/decode has drained. Preload results that land after the
+    /// stop are not cached (`preload_suppressed`), so this clears whatever the
+    /// first pass could not release yet.
+    pub(super) fn release_if_suppressed_and_idle(&mut self, cx: &mut Context<MainWindow>) {
+        if !self.preload_suppressed
+            || cx
+                .global::<AppState>()
+                .services
+                .decode_jobs
+                .owner_has_work(self.owner)
+        {
+            return;
+        }
+        self.clear_cache();
     }
 
     /// Install the displayed document. A cache pin means the shared cache
@@ -358,7 +379,7 @@ impl DocumentService {
         if !cx
             .global_mut::<AppState>()
             .services.decode_jobs
-            .begin_probe(&path)
+            .begin_probe(&path, self.owner)
         {
             return;
         }
@@ -412,6 +433,12 @@ impl DocumentService {
                 services.preload.record_probe(elapsed);
             });
             let _ = this.update(cx, |this, cx| {
+                // A slideshow stopped while this probe ran: do not start a
+                // decode that would refill the cache we just cleared.
+                if this.service.preload_suppressed {
+                    this.service.release_if_suppressed_and_idle(cx);
+                    return;
+                }
                 let PreloadProbe::Decode(meta) = probe else {
                     return;
                 };
@@ -457,6 +484,8 @@ impl DocumentService {
         let Some(folder) = folder else {
             return;
         };
+        // A new navigation ends the post-slideshow hold and resumes preloading.
+        self.preload_suppressed = false;
         let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
         let network = crate::platform::current().is_network_path(&folder.dir);
         let plan = cx
@@ -491,6 +520,7 @@ fn finish_load_job(
     let Some(job) = cx.global_mut::<AppState>().services.decode_jobs.complete(&key) else {
         return;
     };
+    let owner = job.owner;
     if job.cache_result {
         cx.global_mut::<AppState>()
             .services
@@ -508,7 +538,6 @@ fn finish_load_job(
             // another live window only when someone is actually waiting for
             // the result; a preload nobody joined must not push pixels into an
             // unrelated window's cache.
-            let owner = job.owner;
             let views = cx.global::<AppState>().windows.main_windows.clone();
             let mut ordered: Vec<_> = views
                 .iter()
@@ -526,7 +555,9 @@ fn finish_load_job(
                 let inserted = view
                     .downgrade()
                     .update(cx, |window, _cx| {
-                        if window.service.cache_budget == 0 {
+                        if window.service.cache_budget == 0
+                            || window.service.preload_suppressed
+                        {
                             return false;
                         }
                         window.service.insert_cache(
@@ -545,6 +576,14 @@ fn finish_load_job(
     }
     for waiter in job.waiters {
         let _ = waiter.send(result.clone());
+    }
+    // The last decode started before a slideshow stop has drained; release the
+    // cleared cache again and hand its free pages back to the OS now.
+    let views = cx.global::<AppState>().windows.main_windows.clone();
+    if let Some(view) = views.iter().find(|view| view.entity_id().as_u64() == owner) {
+        let _ = view.downgrade().update(cx, |window, cx| {
+            window.service.release_if_suppressed_and_idle(cx);
+        });
     }
 }
 

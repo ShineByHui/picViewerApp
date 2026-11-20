@@ -35,6 +35,30 @@ impl GpuFrame {
 impl Drop for GpuFrame {
     fn drop(&mut self) {
         LIVE_FRAMES.fetch_sub(1, Ordering::Relaxed);
+        discard_pages_if_last(&self.0);
+    }
+}
+
+/// Drop a large frame's physical pages once this is the only remaining handle.
+///
+/// A dead frame would otherwise land in libmalloc's large cache and keep
+/// ~150 MB camera buffers in the process footprint until the OS reclaims them
+/// minutes later. GPUI's sprite-atlas entry holds its own `Arc`, so a frame
+/// still on screen has a higher strong count and is left alone.
+pub(crate) fn discard_pages_if_last(image: &Arc<RenderImage>) {
+    if Arc::strong_count(image) != 1 {
+        return;
+    }
+    let Some(bytes) = image.as_bytes(0) else {
+        return;
+    };
+    if bytes.len() < 1 << 20 {
+        return;
+    }
+    // SAFETY: this is the only handle and it is about to be dropped, so no
+    // code can read the buffer afterwards.
+    unsafe {
+        crate::platform::current().discard_buffer_pages(bytes.as_ptr() as *mut u8, bytes.len());
     }
 }
 

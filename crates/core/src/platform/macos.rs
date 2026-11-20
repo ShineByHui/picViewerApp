@@ -113,6 +113,31 @@ impl FileManager for MacPlatform {
             unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, &mut info, &mut count) } == 0;
         ok.then_some(info.resident_size)
     }
+    unsafe fn discard_buffer_pages(&self, ptr: *mut u8, len: usize) {
+        if ptr.is_null() || len == 0 {
+            return;
+        }
+        const MADV_FREE_REUSABLE: i32 = 7;
+        unsafe extern "C" {
+            fn getpagesize() -> i32;
+            fn madvise(addr: *mut std::ffi::c_void, len: usize, advice: i32) -> i32;
+        }
+        let page = unsafe { getpagesize() }.max(1) as usize;
+        let start = ((ptr as usize) + page - 1) & !(page - 1);
+        let end = (ptr as usize).saturating_add(len) & !(page - 1);
+        if end <= start {
+            return;
+        }
+        // SAFETY: the caller guarantees the buffer is live and never read
+        // again; only pages fully inside it are advised.
+        let _ = unsafe {
+            madvise(
+                start as *mut std::ffi::c_void,
+                end - start,
+                MADV_FREE_REUSABLE,
+            )
+        };
+    }
     fn folder_access_hint(&self) -> Option<&'static str> {
         Some(
             "If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.",

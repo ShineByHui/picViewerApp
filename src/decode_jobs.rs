@@ -52,8 +52,10 @@ pub(crate) enum JobStart {
 #[derive(Default)]
 pub(crate) struct DecodeJobs {
     jobs: HashMap<LoadKey, LoadJob>,
-    /// Metadata probes currently running before a preload decode starts.
-    probes: HashSet<PathBuf>,
+    /// Metadata probes currently running before a preload decode starts,
+    /// tagged with the window that started them so a slideshow stop can tell
+    /// when that window's last in-flight preload has drained.
+    probes: HashMap<PathBuf, u64>,
     /// Paths whose preload decode is queued/running.
     decodes: HashSet<PathBuf>,
     /// Recent finished decodes per path, for multi-window regression tests.
@@ -135,8 +137,8 @@ impl DecodeJobs {
             .unwrap_or(0)
     }
 
-    pub(crate) fn begin_probe(&mut self, path: &Path) -> bool {
-        self.probes.insert(path.to_path_buf())
+    pub(crate) fn begin_probe(&mut self, path: &Path, owner: u64) -> bool {
+        self.probes.insert(path.to_path_buf(), owner).is_none()
     }
 
     pub(crate) fn finish_probe(&mut self, path: &Path) {
@@ -148,13 +150,19 @@ impl DecodeJobs {
     }
 
     pub(crate) fn has_preload_work(&self, path: &Path) -> bool {
-        self.probes.contains(path)
+        self.probes.contains_key(path)
             || self.decodes.contains(path)
             || self.jobs.keys().any(|(job_path, _, _)| job_path == path)
     }
 
     pub(crate) fn preloads_in_flight(&self) -> usize {
         self.probes.len() + self.decodes.len()
+    }
+
+    /// Whether any probe or decode started by `owner` is still running.
+    pub(crate) fn owner_has_work(&self, owner: u64) -> bool {
+        self.probes.values().any(|probe_owner| *probe_owner == owner)
+            || self.jobs.values().any(|job| job.owner == owner)
     }
 
     #[cfg(test)]
@@ -223,12 +231,34 @@ mod tests {
     #[test]
     fn preload_markers_block_duplicate_probes() {
         let mut jobs = DecodeJobs::default();
-        assert!(jobs.begin_probe(Path::new("c.png")));
-        assert!(!jobs.begin_probe(Path::new("c.png")));
+        assert!(jobs.begin_probe(Path::new("c.png"), 1));
+        assert!(!jobs.begin_probe(Path::new("c.png"), 1));
         assert!(jobs.has_preload_work(Path::new("c.png")));
         assert_eq!(jobs.preloads_in_flight(), 1);
         jobs.finish_probe(Path::new("c.png"));
         assert!(!jobs.has_preload_work(Path::new("c.png")));
+    }
+
+    #[test]
+    fn owner_work_counts_probes_and_jobs() {
+        let mut jobs = DecodeJobs::default();
+        assert!(jobs.begin_probe(Path::new("e.png"), 5));
+        assert!(jobs.owner_has_work(5));
+        assert!(!jobs.owner_has_work(6));
+        jobs.finish_probe(Path::new("e.png"));
+        assert!(!jobs.owner_has_work(5));
+
+        jobs.start_or_join(
+            key("f.png"),
+            0,
+            ColorSpaceMode::Disabled,
+            LoadPurpose::Preload,
+            5,
+            None,
+        );
+        assert!(jobs.owner_has_work(5));
+        jobs.complete(&key("f.png"));
+        assert!(!jobs.owner_has_work(5));
     }
 
     #[test]

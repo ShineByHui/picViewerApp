@@ -126,6 +126,7 @@ impl MainWindow {
                             // final image once instead of every step.
                             this.playback.active = false;
                             this.record_current_recent(cx);
+                            this.release_slideshow_memory();
                             this.publish_menu_state(cx);
                             cx.notify();
                         }
@@ -163,14 +164,25 @@ impl MainWindow {
             self.session.pending_path = None;
             self.session.reset_proxy();
             self.session.load_token = self.session.load_token.wrapping_add(1);
+            // The cancelled step may hold a cache lease taken before its file
+            // check; release it so the cleared cache can actually drop the entry.
+            self.service.discard_pending_pin();
         }
-        self.playback.step_token = None;
-        self.service.log_cache_stats("slideshow stopped");
-        // Playback is over, so preload both neighbours again: stepping back
-        // right after stopping then hits the cache instead of re-decoding.
-        self.schedule_preload(cx);
+        self.release_slideshow_memory();
         self.publish_menu_state(cx);
         cx.notify();
+    }
+
+    /// Drop slideshow-only memory once playback is over, whether the user
+    /// stopped it or it reached the end of the folder. Cached neighbours are
+    /// dropped, preload decodes already in flight are ignored, and the next
+    /// navigation resumes normal preloading.
+    fn release_slideshow_memory(&mut self) {
+        self.playback.step_token = None;
+        self.service.preload_suppressed = true;
+        self.service.discard_pending_pin();
+        self.service.clear_cache();
+        self.service.log_cache_stats("slideshow stopped");
     }
 }
 

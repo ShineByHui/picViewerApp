@@ -1018,7 +1018,10 @@ pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<Mai
     );
     cx.defer(move |cx| {
         for image in images {
-            cx.drop_image(image, None);
+            // Release the atlas entry first; if that also released the last
+            // other handle, the CPU pixels are dead and can go back now.
+            cx.drop_image(image.clone(), None);
+            crate::frame_bridge::discard_pages_if_last(&image);
         }
     });
 }

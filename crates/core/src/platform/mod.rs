@@ -178,6 +178,16 @@ pub trait FileManager: Send + Sync {
         None
     }
 
+    /// Drop the physical pages of a large buffer that will never be read again
+    /// (decoded image frames whose last owner is being dropped). Unlike
+    /// returning already-freed pages, this runs before the allocation is
+    /// released, so libmalloc's large cache cannot keep the pixels resident.
+    ///
+    /// # Safety
+    /// `ptr`/`len` must describe a live allocation owned by the caller, and no
+    /// code may read that range after this call.
+    unsafe fn discard_buffer_pages(&self, _ptr: *mut u8, _len: usize) {}
+
     /// Whether a plain file name is valid on this platform.
     fn is_valid_file_name(&self, name: &str) -> bool {
         common::is_valid_file_name(name)

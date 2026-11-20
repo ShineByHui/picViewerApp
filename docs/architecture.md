@@ -212,6 +212,11 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   缓存像素保留给新窗口复用，最终由全局 LRU 回收。`clear_cache` 只清该窗口未 pinned 的引用；
   文件失配时只移除选中的旧版本，Reload 只清该路径的 unpinned 版本，pinned 的旧版本留到租约释放。
   单个预加载文档可以占满窗口预算（相机原图常超过预算的一半），否则会解码后立即丢弃、每次调度都重来一遍。
+  幻灯片停止（手动停止或自然播到结尾）会清掉本窗口的预载缓存、抑制停止前已在途的预载结果入缓存，
+  并在最后一个在途任务结束后再清一次；下一次导航恢复正常预载（停止时不再立刻重新预载两侧邻图），
+  代价是停止后立即回看上一张会重解码。解码帧的最后一个 CPU 引用释放时，macOS 对整页调用
+  `madvise(MADV_FREE_REUSABLE)` 立即归还像素页——`malloc_zone_pressure_relief` 对 libmalloc
+  的 Malloc Large 缓存无效，直接 advise 才不会让已死的 40MP 帧在 footprint 里停留几分钟。
 - **纹理生命周期**：GPUI 的 `img()` 会把 `RenderImage` 常驻在窗口 sprite atlas 中，仅丢弃
   `Arc` 只释放 CPU 缓冲，不释放显存。换图、换缩放、动画帧淘汰、释放代理备份时都要调用
   `main_window::release_images()`（内部 `App::drop_image`，延迟到本帧更新结束执行）。
