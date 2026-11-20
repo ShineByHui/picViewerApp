@@ -114,8 +114,7 @@ impl FrameStore {
             Self::All(frames) => {
                 let mut out = Vec::with_capacity(frames.len());
                 for frame in frames {
-                    let rgba = render_to_rgba(frame)?;
-                    out.push(rgba_to_render(apply_single(rgba, transform)));
+                    out.push(transform_frame(frame, transform)?);
                 }
                 Some(Self::All(out))
             }
@@ -199,6 +198,7 @@ impl Orientation {
     }
 }
 
+#[cfg(test)]
 fn apply_single(image: RgbaImage, transform: ImageTransform) -> RgbaImage {
     match transform {
         ImageTransform::Rotate90 => image::imageops::rotate90(&image),
@@ -207,6 +207,107 @@ fn apply_single(image: RgbaImage, transform: ImageTransform) -> RgbaImage {
         ImageTransform::Mirror => image::imageops::flip_horizontal(&image),
         ImageTransform::Flip => image::imageops::flip_vertical(&image),
     }
+}
+
+/// Transform one BGRA frame without the RGBA round-trip used by the image
+/// crate helpers: the display pipeline stores BGRA, and swapping channels
+/// before and after the transform doubled the memory traffic on every rotate.
+fn transform_frame(
+    frame: &Arc<dyn FrameImage>,
+    transform: ImageTransform,
+) -> Option<Arc<dyn FrameImage>> {
+    let (width, height) = frame.size();
+    let (width, height) = (width as usize, height as usize);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let source = frame.bgra();
+    if source.len() != width * height * 4 {
+        return None;
+    }
+    let (out_width, out_height, bytes) = transform_bgra(source, width, height, transform);
+    let image = RgbaImage::from_raw(out_width as u32, out_height as u32, bytes)?;
+    Some(frame::wrap(Frame::new(image)))
+}
+
+fn transform_bgra(
+    source: &[u8],
+    width: usize,
+    height: usize,
+    transform: ImageTransform,
+) -> (usize, usize, Vec<u8>) {
+    let mut out = vec![0u8; source.len()];
+    match transform {
+        ImageTransform::Rotate90 => {
+            let (out_width, out_height) = (height, width);
+            for y in 0..height {
+                for x in 0..width {
+                    copy_pixel(source, &mut out, width, out_width, x, y, height - 1 - y, x);
+                }
+            }
+            (out_width, out_height, out)
+        }
+        ImageTransform::Rotate270 => {
+            let (out_width, out_height) = (height, width);
+            for y in 0..height {
+                for x in 0..width {
+                    copy_pixel(source, &mut out, width, out_width, x, y, y, width - 1 - x);
+                }
+            }
+            (out_width, out_height, out)
+        }
+        ImageTransform::Rotate180 => {
+            let stride = width * 4;
+            for y in 0..height {
+                let src_row = &source[y * stride..(y + 1) * stride];
+                let dst_start = (height - 1 - y) * stride;
+                let dst_row = &mut out[dst_start..dst_start + stride];
+                for x in 0..width {
+                    let from = x * 4;
+                    let to = (width - 1 - x) * 4;
+                    dst_row[to..to + 4].copy_from_slice(&src_row[from..from + 4]);
+                }
+            }
+            (width, height, out)
+        }
+        ImageTransform::Mirror => {
+            let stride = width * 4;
+            for y in 0..height {
+                let src_row = &source[y * stride..(y + 1) * stride];
+                let dst_row = &mut out[y * stride..(y + 1) * stride];
+                for x in 0..width {
+                    let from = x * 4;
+                    let to = (width - 1 - x) * 4;
+                    dst_row[to..to + 4].copy_from_slice(&src_row[from..from + 4]);
+                }
+            }
+            (width, height, out)
+        }
+        ImageTransform::Flip => {
+            let stride = width * 4;
+            for y in 0..height {
+                let from = y * stride;
+                let to = (height - 1 - y) * stride;
+                out[to..to + stride].copy_from_slice(&source[from..from + stride]);
+            }
+            (width, height, out)
+        }
+    }
+}
+
+fn copy_pixel(
+    source: &[u8],
+    out: &mut [u8],
+    src_width: usize,
+    out_width: usize,
+    x: usize,
+    y: usize,
+    out_x: usize,
+    out_y: usize,
+) {
+    let from = (y * src_width + x) * 4;
+    let to = (out_y * out_width + out_x) * 4;
+    out[to..to + 4].copy_from_slice(&source[from..from + 4]);
 }
 
 fn swap_to_bgra(buffer: &mut RgbaImage) {
@@ -466,8 +567,8 @@ impl LazyAnimation {
         let mut window = FrameWindow::new(WINDOW);
         if let Ok(current) = self.window.lock() {
             for (index, frame) in current.entries() {
-                if let Some(rgba) = render_to_rgba(&frame) {
-                    window.insert(index, rgba_to_render(apply_single(rgba, transform)));
+                if let Some(frame) = transform_frame(&frame, transform) {
+                    window.insert(index, frame);
                 }
             }
         }
@@ -654,6 +755,25 @@ mod tests {
         ImageBuffer::from_fn(3, 2, |x, y| {
             Rgba([(x * 40) as u8, (y * 80) as u8, ((x + y) * 20) as u8, 255])
         })
+    }
+
+    #[test]
+    fn bgra_transforms_match_the_image_crate() {
+        let transforms = [
+            ImageTransform::Rotate90,
+            ImageTransform::Rotate180,
+            ImageTransform::Rotate270,
+            ImageTransform::Mirror,
+            ImageTransform::Flip,
+        ];
+        let source = probe();
+        let frame = frame::wrap(Frame::new(source.clone()));
+        for transform in transforms {
+            let expected = apply_single(source.clone(), transform);
+            let actual = transform_frame(&frame, transform).expect("transform succeeds");
+            assert_eq!(actual.size(), expected.dimensions(), "{transform:?}");
+            assert_eq!(actual.bgra(), expected.as_raw(), "{transform:?}");
+        }
     }
 
     #[test]

@@ -113,6 +113,7 @@ struct ThumbnailState {
     failed: HashMap<ThumbOwner, HashMap<ThumbKey, (Option<SystemTime>, u64)>>,
     fail_clock: u64,
     /// Lifetime decode attempts per owner, used by regression tests.
+    #[cfg(debug_assertions)]
     attempts: HashMap<ThumbOwner, u64>,
 }
 
@@ -248,6 +249,7 @@ impl ThumbnailCache {
             .count()
     }
 
+    #[cfg(debug_assertions)]
     pub(crate) fn bump_attempts(&self, owner: impl Into<ThumbOwner>) {
         let owner = owner.into();
         let mut state = self.state.borrow_mut();
@@ -255,6 +257,7 @@ impl ThumbnailCache {
         *attempts = attempts.wrapping_add(1);
     }
 
+    #[cfg(debug_assertions)]
     pub(crate) fn attempts(&self, owner: impl Into<ThumbOwner>) -> u64 {
         let owner = owner.into();
         self.state
@@ -390,6 +393,7 @@ impl ThumbnailCache {
         state
             .failed
             .retain(|owner, _| alive.contains(&owner.window()));
+        #[cfg(debug_assertions)]
         state
             .attempts
             .retain(|owner, _| alive.contains(&owner.window()));

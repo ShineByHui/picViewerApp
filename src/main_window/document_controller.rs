@@ -52,6 +52,8 @@ impl MainWindow {
         self.session.reset_proxy();
         // A prescale for the previous image must not land after this load.
         self.session.prescale_task = None;
+        self.session.pending_transforms.clear();
+        self.session.transform_task = None;
         self.set_proxy_backup(None, None, cx);
         if self.session.document.is_none() {
             self.session.origin = Some(DocumentOrigin::File(path.clone()));
@@ -165,58 +167,6 @@ impl MainWindow {
         self.open_path(path, true, cx);
     }
 
-    /// Apply a rotation/mirror/flip to the current document, keeping the
-    /// proxy backup, cache accounting and inherited rotation in sync.
-    pub(super) fn apply_transform(&mut self, transform: ImageTransform, cx: &mut Context<Self>) {
-        // Track the rotation that subsequent images inherit; mirror/flip are
-        // per-image only. Rotating with no image loaded is a no-op, like qView.
-        let next_rotation = match transform {
-            ImageTransform::Rotate90 => Some((self.session.rotation + 90) % 360),
-            ImageTransform::Rotate180 => Some((self.session.rotation + 180) % 360),
-            ImageTransform::Rotate270 => Some((self.session.rotation + 270) % 360),
-            ImageTransform::Mirror | ImageTransform::Flip => None,
-        };
-        let Some(document) = &self.session.document else {
-            return;
-        };
-        match document.transformed(transform) {
-            Ok(transformed) => {
-                let rotation_changed = next_rotation.is_some_and(|rotation| {
-                    let changed = rotation != self.session.rotation;
-                    self.session.rotation = rotation;
-                    changed
-                });
-                if rotation_changed {
-                    // Cached neighbours were decoded with the old orientation.
-                    self.service.clear_cache();
-                }
-                self.set_displayed_document(transformed.clone(), cx);
-                self.service.set_current_document(&transformed, None);
-                if let Some(backup) = self.session.proxy_backup.take() {
-                    // Rotating rebuilds every pixel, so the old backup's
-                    // textures can go as soon as the new one is ready.
-                    let images = gpu_all(backup.render_images());
-                    let transformed_backup = backup.transformed(transform).ok();
-                    release_images(images, cx);
-                    self.set_proxy_backup(transformed_backup, None, cx);
-                }
-                self.session.image_width = transformed.meta.width;
-                self.session.image_height = transformed.meta.height;
-                self.reset_animation(cx);
-                if rotation_changed {
-                    self.schedule_preload(cx);
-                }
-                self.viewport.view = ViewState::default();
-                self.publish_menu_state(cx);
-                self.refresh_file_info(cx);
-                cx.notify();
-            }
-            Err(error) => {
-                crate::windows::open_alert(cx, crate::ui::error_text::image_message(&error))
-            }
-        }
-    }
-
     pub(super) fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, rescan_folder, cx);
         let token = self.session.load_token;
@@ -284,6 +234,8 @@ impl MainWindow {
     ) {
         self.session.pending_path = None;
         self.session.prescale_task = None;
+        self.session.pending_transforms.clear();
+        self.session.transform_task = None;
         self.service.discard_pending_pin();
         self.session.reset_proxy();
         self.session.origin = Some(DocumentOrigin::Memory {
@@ -566,6 +518,7 @@ impl MainWindow {
         document: ImageDocument,
         cx: &mut Context<Self>,
     ) {
+        self.session.document_generation = self.session.document_generation.wrapping_add(1);
         if let Some(previous) = self.session.document.replace(document) {
             release_document_images(&previous, cx);
         }
@@ -573,6 +526,7 @@ impl MainWindow {
 
     /// Remove the displayed document and release its atlas entries.
     pub(super) fn clear_displayed_document(&mut self, cx: &mut Context<Self>) {
+        self.session.document_generation = self.session.document_generation.wrapping_add(1);
         if let Some(previous) = self.session.document.take() {
             release_document_images(&previous, cx);
         }
@@ -584,6 +538,19 @@ impl MainWindow {
         if let Some(document) = self.session.document.as_ref() {
             release_document_images(document, cx);
         }
+    }
+
+    /// Tear down the displayed document, proxy backup and display texture.
+    /// Callers own the origin/title/error fields that distinguish the
+    /// no-image and failed-load screens.
+    pub(super) fn teardown_displayed_document(&mut self, cx: &mut Context<Self>) {
+        self.clear_displayed_document(cx);
+        self.set_proxy_backup(None, None, cx);
+        self.service.clear_current_and_backup();
+        self.reset_display_texture(cx);
+        self.stop_animation(cx);
+        self.viewport.drag = None;
+        self.chrome.pending_window_resize = false;
     }
 
     fn commit_document(
@@ -641,16 +608,11 @@ impl MainWindow {
         }
         self.service.log_cache_stats("image installed");
 
-        if self.session.record_recents
-            && let Some(path) = origin.file_path()
-        {
-            cx.global_mut::<AppState>()
-                .prefs
-                .add_recent(&path.display().to_string());
-            if settings.save_recents && settings.system_recents {
-                crate::platform::current().note_recent_document(path);
-            }
-            self.schedule_recents_save(cx);
+        // Recording every slideshow step would rewrite settings.json once per
+        // step and rotate the recent list through the whole folder. The
+        // current image is recorded once when playback stops.
+        if !self.playback.active {
+            self.record_current_recent(cx);
         }
 
         self.publish_menu_state(cx);
@@ -694,20 +656,14 @@ impl MainWindow {
         crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();
         self.session.finish_load();
-        self.clear_displayed_document(cx);
-        self.set_proxy_backup(None, None, cx);
-        self.service.clear_current_and_backup();
         // Nothing will paint the new document, so drop a resize still in
         // flight for it instead of letting it land after the error screen.
-        self.reset_display_texture(cx);
-        self.stop_animation(cx);
+        self.teardown_displayed_document(cx);
         self.playback.animation_buffering = false;
         self.session.image_error = Some(error);
         self.session.image_width = 0;
         self.session.image_height = 0;
         self.session.image_size_bytes = 0;
-        self.viewport.drag = None;
-        self.chrome.pending_window_resize = false;
         self.chrome.first_image_loaded = true;
         self.publish_menu_state(cx);
         self.refresh_file_info(cx);

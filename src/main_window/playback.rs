@@ -122,8 +122,10 @@ impl MainWindow {
                             this.playback.step_token = Some(this.session.load_token);
                         } else {
                             // End of the folder without looping: stop instead of
-                            // idling, like qView's cancelSlideshow().
+                            // idling, like qView's cancelSlideshow(). Record the
+                            // final image once instead of every step.
                             this.playback.active = false;
+                            this.record_current_recent(cx);
                             this.publish_menu_state(cx);
                             cx.notify();
                         }
@@ -147,6 +149,9 @@ impl MainWindow {
     pub(super) fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
         self.playback.active = false;
         self.playback.task = None;
+        // Slideshow steps are not recorded one by one (that rewrote settings
+        // every second); record where the user actually stopped.
+        self.record_current_recent(cx);
         // A step load still decoding would install its image after the stop
         // and hold the viewer in the new document's loading state — the stop
         // then feels delayed by a whole decode. Drop it (and any proxy upgrade

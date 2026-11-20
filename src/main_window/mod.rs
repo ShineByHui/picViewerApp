@@ -49,6 +49,7 @@ mod session;
 mod sidebar;
 mod texture;
 mod tool_bar;
+mod transform;
 mod view;
 mod viewport_controller;
 
@@ -332,12 +333,14 @@ impl MainWindow {
     }
 
     /// Keep the snapshot harness from modifying the user's recent-files list.
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn suppress_recents_recording(&mut self) {
         self.session.record_recents = false;
     }
 
     /// Disable the automatic window-to-image resize. Used by the headless
     /// snapshot harness so captures keep their fixed size.
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn suppress_window_resize(&mut self) {
         self.chrome.pending_window_resize = false;
         self.chrome.first_image_loaded = true;
@@ -647,22 +650,55 @@ impl MainWindow {
         cx.notify();
     }
 
+    fn record_current_recent(&mut self, cx: &mut Context<Self>) {
+        if !self.session.record_recents {
+            return;
+        }
+        let Some(path) = self.session.file_path_owned() else {
+            return;
+        };
+        let settings = app_state::state(cx).settings();
+        let save_recents = settings.save_recents;
+        let system_recents = settings.system_recents;
+        if !save_recents {
+            return;
+        }
+        let display = path.display().to_string();
+        cx.global_mut::<AppState>().prefs.add_recent(&display);
+        if system_recents {
+            crate::platform::current().note_recent_document(&path);
+        }
+        self.schedule_recents_save(cx);
+    }
+
     fn schedule_recents_save(&mut self, cx: &mut Context<Self>) {
         self.session.recents_dirty = true;
+        self.session.recents_save_version = self.session.recents_save_version.wrapping_add(1);
+        let mut version = self.session.recents_save_version;
         if self.session.recents_save_task.is_some() {
             return;
         }
         self.session.recents_save_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(500))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.session.recents_save_task = None;
-                if this.session.recents_dirty {
-                    this.session.recents_dirty = false;
-                    cx.global_mut::<AppState>().save();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let next = this.update(cx, |this, cx| {
+                    if this.session.recents_save_version != version {
+                        return Some(this.session.recents_save_version);
+                    }
+                    this.session.recents_save_task = None;
+                    if this.session.recents_dirty {
+                        this.session.recents_dirty = false;
+                        cx.global_mut::<AppState>().save();
+                    }
+                    None
+                });
+                match next {
+                    Ok(Some(newer)) => version = newer,
+                    _ => break,
                 }
-            });
+            }
         }));
     }
 
@@ -678,24 +714,36 @@ impl MainWindow {
             height: bounds.size.height.as_f32(),
         };
         self.chrome.pending_geometry = Some(geometry);
+        self.chrome.geometry_save_version = self.chrome.geometry_save_version.wrapping_add(1);
+        let mut version = self.chrome.geometry_save_version;
         if self.chrome.geometry_save_task.is_some() {
             return;
         }
         self.chrome.geometry_save_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(500))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.chrome.geometry_save_task = None;
-                let Some(geometry) = this.chrome.pending_geometry.take() else {
-                    return;
-                };
-                let state = cx.global_mut::<AppState>();
-                if state.prefs.window_geometry.as_ref() != Some(&geometry) {
-                    state.prefs.window_geometry = Some(geometry);
-                    state.save();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let next = this.update(cx, |this, cx| {
+                    if this.chrome.geometry_save_version != version {
+                        return Some(this.chrome.geometry_save_version);
+                    }
+                    this.chrome.geometry_save_task = None;
+                    let Some(geometry) = this.chrome.pending_geometry.take() else {
+                        return None;
+                    };
+                    let state = cx.global_mut::<AppState>();
+                    if state.prefs.window_geometry.as_ref() != Some(&geometry) {
+                        state.prefs.window_geometry = Some(geometry);
+                        state.save();
+                    }
+                    None
+                });
+                match next {
+                    Ok(Some(newer)) => version = newer,
+                    _ => break,
                 }
-            });
+            }
         }));
     }
 
@@ -773,6 +821,7 @@ impl MainWindow {
     /// Whether the background folder scan has finished. Used by UI tests that
     /// depend on folder navigation being available.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn folder_ready(&self) -> bool {
         !self.session.folder_scan.is_scanning() && self.session.folder.is_some()
     }
@@ -780,18 +829,21 @@ impl MainWindow {
     /// Number of entries in the installed folder. Used by UI tests that check
     /// whether Reload re-walked the directory.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn folder_len_for_test(&self) -> Option<usize> {
         self.session.folder.as_ref().map(Folder::len)
     }
 
     /// Whether a decoded document is installed and no load is in flight.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn image_ready(&self) -> bool {
         self.session.document.is_some() && !self.session.is_loading()
     }
 
     /// Whether the installed document is a downscaled proxy. Used by UI tests.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn is_proxy(&self) -> bool {
         self.session
             .document
@@ -803,6 +855,7 @@ impl MainWindow {
     /// any. Used by UI tests to assert that a preset texture was reused instead
     /// of falling back to a background resize.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn display_texture_size(&self) -> Option<(u32, u32)> {
         self.resample
             .resampled
@@ -813,6 +866,7 @@ impl MainWindow {
     /// Whether the first display-sized texture is still being built (the
     /// viewer is showing its loading state). Used by UI tests.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn awaiting_first_texture(&self) -> bool {
         self.resample.awaiting_first
     }
@@ -820,17 +874,20 @@ impl MainWindow {
     /// How many display-sized textures were installed from a background
     /// prescale. Used by UI tests to tell the prescale path from the fallback.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn prescaled_install_count(&self) -> u64 {
         self.resample.prescaled_installs
     }
 
     /// Test-only observers for the transform orchestration.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn rotation_for_test(&self) -> u16 {
         self.session.rotation
     }
 
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn image_size_for_test(&self) -> (u32, u32) {
         (self.session.image_width, self.session.image_height)
     }
@@ -838,12 +895,14 @@ impl MainWindow {
     /// Test-only zoom entry point so integration tests can drive the proxy
     /// upgrade/downgrade without synthesising scroll events.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn zoom_for_test(&mut self, target: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.zoom_to_scale(target, None, window, cx);
     }
 
     /// Test-only entry point for the crop window.
     #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn crop_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_crop(window, cx);
     }

@@ -269,6 +269,9 @@ impl DocumentService {
 
     /// One-line cache snapshot for memory diagnosis (`PICVIEWER_LOG=debug`).
     pub(super) fn log_cache_stats(&self, event: &str) {
+        if !crate::logging::enabled(crate::logging::Level::Debug) {
+            return;
+        }
         // RSS is what the OS actually charges the process; comparing it with
         // the tracked bytes tells allocator retention apart from a leak.
         let rss_mib = crate::platform::current()
@@ -538,7 +541,9 @@ fn finish_load_job(
             && let Ok(document) = &result
         {
             // The window that started the job may have closed. Fall back to
-            // any live window so a joined waiter still gets the cache entry.
+            // another live window only when someone is actually waiting for
+            // the result; a preload nobody joined must not push pixels into an
+            // unrelated window's cache.
             let owner = job.owner;
             let views = cx.global::<AppState>().windows.main_windows.clone();
             let mut ordered: Vec<_> = views
@@ -546,11 +551,13 @@ fn finish_load_job(
                 .filter(|view| view.entity_id().as_u64() == owner)
                 .cloned()
                 .collect();
-            ordered.extend(
-                views
-                    .into_iter()
-                    .filter(|view| view.entity_id().as_u64() != owner),
-            );
+            if !job.waiters.is_empty() {
+                ordered.extend(
+                    views
+                        .into_iter()
+                        .filter(|view| view.entity_id().as_u64() != owner),
+                );
+            }
             for view in ordered {
                 let inserted = view
                     .downgrade()

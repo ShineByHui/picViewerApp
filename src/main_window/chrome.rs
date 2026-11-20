@@ -12,6 +12,7 @@ pub(super) struct WindowChrome {
     pub(super) menu_bar_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) applied_represented: Option<Option<PathBuf>>,
     pub(super) pending_geometry: Option<crate::settings::WindowGeometry>,
+    pub(super) geometry_save_version: u64,
     pub(super) geometry_save_task: Option<Task<()>>,
     pub(super) last_window_bounds: Option<(f32, f32, f32, f32)>,
     /// Content area of the last rendered frame (logical pixels) and its scale
@@ -44,6 +45,7 @@ impl Default for WindowChrome {
             menu_bar_bounds: Rc::new(RefCell::new(Vec::new())),
             applied_represented: None,
             pending_geometry: None,
+            geometry_save_version: 0,
             geometry_save_task: None,
             last_window_bounds: None,
             last_viewport_size: None,

@@ -199,6 +199,7 @@ impl AppState {
 
     /// Finished decodes for `path`, used by multi-window regression tests.
     #[doc(hidden)]
+    #[cfg(debug_assertions)]
     pub fn decode_completions_for_test(&self, path: &std::path::Path) -> u64 {
         self.services.decode_jobs.completed_count(path)
     }

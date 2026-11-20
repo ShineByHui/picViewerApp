@@ -121,14 +121,9 @@ impl MainWindow {
     }
 
     pub(super) fn clear_current_image(&mut self, cx: &mut Context<Self>) {
-        self.resample.set_resampled(None, cx);
-        self.resample.generation = self.resample.generation.wrapping_add(1);
         self.session.pending_path = None;
         self.session.origin = None;
-        self.clear_displayed_document(cx);
-        self.set_proxy_backup(None, None, cx);
-        self.service.clear_current_and_backup();
-        self.stop_animation(cx);
+        self.teardown_displayed_document(cx);
         if self.playback.active {
             self.stop_slideshow(cx);
         }
@@ -138,10 +133,8 @@ impl MainWindow {
         self.session.image_height = 0;
         self.session.image_size_bytes = 0;
         self.viewport.view = ViewState::default();
-        self.viewport.drag = None;
         self.session.finish_load();
         self.session.reset_proxy();
-        self.chrome.pending_window_resize = false;
         self.publish_menu_state(cx);
         self.refresh_file_info(cx);
         cx.notify();

@@ -46,7 +46,7 @@ src/
   frame_bridge.rs    GpuFrame 零拷贝桥：core 帧 → RenderImage（img()/drop_image），app_state::init 注入
   shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
   main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
-                     session/service/document_controller/folder_scan/proxy/viewport/resample/playback/chrome 控制器；
+                     session/service/document_controller/folder_scan/proxy/transform/viewport/resample/playback/chrome 控制器；
                      navigator（Picview 式放大导航缩略图：后台缩略图缓存 + 白框拖拽/点击平移）；
                      tool_bar（Picview 式底部悬浮快捷操作栏）；
                      sidebar（Picview 式左侧缩略图侧边栏：虚拟化滚动 + 可见范围后台缩略图缓存）；
@@ -149,6 +149,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - 设置生效分级：背景色/标题栏/深色/缩放/预加载/排序等即时或下次加载生效；
   隐藏标题栏、窗口几何已接入；Dock / Apple 菜单的系统最近项目按 `systemrecents`
   （macOS 专用，默认关）决定是否登记，关闭时启动与 Apply 都会清空系统列表。
+- 持久化节流：recents 与窗口几何都采用"静默 500ms 后才落盘"的代际 debounce，
+  持续拖动/缩放期间只更新待写值；幻灯片播放期间不逐个记录 recents（否则每秒重写
+  settings.json 且把最近文件刷成整段幻灯片），停止或自然播完时只记录当前图片一次。
 - 语言切换：`OptionsDialog::apply` 调用 `i18n::init` 换表，重建原生菜单并
   `refresh_windows()`；所有标签在下一帧按新语言重新查表，各对话框在 render 里检测语言变化后
   同步自己的窗口标题（标题只在创建时设置，不像标签那样每帧重查）。
@@ -190,7 +193,8 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   `src/preload.rs` 在 `SharedServices` 中全进程共享，在途上限对所有窗口一起生效；打开与预加载
   共用进程级 in-flight 解码任务（`src/decode_jobs.rs`，按 path + rotation + color mode 去重），
   多个窗口同时打开/预载同一文件也只解码一次；完成回调跑在 App 上下文，
-  启动任务的窗口关闭后其他窗口的等待者仍会收到结果。
+  启动任务的窗口关闭后其他窗口的等待者仍会收到结果。没有等待者、owner 又已关闭的
+  preload 结果直接丢弃，不会插入无关窗口的缓存。
 - **大图**：静态图用 mmap 解码；超过 8 GiB 拒绝。预加载按解码内存计预算
   （Adjacent 256,000 KiB / Extended 2,048,000 KiB），>80MP 或 >256MB 不预加载。
 - **缓存上限**：解码邻图缓存在 `AppState` 里由所有窗口共享（`src/document_cache.rs`）；
@@ -252,6 +256,11 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
   generation 丢弃在途结果。
   动画帧在后台预缩放（4MP/帧预算；预读 2–4 帧、缓存 4–6 帧，
   按实测重采样耗时与当前帧延迟/播放速度自适应）。
+- **旋转/镜像**：`transform.rs` 把 rotate/mirror/flip 放进后台任务，旧图保持可见直到新文档就绪；
+  请求先入队，一个任务按顺序消费（连按会合并，中间朝向不落地）。`document_generation`
+  与 `load_token` 共同丢弃过期结果（期间打开新图、代理升级、错误屏都会让结果作废）。
+  `FrameStore::transformed` 直接对 BGRA 做 rotate/mirror，不再经过
+  BGRA→RGBA→`imageops`→BGRA 的两次通道交换；`examples/bench.rs` 提供 6MP/48MP rotate 基准。
 - **render 快照与翻译**：render 只复制轻量 `RenderSettings`，不每帧 clone `Settings`；
   i18n 表存 `Arc<str>`，core 的 `t()` 返回 `Arc<str>`，应用侧 `src/i18n.rs` 包装成 GPUI
   `SharedString`（同一套 SmolStr 转换，无额外每帧分配）；词表整体放在 `RwLock<Option<Arc<Catalog>>>`，
@@ -259,7 +268,9 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、
   目录扫描和拖放目录扫描用 `Priority::Low`，大目录扫描不会把当前图的解码与缩放挤到后面。
 - **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、
-  静态/动画 resample 的耗时。
+  静态/动画 resample、transform 批次的耗时。缓存快照（含 RSS 与帧计数）只有在
+  debug 级别启用时才采集，正常日志级别不做 native 查询。仅测试使用的计数
+  （thumbnail attempts、decode completions、`*_for_test` 访问器）在 release 构建中不编译。
 
 ### 超大图降采样（分格式缩放解码）
 

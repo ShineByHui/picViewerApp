@@ -305,6 +305,7 @@ impl MainWindow {
             // its callback will either remove the record or overwrite it with
             // the new mtime.
             self.sidebar.thumbs.clear_failure(self.sidebar.owner, &key);
+            #[cfg(debug_assertions)]
             self.sidebar.thumbs.bump_attempts(self.sidebar.owner);
             let owner = self.sidebar.owner;
             let background_path = path.clone();
@@ -340,6 +341,7 @@ impl MainWindow {
     /// Thumbnail decode attempts so far. Used by UI tests to assert that a
     /// corrupt file is not retried on every frame.
     #[doc(hidden)]
+    #[cfg(debug_assertions)]
     pub fn sidebar_thumbnail_attempts(&self) -> u64 {
         self.sidebar.thumbs.attempts(self.sidebar.owner)
     }

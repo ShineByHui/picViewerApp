@@ -29,7 +29,7 @@ use std::{
 use image::{Frame as ImageFrame, ImageBuffer, Rgb, Rgba};
 use picviewer::{
     folder::Folder,
-    image_document::{ColorSpaceMode, ImageDocument, thumbnail_budget},
+    image_document::{ColorSpaceMode, ImageDocument, ImageTransform, thumbnail_budget},
     resample::{self, Resample},
     settings::Settings,
 };
@@ -95,14 +95,27 @@ fn scan_and_resample(dir: &Path) {
     let big = ImageBuffer::from_pixel(3000, 2000, Rgba([10u8, 20, 30, 255]));
     big.save(&big_path).unwrap();
     let mut dimensions = (0, 0);
+    let mut big_document = None;
     let elapsed = measure(|| {
         let document = ImageDocument::load(&big_path).unwrap();
         dimensions = (document.meta.width, document.meta.height);
+        big_document = Some(document);
     });
+    let big_document = big_document.unwrap();
     println!(
         "decode 6MP:  {:>10?}  {}x{}",
         elapsed, dimensions.0, dimensions.1
     );
+
+    let elapsed = measure(|| {
+        let _ = big_document.transformed(ImageTransform::Rotate90).unwrap();
+    });
+    println!("rotate 6MP:  {:>10?}  (BGRA, no channel swap)", elapsed);
+
+    let elapsed = measure(|| {
+        let _ = big_document.transformed(ImageTransform::Mirror).unwrap();
+    });
+    println!("mirror 6MP:  {:>10?}", elapsed);
 
     let frame = ImageFrame::new(big);
     let elapsed = measure(|| {
@@ -163,13 +176,19 @@ fn large_jpeg(dir: &Path) {
     let full_elapsed = measure(|| {
         full_document = Some(ImageDocument::load_full(&path, ColorSpaceMode::Disabled).unwrap());
     });
-    let full_mib = full_document.unwrap().memory_estimate() as f64 / (1024.0 * 1024.0);
+    let full_document = full_document.unwrap();
+    let full_mib = full_document.memory_estimate() as f64 / (1024.0 * 1024.0);
     println!(
         "jpeg full:   {:>10?}  {:.1} MiB  ({:.1}x proxy memory)",
         full_elapsed,
         full_mib,
         full_mib / proxy_mib.max(1.0)
     );
+
+    let elapsed = measure(|| {
+        let _ = full_document.transformed(ImageTransform::Rotate90).unwrap();
+    });
+    println!("rotate 48MP: {:>10?}  (BGRA, no channel swap)", elapsed);
 
     let mut upgraded_mib = 0.0;
     let elapsed = measure(|| {

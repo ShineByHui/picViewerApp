@@ -45,9 +45,15 @@ fn threshold() -> Level {
     })
 }
 
+/// Whether `level` would currently be printed. Callers that gather expensive
+/// diagnostics (native RSS, frame counts) should check this before doing so.
+pub fn enabled(level: Level) -> bool {
+    level <= threshold()
+}
+
 #[doc(hidden)]
 pub fn log(level: Level, arguments: std::fmt::Arguments<'_>) {
-    if level <= threshold() {
+    if enabled(level) {
         eprintln!("picViewerApp[{}]: {arguments}", level.label());
     }
 }

@@ -6,9 +6,12 @@
 //! its job is still running does not strand another window's waiter.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
+
+#[cfg(debug_assertions)]
+use std::collections::VecDeque;
 
 use futures::channel::oneshot;
 
@@ -55,6 +58,7 @@ pub(crate) struct DecodeJobs {
     decodes: HashSet<PathBuf>,
     /// Recent finished decodes per path, for multi-window regression tests.
     /// Bounded so a long browsing session does not retain every path.
+    #[cfg(debug_assertions)]
     completed: VecDeque<(PathBuf, u64)>,
 }
 
@@ -104,6 +108,7 @@ impl DecodeJobs {
     pub(crate) fn complete(&mut self, key: &LoadKey) -> Option<LoadJob> {
         self.decodes.remove(&key.0);
         let job = self.jobs.remove(key);
+        #[cfg(debug_assertions)]
         if job.is_some() {
             if let Some((_, count)) = self
                 .completed
@@ -121,6 +126,7 @@ impl DecodeJobs {
         job
     }
 
+    #[cfg(debug_assertions)]
     pub(crate) fn completed_count(&self, path: &Path) -> u64 {
         self.completed
             .iter()

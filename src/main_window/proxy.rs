@@ -114,7 +114,7 @@ impl MainWindow {
                         let backup_pin = this.service.take_current_pin();
                         let backup = this.session.document.take();
                         this.set_proxy_backup(backup, backup_pin, cx);
-                        this.session.document = Some(document.clone());
+                        this.set_displayed_document(document.clone(), cx);
                         this.service.set_current_document(&document, None);
                         this.reset_display_texture(cx);
                         if let Some(prescaled) = prescaled {

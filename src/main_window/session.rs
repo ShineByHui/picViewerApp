@@ -151,9 +151,19 @@ pub(super) struct DocumentSession {
     /// Background resize that prepares the incoming document's display-sized
     /// texture before it is installed. Dropped when a newer load starts.
     pub(super) prescale_task: Option<Task<()>>,
+    /// Bumped whenever the displayed document is replaced or cleared. Async
+    /// work (transforms, proxy swaps) compares it to discard results that
+    /// finished against a document that is no longer on screen.
+    pub(super) document_generation: u64,
+    /// Rotate/mirror/flip requests waiting for the background transform task.
+    pub(super) pending_transforms: VecDeque<ImageTransform>,
+    pub(super) transform_task: Option<Task<()>>,
     pub(super) record_recents: bool,
     pub(super) deleted_files: Vec<DeletedFile>,
     pub(super) recents_dirty: bool,
+    /// Bumped on every recents change; the save task waits for it to stop
+    /// moving so steady events (slideshow steps) do not fsync every second.
+    pub(super) recents_save_version: u64,
     pub(super) recents_save_task: Option<Task<()>>,
     /// Bumped on every copy so a slow background PNG encode cannot overwrite a
     /// newer clipboard entry.
@@ -180,9 +190,13 @@ impl Default for DocumentSession {
             load_token: 0,
             load_task: None,
             prescale_task: None,
+            document_generation: 0,
+            pending_transforms: VecDeque::new(),
+            transform_task: None,
             record_recents: true,
             deleted_files: Vec::new(),
             recents_dirty: false,
+            recents_save_version: 0,
             recents_save_task: None,
             clipboard_generation: 0,
         }
