@@ -158,8 +158,28 @@ impl MainWindow {
                 cx.stop_propagation();
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                this.chrome.file_drag_active = false;
                 this.open_dropped_files(paths.paths().to_vec(), cx);
             }))
+            // External file drags are translated into `active_drag =
+            // ExternalPaths` by the platform layer, so a typed drag-move
+            // listener is the only way to see the hover before the drop.
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |this, _: &gpui_kit::DragMoveEvent<ExternalPaths>, _window, cx| {
+                    if !this.chrome.file_drag_active {
+                        this.chrome.file_drag_active = true;
+                        cx.notify();
+                    }
+                },
+            ))
+            .on_file_drop_exit(cx.listener(
+                |this, _: &gpui_kit::FileDropEvent, _window, cx| {
+                    if this.chrome.file_drag_active {
+                        this.chrome.file_drag_active = false;
+                        cx.notify();
+                    }
+                },
+            ))
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if event.keystroke.key != "escape" {
@@ -389,6 +409,22 @@ impl MainWindow {
             content = content.child(lower);
         }
         let mut root = root.child(content);
+
+        if self.chrome.file_drag_active {
+            // Inert overlay: no hitbox, so the drop target underneath keeps
+            // receiving the platform drag events.
+            root = root.child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .border(px(2.))
+                    .border_color(rgb(0x29B3E7))
+                    .bg(gpui_kit::rgba(0x29B3E70F)),
+            );
+        }
 
         if self.playback.animation_buffering {
             root = root.child(

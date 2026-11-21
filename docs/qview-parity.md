@@ -40,8 +40,8 @@
 
 ### 文件与系统
 
-- 原生多选 Open、拖拽打开、复制/粘贴（路径 + 位图 + URL）、Reload File、
-  Show in Finder / Show File Info、Open Recent。
+- 原生多选 Open、拖拽打开（外部文件拖入窗口时显示强调色边框与淡色蒙层作为可放置提示）、
+  复制/粘贴（路径 + 位图 + URL）、Reload File、Show in Finder / Show File Info、Open Recent。
 - Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
   `afterdelete`（Move Back / Do Nothing / Move Forward）；Rename… 接通真实文件操作。
 - Save Image As：导出对话框可选 PNG / JPEG、JPEG 质量与缩放百分比；写出**新文件**时继承源文件的

@@ -34,6 +34,8 @@ pub(super) struct WindowChrome {
     pub(super) activation_subscription: Option<gpui_kit::Subscription>,
     pub(super) applied_dark_mode: Option<bool>,
     pub(super) window_title_key: Option<WindowTitleKey>,
+    /// True while an external file drag hovers this window; drives the drop hint.
+    pub(super) file_drag_active: bool,
 }
 
 impl Default for WindowChrome {
@@ -56,6 +58,7 @@ impl Default for WindowChrome {
             activation_subscription: None,
             applied_dark_mode: None,
             window_title_key: None,
+            file_drag_active: false,
         }
     }
 }
