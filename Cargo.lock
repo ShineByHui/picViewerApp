@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "picViewerApp"
-version = "7.1.137"
+version = "7.1.138"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4594,7 +4594,7 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "picviewer-core"
-version = "7.1.137"
+version = "7.1.138"
 dependencies = [
  "avif-rust",
  "block2 0.6.2",
