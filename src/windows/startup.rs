@@ -80,8 +80,7 @@ pub fn run() {
         app_menu::install(cx);
         install_dock_menu(cx);
         if let Some(server) = server {
-            let (forward_tx, mut forward_rx) =
-                futures::channel::mpsc::unbounded::<Vec<String>>();
+            let (forward_tx, mut forward_rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
             server.set_handler(move |args| {
                 let _ = forward_tx.unbounded_send(args);
             });

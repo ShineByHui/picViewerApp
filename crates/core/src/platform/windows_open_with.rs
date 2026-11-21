@@ -358,8 +358,9 @@ fn assemble_apps(
 /// must not run per frame. Cache the assembled list per extension for a short
 /// TTL, like the macOS backend; the limit is applied on read so callers asking
 /// for different limits share one enumeration.
-static OPEN_WITH_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<OpenWithApp>)>>> =
-    OnceLock::new();
+type OpenWithCache = HashMap<String, (Instant, Vec<OpenWithApp>)>;
+
+static OPEN_WITH_CACHE: OnceLock<Mutex<OpenWithCache>> = OnceLock::new();
 const OPEN_WITH_CACHE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) fn list_open_with_apps(path: &Path, limit: Option<usize>) -> Vec<OpenWithApp> {

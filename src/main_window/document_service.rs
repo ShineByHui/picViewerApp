@@ -1,8 +1,8 @@
 use super::*;
 
 use crate::decode_jobs::JobStart;
-use crate::preload::preload_offsets;
 use crate::document_cache::{CachePin, SharedDocumentCache};
+use crate::preload::preload_offsets;
 
 pub(super) use crate::decode_jobs::{LoadKey, LoadPurpose, LoadResult};
 
@@ -68,11 +68,17 @@ impl DocumentService {
 
     /// Metadata probes plus preload decodes currently in flight, process-wide.
     pub(super) fn preloads_in_flight(&self, cx: &Context<MainWindow>) -> usize {
-        cx.global::<AppState>().services.decode_jobs.preloads_in_flight()
+        cx.global::<AppState>()
+            .services
+            .decode_jobs
+            .preloads_in_flight()
     }
 
     pub(super) fn has_load_job(&self, path: &Path, cx: &Context<MainWindow>) -> bool {
-        cx.global::<AppState>().services.decode_jobs.has_preload_work(path)
+        cx.global::<AppState>()
+            .services
+            .decode_jobs
+            .has_preload_work(path)
     }
 
     /// Take a cached document if rotation and color mode still match.
@@ -124,11 +130,7 @@ impl DocumentService {
 
     /// Install the displayed document. A cache pin means the shared cache
     /// already counts these bytes, so `current_bytes` stays zero.
-    pub(super) fn set_current_document(
-        &mut self,
-        document: &ImageDocument,
-        pin: Option<CachePin>,
-    ) {
+    pub(super) fn set_current_document(&mut self, document: &ImageDocument, pin: Option<CachePin>) {
         let bytes = if pin.is_some() {
             0
         } else {
@@ -311,14 +313,18 @@ impl DocumentService {
         cx: &mut Context<MainWindow>,
     ) -> Option<oneshot::Receiver<LoadResult>> {
         let key = (path.clone(), rotation, mode);
-        let start = cx.global_mut::<AppState>().services.decode_jobs.start_or_join(
-            key.clone(),
-            rotation,
-            mode,
-            purpose,
-            self.owner,
-            current_path,
-        );
+        let start = cx
+            .global_mut::<AppState>()
+            .services
+            .decode_jobs
+            .start_or_join(
+                key.clone(),
+                rotation,
+                mode,
+                purpose,
+                self.owner,
+                current_path,
+            );
         let receiver = match start {
             JobStart::Joined { receiver } => return receiver,
             JobStart::Start { receiver } => receiver,
@@ -379,7 +385,8 @@ impl DocumentService {
         }
         if !cx
             .global_mut::<AppState>()
-            .services.decode_jobs
+            .services
+            .decode_jobs
             .begin_probe(&path, self.owner)
         {
             return;
@@ -448,7 +455,10 @@ impl DocumentService {
                 {
                     return;
                 }
-                cx.global_mut::<AppState>().services.decode_jobs.begin_decode(&path);
+                cx.global_mut::<AppState>()
+                    .services
+                    .decode_jobs
+                    .begin_decode(&path);
                 this.service.start_load_job(
                     path,
                     rotation,
@@ -512,13 +522,13 @@ impl DocumentService {
 /// Drain a finished process-wide decode: cache it for the owning window when
 /// requested, then hand the result to every waiter. Runs on the app context so
 /// a closed owner window does not strand other windows' receivers.
-fn finish_load_job(
-    cx: &mut gpui_kit::App,
-    key: LoadKey,
-    result: LoadResult,
-    elapsed: Duration,
-) {
-    let Some(job) = cx.global_mut::<AppState>().services.decode_jobs.complete(&key) else {
+fn finish_load_job(cx: &mut gpui_kit::App, key: LoadKey, result: LoadResult, elapsed: Duration) {
+    let Some(job) = cx
+        .global_mut::<AppState>()
+        .services
+        .decode_jobs
+        .complete(&key)
+    else {
         return;
     };
     let owner = job.owner;
@@ -527,11 +537,8 @@ fn finish_load_job(
             .services
             .preload
             .record_decode(elapsed);
-        let current_mode = ColorSpaceMode::from_setting(
-            cx.global::<AppState>()
-                .settings()
-                .color_space_conversion,
-        );
+        let current_mode =
+            ColorSpaceMode::from_setting(cx.global::<AppState>().settings().color_space_conversion);
         if job.mode == current_mode
             && let Ok(document) = &result
         {
@@ -556,9 +563,7 @@ fn finish_load_job(
                 let inserted = view
                     .downgrade()
                     .update(cx, |window, _cx| {
-                        if window.service.cache_budget == 0
-                            || window.service.preload_suppressed
-                        {
+                        if window.service.cache_budget == 0 || window.service.preload_suppressed {
                             return false;
                         }
                         window.service.insert_cache(
@@ -631,10 +636,13 @@ mod tests {
     fn rotation_and_color_mode_mismatches_keep_other_variants() {
         let (path, document) = demo_document();
         let mut service = DocumentService::default();
-        let _ = service
-            .cache
-            .borrow_mut()
-            .insert(service.owner, path.clone(), 0, document.clone(), false);
+        let _ = service.cache.borrow_mut().insert(
+            service.owner,
+            path.clone(),
+            0,
+            document.clone(),
+            false,
+        );
         assert!(
             service
                 .take_cached(&path, 90, document.color_mode)

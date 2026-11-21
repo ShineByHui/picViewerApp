@@ -318,8 +318,10 @@ mod tests {
 
     #[test]
     fn folder_scan_force_is_one_shot() {
-        let mut scan = FolderScanState::default();
-        scan.force = true;
+        let mut scan = FolderScanState {
+            force: true,
+            ..Default::default()
+        };
         assert!(scan.take_force());
         assert!(!scan.take_force());
     }

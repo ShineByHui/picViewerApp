@@ -7,7 +7,8 @@ use super::*;
 /// another main window becomes active.
 pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<MainWindow>> {
     cx.global::<AppState>()
-        .windows.main_windows
+        .windows
+        .main_windows
         .clone()
         .into_iter()
         .find(|view| {
@@ -78,7 +79,8 @@ pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
         return Some(view);
     }
     state
-        .windows.main_windows
+        .windows
+        .main_windows
         .iter()
         .rev()
         .find(|view| entity_is_alive(view, cx))
@@ -169,7 +171,8 @@ pub fn open_recent(cx: &mut App, index: usize) {
 /// window for Open URL / Open Recent so an existing image is not replaced.
 pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     cx.global::<AppState>()
-        .windows.main_windows
+        .windows
+        .main_windows
         .clone()
         .into_iter()
         .filter(|view| entity_is_alive(view, cx))
@@ -194,16 +197,18 @@ pub fn prune_main_windows(cx: &mut App) {
         .filter(|view| view.downgrade().read_with(cx, |_, _| ()).is_ok())
         .collect();
     let alive_ids: Vec<_> = alive.iter().map(|view| view.entity_id()).collect();
-    let alive_owners: std::collections::HashSet<u64> = alive_ids
-        .iter()
-        .map(|id| id.as_u64())
-        .collect();
+    let alive_owners: std::collections::HashSet<u64> =
+        alive_ids.iter().map(|id| id.as_u64()).collect();
     let stale_thumbnails = {
         let state = cx.global_mut::<AppState>();
-        state.windows.window_titles.retain(|id, _| alive_ids.contains(id));
+        state
+            .windows
+            .window_titles
+            .retain(|id, _| alive_ids.contains(id));
         state.windows.main_windows = alive.clone();
         let active_alive = state
-            .windows.active_main
+            .windows
+            .active_main
             .as_ref()
             .map(|view| {
                 alive
@@ -224,7 +229,8 @@ pub fn prune_main_windows(cx: &mut App) {
 pub fn focus_main_window(cx: &mut App, index: usize) {
     let target = cx
         .global::<AppState>()
-        .windows.main_windows
+        .windows
+        .main_windows
         .get(index)
         .cloned()
         .filter(|view| entity_is_alive(view, cx));
@@ -340,7 +346,8 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
         let state = cx.global_mut::<AppState>();
         state.windows.active_main = Some(view.clone());
         if !state
-            .windows.main_windows
+            .windows
+            .main_windows
             .iter()
             .any(|existing| existing.entity_id() == view.entity_id())
         {

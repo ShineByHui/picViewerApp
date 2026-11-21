@@ -42,5 +42,4 @@ impl<K> TextureSlot<K> {
             release_images(vec![previous], cx);
         }
     }
-
-    }
+}

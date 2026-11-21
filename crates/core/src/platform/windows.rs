@@ -195,7 +195,7 @@ impl FileManager for WindowsPlatform {
         let ok =
             unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) }
                 != 0;
-        ok.then(|| counters.working_set_size as u64)
+        ok.then_some(counters.working_set_size as u64)
     }
     fn is_network_path(&self, path: &Path) -> bool {
         use std::path::{Component, Prefix};
@@ -434,7 +434,7 @@ pub fn clipboard_dib(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
     let pixels = rgba.as_raw();
     for row in (0..height as usize).rev() {
         let start = row * stride;
-        for pixel in pixels[start..start + stride].chunks_exact(4) {
+        for pixel in pixels[start..start + stride].as_chunks::<4>().0 {
             // RGBA in memory, BGRA on the wire.
             dib.push(pixel[2]);
             dib.push(pixel[1]);

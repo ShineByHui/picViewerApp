@@ -505,7 +505,8 @@ impl MainWindow {
             self.inspector.open = false;
         } else if self.session.file_path().is_some() || self.session.document.is_some() {
             self.inspector.info = self.current_file_info();
-            self.inspector.sync_histogram(self.session.document.as_ref());
+            self.inspector
+                .sync_histogram(self.session.document.as_ref());
             self.inspector.open = true;
         }
         cx.notify();
@@ -608,11 +609,16 @@ impl MainWindow {
             (
                 state.windows.active_main.is_none()
                     || state
-                        .windows.active_main
+                        .windows
+                        .active_main
                         .as_ref()
                         .map(|view| view.entity_id() == entity_id)
                         .unwrap_or(false),
-                state.windows.active_main.as_ref().map(|view| view.entity_id()),
+                state
+                    .windows
+                    .active_main
+                    .as_ref()
+                    .map(|view| view.entity_id()),
             )
         };
         // Keep the Window menu list in sync even for background windows.
@@ -1012,10 +1018,7 @@ fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
 /// the current window is leased out of `App::windows`, and the deferred effect
 /// runs after that with every window back in place.
 /// Return a document's installed textures to the sprite atlas.
-pub(super) fn release_document_images(
-    document: &ImageDocument,
-    cx: &mut Context<MainWindow>,
-) {
+pub(super) fn release_document_images(document: &ImageDocument, cx: &mut Context<MainWindow>) {
     release_images(gpu_all(document.render_images()), cx);
 }
 

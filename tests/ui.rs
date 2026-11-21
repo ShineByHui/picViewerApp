@@ -616,12 +616,14 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         let state = cx.global::<picviewer::app_state::AppState>();
         (
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .crop
                 .window
                 .expect("the crop window should be created"),
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .crop
                 .view
                 .clone()
@@ -638,9 +640,7 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert!(
-        cx.update(|cx| cx
-            .global::<picviewer::app_state::AppState>()
-            .ui.crop_active),
+        cx.update(|cx| cx.global::<picviewer::app_state::AppState>().ui.crop_active),
         "viewer commands should be disabled while the crop window is active"
     );
     assert_eq!(
@@ -682,9 +682,7 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes(crop_handle, "escape");
     assert!(
-        !cx.update(|cx| cx
-            .global::<picviewer::app_state::AppState>()
-            .ui.crop_active),
+        !cx.update(|cx| cx.global::<picviewer::app_state::AppState>().ui.crop_active),
         "closing the crop window should restore the viewer commands"
     );
     assert_eq!(
@@ -703,6 +701,27 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         view.update(cx, |main, cx| main.crop_for_test(window, cx));
     })
     .unwrap();
+    // Closing the dialog destroys the window on Windows/Linux (macOS only
+    // hides it), so reopening yields a fresh handle. Read it back from the
+    // registry instead of reusing the stale one.
+    let (crop_handle, crop_view) = cx.update(|cx| {
+        let state = cx.global::<picviewer::app_state::AppState>();
+        (
+            state
+                .ui
+                .dialogs
+                .crop
+                .window
+                .expect("the crop window should be reopened"),
+            state
+                .ui
+                .dialogs
+                .crop
+                .view
+                .clone()
+                .expect("the crop view should be cached"),
+        )
+    });
     cx.update_window(crop_handle, |_, window, cx| {
         crop_view.update(cx, |this, cx| this.preview_review(cx));
         let _ = window.draw(cx);
@@ -714,12 +733,14 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         let state = cx.global::<picviewer::app_state::AppState>();
         (
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .export
                 .window
                 .expect("Save Image As should open the export dialog"),
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .export
                 .view
                 .clone()

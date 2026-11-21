@@ -162,7 +162,7 @@ mod platform {
             return;
         };
         unsafe {
-            ShowWindow(win32.hwnd.get() as isize, SW_MAXIMIZE);
+            ShowWindow(win32.hwnd.get(), SW_MAXIMIZE);
         }
     }
 
@@ -198,7 +198,7 @@ mod platform {
         let RawWindowHandle::Win32(win32) = handle.as_raw() else {
             return;
         };
-        let hwnd = win32.hwnd.get() as isize;
+        let hwnd = win32.hwnd.get();
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let style = if resizable {
@@ -253,7 +253,8 @@ pub fn install_hide_on_close(window: &mut Window, cx: &App) {
 pub fn close_main_window(window: &mut Window, cx: &mut gpui_kit::App) {
     let windows = cx
         .global::<crate::app_state::AppState>()
-        .windows.main_windows
+        .windows
+        .main_windows
         .clone();
     for view in windows {
         view.update(cx, |main, cx| main.stop_slideshow_on_close(cx));

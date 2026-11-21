@@ -151,7 +151,6 @@ pub(super) fn needs_full_decode(
     fit.0 * scale_factor > decoded_width * 1.1 || fit.1 * scale_factor > decoded_height * 1.1
 }
 
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CropDrag {
     pub(super) handle: CropHandle,
@@ -475,4 +474,3 @@ pub(super) fn crop_layout(document: &ImageDocument) -> CropLayout {
         fit_height,
     }
 }
-

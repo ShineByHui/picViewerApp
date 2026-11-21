@@ -26,9 +26,12 @@ pub enum Instance {
     Disabled,
 }
 
+/// Callback that turns forwarded arguments into windows.
+type InstanceHandler = Box<dyn Fn(Vec<String>) + Send + 'static>;
+
 /// Receives forwarded command lines on a background thread.
 pub struct InstanceServer {
-    handler: Arc<Mutex<Option<Box<dyn Fn(Vec<String>) + Send + 'static>>>>,
+    handler: Arc<Mutex<Option<InstanceHandler>>>,
 }
 
 impl InstanceServer {

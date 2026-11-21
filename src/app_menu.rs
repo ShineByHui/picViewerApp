@@ -280,7 +280,8 @@ fn window_list_menu(state: &AppState) -> Option<Vec<MenuItem>> {
     let mut items = Vec::new();
     for (index, window) in state.windows.main_windows.iter().take(16).enumerate() {
         let title = state
-            .windows.window_titles
+            .windows
+            .window_titles
             .get(&window.entity_id())
             .cloned()
             .unwrap_or_else(|| crate::theme::APP_DISPLAY_NAME.to_string());

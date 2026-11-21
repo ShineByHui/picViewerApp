@@ -208,7 +208,11 @@ impl ThumbnailCache {
         if state.pending.contains_key(key) {
             return None;
         }
-        if state.images.get(key).is_some_and(|entry| entry.modified == modified) {
+        if state
+            .images
+            .get(key)
+            .is_some_and(|entry| entry.modified == modified)
+        {
             return None;
         }
         if state
@@ -683,12 +687,7 @@ mod tests {
         );
 
         cache.clear_owner(sidebar);
-        assert!(!cache.contains(&ThumbKey::new(
-            "side.png",
-            ColorSpaceMode::Disabled,
-            40,
-            40
-        )));
+        assert!(!cache.contains(&ThumbKey::new("side.png", ColorSpaceMode::Disabled, 40, 40)));
         assert!(
             cache.contains(&ThumbKey::new(
                 "guide.png",

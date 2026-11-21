@@ -164,9 +164,7 @@ impl MainWindow {
                 .map(|(index, path)| (path.clone(), index))
                 .collect();
             self.sidebar.entries = Rc::new(entries);
-            self.sidebar
-                .thumbs
-                .clear_failures_owner(self.sidebar.owner);
+            self.sidebar.thumbs.clear_failures_owner(self.sidebar.owner);
             self.sidebar.dir = dir;
             self.sidebar.network = self
                 .sidebar

@@ -15,8 +15,8 @@ use std::collections::VecDeque;
 
 use futures::channel::oneshot;
 
-use crate::image_document::{ColorSpaceMode, ImageDocument};
 use crate::errors::ImageError;
+use crate::image_document::{ColorSpaceMode, ImageDocument};
 
 pub(crate) type LoadKey = (PathBuf, u16, ColorSpaceMode);
 pub(crate) type LoadResult = Result<ImageDocument, ImageError>;
@@ -161,7 +161,9 @@ impl DecodeJobs {
 
     /// Whether any probe or decode started by `owner` is still running.
     pub(crate) fn owner_has_work(&self, owner: u64) -> bool {
-        self.probes.values().any(|probe_owner| *probe_owner == owner)
+        self.probes
+            .values()
+            .any(|probe_owner| *probe_owner == owner)
             || self.jobs.values().any(|job| job.owner == owner)
     }
 

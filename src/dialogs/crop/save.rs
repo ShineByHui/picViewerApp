@@ -27,7 +27,6 @@ enum OverwriteError {
     Encode(String),
 }
 
-
 impl CropWindow {
     pub(super) fn save_review_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.phase.is_review() {

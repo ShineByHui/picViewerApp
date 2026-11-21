@@ -310,14 +310,10 @@ impl MainWindow {
                             this.open_path_from_dialog(open_path.clone(), cx);
                         }),
                     );
-                if let Some(image) = self
-                    .empty_state
-                    .thumbs
-                    .get(
-                        self.empty_state.owner,
-                        &ThumbKey::new(&path, mode, thumb_device, thumb_device),
-                    )
-                {
+                if let Some(image) = self.empty_state.thumbs.get(
+                    self.empty_state.owner,
+                    &ThumbKey::new(&path, mode, thumb_device, thumb_device),
+                ) {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.
                     tile = tile.child(

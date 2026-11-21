@@ -10,15 +10,15 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Global};
 
 use crate::{
     decode_jobs::DecodeJobs,
-    document_cache::{DocumentCache, SharedDocumentCache},
-    preload::PreloadMetrics,
-    thumbnail_cache::ThumbnailCache,
     dialogs::{
         about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
         open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
         prompt::PromptDialog, welcome::WelcomeDialog,
     },
+    document_cache::{DocumentCache, SharedDocumentCache},
     main_window::MainWindow,
+    preload::PreloadMetrics,
+    thumbnail_cache::ThumbnailCache,
 };
 
 use crate::settings::Preferences;
@@ -247,7 +247,8 @@ pub fn init(cx: &mut App) {
     cx.on_window_closed(|cx, window_id| {
         let is_crop = cx
             .global::<AppState>()
-            .ui.dialogs
+            .ui
+            .dialogs
             .crop
             .window
             .map(|handle| handle.window_id() == window_id)

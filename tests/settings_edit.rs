@@ -41,12 +41,14 @@ async fn typed_timer_value_is_committed_by_apply(cx: &mut TestAppContext) {
         let state = cx.global::<AppState>();
         (
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .options
                 .window
                 .expect("the Settings window should be created"),
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .options
                 .view
                 .clone()

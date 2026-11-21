@@ -116,12 +116,14 @@ fn open_crop(
         let state = cx.global::<AppState>();
         (
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .crop
                 .window
                 .expect("the crop window should be created"),
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .crop
                 .view
                 .clone()
@@ -199,12 +201,14 @@ async fn crop_overwrite_rewrites_the_file_and_resets_rotation(cx: &mut TestAppCo
             let state = cx.global::<AppState>();
             (
                 state
-                    .ui.dialogs
+                    .ui
+                    .dialogs
                     .message
                     .window
                     .expect("the overwrite confirmation should open"),
                 state
-                    .ui.dialogs
+                    .ui
+                    .dialogs
                     .message
                     .view
                     .clone()
@@ -353,7 +357,8 @@ async fn crop_overwrite_refuses_a_read_only_file(cx: &mut TestAppContext) {
     });
     let message_view = cx.update(|cx| {
         cx.global::<AppState>()
-            .ui.dialogs
+            .ui
+            .dialogs
             .message
             .view
             .clone()
@@ -454,12 +459,14 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
         let state = cx.global::<AppState>();
         (
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .export
                 .window
                 .expect("Save Image As should open the export dialog"),
             state
-                .ui.dialogs
+                .ui
+                .dialogs
                 .export
                 .view
                 .clone()
@@ -477,7 +484,8 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
     });
     let message_view = cx.update(|cx| {
         cx.global::<AppState>()
-            .ui.dialogs
+            .ui
+            .dialogs
             .message
             .view
             .clone()
@@ -522,7 +530,8 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let export_handle = cx.update(|cx| {
         cx.global::<AppState>()
-            .ui.dialogs
+            .ui
+            .dialogs
             .export
             .window
             .expect("the export dialog should open")

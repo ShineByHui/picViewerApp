@@ -24,8 +24,7 @@ impl MainWindow {
             return;
         };
         let backup = self.session.proxy_backup.clone();
-        let transforms: Vec<ImageTransform> =
-            self.session.pending_transforms.drain(..).collect();
+        let transforms: Vec<ImageTransform> = self.session.pending_transforms.drain(..).collect();
         if transforms.is_empty() {
             return;
         }
@@ -63,10 +62,7 @@ impl MainWindow {
                 let more_pending = !this.session.pending_transforms.is_empty();
                 match result {
                     Ok((document, backup, rotation)) => {
-                        crate::log_debug!(
-                            "transform batch took {:?}",
-                            started.elapsed()
-                        );
+                        crate::log_debug!("transform batch took {:?}", started.elapsed());
                         this.install_transformed(document, backup, rotation, cx);
                         if more_pending {
                             this.start_transform_task(cx);

@@ -295,6 +295,7 @@ fn transform_bgra(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_pixel(
     source: &[u8],
     out: &mut [u8],

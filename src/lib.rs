@@ -3,19 +3,19 @@ pub mod app_menu;
 pub mod app_state;
 mod crash;
 mod decode_jobs;
-mod document_cache;
-mod preload;
 pub mod dialogs;
-mod thumbnail_cache;
+mod document_cache;
 pub mod frame_bridge;
 pub mod i18n;
 pub mod main_window;
 pub mod net;
+mod preload;
 pub mod shortcut_format;
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
 mod temp_file;
 pub mod theme;
+mod thumbnail_cache;
 pub mod ui;
 pub mod windows;
 

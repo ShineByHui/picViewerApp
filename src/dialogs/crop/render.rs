@@ -65,11 +65,7 @@ impl Render for CropWindow {
         if self.applied_review != review || self.applied_language != language {
             self.applied_review = review;
             self.applied_language = language;
-            window.set_window_title(&crate::i18n::t(if review {
-                "Preview"
-            } else {
-                "Crop"
-            }));
+            window.set_window_title(&crate::i18n::t(if review { "Preview" } else { "Crop" }));
         }
         let palette = Palette::for_window(window);
         let image_width = self.document.meta.width.max(1) as f32;
@@ -138,11 +134,13 @@ impl Render for CropWindow {
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(0x9A9A9F))
-                        .child(crate::i18n::t(if self.preview_load == PreviewLoad::Loading {
-                            "Loading…"
-                        } else {
-                            "Image unavailable"
-                        }))
+                        .child(crate::i18n::t(
+                            if self.preview_load == PreviewLoad::Loading {
+                                "Loading…"
+                            } else {
+                                "Image unavailable"
+                            },
+                        ))
                         .into_any_element()
                 }),
         );
@@ -179,7 +177,10 @@ impl Render for CropWindow {
                 self.render_toolbar(cx)
             });
 
-        if matches!(self.phase, CropPhase::Applying | CropPhase::PreparingOverwrite) {
+        if matches!(
+            self.phase,
+            CropPhase::Applying | CropPhase::PreparingOverwrite
+        ) {
             root = root.child(
                 div()
                     .absolute()
@@ -272,11 +273,14 @@ impl Render for CropWindow {
         crate::ui::title_bar::wrap(
             window,
             root.into_any_element(),
-            crate::i18n::t(if self.phase.is_review() { "Preview" } else { "Crop" }),
+            crate::i18n::t(if self.phase.is_review() {
+                "Preview"
+            } else {
+                "Crop"
+            }),
             palette,
             palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }
 }
-

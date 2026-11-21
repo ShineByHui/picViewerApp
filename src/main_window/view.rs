@@ -172,14 +172,14 @@ impl MainWindow {
                     }
                 },
             ))
-            .on_file_drop_exit(cx.listener(
-                |this, _: &gpui_kit::FileDropEvent, _window, cx| {
+            .on_file_drop_exit(
+                cx.listener(|this, _: &gpui_kit::FileDropEvent, _window, cx| {
                     if this.chrome.file_drag_active {
                         this.chrome.file_drag_active = false;
                         cx.notify();
                     }
-                },
-            ))
+                }),
+            )
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if event.keystroke.key != "escape" {

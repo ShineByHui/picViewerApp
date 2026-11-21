@@ -176,14 +176,8 @@ mod tests {
 
     #[test]
     fn network_plan_keeps_one_each_side_until_a_decode_is_measured() {
-        assert_eq!(
-            PreloadPlan::network(Some(100.0), None),
-            expected(1, 1, 2)
-        );
-        assert_eq!(
-            PreloadPlan::network(Some(300.0), None),
-            expected(1, 0, 1)
-        );
+        assert_eq!(PreloadPlan::network(Some(100.0), None), expected(1, 1, 2));
+        assert_eq!(PreloadPlan::network(Some(300.0), None), expected(1, 0, 1));
     }
 
     #[test]

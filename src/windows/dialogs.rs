@@ -216,10 +216,14 @@ pub(super) fn maximized_dialog_options(
     // AppKit ignores/races the zoom performed during window creation, so on
     // macOS create at the restore size and zoom once after the window is shown
     // (`defer_show_maximized`). Other platforms let the window manager maximize.
-    #[cfg(target_os = "macos")]
-    let bounds = WindowBounds::Windowed(restore);
-    #[cfg(not(target_os = "macos"))]
-    let bounds = WindowBounds::Maximized(restore);
+    // The gpui-pre test platform leaves `zoom()` unimplemented, so a
+    // `Maximized` window would panic inside `Window::new`; tests run windowed
+    // and still exercise the same `maximize_window` call sites.
+    let bounds = if cfg!(target_os = "macos") || cx.is_test() {
+        WindowBounds::Windowed(restore)
+    } else {
+        WindowBounds::Maximized(restore)
+    };
     dialog_window_options(title, bounds, true, cx)
 }
 
@@ -421,7 +425,9 @@ pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.open_with) {
         let apps = apps.clone();
         let path = path.clone();
-        dialog.view.update(cx, |this, cx| this.reset(apps, path, cx));
+        dialog
+            .view
+            .update(cx, |this, cx| this.reset(apps, path, cx));
         defer_show(dialog.window, cx);
         return;
     }
@@ -433,9 +439,7 @@ pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
         "Open With",
         false,
         false,
-        move |_, cx| {
-            cx.new(move |cx| OpenWithDialog::new(apps.clone(), path.clone(), cx))
-        },
+        move |_, cx| cx.new(move |cx| OpenWithDialog::new(apps.clone(), path.clone(), cx)),
     );
 }
 pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, permanent: bool) {
@@ -635,9 +639,9 @@ pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<S
             window.set_window_title(&crate::i18n::t("Error"));
             window.resize(size(px(460.), px(window_height)));
         });
-        dialog
-            .view
-            .update(cx, |this, cx| this.reset_alert_with_link(message.clone(), link.clone(), cx));
+        dialog.view.update(cx, |this, cx| {
+            this.reset_alert_with_link(message.clone(), link.clone(), cx)
+        });
         dialog.block(cx);
         defer_show(dialog.window, cx);
         return;

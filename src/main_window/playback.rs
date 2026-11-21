@@ -58,7 +58,9 @@ impl MainWindow {
                 let mut waited_ms = 0u32;
                 loop {
                     let Some((active, loading)) = this
-                        .update(cx, |this, _cx| (this.playback.active, this.session.is_loading()))
+                        .update(cx, |this, _cx| {
+                            (this.playback.active, this.session.is_loading())
+                        })
                         .ok()
                     else {
                         return;

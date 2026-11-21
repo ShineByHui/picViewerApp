@@ -16,7 +16,8 @@ fn close_window(cx: &mut App) {
     };
     let is_crop = cx
         .global::<AppState>()
-        .ui.dialogs
+        .ui
+        .dialogs
         .crop
         .window
         .map(|crop| crop.window_id() == handle.window_id())

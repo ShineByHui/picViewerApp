@@ -241,7 +241,11 @@ mod tests {
             .expect("crash report file");
         let text = fs::read_to_string(report.path()).expect("read report");
         assert!(text.contains("panic: crash hook test marker"), "{text}");
-        assert!(text.contains("location: src/crash.rs:"), "{text}");
+        // `file!()` uses the host separator: `\` on Windows, `/` elsewhere.
+        assert!(
+            text.contains("location: src/crash.rs:") || text.contains("location: src\\crash.rs:"),
+            "{text}"
+        );
         assert!(text.contains("backtrace:"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }

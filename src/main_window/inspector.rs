@@ -249,7 +249,8 @@ impl MainWindow {
     #[cfg(feature = "snapshot")]
     pub fn preview_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector.info = self.current_file_info();
-        self.inspector.sync_histogram(self.session.document.as_ref());
+        self.inspector
+            .sync_histogram(self.session.document.as_ref());
         self.inspector.open = true;
         cx.notify();
     }
@@ -387,7 +388,8 @@ fn histogram_chart(counts: &Histogram) -> AnyElement {
     chart.into_any_element()
 }
 
-fn inspector_row(label: &'static str, value: String, text: u32) -> AnyElement {    div()
+fn inspector_row(label: &'static str, value: String, text: u32) -> AnyElement {
+    div()
         .flex()
         .items_center()
         .w_full()

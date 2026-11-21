@@ -56,7 +56,10 @@ fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, E
 /// directly must do the same for cache-owner fallback to find a live window.
 fn register(cx: &mut TestAppContext, view: &Entity<MainWindow>) {
     cx.update(|cx| {
-        cx.global_mut::<AppState>().windows.main_windows.push(view.clone());
+        cx.global_mut::<AppState>()
+            .windows
+            .main_windows
+            .push(view.clone());
     });
 }
 
@@ -197,7 +200,9 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     draw(cx, changed_handle);
     wait_until(cx, |cx| cx.update(|cx| changed_view.read(cx).image_ready()));
     assert_eq!(
-        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&changed)),
+        cx.update(|cx| cx
+            .global::<AppState>()
+            .decode_completions_for_test(&changed)),
         1
     );
 
@@ -211,7 +216,9 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
         (10, 4)
     );
     assert_eq!(
-        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&changed)),
+        cx.update(|cx| cx
+            .global::<AppState>()
+            .decode_completions_for_test(&changed)),
         2,
         "the changed file should be decoded once"
     );
@@ -219,13 +226,17 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     let (changed_three_handle, changed_three) = open_window(cx, changed.clone());
     register(cx, &changed_three);
     draw(cx, changed_three_handle);
-    wait_until(cx, |cx| cx.update(|cx| changed_three.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| changed_three.read(cx).image_ready())
+    });
     assert_eq!(
         cx.update(|cx| changed_three.read(cx).image_size_for_test()),
         (10, 4)
     );
     assert_eq!(
-        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&changed)),
+        cx.update(|cx| cx
+            .global::<AppState>()
+            .decode_completions_for_test(&changed)),
         2,
         "a later window must reuse the replaced cache entry"
     );
