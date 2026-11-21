@@ -527,9 +527,9 @@ checksum = "7f064a888d7b2d2d78426fe473647c14281494f8994d1e4240d83cff37e5eafc"
 
 [[package]]
 name = "avif-rust"
-version = "0.1.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd35d046e591504336b657a6b01fa3635c3fafa541e617646a1d3a8700084780"
+checksum = "3daa8cfa663a0fc9d75375b069fdf42bddc9965e367515d070f124bbc33828a4"
 dependencies = [
  "avif-image-buffer",
  "bin-rs",
@@ -573,9 +573,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bin-rs"
-version = "0.0.10"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23f756521115a60a84bc45722261eaf03aa6a59d886c9c3b41d08ac1c39e3e24"
+checksum = "76470098509d8c31d514e231dfd885a2477a8f6a0e500ec30e0b54f125d0ea49"
 
 [[package]]
 name = "bit-set"
@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "picViewerApp"
-version = "7.1.142"
+version = "7.1.143"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4594,7 +4594,7 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "picviewer-core"
-version = "7.1.142"
+version = "7.1.143"
 dependencies = [
  "avif-rust",
  "block2 0.6.2",
@@ -5906,9 +5906,9 @@ checksum = "0193cc4331cfd2f3d2011ef287590868599a2f33c3e69bc22c1a3d3acf9e02fb"
 
 [[package]]
 name = "svgtypes"
-version = "0.16.1"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "695b5790b3131dafa99b3bbfd25a216edb3d216dad9ca208d4657bfb8f2abc3d"
+checksum = "9f12b12995e3638c70618c1facb1ce65302f6a6f706b675f07c58a5d7391120e"
 dependencies = [
  "kurbo",
  "siphasher",
