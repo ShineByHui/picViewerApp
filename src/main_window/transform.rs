@@ -103,6 +103,9 @@ impl MainWindow {
         self.session.image_width = document.meta.width;
         self.session.image_height = document.meta.height;
         self.reset_animation(cx);
+        // Rotation/mirror rebuilds the pixels, so the old display-sized texture
+        // is stale; dropping it here re-resamples through the normal path.
+        self.reset_display_texture(cx);
         if rotation_changed {
             self.schedule_preload(cx);
         }

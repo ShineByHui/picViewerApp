@@ -11,8 +11,12 @@ impl MainWindow {
         // speed carries over to the next animation.
     }
 
+    /// Reset animation playback state only.
+    ///
+    /// The display-sized texture is owned by `reset_display_texture`; clearing
+    /// it here would silently drop a freshly installed prescale right after the
+    /// commit (that was the 7.1.132 full-res-upload memory regression).
     pub(super) fn reset_animation(&mut self, cx: &mut Context<Self>) {
-        self.resample.set_resampled(None, cx);
         self.resample.generation = self.resample.generation.wrapping_add(1);
         self.stop_animation(cx);
         self.refresh_animation_task(cx);

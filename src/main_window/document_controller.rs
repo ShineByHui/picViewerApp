@@ -597,6 +597,10 @@ impl MainWindow {
             // swap below paints the new image directly instead of a loading
             // gap. The full-resolution frames were never painted.
             self.apply_prescaled(prescaled, cx);
+            debug_assert!(
+                self.resample.resampled.image().is_some(),
+                "prescaled display texture must survive the commit"
+            );
         } else {
             // No display-sized texture was prepared (window changed since the
             // prescale, or the image needs no scaling yet). Stay on the loading
