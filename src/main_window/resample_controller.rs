@@ -1,5 +1,16 @@
 use super::*;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Frames where a still painted its full-resolution texture (which uploads it
+/// to the sprite atlas). Should stay ~0 during normal navigation; a rising
+/// count means the full-res upload path is active again.
+static FULL_RES_STILL_PAINTS: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn full_res_still_paints() -> u64 {
+    FULL_RES_STILL_PAINTS.load(Ordering::Relaxed)
+}
+
 /// Animations resample per frame on the render thread; keep that under a
 /// budget so playback stays smooth.
 const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
@@ -322,6 +333,7 @@ impl ResampleController {
             if let Some(image) = self.resampled.image() {
                 return Some(image);
             }
+            FULL_RES_STILL_PAINTS.fetch_add(1, Ordering::Relaxed);
             return Some(frame);
         }
 

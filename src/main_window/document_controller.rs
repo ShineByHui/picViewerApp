@@ -582,6 +582,12 @@ impl MainWindow {
             }
         });
         self.service.set_current_document(&document, pin);
+        // Clear animation state first: reset_animation drops the display-sized
+        // texture too, so it must run before the freshly prepared prescale is
+        // installed — otherwise it clears the new texture straight away and the
+        // viewer falls back to painting (and uploading) the full-resolution
+        // frame until the background resize catches up.
+        self.reset_animation(cx);
         // The display-sized texture and its target belonged to the previous
         // document. The first render starts a background resize (the viewer
         // shows its loading state until the texture lands).
@@ -591,8 +597,14 @@ impl MainWindow {
             // swap below paints the new image directly instead of a loading
             // gap. The full-resolution frames were never painted.
             self.apply_prescaled(prescaled, cx);
+        } else {
+            // No display-sized texture was prepared (window changed since the
+            // prescale, or the image needs no scaling yet). Stay on the loading
+            // state until the background resize lands: painting the
+            // full-resolution frame meanwhile would upload it to the sprite
+            // atlas, which is what caused RSS to climb on integrated GPUs.
+            self.resample.awaiting_first = true;
         }
-        self.reset_animation(cx);
         self.viewport.view = ViewState::default();
         self.chrome.pending_window_resize = self.should_resize_window(cx);
         self.chrome.first_image_loaded = true;

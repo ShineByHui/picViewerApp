@@ -266,7 +266,7 @@ impl DocumentService {
             (cache.len(), cache.bytes(), cache.total_bytes())
         };
         crate::log_debug!(
-            "cache [{}]: {} entries, {:.1} MiB cached + {:.1} MiB current + {:.1} MiB backup; {} live frame(s), {:.1} MiB global, {:.0} MiB budget; RSS {:.1} MiB",
+            "cache [{}]: {} entries, {:.1} MiB cached + {:.1} MiB current + {:.1} MiB backup; {} live frame(s), {:.1} MiB global, {:.0} MiB budget; {} full-res still paint(s); RSS {:.1} MiB",
             event,
             entries,
             cache_bytes as f64 / 1_048_576.0,
@@ -275,6 +275,7 @@ impl DocumentService {
             crate::frame_bridge::live_frame_count(),
             total_bytes as f64 / 1_048_576.0,
             self.cache_budget as f64 / 1_048_576.0,
+            full_res_still_paints(),
             rss_mib,
         );
     }
