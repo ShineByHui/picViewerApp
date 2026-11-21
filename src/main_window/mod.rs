@@ -76,7 +76,10 @@ use crate::{
     },
     settings::Settings,
     theme::{Palette, icons},
-    ui::menu::{self, MenuClose, MenuEntry, MenuHover, MenuSelect},
+    ui::{
+        menu::{self, MenuClose, MenuEntry, MenuHover, MenuSelect},
+        numeric::NumericEdit,
+    },
     viewport::{self, ViewState},
 };
 
@@ -230,6 +233,8 @@ pub struct MainWindow {
     session: DocumentSession,
     service: DocumentService,
     viewport: ViewportController,
+    /// Editing buffer for the quick bar's zoom percentage.
+    zoom_edit: NumericEdit,
     resample: ResampleController,
     navigator: NavigatorController,
     empty_state: EmptyStateController,
@@ -257,6 +262,7 @@ impl MainWindow {
             session: DocumentSession::default(),
             service: DocumentService::new(documents, owner),
             viewport: ViewportController::default(),
+            zoom_edit: NumericEdit::new(cx),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
             empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),
@@ -499,6 +505,7 @@ impl MainWindow {
             self.inspector.open = false;
         } else if self.session.file_path().is_some() || self.session.document.is_some() {
             self.inspector.info = self.current_file_info();
+            self.inspector.sync_histogram(self.session.document.as_ref());
             self.inspector.open = true;
         }
         cx.notify();
@@ -645,6 +652,10 @@ impl MainWindow {
         if !self.inspector.open {
             return;
         }
+        // The chart follows the decoded pixels, so a switch, rotation or reload
+        // refreshes it together with the metadata rows.
+        self.inspector
+            .sync_histogram(self.session.document.as_ref());
         let Some(path) = self.session.file_path_owned() else {
             // Memory-backed images have no filesystem snapshot to read.
             self.inspector.info = self.current_file_info();

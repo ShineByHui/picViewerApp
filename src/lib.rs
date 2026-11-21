@@ -22,8 +22,8 @@ pub mod windows;
 // Core logic lives in picviewer-core; re-exported here so `crate::settings`,
 // `picviewer::image_document` and the log macros keep their historical paths.
 pub use picviewer_core::{
-    animation, errors, exporter, folder, image_document, logging, platform, resample, settings,
-    shortcuts, viewport,
+    animation, errors, exporter, folder, histogram, image_document, logging, platform, resample,
+    settings, shortcuts, viewport,
 };
 pub use picviewer_core::{log_debug, log_error, log_info, log_warn};
 

@@ -4,11 +4,12 @@
 //! its shortcut. The panel overlays the right edge of the viewer and refreshes
 //! whenever the document changes.
 
-use std::{path::Path, time::SystemTime};
+use std::{path::Path, sync::Arc, time::SystemTime};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 
 use super::*;
+use crate::histogram::{self, Histogram};
 use crate::image_document::{DocumentOrigin, ImageDocument, ImageMeta, PhotoMeta};
 use crate::ui::format::format_bytes;
 
@@ -21,6 +22,9 @@ const TOP_PADDING: f32 = 12.;
 /// Picview's inspector is a translucent dark sheet: measuring the panel over
 /// the image and over the bare window background gives alpha ≈ 0.5.
 const PANEL_ALPHA: f32 = 0.5;
+/// Chart height and column count inside the 236 px panel.
+const HISTOGRAM_HEIGHT: f32 = 64.;
+const HISTOGRAM_BUCKETS: usize = 64;
 
 #[derive(Debug, Clone, Default)]
 pub struct FileInfo {
@@ -219,6 +223,8 @@ impl FileInfo {
 pub struct Inspector {
     pub open: bool,
     pub info: FileInfo,
+    /// Channel counts for the first frame; refreshed with the document.
+    pub histogram: Option<Arc<Histogram>>,
     /// Discards a background refresh whose image has already been replaced.
     pub(super) generation: u64,
 }
@@ -228,6 +234,14 @@ impl Inspector {
     pub(super) fn right_inset(&self) -> f32 {
         if self.open { INSPECTOR_WIDTH } else { 0. }
     }
+
+    /// Recompute the chart from the document's first frame. Called when the
+    /// panel opens and whenever the document changes (switch, rotate, reload).
+    pub fn sync_histogram(&mut self, document: Option<&ImageDocument>) {
+        self.histogram = document
+            .and_then(|document| document.first_render())
+            .map(|frame| Arc::new(histogram::histogram(frame.as_ref())));
+    }
 }
 
 impl MainWindow {
@@ -235,6 +249,7 @@ impl MainWindow {
     #[cfg(feature = "snapshot")]
     pub fn preview_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector.info = self.current_file_info();
+        self.inspector.sync_histogram(self.session.document.as_ref());
         self.inspector.open = true;
         cx.notify();
     }
@@ -275,6 +290,10 @@ impl MainWindow {
         };
 
         let mut rows = div().flex().flex_col();
+        if let Some(histogram) = &self.inspector.histogram {
+            rows = rows.child(histogram_chart(histogram));
+            rows = rows.child(div().h(px(10.)));
+        }
         for (label, value) in self.inspector.info.rows() {
             rows = rows.child(inspector_row(label, value, text));
         }
@@ -328,8 +347,47 @@ fn translucent_tint(base: u32, background: u32, alpha: f32) -> u32 {
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
-fn inspector_row(label: &'static str, value: String, text: u32) -> AnyElement {
-    div()
+/// Three translucent channel fills stacked in one well; overlaps read as the
+/// familiar grey where all channels agree.
+fn histogram_chart(counts: &Histogram) -> AnyElement {
+    let peak = counts.peak().max(1) as f32;
+    let width = INSPECTOR_WIDTH - SIDE_PADDING * 2.0;
+    let bucket_width = width / HISTOGRAM_BUCKETS as f32;
+    let mut chart = div()
+        .relative()
+        .w_full()
+        .h(px(HISTOGRAM_HEIGHT))
+        .rounded(px(3.))
+        .bg(gpui_kit::rgba(0x00000026))
+        .overflow_hidden();
+    for (bins, color) in [
+        (&counts.red, 0xFF6B6BB4),
+        (&counts.green, 0x5FD97AB4),
+        (&counts.blue, 0x6E9BFFB4),
+    ] {
+        for (index, count) in histogram::fold(bins, HISTOGRAM_BUCKETS)
+            .into_iter()
+            .enumerate()
+        {
+            if count == 0 {
+                continue;
+            }
+            let height = (count as f32 / peak * HISTOGRAM_HEIGHT).min(HISTOGRAM_HEIGHT);
+            chart = chart.child(
+                div()
+                    .absolute()
+                    .bottom(px(0.))
+                    .left(px(index as f32 * bucket_width))
+                    .w(px(bucket_width + 0.5))
+                    .h(px(height.max(1.0)))
+                    .bg(gpui_kit::rgba(color)),
+            );
+        }
+    }
+    chart.into_any_element()
+}
+
+fn inspector_row(label: &'static str, value: String, text: u32) -> AnyElement {    div()
         .flex()
         .items_center()
         .w_full()

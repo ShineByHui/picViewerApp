@@ -13,6 +13,7 @@ pub mod errors;
 pub mod exporter;
 pub mod folder;
 pub mod frame;
+pub mod histogram;
 pub mod i18n;
 pub mod image_document;
 pub mod logging;

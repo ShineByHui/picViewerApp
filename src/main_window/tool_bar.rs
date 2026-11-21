@@ -6,6 +6,8 @@
 
 use super::*;
 use crate::theme::lucide;
+use crate::ui::numeric::{NumericKey, clipboard_number};
+use gpui_kit::KeyDownEvent;
 
 const BAR_HEIGHT: f32 = 40.;
 const BAR_MARGIN: f32 = 12.;
@@ -23,11 +25,16 @@ const SIDEBAR_ACTIVE: u32 = 0x29B3E7;
 impl MainWindow {
     /// The bottom quick action bar, or None without an image / when disabled.
     pub(super) fn render_tool_bar(
-        &self,
+        &mut self,
         settings: &RenderSettings,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // Clicking elsewhere moves focus away; drop a half-typed percentage so
+        // the bar keeps showing the zoom that is actually applied.
+        if self.zoom_edit.is_editing() && !self.zoom_edit.focus_handle().is_focused(window) {
+            self.zoom_edit.cancel();
+        }
         if !settings.quick_bar_enabled || !self.commands.has_image {
             return None;
         }
@@ -62,7 +69,7 @@ impl MainWindow {
                     window.dispatch_action(Box::new(ZoomOut), cx);
                 },
             ))
-            .child(tool_label(format!("{percent}%"), 44.))
+            .child(self.render_zoom_percent(percent, cx))
             .child(tool_button(
                 "tool-zoom-in",
                 "Zoom In",
@@ -198,6 +205,141 @@ impl MainWindow {
                 .child(bar)
                 .into_any_element(),
         )
+    }
+
+    /// The zoom percentage: a label that turns into a numeric field on click.
+    /// Enter commits, Escape restores the current value.
+    fn render_zoom_percent(&self, percent: i32, cx: &mut Context<Self>) -> AnyElement {
+        let focus = self.zoom_edit.focus_handle().clone();
+        let editing = self.zoom_edit.is_editing();
+        let text = self.zoom_edit.display(format!("{percent}"));
+        let caret = self.zoom_edit.caret();
+        let select_all = self.zoom_edit.select_all();
+
+        let mut field = div()
+            .id("tool-zoom-percent")
+            .role(gpui_kit::Role::Button)
+            .aria_label(crate::i18n::t("Zoom Percentage"))
+            .min_w(px(48.))
+            .h(px(24.))
+            .px(px(4.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .text_size(px(13.))
+            .font_weight(gpui_kit::FontWeight::BOLD)
+            .text_color(rgb(LABEL_COLOR))
+            .track_focus(&focus)
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let percent = this
+                        .viewport
+                        .view
+                        .zoom_percent(window.scale_factor())
+                        .round() as i32;
+                    this.zoom_edit.begin(format!("{percent}"), None);
+                    window.focus(this.zoom_edit.focus_handle(), cx);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.zoom_percent_key(event, window, cx);
+            }));
+        if !editing {
+            field = field.hover(|style| style.bg(gpui_kit::rgba((LABEL_COLOR << 8) | HOVER_TINT)));
+        }
+        match caret {
+            Some(_) if select_all => {
+                field = field
+                    .child(
+                        div()
+                            .rounded(px(2.))
+                            .bg(gpui_kit::rgba((SIDEBAR_ACTIVE << 8) | 0xFF))
+                            .text_color(rgb(0xFFFFFF))
+                            .child(text),
+                    )
+                    .child("%".to_string());
+            }
+            Some(pos) => {
+                let (head, tail) = text.split_at(pos.min(text.len()));
+                if !head.is_empty() {
+                    field = field.child(head.to_string());
+                }
+                field = field.child(div().w(px(1.5)).h(px(14.)).bg(rgb(LABEL_COLOR)));
+                if !tail.is_empty() {
+                    field = field.child(tail.to_string());
+                }
+                field = field.child("%".to_string());
+            }
+            None => field = field.child(format!("{percent}%")),
+        }
+        field.into_any_element()
+    }
+
+    fn zoom_percent_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let action = self.zoom_edit.key(event);
+        match action {
+            NumericKey::Ignored => return,
+            NumericKey::Edited => {}
+            NumericKey::Commit => self.commit_zoom_percent(window, cx),
+            NumericKey::Cancel => {
+                self.zoom_edit.cancel();
+                window.focus(&self.focus_handle, cx);
+            }
+            NumericKey::StepUp => self.step_zoom_percent(1, window, cx),
+            NumericKey::StepDown => self.step_zoom_percent(-1, window, cx),
+            NumericKey::Paste => {
+                if let Some(text) = clipboard_number(cx) {
+                    self.zoom_edit.paste(&text);
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn commit_zoom_percent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.zoom_edit.is_editing() {
+            return;
+        }
+        if let Some(percent) = self.zoom_edit.parse() {
+            let target = viewport::scale_for_percent(percent as f32, window.scale_factor());
+            self.zoom_to_scale(target, None, window, cx);
+        }
+        let actual = self
+            .viewport
+            .view
+            .zoom_percent(window.scale_factor())
+            .round() as i32;
+        self.zoom_edit.finish(format!("{actual}"));
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn step_zoom_percent(&mut self, direction: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let step = app_state::state(cx).settings().scale_factor.max(1) as f32;
+        let current = self.viewport.view.zoom_percent(window.scale_factor());
+        let target = viewport::scale_for_percent(
+            (current + direction as f32 * step).max(1.0),
+            window.scale_factor(),
+        );
+        self.zoom_to_scale(target, None, window, cx);
+        let actual = self
+            .viewport
+            .view
+            .zoom_percent(window.scale_factor())
+            .round() as i32;
+        self.zoom_edit.show(format!("{actual}"));
+        cx.notify();
     }
 }
 

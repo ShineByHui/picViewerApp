@@ -183,6 +183,12 @@ impl ViewState {
     }
 }
 
+/// Scale that renders the image at `percent` of its original pixels; the
+/// inverse of [`ViewState::zoom_percent`].
+pub fn scale_for_percent(percent: f32, pixel_ratio: f32) -> f32 {
+    percent.max(1.0) / 100.0 / pixel_ratio.max(0.1)
+}
+
 pub fn original_scale(pixel_ratio: f32) -> f32 {
     1.0 / pixel_ratio.max(0.1)
 }
@@ -331,6 +337,19 @@ mod tests {
         view.set_original(2.0);
         approx(view.scale, 0.5);
         approx(view.zoom_percent(2.0), 100.0);
+    }
+
+    #[test]
+    fn percent_round_trips_through_scale() {
+        for ratio in [1.0, 1.5, 2.0] {
+            let mut view = ViewState::default();
+            view.scale = scale_for_percent(150.0, ratio);
+            approx(view.zoom_percent(ratio), 150.0);
+        }
+        // 100% is the original-pixel scale for the display density.
+        approx(scale_for_percent(100.0, 2.0), 0.5);
+        // Degenerate input is clamped instead of dividing by zero.
+        approx(scale_for_percent(0.0, 0.0), 0.1);
     }
 
     #[test]
