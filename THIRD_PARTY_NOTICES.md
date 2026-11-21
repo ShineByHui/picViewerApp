@@ -42,10 +42,10 @@ action buttons (slideshow, always on top).
 ## Rust crates
 
 The application depends on `gpui-kit` (which brings in GPUI/GPUI Base), `serde`,
-`serde_json`, `image`, `chrono`, `mime_guess`, `raw-window-handle`, `smallvec`,
-`futures`, `url`, `usvg`, and on macOS `objc2` / `objc2-app-kit` /
-`objc2-core-graphics`. Their licenses are listed in their respective crates and
-in `Cargo.lock`.
+`serde_json`, `image`, `anyhow`, `ureq`, `chrono`, `mime_guess`,
+`raw-window-handle`, `smallvec`, `futures`, `url`, `usvg`, and on macOS `objc2` /
+`objc2-app-kit` / `objc2-core-graphics`. Their licenses are listed in their
+respective crates and in `Cargo.lock`.
 
 Notable additions:
 
@@ -58,6 +58,9 @@ Notable additions:
   filtering/scaling settings (optional `fast-resize` feature)
 - `jpeg-decoder` (MIT/Apache-2.0): DCT-scaled JPEG decoding for the large-still
   proxy path
+- `png` (MIT/Apache-2.0): row-streaming proxy decode for large PNGs
+- `memmap2` (MIT/Apache-2.0): memory-mapped decoding for large still images
+- `crc32fast` (MIT/Apache-2.0): CRC32 for APNG frame re-wrapping
 - `rayon` (MIT/Apache-2.0): parallel JPEG decoding via `jpeg-decoder`'s default
   feature
 - `trash` (MIT): Recycle Bin / freedesktop Trash on Windows and Linux
