@@ -21,6 +21,15 @@ pub fn run() {
         show_cli_text(&format!("picViewerApp {}", crate::theme::APP_VERSION));
         return;
     }
+    // Later launches forward their arguments to the running process and exit,
+    // so opening five files from the file manager shares one decoder cache
+    // instead of starting five processes.
+    let instance = crate::platform::single_instance::acquire(&args[1..]);
+    let server = match instance {
+        crate::platform::single_instance::Instance::Secondary => return,
+        crate::platform::single_instance::Instance::Primary(server) => Some(server),
+        crate::platform::single_instance::Instance::Disabled => None,
+    };
     // jpeg-decoder decodes on the rayon global pool; cap it at half the
     // logical cores so concurrent decode + resample leaves room for the GPUI
     // executor (bench --large measured ~1.6x decode slowdown otherwise).
@@ -70,6 +79,20 @@ pub fn run() {
         .detach();
         app_menu::install(cx);
         install_dock_menu(cx);
+        if let Some(server) = server {
+            let (forward_tx, mut forward_rx) =
+                futures::channel::mpsc::unbounded::<Vec<String>>();
+            server.set_handler(move |args| {
+                let _ = forward_tx.unbounded_send(args);
+            });
+            cx.spawn(async move |cx| {
+                use futures::StreamExt as _;
+                while let Some(args) = forward_rx.next().await {
+                    cx.update(move |cx| handle_forwarded_args(cx, args));
+                }
+            })
+            .detach();
+        }
 
         let initial_files: Vec<PathBuf> = std::env::args()
             .skip(1)
@@ -147,10 +170,44 @@ fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
             open_url(cx, url);
         }
     }
+    open_paths(cx, paths);
+}
+
+/// A forwarded launch from another process (Windows/Linux single instance):
+/// reconstruct the behaviour a fresh start would give the same arguments.
+fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
+    let mut paths = Vec::new();
+    let mut open_settings = false;
+    let mut open_welcome = false;
+    let mut open_about = false;
+    for arg in args {
+        match arg.as_str() {
+            "--settings" => open_settings = true,
+            "--welcome" => open_welcome = true,
+            "--about" => open_about = true,
+            _ if arg.starts_with('-') => {}
+            _ => paths.push(PathBuf::from(arg)),
+        }
+    }
+    open_paths(cx, paths);
+    if open_settings {
+        open_options_window(cx);
+    }
+    if open_welcome {
+        open_welcome_window(cx);
+    }
+    if open_about {
+        open_about_window(cx);
+    }
+    cx.activate(true);
+}
+
+/// Finder/Explorer opens the first file into the active window and gives each
+/// remaining file its own window; qView only reuses an empty one when the
+/// launch came from a "new document" style entry point.
+fn open_paths(cx: &mut App, paths: Vec<PathBuf>) {
     let mut paths = paths.into_iter();
     if let Some(first) = paths.next() {
-        // Finder opens a file into a window; qView only reuses an empty one
-        // when the launch came from a "new document" style entry point.
         if let Some(view) = active_main_view(cx) {
             view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
         } else {
