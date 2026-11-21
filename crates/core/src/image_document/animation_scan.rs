@@ -170,7 +170,7 @@ pub(crate) fn decode_animation_prefix(
     bytes: &[u8],
     format: ImageFormat,
     limit: usize,
-    pipeline: &[(Vec<u8>, Vec<u8>)],
+    pipeline: &[PipelineStep],
 ) -> Result<Vec<Frame>, ImageError> {
     let mut frames = Vec::with_capacity(limit.min(crate::animation::WINDOW));
     for frame in animation_iterator(bytes, format)?.take(limit) {
@@ -202,7 +202,7 @@ pub(crate) fn scan_image_animation(
     bytes: &[u8],
     format: ImageFormat,
     threshold: u64,
-    pipeline: &[(Vec<u8>, Vec<u8>)],
+    pipeline: &[PipelineStep],
 ) -> Result<AnimationScan, ImageError> {
     let mut frames: Vec<Frame> = Vec::new();
     let mut delays: Vec<u32> = Vec::new();

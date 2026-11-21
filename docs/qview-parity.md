@@ -11,10 +11,11 @@
   （`usvg` + `resvg` 直接栅格化）；EXIF 方向校正。扩展名清单由
   `detect.rs::SUPPORTED_EXTENSIONS` 单一维护，Open 对话框过滤器、安装器文件关联与
   `is_image_path` 由测试守护一致（`image` 不能解码的 `.pfm`/`.dds` 不声明）。
-- **色彩**：读取内嵌 ICC。macOS 把窗口的 CAMetalLayer 标记为 Display P3 工作色域，图片像素
-  和 UI 颜色都转到 P3（`AutoDetect`/`Disabled` 直接转，`Srgb` 先裁剪到 sRGB 再转），再由
-  Core Animation 映射到实际显示器 profile；未标记图片按 sRGB 处理。Windows/Linux 仍是
-  未标记的 sRGB 层。
+- **色彩**：读取内嵌 ICC（含 JXL/JP2 的容器 profile 与 AVIF 的 `colr` box）。macOS 把窗口的
+  CAMetalLayer 标记为 Display P3 工作色域，图片像素和 UI 颜色都转到 P3
+  （`AutoDetect`/`Disabled` 直接转，`Srgb` 先裁剪到 sRGB 再转），再由 Core Animation 映射到
+  实际显示器 profile。Windows/Linux 的 surface 是未标记的 sRGB 层，工作色域即 sRGB，内嵌
+  ICC 统一转到 sRGB（`Display P3` 模式在这两个平台退化为 sRGB）；未标记图片按 sRGB 处理。
 - **动画**：GIF / 动态 WebP / APNG 逐帧控制（暂停、下一帧、速度 ±25%、重置）；
   APNG 支持 `dispose_op`/`blend_op`；超过 128 MiB 走按需解码（6 帧窗口 + 解码线程）。
 - **视口**：缩放 / 平移 / 原始尺寸 / 适应窗口；滚轮、拖拽、双指捏合、中键；
@@ -39,7 +40,9 @@
   确认框显示原/新文件大小、明显变大时额外提醒，JPEG 会注明质量，文件在打开后被改动时额外提示；未确认前不改写任何文件；写盘统一走临时文件 + 重命名（失败不会截断原文件，
   符号链接按目标写入、只读文件拒绝覆盖；xattr 与 ACL 在 macOS/Linux 上保留（Windows 不保留）），
   另存为/覆盖成功后查看器切到写出的文件（继承旋转清零、目录重扫），覆盖保存仅支持 png / jpg，WebP 文件裁剪后只能另存为 PNG/JPEG，
-  JPEG 质量沿用最近一次导出选择，重编码会丢弃 EXIF 等附属元数据，但会写入工作空间 ICC（macOS 为 Display P3）。
+  JPEG 质量沿用最近一次导出选择，重编码会丢弃 EXIF 等附属元数据；覆盖保存**保持原文件的色彩空间**：
+  后台按源编码重新解码（不做 ICC 变换）、按同一旋转与选区裁剪，像素值原样写回并带上原 ICC；
+  原文件未标记、已是 sRGB，或内嵌的是非 RGB profile（灰度/CMYK 解码后已变 RGB）时才退回工作空间 ICC（macOS 为 Display P3）。
 
 ### 文件与系统
 
@@ -175,7 +178,7 @@
 | 项目 | 本项目 | qView |
 | --- | --- | --- |
 | 缩放实现 | CPU 重采样（`fast_image_resize`） | Qt `SmoothTransformation`；多一次内存拷贝 |
-| 色彩管理 | macOS 以 Display P3 为固定工作色域（窗口层打 P3 标记，图片与 UI 颜色都转 P3，再交给系统映射到显示器）；Windows/Linux 用 sRGB | 每张图片按显示器 profile 转换并给 QImage 打标记，宽色域内容原样保留 |
+| 色彩管理 | macOS 以 Display P3 为固定工作色域（窗口层打 P3 标记，图片与 UI 颜色都转 P3，再交给系统映射到显示器）；Windows/Linux 的 surface 为未标记 sRGB，内嵌 ICC 转到 sRGB，不保留超出 sRGB 的色域 | 每张图片按显示器 profile 转换并给 QImage 打标记，宽色域内容原样保留 |
 | 动画帧缩放 | 逐帧同步，单帧 4MP 预算，超出回退 GPU | 无预算 |
 | SVG 分辨率 | 4096px 上限 + 32× 上采样 | 按最大屏幕尺寸 |
 | SVG 文本 | 系统字体（resvg 栅格化），不做彩色 emoji 逐字替换 | Qt 字体渲染 |
@@ -189,6 +192,17 @@
 
 补充：
 
+- 色彩管线：非 macOS 平台用 qcms 内置 sRGB profile 作为工作色域，内嵌 ICC 会真正参与转换
+  （此前 Windows/Linux 上目标 profile 解析为 `None`，整条管线空转，广色域图片被当 sRGB 显示）。
+  JXL/JP2 经 `ImageDecoder::icc_profile` 读取容器 profile（JXL 总是返回其渲染 profile），
+  AVIF 读 `colr` box 的 ICC；这三类若 profile 无法解析会退化为「未标记」而不是加载失败。
+  SVG 不走色彩管线，按 sRGB 栅格化。
+- 覆盖保存的色域：显示用文档始终在工作色域（macOS P3，其他 sRGB），但覆盖保存不复用这份像素。
+  `ImageDocument::load_source_space` 重新解码且不施加 ICC 变换，裁剪窗口用 `applied_area` 重放同一
+  旋转与选区，编码时写入原文件 ICC（`embedded_profile` 读文件头）——因此裁剪一张 Adobe RGB / ProPhoto
+  原图不会把它压成 sRGB，像素值也保持不变。源文件未标记、本身是 sRGB 或 profile 不是 RGB（灰度/CMYK）
+  时没有可保留的色域，退回工作色域路径（macOS 写 P3 ICC，其他平台不写标签）。代价是这类文件覆盖时
+  多一次全分辨率解码，在后台 Preparing 阶段完成。
 - i18n：简/繁中文已补齐代码引用的界面文案；de/ja/fr/es/ru/pt_BR 已补菜单、设置、引导页、属性面板与裁剪窗口的 72 条词条，其余错误提示与技术文案仍回退英文；语言在 Apply/OK 后即时生效。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单经 AccessKit 进入辅助功能树（VoiceOver 可读可激活），但不是原生 NSMenu；
@@ -246,7 +260,7 @@
 | 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见 [development.md](development.md) 的 bench 数据） |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
-| 色域上限 | 固定 Display P3 工作色域：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行；Windows/Linux 仍是 sRGB |
+| 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域 |
 | 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
 | 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；覆盖 Rust panic，原生崩溃需 minidump 类方案（未做） |

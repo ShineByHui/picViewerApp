@@ -235,12 +235,23 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
   所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、共享窗口读帧；
   `Save Frame As`/Copy 走 `ensure()`。小动画仍整段解码；2 GiB / 10000 帧上限保留。
-- **ICC / 工作色域**：macOS 的 `ui::window::ensure_working_color_space` 给每个窗口的
-  CAMetalLayer 设 `displayP3ColorSpace`；解码时按「内嵌 profile →（`Srgb` 模式下先裁剪到
-  sRGB）→ Display P3」组成 qcms 变换链，大图按 4 字节对齐分块并行执行。UI 调色板
-  （`theme::working_palette`）、查看器背景色、系统文件/应用图标也统一转 P3；无头渲染
-  （snapshot 与像素测试）调用 `use_srgb_working_space()` 退回 sRGB。**不要**只给 CAMetalLayer
-  标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
+- **ICC / 工作色域**：目标 profile 由 `color::working_pipeline_profile()` 解析——macOS 是
+  Display P3（`ui::window::ensure_working_color_space` 给每个窗口的 CAMetalLayer 设
+  `displayP3ColorSpace`），Windows/Linux 是 qcms 内置 sRGB（surface 未标记）。解码时按
+  「内嵌 profile →（`Srgb` 模式下先裁剪到 sRGB）→ 工作色域」组成 qcms 变换链；profile 解析成
+  `Arc<qcms::Profile>` 后按 4 字节对齐分块并行执行，worker 只构建 `Transform`、不重复解析
+  ICC 字节。UI 调色板（`theme::working_palette`）、查看器背景色、系统文件/应用图标也统一转
+  工作色域；无头渲染（snapshot 与像素测试）调用 `use_srgb_working_space()` 退回 sRGB。
+  **不要**只给 CAMetalLayer 标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
+  格式覆盖：JPEG/PNG/WebP/TIFF 从容器读 ICC，HEIC 由解码器给出，JXL/JP2 走
+  `ImageDecoder::icc_profile`，AVIF 读 `colr` box；SVG 按 sRGB 栅格化，不参与转换。
+- **覆盖保存不回写工作色域**：显示文档的像素在工作色域里（`ColorSpaceMode::Srgb` 模式还会先裁剪），
+  直接保存会把广色域原图压成 sRGB。裁剪窗口因此记住 `applied_area`，覆盖时用
+  `ImageDocument::load_source_space`（`ColorHandling::Preserve`，不建任何 ICC 变换）重新解码，
+  重放同一旋转与选区，再用 `embedded_profile` 读到的原 ICC 编码。源文件未标记、是 sRGB，或
+  ICC 头里的色彩空间不是 `RGB `（灰度/CMYK 解码后已变 RGB）时跳过这次重解码，退回工作色域 +
+  `working_space_icc()`。**不要**改成「把工作色域像素转回原 profile」：那只是把已裁剪的颜色
+  换个编码，原值已经丢了。
 - **缩略图解码**：侧边栏与引导页最近文件的缩略图走 `ImageDocument::load_thumbnail`，
   预算由 `thumbnail_budget(device_edge)` 给出（4× 边长，给 Cover 裁切留余量；40 px 磁贴
   在 2x 屏上是 320×320）。JPEG 走 DCT 缩放、非隔行 PNG 走行流式，和不存在的「整图解码再缩到

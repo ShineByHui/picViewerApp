@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use gpui_kit::{Window, WindowAppearance, rgb, rgba};
+use gpui_kit::{Window, WindowAppearance, rgb};
 
 pub use picviewer_core::consts::{APP_DISPLAY_NAME, APP_NAME, APP_VERSION, VIEWER_BG};
 
@@ -146,13 +146,6 @@ impl Palette {
 
     pub fn bg(self, color: u32) -> gpui_kit::Hsla {
         rgb(color).into()
-    }
-
-    pub fn translucent(self, color: u32, alpha: u8) -> gpui_kit::Hsla {
-        let r = (color >> 16) as u8;
-        let g = (color >> 8) as u8;
-        let b = color as u8;
-        rgba(((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | alpha as u32).into()
     }
 }
 

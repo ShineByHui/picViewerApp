@@ -155,6 +155,15 @@ impl ImageMeta {
         })
     }
 }
+/// Embedded ICC profile bytes from the file header, without decoding pixels.
+///
+/// Save-in-place uses this to write the file's own colour space back after an
+/// edit, instead of tagging the result with the window working space.
+pub fn embedded_profile(path: &Path) -> Option<Vec<u8>> {
+    let reader = ImageReader::open(path).ok()?;
+    format_and_dimensions(reader).ok()?.icc
+}
+
 /// Return the file contents, reusing `known` when the caller already has them.
 pub(crate) fn image_bytes<'a>(
     path: &Path,

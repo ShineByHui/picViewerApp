@@ -8,18 +8,25 @@ pub(crate) fn register_decoder_hooks() {
         hayro_jpeg2000::integration::register_decoding_hook();
     });
 }
-pub(crate) fn decode_hooked(bytes: &[u8]) -> Result<Vec<DecodedFrame>, ImageError> {
+pub(crate) fn decode_hooked(
+    bytes: &[u8],
+) -> Result<(Vec<DecodedFrame>, Option<Vec<u8>>), ImageError> {
+    use image::ImageDecoder as _;
+
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| format!("could not detect image format: {error}"))?;
     let mut decoder = reader
         .into_decoder()
         .map_err(|error| format!("could not create decoder: {error}"))?;
+    // Read the profile before `from_decoder` consumes the decoder. JXL always
+    // reports its rendered profile; JP2 reports the container ICC when present.
+    let icc = decoder.icc_profile().ok().flatten();
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = image::DynamicImage::from_decoder(decoder)
         .map_err(|error| format!("image decode failed: {error}"))?;
     image.apply_orientation(orientation);
-    decoded_from_rgba(image.into_rgba8())
+    Ok((decoded_from_rgba(image.into_rgba8())?, icc))
 }
 fn decoded_from_rgba(image: image::RgbaImage) -> Result<Vec<DecodedFrame>, ImageError> {
     let (width, height) = image.dimensions();

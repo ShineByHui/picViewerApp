@@ -27,6 +27,35 @@ enum OverwriteError {
     Encode(String),
 }
 
+/// Re-cut the crop from a decode that skipped the ICC transform.
+///
+/// The review document holds pixels in the window working space (sRGB on
+/// Windows/Linux, Display P3 on macOS). Writing those back would retag the file
+/// and, on a wide-gamut source, clip everything outside the working space. This
+/// re-decodes the file untouched and replays the same rotation and crop
+/// rectangle, so the encoded values stay as the original.
+///
+/// Returns `None` when there is nothing to preserve (untagged or sRGB source),
+/// when the crop rectangle is unknown, or when the re-decode fails; the caller
+/// then falls back to the working-space pixels it already holds.
+fn source_space_crop(
+    path: &std::path::Path,
+    rotation: u16,
+    area: Option<crate::image_document::CropArea>,
+) -> Option<(image::RgbaImage, Option<Vec<u8>>)> {
+    let icc = crate::image_document::embedded_profile(path)?;
+    // Grayscale/CMYK sources are decoded into RGB, so their profile no longer
+    // describes the bytes; an sRGB tag needs no preservation either.
+    if !crate::image_document::is_rgb_profile(&icc) || crate::image_document::is_srgb_profile(&icc)
+    {
+        return None;
+    }
+    let area = area?;
+    let document = crate::image_document::ImageDocument::load_source_space(path).ok()?;
+    let document = document.rotated(rotation).ok()?.cropped(area).ok()?;
+    Some((document.frame_rgba(0)?, Some(icc)))
+}
+
 impl CropWindow {
     pub(super) fn save_review_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.phase.is_review() {
@@ -73,9 +102,11 @@ impl CropWindow {
             return;
         };
         let document = self.document.clone();
+        let area = self.applied_area;
+        let rotation = self.rotation;
         let handle = window.window_handle();
         // Encode first so the confirmation can show the real resulting size.
-        let icc = crate::image_document::working_space_icc();
+        let working_icc = crate::image_document::working_space_icc();
         let quality = crate::app_state::state(cx)
             .prefs
             .export_jpeg_quality
@@ -107,9 +138,15 @@ impl CropWindow {
                 let is_symlink = std::fs::symlink_metadata(&path)
                     .map(|metadata| metadata.file_type().is_symlink())
                     .unwrap_or(false);
-                let rgba = document
-                    .frame_rgba(0)
-                    .ok_or(OverwriteError::CropUnreadable)?;
+                let (rgba, icc) = match source_space_crop(&path, rotation, area) {
+                    Some((rgba, icc)) => (rgba, icc),
+                    None => (
+                        document
+                            .frame_rgba(0)
+                            .ok_or(OverwriteError::CropUnreadable)?,
+                        working_icc,
+                    ),
+                };
                 let bytes = crate::exporter::encode_rgba(
                     &rgba,
                     crate::exporter::ExportOptions {

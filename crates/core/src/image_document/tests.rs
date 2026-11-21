@@ -925,10 +925,238 @@ fn color_mode_maps_setting_values() {
 }
 
 #[test]
+fn working_profile_resolves_on_every_platform() {
+    // Regression guard: this used to resolve to `None` off macOS, which made
+    // `resolve_color_pipeline` return no steps and silently ignored every
+    // embedded ICC profile on Windows and Linux.
+    assert!(
+        super::color::working_pipeline_profile().is_some(),
+        "the working-space profile must resolve, or ICC conversion disappears"
+    );
+}
+
+#[test]
+fn pipeline_converts_linear_pixels_to_srgb() {
+    use std::sync::Arc;
+
+    use qcms::{CIE_xyY, CIE_xyYTRIPLE, Profile};
+
+    let white = CIE_xyY {
+        x: 0.3127,
+        y: 0.3290,
+        Y: 1.0,
+    };
+    let primaries = CIE_xyYTRIPLE {
+        red: CIE_xyY {
+            x: 0.64,
+            y: 0.33,
+            Y: 1.0,
+        },
+        green: CIE_xyY {
+            x: 0.30,
+            y: 0.60,
+            Y: 1.0,
+        },
+        blue: CIE_xyY {
+            x: 0.15,
+            y: 0.06,
+            Y: 1.0,
+        },
+    };
+    let source = Profile::new_rgb_with_gamma_set(white, primaries, 1.0, 1.0, 1.0)
+        .expect("linear sRGB-primaries profile");
+    let target = Profile::new_sRGB();
+    let steps = vec![(Arc::from(source), Arc::from(target))];
+
+    let mut frames =
+        vec![DecodedFrame::from_rgba(1, 1, vec![128, 128, 128, 255]).expect("valid RGBA buffer")];
+    apply_color_pipeline_decoded(&mut frames, &steps).unwrap();
+
+    // Linear 0.5 encodes to ~0.735 in sRGB (~187/255). Assert a band instead
+    // of an exact pixel so the test survives intent/rounding differences.
+    let bgra = frames[0].bgra_mut();
+    assert!(
+        (165..=205).contains(&bgra[2]),
+        "linear mid-gray should brighten, got R={}",
+        bgra[2]
+    );
+}
+
+/// Hand-built ICC v2 matrix/TRC profile: sRGB primaries with a linear (gamma
+/// 1.0) tone curve. Used to prove the reader honours an embedded profile
+/// without shipping a binary fixture.
+fn linear_srgb_icc() -> Vec<u8> {
+    fn fixed(value: f32) -> [u8; 4] {
+        ((value * 65_536.0).round() as i32).to_be_bytes()
+    }
+    fn xyz_tag(x: f32, y: f32, z: f32) -> Vec<u8> {
+        let mut tag = b"XYZ \0\0\0\0".to_vec();
+        tag.extend_from_slice(&fixed(x));
+        tag.extend_from_slice(&fixed(y));
+        tag.extend_from_slice(&fixed(z));
+        tag
+    }
+    fn gamma_tag() -> Vec<u8> {
+        // A single u8Fixed8 entry is the ICC shorthand for a pure gamma curve.
+        let mut tag = b"curv\0\0\0\0".to_vec();
+        tag.extend_from_slice(&1u32.to_be_bytes());
+        tag.extend_from_slice(&0x0100u16.to_be_bytes());
+        tag
+    }
+
+    let tags: [(&[u8; 4], Vec<u8>); 7] = [
+        (b"wtpt", xyz_tag(0.9642, 1.0, 0.8249)),
+        (b"rXYZ", xyz_tag(0.4360, 0.2225, 0.0139)),
+        (b"gXYZ", xyz_tag(0.3851, 0.7169, 0.0971)),
+        (b"bXYZ", xyz_tag(0.1431, 0.0606, 0.7141)),
+        (b"rTRC", gamma_tag()),
+        (b"gTRC", gamma_tag()),
+        (b"bTRC", gamma_tag()),
+    ];
+
+    let table = 128 + 4 + tags.len() * 12;
+    let mut entries = Vec::new();
+    let mut body: Vec<u8> = Vec::new();
+    for (signature, data) in &tags {
+        entries.extend_from_slice(*signature);
+        entries.extend_from_slice(&((table + body.len()) as u32).to_be_bytes());
+        entries.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        body.extend_from_slice(data);
+        while !body.len().is_multiple_of(4) {
+            body.push(0);
+        }
+    }
+
+    let size = table + body.len();
+    let mut icc = vec![0u8; 128];
+    icc[0..4].copy_from_slice(&(size as u32).to_be_bytes());
+    icc[8..12].copy_from_slice(&0x0210_0000u32.to_be_bytes());
+    icc[12..16].copy_from_slice(b"mntr");
+    icc[16..20].copy_from_slice(b"RGB ");
+    icc[20..24].copy_from_slice(b"XYZ ");
+    // Profile creation date: 2024-01-01 00:00:00.
+    for (index, value) in [2024u16, 1, 1, 0, 0, 0].into_iter().enumerate() {
+        let at = 24 + index * 2;
+        icc[at..at + 2].copy_from_slice(&value.to_be_bytes());
+    }
+    icc[36..40].copy_from_slice(b"acsp");
+    icc[68..72].copy_from_slice(&fixed(0.9642));
+    icc[72..76].copy_from_slice(&fixed(1.0));
+    icc[76..80].copy_from_slice(&fixed(0.8249));
+    icc.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    icc.extend_from_slice(&entries);
+    icc.extend_from_slice(&body);
+    icc
+}
+
+#[test]
+fn embedded_linear_icc_is_applied_when_a_file_is_loaded() {
+    let icc = linear_srgb_icc();
+    assert!(
+        super::color::profile_from_icc(&icc).is_some(),
+        "the hand-built profile must parse, or the test proves nothing"
+    );
+
+    // Mid-gray encodes to 128 in a linear profile but ~187 in sRGB, so a
+    // correct conversion is unmistakable.
+    let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([128u8, 128, 128, 255]));
+    let bytes = crate::exporter::encode_rgba(
+        &rgba,
+        crate::exporter::ExportOptions {
+            format: ImageFormat::Png,
+            icc: Some(icc),
+            ..Default::default()
+        },
+    )
+    .expect("PNG should encode");
+
+    let path = temp_path("png");
+    fs::write(&path, &bytes).unwrap();
+    let document = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect).unwrap();
+    let frame = document.frame_image(0).expect("one frame");
+    let red = frame.bgra()[2];
+    let _ = fs::remove_file(path);
+
+    assert!(
+        (165..=205).contains(&red),
+        "an embedded linear profile must be converted on load, got R={red}"
+    );
+}
+
+#[test]
+fn source_space_load_keeps_the_original_encoding() {
+    let icc = linear_srgb_icc();
+    let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([128u8, 128, 128, 255]));
+    let bytes = crate::exporter::encode_rgba(
+        &rgba,
+        crate::exporter::ExportOptions {
+            format: ImageFormat::Png,
+            icc: Some(icc.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("PNG should encode");
+    let path = temp_path("png");
+    fs::write(&path, &bytes).unwrap();
+
+    // The header probe reports the profile without decoding pixels.
+    assert_eq!(
+        super::embedded_profile(&path).as_deref(),
+        Some(icc.as_slice())
+    );
+    assert!(super::is_rgb_profile(&icc));
+    assert!(!super::is_srgb_profile(&icc));
+
+    // The viewer converts into the working space (sRGB here)...
+    let displayed = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect).unwrap();
+    assert!(
+        displayed.frame_image(0).expect("one frame").bgra()[2] > 165,
+        "the display document must be converted"
+    );
+
+    // ...while a save-in-place decode keeps the encoded value, so rewriting the
+    // file with its own profile does not change what the pixels mean.
+    let source = ImageDocument::load_source_space(&path).unwrap();
+    assert_eq!(source.frame_image(0).expect("one frame").bgra()[2], 128);
+    let area = CropArea {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    let cropped = source.cropped(area).unwrap();
+    assert_eq!(
+        cropped.frame_rgba(0).unwrap().get_pixel(0, 0).0,
+        [128, 128, 128, 255]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn untagged_files_report_no_embedded_profile() {
+    let path = temp_path("png");
+    image::RgbaImage::from_pixel(1, 1, Rgba([1u8, 2, 3, 255]))
+        .save(&path)
+        .unwrap();
+    assert!(super::embedded_profile(&path).is_none());
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn gray_profiles_are_not_rgb_profiles() {
+    let mut gray = vec![0u8; 32];
+    gray[16..20].copy_from_slice(b"GRAY");
+    assert!(!super::is_rgb_profile(&gray));
+    assert!(!super::is_rgb_profile(b"short"));
+}
+
+#[test]
 fn srgb_target_leaves_srgb_pixels_alone() {
     let mut frame = Frame::new(ImageBuffer::from_pixel(2, 2, Rgba([10u8, 20, 30, 255])));
     let target = ColorProfile::srgb();
-    // No embedded profile and an sRGB target: no conversion is needed.
+    // No embedded profile and an sRGB target: the pipeline short-circuits
+    // instead of paying for an identity transform.
     apply_color_conversion(std::slice::from_mut(&mut frame), None, &target).unwrap();
     assert_eq!(frame.buffer().get_pixel(0, 0).0, [10, 20, 30, 255]);
 }

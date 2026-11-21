@@ -33,11 +33,12 @@ use apng::{PNG_SIGNATURE, compose_apng_frame, is_apng, parse_apng};
 #[cfg(test)]
 use apng::{png_chunks, push_png_chunk};
 pub use color::{
-    ColorProfile, ColorSpaceMode, apply_color_conversion, use_srgb_working_space, working_space_icc,
+    ColorProfile, ColorSpaceMode, apply_color_conversion, is_rgb_profile, is_srgb_profile,
+    use_srgb_working_space, working_space_icc,
 };
 use color::{
-    apply_color_pipeline_decoded, apply_pipeline_to_buffer, embedded_icc, make_frame_processor,
-    resolve_color_pipeline,
+    PipelineStep, apply_color_pipeline_decoded, apply_pipeline_to_buffer, embedded_icc,
+    make_frame_processor, readable_icc, resolve_color_pipeline,
 };
 pub use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
 
@@ -54,7 +55,7 @@ pub(crate) use animation_scan::*;
 pub use detect::{SUPPORTED_EXTENSIONS, format_mime, is_image_path, sniff_image};
 pub(crate) use detect::{is_avif, is_heic, is_jp2, is_jxl, is_svg, special_mime};
 pub(crate) use foreign::*;
-pub use meta::ImageMeta;
+pub use meta::{ImageMeta, embedded_profile};
 pub use photo::{PhotoMeta, Rational, SignedRational};
 pub use proxy::set_proxy_budget_override;
 use proxy::{

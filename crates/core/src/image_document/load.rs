@@ -14,6 +14,26 @@ enum ImageSource<'a> {
     Bytes { path: &'a Path, bytes: &'a [u8] },
 }
 
+/// Whether a decode converts pixels into the window working space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorHandling {
+    Convert,
+    /// Keep the file's own encoding so a save can write the values back.
+    Preserve,
+}
+
+/// ICC steps for one decode; `Preserve` leaves the encoded values untouched.
+fn color_steps(
+    icc: Option<&[u8]>,
+    mode: ColorSpaceMode,
+    color: ColorHandling,
+) -> Result<Vec<PipelineStep>, ImageError> {
+    match color {
+        ColorHandling::Convert => resolve_color_pipeline(icc, mode),
+        ColorHandling::Preserve => Ok(Vec::new()),
+    }
+}
+
 impl ImageDocument {
     /// Decode an image with color conversion disabled.
     pub fn load(path: &Path) -> Result<Self, ImageError> {
@@ -45,6 +65,28 @@ impl ImageDocument {
             .map_err(|error| error.or_kind(ImageErrorKind::Decode))
     }
 
+    /// Decode the file at full resolution and leave its pixels in the file's
+    /// own encoding: no ICC transform is applied.
+    ///
+    /// Save-in-place needs this. The viewer stores pixels in the window working
+    /// space (sRGB on Windows/Linux, Display P3 on macOS), so rewriting a crop
+    /// from that document would retag the colours and, on a wide-gamut source,
+    /// permanently clip whatever fell outside the working space. Decoding
+    /// again without the transform keeps the original values, which are then
+    /// written back together with the original profile.
+    ///
+    /// The returned document records `ColorSpaceMode::Disabled` and is meant to
+    /// be used and dropped; it must not enter the document cache.
+    pub fn load_source_space(path: &Path) -> Result<Self, ImageError> {
+        Self::load_with_inner_color(
+            path,
+            ColorSpaceMode::Disabled,
+            false,
+            ColorHandling::Preserve,
+        )
+        .map_err(|error| error.or_kind(ImageErrorKind::Decode))
+    }
+
     /// Decode only what a thumbnail tile needs.
     ///
     /// `max_pixels` is the pixel budget of the tile (see
@@ -65,6 +107,7 @@ impl ImageDocument {
             None,
             true,
             Some(max_pixels.max(1)),
+            ColorHandling::Convert,
         )
         .map_err(|error| error.or_kind(ImageErrorKind::Decode))
     }
@@ -106,6 +149,7 @@ impl ImageDocument {
             None,
             false,
             None,
+            ColorHandling::Convert,
         )
         .map_err(|error| error.or_kind(ImageErrorKind::Decode))
         .map(|document| {
@@ -128,6 +172,24 @@ impl ImageDocument {
             known_meta,
             allow_proxy,
             None,
+            ColorHandling::Convert,
+        )
+    }
+
+    fn load_with_inner_color(
+        path: &Path,
+        mode: ColorSpaceMode,
+        allow_proxy: bool,
+        color: ColorHandling,
+    ) -> Result<Self, ImageError> {
+        Self::load_from_source(
+            ImageSource::File { path },
+            mode,
+            DEFAULT_LAZY_THRESHOLD,
+            None,
+            allow_proxy,
+            None,
+            color,
         )
     }
 
@@ -138,6 +200,7 @@ impl ImageDocument {
         known_meta: Option<ImageMeta>,
         allow_proxy: bool,
         thumbnail_pixels: Option<u64>,
+        color: ColorHandling,
     ) -> Result<Self, ImageError> {
         // Map the file instead of reading a second copy into the heap; lazy
         // animations copy the bytes into their worker only when needed.
@@ -190,7 +253,8 @@ impl ImageDocument {
         let scaled_budget = thumbnail_pixels.unwrap_or_else(proxy_pixel_budget);
         if is_heic(path) {
             let (mut frames, icc) = decode_heic(bytes)?;
-            let steps = resolve_color_pipeline(icc.as_deref(), mode);
+            let icc = readable_icc(icc);
+            let steps = color_steps(icc.as_deref(), mode, color)?;
             apply_color_pipeline_decoded(&mut frames, &steps)?;
             return finish_single_frame(
                 path,
@@ -203,8 +267,9 @@ impl ImageDocument {
             );
         }
         if is_avif(path) {
-            let mut frames = decode_avif(bytes)?;
-            let steps = resolve_color_pipeline(None, mode);
+            let (mut frames, icc) = decode_avif(bytes)?;
+            let icc = readable_icc(icc);
+            let steps = color_steps(icc.as_deref(), mode, color)?;
             apply_color_pipeline_decoded(&mut frames, &steps)?;
             return finish_single_frame(
                 path,
@@ -217,7 +282,12 @@ impl ImageDocument {
             );
         }
         if is_jxl(path) || is_jp2(path) {
-            let frames = decode_hooked(bytes)?;
+            // Both decoders expose the container ICC through the `image`
+            // decoder trait; JXL always returns one (its rendered profile).
+            let (mut frames, icc) = decode_hooked(bytes)?;
+            let icc = readable_icc(icc);
+            let steps = color_steps(icc.as_deref(), mode, color)?;
+            apply_color_pipeline_decoded(&mut frames, &steps)?;
             return finish_single_frame(
                 path,
                 name,
@@ -253,7 +323,7 @@ impl ImageDocument {
         let format =
             image::guess_format(bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
         let icc = embedded_icc(bytes, format);
-        let pipeline = resolve_color_pipeline(icc.as_deref(), mode);
+        let pipeline = color_steps(icc.as_deref(), mode, color)?;
 
         // Large JPEGs can decode at a reduced DCT size; this avoids the peak
         // allocation of decoding the full image before downscaling.

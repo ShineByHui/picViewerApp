@@ -114,6 +114,9 @@ pub struct CropWindow {
     applied_review: bool,
     applied_language: String,
     image_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// Rectangle (in the rotated image's pixels) the review document was cut
+    /// from. Save-in-place replays it on a colour-preserving decode.
+    applied_area: Option<CropArea>,
 }
 
 impl CropWindow {
@@ -157,6 +160,7 @@ impl CropWindow {
             applied_review: false,
             applied_language: crate::i18n::language(),
             image_bounds: Rc::new(RefCell::new(None)),
+            applied_area: None,
         };
         window
             .selection
@@ -185,6 +189,7 @@ impl CropWindow {
             .start(document.meta.width, document.meta.height);
         self.base_document = document.clone();
         self.document = document;
+        self.applied_area = None;
         self.phase = CropPhase::Editing;
         crate::windows::set_crop_review(cx, false);
         self.apply_generation = self.apply_generation.wrapping_add(1);
@@ -212,6 +217,7 @@ impl CropWindow {
         let scale = (self.area.0 / width).min(self.area.1 / height).min(1.0);
         self.fit = (width * scale, height * scale);
         self.document = document;
+        self.applied_area = Some(area);
         self.phase = CropPhase::Review;
         crate::windows::set_crop_review(cx, true);
         self.drop_preview(cx);
@@ -382,6 +388,7 @@ impl CropWindow {
                         // discard any preview upgrade still in flight.
                         this.base_document = base;
                         this.document = document;
+                        this.applied_area = Some(area);
                         this.upgrade_generation = this.upgrade_generation.wrapping_add(1);
                         this.full_preview = FullPreview::Idle;
                         this.phase = CropPhase::Review;

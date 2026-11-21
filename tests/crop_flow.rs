@@ -249,6 +249,179 @@ async fn crop_overwrite_rewrites_the_file_and_resets_rotation(cx: &mut TestAppCo
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Minimal ICC v2 profile: sRGB primaries with a linear tone curve.
+///
+/// Mid-gray stores as 128 in this profile and ~187 in sRGB, so a correct
+/// conversion is visible in a single pixel while a saving path that keeps the
+/// file's own space leaves the 128 alone. (The core crate's unit tests build
+/// the same profile; keep the two in sync.)
+fn linear_icc() -> Vec<u8> {
+    fn fixed(value: f32) -> [u8; 4] {
+        ((value * 65_536.0).round() as i32).to_be_bytes()
+    }
+    fn xyz(x: f32, y: f32, z: f32) -> Vec<u8> {
+        let mut tag = b"XYZ \0\0\0\0".to_vec();
+        for value in [x, y, z] {
+            tag.extend_from_slice(&fixed(value));
+        }
+        tag
+    }
+    fn linear_trc() -> Vec<u8> {
+        // A single u8Fixed8 entry is the ICC shorthand for a pure gamma curve.
+        let mut tag = b"curv\0\0\0\0".to_vec();
+        tag.extend_from_slice(&1u32.to_be_bytes());
+        tag.extend_from_slice(&0x0100u16.to_be_bytes());
+        tag
+    }
+
+    let tags: [(&[u8; 4], Vec<u8>); 7] = [
+        (b"wtpt", xyz(0.9642, 1.0, 0.8249)),
+        (b"rXYZ", xyz(0.4360, 0.2225, 0.0139)),
+        (b"gXYZ", xyz(0.3851, 0.7169, 0.0971)),
+        (b"bXYZ", xyz(0.1431, 0.0606, 0.7141)),
+        (b"rTRC", linear_trc()),
+        (b"gTRC", linear_trc()),
+        (b"bTRC", linear_trc()),
+    ];
+
+    let table = 128 + 4 + tags.len() * 12;
+    let mut entries = Vec::new();
+    let mut body: Vec<u8> = Vec::new();
+    for (signature, data) in &tags {
+        entries.extend_from_slice(*signature);
+        entries.extend_from_slice(&((table + body.len()) as u32).to_be_bytes());
+        entries.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        body.extend_from_slice(data);
+        while !body.len().is_multiple_of(4) {
+            body.push(0);
+        }
+    }
+
+    let mut icc = vec![0u8; 128];
+    icc[0..4].copy_from_slice(&((table + body.len()) as u32).to_be_bytes());
+    icc[8..12].copy_from_slice(&0x0210_0000u32.to_be_bytes());
+    icc[12..16].copy_from_slice(b"mntr");
+    icc[16..20].copy_from_slice(b"RGB ");
+    icc[20..24].copy_from_slice(b"XYZ ");
+    // Profile creation date: 2024-01-01 00:00:00.
+    for (index, value) in [2024u16, 1, 1, 0, 0, 0].into_iter().enumerate() {
+        let at = 24 + index * 2;
+        icc[at..at + 2].copy_from_slice(&value.to_be_bytes());
+    }
+    icc[36..40].copy_from_slice(b"acsp");
+    icc[68..72].copy_from_slice(&fixed(0.9642));
+    icc[72..76].copy_from_slice(&fixed(1.0));
+    icc[76..80].copy_from_slice(&fixed(0.8249));
+    icc.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    icc.extend_from_slice(&entries);
+    icc.extend_from_slice(&body);
+    icc
+}
+
+/// A save-in-place must write the file's own colour space back: the crop of a
+/// wide-gamut source keeps its values and its ICC profile instead of being
+/// retagged with the window working space.
+#[gpui::test]
+async fn crop_overwrite_keeps_the_source_colour_space(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("colour");
+    let path = dir.join("tagged.png");
+    let icc = linear_icc();
+    let source = ImageBuffer::from_pixel(800, 600, Rgba([128u8, 128, 128, 255]));
+    let bytes = picviewer::exporter::encode_rgba(
+        &source,
+        picviewer::exporter::ExportOptions {
+            format: image::ImageFormat::Png,
+            icc: Some(icc.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("tagged PNG should encode");
+    std::fs::write(&path, &bytes).unwrap();
+    init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.));
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let (crop_handle, crop_view) = open_crop(cx, handle, &view);
+    draw(cx, crop_handle);
+    cx.update(|cx| crop_view.update(cx, |this, cx| this.preview_review(cx)));
+    draw(cx, crop_handle);
+
+    cx.update_window(crop_handle, |_, window, cx| {
+        crop_view.update(cx, |this, cx| this.overwrite_for_test(window, cx));
+    })
+    .unwrap();
+
+    let (message_handle, message_view) = {
+        wait_until(cx, |cx| {
+            cx.update(|cx| {
+                let state = cx.global::<AppState>();
+                state.ui.dialogs.message.view.is_some() && state.ui.dialogs.message.window.is_some()
+            })
+        });
+        cx.update(|cx| {
+            let state = cx.global::<AppState>();
+            (
+                state
+                    .ui
+                    .dialogs
+                    .message
+                    .window
+                    .expect("the overwrite confirmation should open"),
+                state
+                    .ui
+                    .dialogs
+                    .message
+                    .view
+                    .clone()
+                    .expect("the message view should be cached"),
+            )
+        })
+    };
+    draw(cx, message_handle);
+    cx.update_window(message_handle, |_, window, cx| {
+        message_view.update(cx, |dialog, cx| dialog.confirm_for_test(window, cx));
+    })
+    .unwrap();
+
+    // The default selection is 80% of the 800x600 source.
+    wait_until(cx, |_| {
+        image::image_dimensions(&path)
+            .map(|size| size == (640, 480))
+            .unwrap_or(false)
+    });
+
+    let written = std::fs::read(&path).unwrap();
+    let pixels = image::load_from_memory_with_format(&written, image::ImageFormat::Png)
+        .expect("the rewritten PNG should decode")
+        .to_rgba8();
+    assert_eq!(
+        pixels.get_pixel(0, 0).0,
+        [128, 128, 128, 255],
+        "the overwrite must not convert the pixels into the working space"
+    );
+
+    {
+        use image::ImageDecoder as _;
+        let mut decoder =
+            image::ImageReader::with_format(std::io::Cursor::new(written), image::ImageFormat::Png)
+                .into_decoder()
+                .expect("the rewritten PNG should have a decoder");
+        assert_eq!(
+            decoder
+                .icc_profile()
+                .expect("profile should be readable")
+                .as_deref(),
+            Some(icc.as_slice()),
+            "the overwrite must keep the source ICC profile"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[gpui::test]
 async fn crop_upgrades_a_tiny_proxy(cx: &mut TestAppContext) {
     let _serial = serial();

@@ -1,6 +1,9 @@
 use std::{
     cell::RefCell,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use super::*;
@@ -24,11 +27,14 @@ pub enum ColorSpaceMode {
     /// window's working space because a GPU texture cannot carry a per-image
     /// profile (Qt lets the compositor do the equivalent conversion).
     Disabled,
-    /// Convert into the window's working space (Display P3 on macOS).
+    /// Convert into the window's working space (Display P3 on macOS, sRGB
+    /// elsewhere).
     AutoDetect,
     /// Clip to sRGB first, then convert into the working space.
     Srgb,
-    /// Convert into Display P3 (the working space on macOS).
+    /// Convert into Display P3 (the working space on macOS). On Windows and
+    /// Linux the surface is sRGB, so this mode falls back to the working
+    /// space instead of encoding P3 values into an sRGB layer.
     DisplayP3,
 }
 
@@ -70,6 +76,16 @@ impl ColorProfile {
     }
 }
 
+/// A qcms profile shared by every step that references it.
+///
+/// `qcms::Profile` is `Send + Sync` but not `Clone`; `Arc` also keeps the
+/// parsed profile alive across the per-worker transforms, so workers no longer
+/// re-parse the ICC bytes for every chunk.
+pub(super) type PipelineProfile = Arc<qcms::Profile>;
+
+/// One ICC transform step: source profile -> target profile.
+pub(super) type PipelineStep = (PipelineProfile, PipelineProfile);
+
 /// The color space GPUI's window is tagged with.
 ///
 /// On macOS `ui::window::ensure_working_color_space` tags every CAMetalLayer as
@@ -98,7 +114,7 @@ pub fn working_space_icc() -> Option<Vec<u8>> {
     if profile.name == "sRGB" {
         return None;
     }
-    resolved_target_icc(&profile)
+    builtin_target_icc(&profile)
 }
 
 #[cfg(target_os = "macos")]
@@ -117,6 +133,80 @@ fn cfdata_to_vec(data: &objc2_core_foundation::CFData) -> Option<Vec<u8>> {
     Some(buffer)
 }
 
+/// Parse ICC bytes into a shared qcms profile.
+pub(super) fn profile_from_icc(icc: &[u8]) -> Option<PipelineProfile> {
+    qcms::Profile::new_from_slice(icc, false).map(Arc::from)
+}
+
+/// Whether the ICC bytes describe plain sRGB, making any conversion a no-op.
+///
+/// Callers use this to skip work: a save-in-place that would convert sRGB into
+/// sRGB can simply keep the pixels it already has.
+pub fn is_srgb_profile(icc: &[u8]) -> bool {
+    profile_from_icc(icc).is_some_and(|profile| profile.is_sRGB())
+}
+
+/// Whether the profile describes RGB data, the only model this app writes.
+///
+/// The ICC header's data colour space signature sits at offset 16. Grayscale
+/// and CMYK sources are decoded into RGB, so re-embedding their profile would
+/// mislabel the bytes — save-in-place must not do that.
+pub fn is_rgb_profile(icc: &[u8]) -> bool {
+    icc.get(16..20) == Some(b"RGB ")
+}
+
+/// The sRGB profile the pipeline converts into on sRGB targets.
+///
+/// macOS keeps the system sRGB profile so the existing P3 output stays
+/// bit-identical; every other platform uses qcms' built-in sRGB profile, which
+/// is what makes embedded ICC profiles take effect on Windows and Linux too.
+pub(super) fn srgb_profile() -> PipelineProfile {
+    static SRGB: OnceLock<PipelineProfile> = OnceLock::new();
+    SRGB.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        if let Some(icc) = builtin_target_icc(&ColorProfile::srgb())
+            && let Some(profile) = profile_from_icc(&icc)
+        {
+            return profile;
+        }
+        Arc::from(qcms::Profile::new_sRGB())
+    })
+    .clone()
+}
+
+/// The profile decoded pixels are converted into before they reach the window.
+pub(super) fn working_pipeline_profile() -> Option<PipelineProfile> {
+    if SRGB_WORKING_SPACE.load(Ordering::Relaxed) {
+        return Some(srgb_profile());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        static P3: OnceLock<Option<PipelineProfile>> = OnceLock::new();
+        P3.get_or_init(|| {
+            builtin_target_icc(&ColorProfile::display_p3()).and_then(|icc| profile_from_icc(&icc))
+        })
+        .clone()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(srgb_profile())
+    }
+}
+
+fn target_pipeline_profile(target: &ColorProfile) -> Option<PipelineProfile> {
+    if target.name == "sRGB" {
+        return Some(srgb_profile());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builtin_target_icc(target).and_then(|icc| profile_from_icc(&icc))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// ICC transforms to run in order when decoding with `mode`.
 ///
 /// The final target is always the window's working space. `Srgb` inserts an
@@ -126,23 +216,46 @@ fn cfdata_to_vec(data: &objc2_core_foundation::CFData) -> Option<Vec<u8>> {
 pub(super) fn resolve_color_pipeline(
     icc: Option<&[u8]>,
     mode: ColorSpaceMode,
-) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let Some(working) = resolved_target_icc(&working_profile()) else {
-        return Vec::new();
+) -> Result<Vec<PipelineStep>, ImageError> {
+    let Some(working) = working_pipeline_profile() else {
+        return Ok(Vec::new());
     };
-    let Some(srgb) = builtin_target_icc(&ColorProfile::srgb()) else {
-        return Vec::new();
+    let srgb = srgb_profile();
+    let target_is_srgb = Arc::ptr_eq(&working, &srgb);
+    let (source, source_is_srgb) = match icc {
+        Some(icc) => {
+            let profile = profile_from_icc(icc).ok_or_else(|| {
+                ImageError::from("could not read the embedded ICC profile".to_string())
+                    .or_kind(ImageErrorKind::Color)
+            })?;
+            let is_srgb = profile.is_sRGB();
+            (profile, is_srgb)
+        }
+        None => {
+            // Untagged images are treated as sRGB, like qView. Don't ask qcms
+            // to classify the system profile: an untagged file is sRGB by
+            // definition and must never pay for an identity transform.
+            if target_is_srgb {
+                return Ok(Vec::new());
+            }
+            (srgb.clone(), true)
+        }
     };
-    let mut current = icc.map(<[u8]>::to_vec).unwrap_or_else(|| srgb.clone());
-    let mut steps = Vec::new();
-    if mode == ColorSpaceMode::Srgb && current != srgb {
-        steps.push((current, srgb.clone()));
-        current = srgb;
+    if target_is_srgb {
+        if source_is_srgb {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![(source, srgb)]);
     }
-    if current != working {
-        steps.push((current, working));
-    }
-    steps
+    let mut steps = Vec::with_capacity(2);
+    let current = if mode == ColorSpaceMode::Srgb && !source_is_srgb {
+        steps.push((source, srgb.clone()));
+        srgb
+    } else {
+        source
+    };
+    steps.push((current, working));
+    Ok(steps)
 }
 
 /// Extract an embedded ICC profile from the container bytes.
@@ -157,6 +270,17 @@ pub(super) fn embedded_icc(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>>
     }
 }
 
+/// Drop a profile qcms cannot parse.
+///
+/// Formats whose decoder hands us a container profile (JXL/JP2/AVIF) are
+/// filtered through this so a profile qcms does not understand degrades to
+/// "untagged" instead of making the image unopenable. Profiles extracted by
+/// `embedded_icc` keep the strict path: a corrupt PNG/JPEG profile still
+/// fails the load, which is the existing behaviour.
+pub(super) fn readable_icc(icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    icc.filter(|icc| profile_from_icc(icc).is_some())
+}
+
 /// Apply a single ICC transform to every frame. Kept for callers that already
 /// know the exact source/target profiles (tests and external users).
 pub fn apply_color_conversion(
@@ -164,22 +288,50 @@ pub fn apply_color_conversion(
     icc: Option<&[u8]>,
     target: &ColorProfile,
 ) -> Result<(), ImageError> {
-    let Some((source, target_icc)) = resolve_icc_pair(icc, target) else {
+    let Some(target_profile) = target_pipeline_profile(target) else {
         return Ok(());
     };
-    apply_icc_frames(frames, &source, &target_icc)
-        .map_err(|error| error.or_kind(ImageErrorKind::Color))
+    let srgb = srgb_profile();
+    let target_is_srgb = Arc::ptr_eq(&target_profile, &srgb);
+    let (source, source_is_srgb) = match icc {
+        Some(icc) => {
+            let profile = profile_from_icc(icc).ok_or_else(|| {
+                ImageError::from("could not read the source ICC profile".to_string())
+                    .or_kind(ImageErrorKind::Color)
+            })?;
+            let is_srgb = profile.is_sRGB();
+            (profile, is_srgb)
+        }
+        None => {
+            if target_is_srgb {
+                return Ok(());
+            }
+            (srgb, true)
+        }
+    };
+    if target_is_srgb && source_is_srgb {
+        return Ok(());
+    }
+    let transform =
+        transform_for(&source, &target_profile, qcms::DataType::BGRA8).ok_or_else(|| {
+            ImageError::from("could not create the ICC transform".to_string())
+                .or_kind(ImageErrorKind::Color)
+        })?;
+    for frame in frames.iter_mut() {
+        transform.apply(frame.buffer_mut().as_mut());
+    }
+    Ok(())
 }
 
 /// Run the decode-time pipeline on decoded frames that have not been wrapped in
 /// a `RenderImage` yet.
 pub(super) fn apply_color_pipeline_decoded(
     frames: &mut [DecodedFrame],
-    steps: &[(Vec<u8>, Vec<u8>)],
+    steps: &[PipelineStep],
 ) -> Result<(), ImageError> {
     // Validate the profiles once, so a broken transform fails the load instead
     // of silently leaving unconverted pixels behind.
-    build_transforms(steps).map_err(|e| e.or_kind(ImageErrorKind::Color))?;
+    build_transforms(steps)?;
     for frame in frames.iter_mut() {
         apply_pipeline_to_buffer(steps, frame.bgra_mut());
     }
@@ -192,7 +344,7 @@ pub(super) fn apply_color_pipeline_decoded(
 /// per-pixel, and on a 40 MP photo a single-threaded qcms pass costs several
 /// hundred milliseconds. Small buffers (animation frames, UI colors) stay
 /// sequential because thread setup would dominate.
-pub(super) fn apply_pipeline_to_buffer(steps: &[(Vec<u8>, Vec<u8>)], buffer: &mut [u8]) {
+pub(super) fn apply_pipeline_to_buffer(steps: &[PipelineStep], buffer: &mut [u8]) {
     if steps.is_empty() || buffer.is_empty() {
         return;
     }
@@ -202,8 +354,7 @@ pub(super) fn apply_pipeline_to_buffer(steps: &[(Vec<u8>, Vec<u8>)], buffer: &mu
         .unwrap_or(1)
         .min(8);
     if threads <= 1 || buffer.len() < PARALLEL_THRESHOLD {
-        let transforms = build_transforms(steps).unwrap_or_default();
-        for transform in &transforms {
+        for transform in build_transforms_unchecked(steps) {
             transform.apply(buffer);
         }
         return;
@@ -217,8 +368,9 @@ pub(super) fn apply_pipeline_to_buffer(steps: &[(Vec<u8>, Vec<u8>)], buffer: &mu
     std::thread::scope(|scope| {
         for chunk in buffer.chunks_mut(chunk_len) {
             scope.spawn(move || {
-                let transforms = build_transforms(steps).unwrap_or_default();
-                for transform in &transforms {
+                // qcms transforms are not `Send`; each worker builds its own
+                // from the shared profiles, which avoids re-parsing ICC bytes.
+                for transform in build_transforms_unchecked(steps) {
                     transform.apply(chunk);
                 }
             });
@@ -226,51 +378,36 @@ pub(super) fn apply_pipeline_to_buffer(steps: &[(Vec<u8>, Vec<u8>)], buffer: &mu
     });
 }
 
-/// Resolve the source/target ICC pair once for the single-transform helper.
-pub(super) fn resolve_icc_pair(
-    icc: Option<&[u8]>,
-    target: &ColorProfile,
-) -> Option<(Vec<u8>, Vec<u8>)> {
-    let target_icc = resolved_target_icc(target)?;
-    let source = match icc {
-        Some(icc) => icc.to_vec(),
-        None => {
-            // Untagged images are treated as sRGB, like qView.
-            if target.name == "sRGB" {
-                return None;
-            }
-            builtin_target_icc(&ColorProfile::srgb())?
-        }
-    };
-    if source == target_icc {
-        return None;
-    }
-    Some((source, target_icc))
-}
-
-fn transform_for(
-    source: &[u8],
-    target: &[u8],
-    data_type: qcms::DataType,
-) -> Option<qcms::Transform> {
-    let source = qcms::Profile::new_from_slice(source, false)?;
-    let target = qcms::Profile::new_from_slice(target, false)?;
-    qcms::Transform::new(&source, &target, data_type, qcms::Intent::Perceptual)
-}
-
-fn build_transforms(steps: &[(Vec<u8>, Vec<u8>)]) -> Result<Vec<qcms::Transform>, ImageError> {
+/// Build the transforms for a step chain, reporting why a profile failed.
+fn build_transforms(steps: &[PipelineStep]) -> Result<Vec<qcms::Transform>, ImageError> {
     steps
         .iter()
         .map(|(source, target)| {
-            icc_transform_or_error(source, target)
-                .map_err(|error| error.or_kind(ImageErrorKind::Color))
+            transform_for(source, target, qcms::DataType::BGRA8).ok_or_else(|| {
+                ImageError::from("could not create the ICC transform".to_string())
+                    .or_kind(ImageErrorKind::Color)
+            })
         })
         .collect()
 }
 
+/// Build transforms for a chain that was already validated. If any step fails
+/// the whole chain is dropped, so callers keep unconverted pixels instead of
+/// applying a partial pipeline out of order.
+fn build_transforms_unchecked(steps: &[PipelineStep]) -> Vec<qcms::Transform> {
+    let mut transforms = Vec::with_capacity(steps.len());
+    for (source, target) in steps {
+        match transform_for(source, target, qcms::DataType::BGRA8) {
+            Some(transform) => transforms.push(transform),
+            None => return Vec::new(),
+        }
+    }
+    transforms
+}
+
 /// Build the lazy worker's per-frame processor. The qcms transforms are
 /// created inside the worker thread (they are not `Send`), once per thread.
-pub(super) fn make_frame_processor(steps: Vec<(Vec<u8>, Vec<u8>)>) -> FrameProcessorFactory {
+pub(super) fn make_frame_processor(steps: Vec<PipelineStep>) -> FrameProcessorFactory {
     Arc::new(move || {
         let steps = steps.clone();
         Box::new(move |mut frame: Frame| {
@@ -280,12 +417,12 @@ pub(super) fn make_frame_processor(steps: Vec<(Vec<u8>, Vec<u8>)>) -> FrameProce
     })
 }
 
-fn resolved_target_icc(target: &ColorProfile) -> Option<Vec<u8>> {
-    if target.icc.is_empty() {
-        builtin_target_icc(target)
-    } else {
-        Some(target.icc.clone())
-    }
+fn transform_for(
+    source: &qcms::Profile,
+    target: &qcms::Profile,
+    data_type: qcms::DataType,
+) -> Option<qcms::Transform> {
+    qcms::Transform::new(source, target, data_type, qcms::Intent::Perceptual)
 }
 
 fn builtin_target_icc(profile: &ColorProfile) -> Option<Vec<u8>> {
@@ -306,19 +443,6 @@ fn builtin_target_icc(profile: &ColorProfile) -> Option<Vec<u8>> {
         let _ = profile;
         None
     }
-}
-
-fn apply_icc_frames(frames: &mut [Frame], source: &[u8], target: &[u8]) -> Result<(), ImageError> {
-    let transform = icc_transform_or_error(source, target)?;
-    for frame in frames.iter_mut() {
-        transform.apply(frame.buffer_mut().as_mut());
-    }
-    Ok(())
-}
-
-fn icc_transform_or_error(source: &[u8], target: &[u8]) -> Result<qcms::Transform, ImageError> {
-    transform_for(source, target, qcms::DataType::BGRA8)
-        .ok_or_else(|| "could not create the ICC transform".to_string().into())
 }
 
 /// sRGB → working-space transforms for UI colors and icons, cached per thread.
@@ -346,13 +470,11 @@ fn build_ui_transforms() -> UiTransforms {
         bgra: None,
         rgba: None,
     };
-    let Some(source) = builtin_target_icc(&ColorProfile::srgb()) else {
+    let source = srgb_profile();
+    let Some(target) = working_pipeline_profile() else {
         return none;
     };
-    let Some(target) = resolved_target_icc(&working_profile()) else {
-        return none;
-    };
-    if source == target {
+    if Arc::ptr_eq(&source, &target) {
         return none;
     }
     let bgra = transform_for(&source, &target, qcms::DataType::BGRA8);
@@ -361,6 +483,10 @@ fn build_ui_transforms() -> UiTransforms {
 }
 
 /// Convert opaque `0xRRGGBB` UI colors from sRGB into the window working space.
+///
+/// Only opaque colors are converted: transparency is a compositing property,
+/// so callers that need a translucent tint must convert the RGB color first
+/// and apply the alpha afterwards.
 pub fn convert_ui_colors(colors: &mut [u32]) {
     with_ui_transforms(|transforms| {
         let Some(transform) = &transforms.bgra else {
