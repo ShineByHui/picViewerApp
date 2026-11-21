@@ -199,7 +199,8 @@ mod tests {
     #[test]
     fn dialog_filter_is_the_shared_list() {
         assert_eq!(
-            crate::platform::IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS,
+            crate::platform::IMAGE_EXTENSIONS,
+            SUPPORTED_EXTENSIONS,
             "the open dialog must use SUPPORTED_EXTENSIONS, not a second table"
         );
     }
@@ -209,28 +210,108 @@ mod tests {
         let installer = include_str!("../../../../scripts/picViewerApp.iss");
         let mut checked = 0;
         for line in installer.lines() {
-            let Some(rest) = line.split("SOFTWARE\\Classes\\.").nth(1) else {
-                continue;
-            };
-            let Some(extension) = rest.split('\\').next() else {
-                continue;
-            };
-            if extension.is_empty() {
-                continue;
+            for extension in installer_extensions(line) {
+                assert!(
+                    SUPPORTED_EXTENSIONS.contains(&extension),
+                    "the installer associates .{extension}, which the dialog filter omits"
+                );
+                assert!(
+                    is_image_path(&sample(extension)),
+                    "the installer associates .{extension}, which the viewer cannot open"
+                );
+                checked += 1;
             }
-            assert!(
-                SUPPORTED_EXTENSIONS.contains(&extension),
-                "the installer associates .{extension}, which the dialog filter omits"
-            );
-            assert!(
-                is_image_path(&sample(extension)),
-                "the installer associates .{extension}, which the viewer cannot open"
-            );
-            checked += 1;
         }
+        // The OpenWithProgids block and the Capabilities block each list the
+        // full set, so one unmaintained copy shows up here.
         assert!(
-            checked >= 30,
-            "expected the installer to list the full extension set, saw {checked}"
+            checked >= 60,
+            "expected the installer to list the full extension set twice, saw {checked}"
         );
+    }
+
+    /// Extensions declared by one `.iss` line, in either of the two forms:
+    /// `SOFTWARE\Classes\.png\OpenWithProgids`, and
+    /// `Capabilities\FileAssociations` with `ValueName: ".png"`.
+    fn installer_extensions(line: &str) -> Vec<&str> {
+        let mut extensions = Vec::new();
+        if let Some(rest) = line.split("SOFTWARE\\Classes\\.").nth(1)
+            && let Some(extension) = rest.split('\\').next()
+            && !extension.is_empty()
+        {
+            extensions.push(extension);
+        }
+        if line.contains("FileAssociations")
+            && let Some(rest) = line.split("ValueName: \"").nth(1)
+            && let Some(name) = rest.split('"').next()
+            && let Some(extension) = name.strip_prefix('.')
+            && !extension.is_empty()
+        {
+            extensions.push(extension);
+        }
+        extensions
+    }
+
+    /// MIME types the Linux desktop entry may advertise, with the extensions
+    /// that justify each one. `image/vnd-ms.dds` stays in this table on
+    /// purpose: if the desktop file re-adds it, the guard below fails because
+    /// `dds` is not in `SUPPORTED_EXTENSIONS`.
+    const DESKTOP_MIMES: &[(&str, &[&str])] = &[
+        ("image/png", &["png"]),
+        ("image/apng", &["apng", "png"]),
+        ("image/jpeg", &["jpg", "jpeg"]),
+        ("image/gif", &["gif"]),
+        ("image/webp", &["webp"]),
+        ("image/svg+xml", &["svg", "svgz"]),
+        ("image/bmp", &["bmp"]),
+        ("image/tiff", &["tif", "tiff"]),
+        ("image/x-icon", &["ico"]),
+        ("image/vnd.microsoft.icon", &["ico"]),
+        (
+            "image/x-portable-anymap",
+            &["pnm", "pbm", "pgm", "ppm", "pam"],
+        ),
+        ("image/x-tga", &["tga"]),
+        ("image/vnd-ms.dds", &["dds"]),
+        ("image/vnd.radiance", &["hdr"]),
+        ("image/x-exr", &["exr"]),
+        ("image/x-farbfeld", &["ff"]),
+        ("image/qoi", &["qoi"]),
+        ("image/heic", &["heic", "heif"]),
+        ("image/heif", &["heif", "heic"]),
+        ("image/avif", &["avif"]),
+        ("image/jp2", &["jp2", "j2k"]),
+        ("image/jxl", &["jxl"]),
+    ];
+
+    #[test]
+    fn linux_desktop_only_advertises_supported_mime_types() {
+        let desktop = include_str!("../../../../scripts/picviewerapp.desktop.in");
+        let line = desktop
+            .lines()
+            .find(|line| line.starts_with("MimeType="))
+            .expect("desktop entry has a MimeType line");
+        let mimes: Vec<&str> = line
+            .trim_start_matches("MimeType=")
+            .split(';')
+            .filter(|mime| !mime.is_empty())
+            .collect();
+        assert!(
+            mimes.len() >= 15,
+            "expected the full MIME set, saw {}",
+            mimes.len()
+        );
+        for mime in mimes {
+            let extensions = DESKTOP_MIMES
+                .iter()
+                .find_map(|(candidate, extensions)| (*candidate == mime).then_some(*extensions))
+                .unwrap_or_else(|| panic!("{mime} has no extension mapping in this test"));
+            assert!(
+                extensions
+                    .iter()
+                    .any(|extension| SUPPORTED_EXTENSIONS.contains(extension)),
+                "{mime} is advertised but none of {extensions:?} is supported"
+            );
+        }
     }
 }

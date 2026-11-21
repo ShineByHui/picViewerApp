@@ -7,5 +7,5 @@ TryExec=picViewerApp
 Icon=com.picviewerapp.PicViewerApp
 Terminal=false
 Categories=Graphics;Viewer;
-MimeType=image/png;image/apng;image/jpeg;image/gif;image/webp;image/svg+xml;image/bmp;image/tiff;image/x-icon;image/vnd.microsoft.icon;image/x-portable-anymap;image/x-tga;image/vnd-ms.dds;image/vnd.radiance;image/x-exr;image/x-farbfeld;image/qoi;image/heic;image/heif;image/avif;image/jp2;image/jxl;
+MimeType=image/png;image/apng;image/jpeg;image/gif;image/webp;image/svg+xml;image/bmp;image/tiff;image/x-icon;image/vnd.microsoft.icon;image/x-portable-anymap;image/x-tga;image/vnd.radiance;image/x-exr;image/x-farbfeld;image/qoi;image/heic;image/heif;image/avif;image/jp2;image/jxl;
 StartupWMClass=com.picviewerapp.PicViewerApp
