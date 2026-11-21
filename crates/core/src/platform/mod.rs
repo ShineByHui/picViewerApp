@@ -32,12 +32,9 @@ use crate::errors::FileOpError;
 
 use futures::channel::oneshot;
 
-/// Extensions accepted by the native open dialogs. Keep in sync with
-/// `image_document::is_image_path`.
-pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "ico", "heic", "heif", "jp2", "j2k",
-    "jxl", "avif", "svg", "svgz",
-];
+/// Extensions accepted by the native open dialogs, shared with the runtime
+/// path check and the Windows installer through one table.
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = crate::image_document::SUPPORTED_EXTENSIONS;
 
 use std::{
     cmp::Ordering,

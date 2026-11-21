@@ -6,8 +6,11 @@
 
 ### 查看器
 
-- **格式**：JPEG/PNG/GIF/WebP/TIFF/BMP/ICO；纯 Rust 解码 HEIC/HEIF、JP2/J2K、JXL、AVIF；
-  SVG/SVGZ（`usvg` + `resvg` 直接栅格化）；EXIF 方向校正。
+- **格式**：JPEG/PNG/GIF/WebP/TIFF/BMP/ICO，以及 `image` 内置的 PNM 家族、TGA、HDR、EXR、
+  Farbfeld、QOI；纯 Rust 解码 HEIC/HEIF、JP2/J2K、JXL、AVIF；SVG/SVGZ
+  （`usvg` + `resvg` 直接栅格化）；EXIF 方向校正。扩展名清单由
+  `detect.rs::SUPPORTED_EXTENSIONS` 单一维护，Open 对话框过滤器、安装器文件关联与
+  `is_image_path` 由测试守护一致（`image` 不能解码的 `.pfm`/`.dds` 不声明）。
 - **色彩**：读取内嵌 ICC。macOS 把窗口的 CAMetalLayer 标记为 Display P3 工作色域，图片像素
   和 UI 颜色都转到 P3（`AutoDetect`/`Disabled` 直接转，`Srgb` 先裁剪到 sRGB 再转），再由
   Core Animation 映射到实际显示器 profile；未标记图片按 sRGB 处理。Windows/Linux 仍是

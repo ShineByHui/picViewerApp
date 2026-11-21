@@ -59,6 +59,21 @@ pub(crate) fn special_mime(path: &Path) -> Option<&'static str> {
         None
     }
 }
+/// Every extension the viewer accepts. This is the single source for the open
+/// dialog filter and the installer associations; `is_image_path` stays the
+/// runtime authority, and the tests below walk both so a format cannot be
+/// added to one list and forgotten in another.
+///
+/// `.pfm` is deliberately absent: `image` has no PFM decoder, so associating it
+/// would advertise a format the viewer cannot open. `.dds` is absent for the
+/// same reason: `image` maps the extension but reports the codec as
+/// write-only, so `is_image_path` rejects it.
+pub const SUPPORTED_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "jpe", "jfi", "jfif", "gif", "webp", "tif", "tiff", "bmp", "ico", "pnm",
+    "pbm", "pgm", "ppm", "pam", "tga", "hdr", "exr", "ff", "qoi", "svg", "svgz", "jxl", "jp2",
+    "j2k", "j2c", "jpf", "jpx", "heic", "heics", "heif", "heifs", "hif", "avif",
+];
+
 /// Recognized image extensions: `image` codecs, SVG, and the pure-Rust
 /// HEIC/JP2/JXL/AVIF decoders.
 pub fn is_image_path(path: &Path) -> bool {
@@ -111,9 +126,6 @@ pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
         return Some("image/x-icon");
     }
-    if bytes.starts_with(b"DDS ") {
-        return Some("image/vnd-ms.dds");
-    }
     if bytes.starts_with(b"qoif") {
         return Some("image/qoi");
     }
@@ -160,4 +172,65 @@ pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn sample(extension: &str) -> PathBuf {
+        PathBuf::from(format!("sample.{extension}"))
+    }
+
+    #[test]
+    fn every_listed_extension_is_recognized() {
+        let rejected: Vec<&str> = SUPPORTED_EXTENSIONS
+            .iter()
+            .copied()
+            .filter(|extension| !is_image_path(&sample(extension)))
+            .collect();
+        assert!(
+            rejected.is_empty(),
+            "listed but is_image_path rejects: {rejected:?}"
+        );
+    }
+
+    #[test]
+    fn dialog_filter_is_the_shared_list() {
+        assert_eq!(
+            crate::platform::IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS,
+            "the open dialog must use SUPPORTED_EXTENSIONS, not a second table"
+        );
+    }
+
+    #[test]
+    fn windows_installer_only_associates_supported_extensions() {
+        let installer = include_str!("../../../../scripts/picViewerApp.iss");
+        let mut checked = 0;
+        for line in installer.lines() {
+            let Some(rest) = line.split("SOFTWARE\\Classes\\.").nth(1) else {
+                continue;
+            };
+            let Some(extension) = rest.split('\\').next() else {
+                continue;
+            };
+            if extension.is_empty() {
+                continue;
+            }
+            assert!(
+                SUPPORTED_EXTENSIONS.contains(&extension),
+                "the installer associates .{extension}, which the dialog filter omits"
+            );
+            assert!(
+                is_image_path(&sample(extension)),
+                "the installer associates .{extension}, which the viewer cannot open"
+            );
+            checked += 1;
+        }
+        assert!(
+            checked >= 30,
+            "expected the installer to list the full extension set, saw {checked}"
+        );
+    }
 }
