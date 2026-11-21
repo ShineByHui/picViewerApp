@@ -4,3 +4,7 @@
 
 /dist
 /.workbuddy/
+
+# IDE local settings
+.idea/
+*.iml
