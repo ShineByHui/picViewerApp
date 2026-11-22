@@ -342,8 +342,10 @@ mod tests {
     #[test]
     fn percent_round_trips_through_scale() {
         for ratio in [1.0, 1.5, 2.0] {
-            let mut view = ViewState::default();
-            view.scale = scale_for_percent(150.0, ratio);
+            let view = ViewState {
+                scale: scale_for_percent(150.0, ratio),
+                ..ViewState::default()
+            };
             approx(view.zoom_percent(ratio), 150.0);
         }
         // 100% is the original-pixel scale for the display density.

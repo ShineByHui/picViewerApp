@@ -1084,6 +1084,78 @@ fn embedded_linear_icc_is_applied_when_a_file_is_loaded() {
 }
 
 #[test]
+fn disabled_mode_ignores_the_embedded_profile() {
+    let icc = linear_srgb_icc();
+    let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([128u8, 128, 128, 255]));
+    let bytes = crate::exporter::encode_rgba(
+        &rgba,
+        crate::exporter::ExportOptions {
+            format: ImageFormat::Png,
+            icc: Some(icc),
+            ..Default::default()
+        },
+    )
+    .expect("PNG should encode");
+    let path = temp_path("png");
+    fs::write(&path, &bytes).unwrap();
+
+    let ignored = ImageDocument::load_with(&path, ColorSpaceMode::Disabled).unwrap();
+    let ignored = ignored.frame_image(0).expect("one frame").bgra()[2];
+    let converted = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect).unwrap();
+    let converted = converted.frame_image(0).expect("one frame").bgra()[2];
+    let _ = fs::remove_file(path);
+
+    // Neutral gray keeps its encoded value when converted into the working
+    // space (both profiles share the sRGB transfer curve), so the ignored
+    // profile must leave the byte at 128 while auto-detect lifts it to ~187.
+    assert!(
+        (120..=136).contains(&ignored),
+        "Disabled must ignore the profile, got R={ignored}"
+    );
+    assert!(
+        (165..=205).contains(&converted),
+        "Auto-detect must still apply the profile, got R={converted}"
+    );
+    assert!(
+        converted > ignored + 20,
+        "the two modes must not be interchangeable (ignored={ignored}, converted={converted})"
+    );
+}
+
+#[test]
+fn unreadable_icc_degrades_to_untagged_instead_of_failing_the_load() {
+    let mut icc = linear_srgb_icc();
+    // qcms needs the tag table at offset 128; truncating keeps a valid-looking
+    // "RGB " header while making the profile impossible to parse.
+    icc.truncate(64);
+    assert!(super::is_rgb_profile(&icc));
+    assert!(super::color::profile_from_icc(&icc).is_none());
+
+    let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([90u8, 90, 90, 255]));
+    let bytes = crate::exporter::encode_rgba(
+        &rgba,
+        crate::exporter::ExportOptions {
+            format: ImageFormat::Png,
+            icc: Some(icc),
+            ..Default::default()
+        },
+    )
+    .expect("PNG should encode");
+    let path = temp_path("png");
+    fs::write(&path, &bytes).unwrap();
+
+    let document = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect)
+        .expect("a corrupt profile must not make the image unopenable");
+    let pixel = document.frame_image(0).expect("one frame").bgra()[2];
+    let _ = fs::remove_file(path);
+
+    assert_eq!(
+        pixel, 90,
+        "an unreadable profile must be treated as untagged"
+    );
+}
+
+#[test]
 fn source_space_load_keeps_the_original_encoding() {
     let icc = linear_srgb_icc();
     let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([128u8, 128, 128, 255]));
@@ -1149,6 +1221,164 @@ fn gray_profiles_are_not_rgb_profiles() {
     gray[16..20].copy_from_slice(b"GRAY");
     assert!(!super::is_rgb_profile(&gray));
     assert!(!super::is_rgb_profile(b"short"));
+}
+
+#[test]
+fn source_space_is_preserved_for_rgb_and_untagged_files() {
+    assert!(
+        super::can_preserve_source_space(None),
+        "untagged bytes are still the source values"
+    );
+    let mut rgb = vec![0u8; 132];
+    rgb[0..4].copy_from_slice(&132u32.to_be_bytes());
+    rgb[16..20].copy_from_slice(b"RGB ");
+    assert!(super::can_preserve_source_space(Some(&rgb)));
+    for space in [b"GRAY", b"CMYK"] {
+        let mut other = rgb.clone();
+        other[16..20].copy_from_slice(space);
+        assert!(
+            !super::can_preserve_source_space(Some(&other)),
+            "{space:?} is decoded into RGB, so its profile no longer applies"
+        );
+    }
+}
+
+#[test]
+fn non_rgb_profiles_do_not_enter_the_pipeline() {
+    // Only the header is needed: the RGB guard runs before qcms parses the
+    // profile, so this pins the decision regardless of what the rest contains.
+    for space in [b"GRAY", b"CMYK"] {
+        let mut icc = vec![0u8; 132];
+        icc[0..4].copy_from_slice(&132u32.to_be_bytes());
+        icc[16..20].copy_from_slice(space);
+        icc[20..24].copy_from_slice(b"XYZ ");
+        icc[36..40].copy_from_slice(b"acsp");
+        assert!(!super::is_rgb_profile(&icc));
+
+        let steps = super::color::resolve_color_pipeline(Some(&icc), ColorSpaceMode::AutoDetect)
+            .expect("a non-RGB profile must not fail the load");
+        assert!(
+            steps.is_empty(),
+            "{space:?} must not produce a BGRA8 transform"
+        );
+
+        let mut frame = Frame::new(ImageBuffer::from_pixel(1, 1, Rgba([90u8, 90, 90, 255])));
+        apply_color_conversion(
+            std::slice::from_mut(&mut frame),
+            Some(&icc),
+            &ColorProfile::srgb(),
+        )
+        .expect("a non-RGB profile must not fail the conversion");
+        assert_eq!(
+            frame.buffer().get_pixel(0, 0).0,
+            [90, 90, 90, 255],
+            "{space:?} must leave the pixels untouched"
+        );
+    }
+}
+
+#[test]
+fn gray_tagged_png_loads_with_untouched_pixels() {
+    // A Gray profile cannot drive a BGRA8 transform; before the guard this
+    // path failed the whole load (`could not create the ICC transform`) or,
+    // once qcms accepted it, read the buffer as GrayA8 and shifted every
+    // pixel. The profile only needs a valid header here: the RGB check runs
+    // before qcms parses it.
+    let mut gray = vec![0u8; 132];
+    gray[0..4].copy_from_slice(&132u32.to_be_bytes());
+    gray[16..20].copy_from_slice(b"GRAY");
+    gray[20..24].copy_from_slice(b"XYZ ");
+    gray[36..40].copy_from_slice(b"acsp");
+
+    let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([90u8, 90, 90, 255]));
+    let bytes = crate::exporter::encode_rgba(
+        &rgba,
+        crate::exporter::ExportOptions {
+            format: ImageFormat::Png,
+            icc: Some(gray),
+            ..Default::default()
+        },
+    )
+    .expect("PNG should encode");
+    let path = temp_path("png");
+    fs::write(&path, &bytes).unwrap();
+
+    let document = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect)
+        .expect("a gray-tagged PNG must still open");
+    let frame = document.frame_image(0).expect("one frame");
+    let pixel = frame.bgra();
+    let _ = fs::remove_file(path);
+
+    assert_eq!(
+        [pixel[2], pixel[1], pixel[0], pixel[3]],
+        [90, 90, 90, 255],
+        "a gray profile must leave the decoded pixels untouched"
+    );
+}
+
+#[test]
+fn gray_icc_tone_curve_is_applied_on_load() {
+    // A Gray Gamma 2.2 profile is not the sRGB curve: 20 encodes to ~10 in
+    // sRGB, while treating the file as untagged would leave it at 20.
+    fn gray_icc(gamma: f32) -> Vec<u8> {
+        fn fixed(value: f32) -> [u8; 4] {
+            ((value * 65536.0).round() as i32).to_be_bytes()
+        }
+        let mut tag = b"curv\0\0\0\0".to_vec();
+        tag.extend_from_slice(&1u32.to_be_bytes());
+        tag.extend_from_slice(&((gamma * 256.0).round() as u16).to_be_bytes());
+
+        let table = 128 + 4 + 12;
+        let size = table + tag.len();
+        let mut icc = vec![0u8; table];
+        icc[0..4].copy_from_slice(&(size as u32).to_be_bytes());
+        icc[8..12].copy_from_slice(&0x0210_0000u32.to_be_bytes());
+        icc[12..16].copy_from_slice(b"mntr");
+        icc[16..20].copy_from_slice(b"GRAY");
+        icc[20..24].copy_from_slice(b"XYZ ");
+        icc[36..40].copy_from_slice(b"acsp");
+        icc[68..72].copy_from_slice(&fixed(0.9642));
+        icc[72..76].copy_from_slice(&fixed(1.0));
+        icc[76..80].copy_from_slice(&fixed(0.8249));
+        icc[128..132].copy_from_slice(&1u32.to_be_bytes());
+        icc[132..136].copy_from_slice(b"kTRC");
+        icc[136..140].copy_from_slice(&(table as u32).to_be_bytes());
+        icc[140..144].copy_from_slice(&(tag.len() as u32).to_be_bytes());
+        icc.extend_from_slice(&tag);
+        icc
+    }
+
+    let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([20u8, 20, 20, 255]));
+    let bytes = crate::exporter::encode_rgba(
+        &rgba,
+        crate::exporter::ExportOptions {
+            format: ImageFormat::Png,
+            icc: Some(gray_icc(2.2)),
+            ..Default::default()
+        },
+    )
+    .expect("PNG should encode");
+    let path = temp_path("png");
+    fs::write(&path, &bytes).unwrap();
+
+    let document = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect).unwrap();
+    let frame = document.frame_image(0).expect("one frame");
+    let pixel = frame.bgra();
+    let ignored = ImageDocument::load_with(&path, ColorSpaceMode::Disabled).unwrap();
+    let ignored = ignored.frame_image(0).expect("one frame").bgra()[2];
+    let _ = fs::remove_file(path);
+
+    assert!(
+        (6..=14).contains(&pixel[2]),
+        "a gray 2.2 profile must darken 20 to ~10, got R={}",
+        pixel[2]
+    );
+    assert_eq!(
+        [pixel[0], pixel[1], pixel[2]],
+        [pixel[2], pixel[2], pixel[2]],
+        "the tone map must keep the channels neutral"
+    );
+    assert_eq!(ignored, 20, "Disabled must ignore the gray profile");
 }
 
 #[test]

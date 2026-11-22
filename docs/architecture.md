@@ -123,6 +123,13 @@ Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG）、JPEG 质量与�
 对话框里显示目标路径：默认上次使用的目录（首次为 Downloads），点 Choose… 走平台保存面板
 （macOS 为 `NSSavePanel`，按所选扩展名过滤）改选。确认后直接写入该路径；目标已存在时
 先弹应用内替换确认。编码与缩放由 `exporter.rs` 完成并放到后台 executor；写入前统一扩展名。
+像素由 `windows::export_pixels` 准备：源文件带 RGB profile（含 sRGB）时，先用
+`ImageDocument::load_source_space` 重新解码、重放旋转，再缩放并写回原 profile —— 工作色域的
+像素已经丢掉了色域外的颜色，直接导出会把广色域永久压窄。未标记文件同样重解码，只是不写标签。
+macOS 上工作色域是 P3，这一步对 sRGB 文件同样必要，否则导出会把普通 sRGB 图静默升级成 P3；
+Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素（少一次全分辨率解码）。灰度 / CMYK / 动画 / 内存来源回退到 `full_resolution` 的工作色域
+像素，此时标签取 `working_space_icc()`（灰度源已由解码器展开成 RGB，原灰阶 profile 不再描述
+这些字节）。
 下载目录由 `platform::AppPaths::downloads_dir()` 解析（Windows 走 Known Folder API，
 Linux 读 XDG `user-dirs.dirs`，macOS 为 `~/Downloads`）。
 
@@ -245,13 +252,22 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   **不要**只给 CAMetalLayer 标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
   格式覆盖：JPEG/PNG/WebP/TIFF 从容器读 ICC，HEIC 由解码器给出，JXL/JP2 走
   `ImageDecoder::icc_profile`，AVIF 读 `colr` box；SVG 按 sRGB 栅格化，不参与转换。
+  模式语义：`Disabled`（qView 的「禁用」）忽略内嵌 profile、把文件当 sRGB，但仍转到工作色域
+  ——surface 只有一种标记，不转换会让 sRGB 值在 P3 层上偏色；`AutoDetect` 使用内嵌 profile。
+  `Srgb` 先经 sRGB 裁剪再进工作色域，`DisplayP3` 在非 macOS 上等同工作色域（即 sRGB）。
+  解析不了的 ICC（损坏、qcms 不支持的 v4 lut 类型）降级为「未标记」，**不**让整张图打不开。
+  源 profile 的 ICC 色彩空间必须是 `RGB `（`color::is_rgb_profile`）：qcms 的 BGRA8 通道只能
+  配 RGB profile，灰度 / CMYK profile 会被按 GrayA8 误读或直接建不出变换。灰度 profile 因此走
+  独立路径：读 `kTRC`（`curv` 的 gamma/table，或 `para` type 0）生成 256 项 LUT，把每个通道的
+  编码值还原成线性光后按 sRGB 曲线重编码（Display P3 与 sRGB 共用该传递函数）；曲线类型不认识
+  时退回「未标记」。CMYK 没有 LUT 路径，按未标记处理。
 - **覆盖保存不回写工作色域**：显示文档的像素在工作色域里（`ColorSpaceMode::Srgb` 模式还会先裁剪），
   直接保存会把广色域原图压成 sRGB。裁剪窗口因此记住 `applied_area`，覆盖时用
   `ImageDocument::load_source_space`（`ColorHandling::Preserve`，不建任何 ICC 变换）重新解码，
-  重放同一旋转与选区，再用 `embedded_profile` 读到的原 ICC 编码。源文件未标记、是 sRGB，或
-  ICC 头里的色彩空间不是 `RGB `（灰度/CMYK 解码后已变 RGB）时跳过这次重解码，退回工作色域 +
-  `working_space_icc()`。**不要**改成「把工作色域像素转回原 profile」：那只是把已裁剪的颜色
-  换个编码，原值已经丢了。
+  重放同一旋转与选区，再用 `embedded_profile` 读到的原 ICC 编码。sRGB 与未标记文件也走这条路径
+  （后者不写标签），否则 macOS 上会把普通 sRGB 文件改写成 P3 文件。只有 ICC 头里的色彩空间不是
+  `RGB `（灰度/CMYK 解码后已变 RGB）、选区未知、重解码失败时才退回工作色域 + `working_space_icc()`。
+  **不要**改成「把工作色域像素转回原 profile」：那只是把已裁剪的颜色换个编码，原值已经丢了。
 - **缩略图解码**：侧边栏与引导页最近文件的缩略图走 `ImageDocument::load_thumbnail`，
   预算由 `thumbnail_budget(device_edge)` 给出（4× 边长，给 Cover 裁切留余量；40 px 磁贴
   在 2x 屏上是 320×320）。JPEG 走 DCT 缩放、非隔行 PNG 走行流式，和不存在的「整图解码再缩到

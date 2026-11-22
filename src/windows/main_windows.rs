@@ -74,7 +74,7 @@ pub fn remember_dialog_directory(cx: &mut App, path: &std::path::Path) {
 pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     let state = cx.global::<AppState>();
     if let Some(view) = state.windows.active_main.clone()
-        && entity_is_alive(&view, cx)
+        && entity_is_alive(&view)
     {
         return Some(view);
     }
@@ -83,7 +83,7 @@ pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
         .main_windows
         .iter()
         .rev()
-        .find(|view| entity_is_alive(view, cx))
+        .find(|view| entity_is_alive(view))
         .cloned()
 }
 
@@ -140,13 +140,26 @@ pub fn clear_dialog_blockers(cx: &mut App) {
     republish_menu_state(cx);
 }
 
+/// Refresh the command flags that dialog and crop state drive, then rebuild
+/// the native menus.
+///
+/// Only `crop_active`, `crop_review` and `dialog_active` can change here, and
+/// all three live in `AppState`, so the snapshot is refreshed without touching
+/// the main window. That matters: callers include action listeners running
+/// inside `MainWindow::update` (opening a dialog or the crop window), and
+/// reading or updating that entity again would trip GPUI's double-lease panic.
 fn republish_menu_state(cx: &mut App) {
-    match active_main_view(cx) {
-        Some(main) => {
-            main.update(cx, |main, cx| main.publish_menu_state(cx));
-        }
-        None => refresh_menus(cx),
+    {
+        let state = cx.global_mut::<AppState>();
+        let dialog_active = !state.ui.blocking_dialogs.is_empty();
+        let crop_active = state.ui.crop_active;
+        let crop_review = state.ui.crop_review;
+        let commands = &mut state.ui.commands;
+        commands.dialog_active = dialog_active;
+        commands.crop_active = crop_active;
+        commands.crop_review = crop_review;
     }
+    app_menu::install(cx);
 }
 
 /// Open a recent file in a window that has no image yet, matching qView's
@@ -175,7 +188,7 @@ pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
         .main_windows
         .clone()
         .into_iter()
-        .filter(|view| entity_is_alive(view, cx))
+        .filter(entity_is_alive)
         .find(|view| {
             view.downgrade()
                 .read_with(cx, |main, _| !main.has_image())
@@ -186,16 +199,19 @@ pub fn empty_main_view(cx: &App) -> Option<Entity<MainWindow>> {
 pub fn aim_main_view(cx: &App) -> Option<Entity<MainWindow>> {
     empty_main_view(cx).or_else(|| active_main_view(cx))
 }
-pub fn entity_is_alive(view: &Entity<MainWindow>, cx: &App) -> bool {
-    view.downgrade().read_with(cx, |_, _| ()).is_ok()
+/// Whether the entity still exists.
+///
+/// Uses `upgrade` instead of a read lease: this is called from contexts that
+/// already hold the main window (action listeners run inside
+/// `MainWindow::update`), and leasing it again panics. Existence checking does
+/// not need to run any code against the entity.
+pub fn entity_is_alive(view: &Entity<MainWindow>) -> bool {
+    view.downgrade().upgrade().is_some()
 }
 /// Drop references to closed main windows and repair `active_main`.
 pub fn prune_main_windows(cx: &mut App) {
     let windows = cx.global::<AppState>().windows.main_windows.clone();
-    let alive: Vec<Entity<MainWindow>> = windows
-        .into_iter()
-        .filter(|view| view.downgrade().read_with(cx, |_, _| ()).is_ok())
-        .collect();
+    let alive: Vec<Entity<MainWindow>> = windows.into_iter().filter(entity_is_alive).collect();
     let alive_ids: Vec<_> = alive.iter().map(|view| view.entity_id()).collect();
     let alive_owners: std::collections::HashSet<u64> =
         alive_ids.iter().map(|id| id.as_u64()).collect();
@@ -233,7 +249,7 @@ pub fn focus_main_window(cx: &mut App, index: usize) {
         .main_windows
         .get(index)
         .cloned()
-        .filter(|view| entity_is_alive(view, cx));
+        .filter(entity_is_alive);
     let Some(target) = target else {
         return;
     };

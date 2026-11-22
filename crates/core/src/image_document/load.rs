@@ -22,20 +22,60 @@ enum ColorHandling {
     Preserve,
 }
 
-/// ICC steps for one decode; `Preserve` leaves the encoded values untouched.
-fn color_steps(
+/// What to do with the source profile for one decode.
+enum ColorPlan {
+    /// ICC transforms to run over the BGRA buffer.
+    Steps(Vec<PipelineStep>),
+    /// A grayscale profile: the value of every channel goes through this
+    /// 256-entry tone map (see `gray_lut_for`). Boxed because the LUT would
+    /// otherwise make this variant far larger than the common one.
+    Gray(Box<[u8; 256]>),
+}
+
+impl ColorPlan {
+    fn steps(&self) -> &[PipelineStep] {
+        match self {
+            Self::Steps(steps) => steps,
+            // Animations never carry a grayscale profile in practice; if one
+            // does, showing its encoded values beats converting only some
+            // frames.
+            Self::Gray(_) => &[],
+        }
+    }
+}
+
+/// Plan the colour conversion for one decode; `Preserve` leaves the encoded
+/// values untouched.
+fn color_plan(
     icc: Option<&[u8]>,
     mode: ColorSpaceMode,
     color: ColorHandling,
-) -> Result<Vec<PipelineStep>, ImageError> {
-    match color {
-        ColorHandling::Convert => resolve_color_pipeline(icc, mode),
-        ColorHandling::Preserve => Ok(Vec::new()),
+) -> Result<ColorPlan, ImageError> {
+    if color == ColorHandling::Preserve {
+        return Ok(ColorPlan::Steps(Vec::new()));
+    }
+    if let Some(lut) = gray_lut_for(icc, mode) {
+        return Ok(ColorPlan::Gray(Box::new(lut)));
+    }
+    Ok(ColorPlan::Steps(resolve_color_pipeline(icc, mode)?))
+}
+
+/// Run a plan over decoded frames that have not been wrapped in a
+/// `RenderImage` yet.
+fn apply_color_plan(frames: &mut [DecodedFrame], plan: &ColorPlan) -> Result<(), ImageError> {
+    match plan {
+        ColorPlan::Steps(steps) => apply_color_pipeline_decoded(frames, steps),
+        ColorPlan::Gray(lut) => {
+            for frame in frames.iter_mut() {
+                apply_gray_lut(frame.bgra_mut(), lut);
+            }
+            Ok(())
+        }
     }
 }
 
 impl ImageDocument {
-    /// Decode an image with color conversion disabled.
+    /// Decode an image while ignoring its embedded profile.
     pub fn load(path: &Path) -> Result<Self, ImageError> {
         Self::load_with(path, ColorSpaceMode::Disabled)
     }
@@ -254,8 +294,8 @@ impl ImageDocument {
         if is_heic(path) {
             let (mut frames, icc) = decode_heic(bytes)?;
             let icc = readable_icc(icc);
-            let steps = color_steps(icc.as_deref(), mode, color)?;
-            apply_color_pipeline_decoded(&mut frames, &steps)?;
+            let plan = color_plan(icc.as_deref(), mode, color)?;
+            apply_color_plan(&mut frames, &plan)?;
             return finish_single_frame(
                 path,
                 name,
@@ -269,8 +309,8 @@ impl ImageDocument {
         if is_avif(path) {
             let (mut frames, icc) = decode_avif(bytes)?;
             let icc = readable_icc(icc);
-            let steps = color_steps(icc.as_deref(), mode, color)?;
-            apply_color_pipeline_decoded(&mut frames, &steps)?;
+            let plan = color_plan(icc.as_deref(), mode, color)?;
+            apply_color_plan(&mut frames, &plan)?;
             return finish_single_frame(
                 path,
                 name,
@@ -286,8 +326,8 @@ impl ImageDocument {
             // decoder trait; JXL always returns one (its rendered profile).
             let (mut frames, icc) = decode_hooked(bytes)?;
             let icc = readable_icc(icc);
-            let steps = color_steps(icc.as_deref(), mode, color)?;
-            apply_color_pipeline_decoded(&mut frames, &steps)?;
+            let plan = color_plan(icc.as_deref(), mode, color)?;
+            apply_color_plan(&mut frames, &plan)?;
             return finish_single_frame(
                 path,
                 name,
@@ -323,7 +363,7 @@ impl ImageDocument {
         let format =
             image::guess_format(bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
         let icc = embedded_icc(bytes, format);
-        let pipeline = color_steps(icc.as_deref(), mode, color)?;
+        let plan = color_plan(icc.as_deref(), mode, color)?;
 
         // Large JPEGs can decode at a reduced DCT size; this avoids the peak
         // allocation of decoding the full image before downscaling.
@@ -331,7 +371,7 @@ impl ImageDocument {
             && format == ImageFormat::Jpeg
             && let Some(mut frames) = decode_jpeg_scaled(bytes, scaled_budget)
         {
-            apply_color_pipeline_decoded(&mut frames, &pipeline)?;
+            apply_color_plan(&mut frames, &plan)?;
             let (width, height) = frames[0].dimensions();
             let full_dimensions = (meta.width, meta.height);
             meta.format = format;
@@ -355,7 +395,7 @@ impl ImageDocument {
             && !is_apng(bytes)
             && let Some(mut frames) = png_stream::decode_png_scaled(bytes, scaled_budget)
         {
-            apply_color_pipeline_decoded(&mut frames, &pipeline)?;
+            apply_color_plan(&mut frames, &plan)?;
             let (width, height) = frames[0].dimensions();
             let full_dimensions = (meta.width, meta.height);
             meta.format = format;
@@ -406,7 +446,7 @@ impl ImageDocument {
                         bytes,
                         format,
                         crate::animation::WINDOW.min(frame_count),
-                        &pipeline,
+                        plan.steps(),
                     )?;
                     meta.format = format;
                     meta.width = info.width;
@@ -416,7 +456,7 @@ impl ImageDocument {
                     let lazy = LazyAnimation::new(
                         Arc::<[u8]>::from(bytes),
                         format,
-                        make_frame_processor(pipeline.clone()),
+                        make_frame_processor(plan.steps().to_vec()),
                         frame_count as u32,
                         seed,
                     );
@@ -431,7 +471,7 @@ impl ImageDocument {
                 }
             }
 
-            let scan = scan_image_animation(bytes, format, lazy_threshold, &pipeline)?;
+            let scan = scan_image_animation(bytes, format, lazy_threshold, plan.steps())?;
             let (width, height) = (scan.width, scan.height);
             let frame_count = scan.frame_count;
             let decoded_bytes = (width as u64)
@@ -458,7 +498,7 @@ impl ImageDocument {
                 let lazy = LazyAnimation::new(
                     Arc::<[u8]>::from(bytes),
                     format,
-                    make_frame_processor(pipeline.clone()),
+                    make_frame_processor(plan.steps().to_vec()),
                     frame_count as u32,
                     scan.frames,
                 );
@@ -508,7 +548,7 @@ impl ImageDocument {
                 let mut frame = compose_apng_frame(bytes, &source, &control, &mut canvas)?;
                 // Composed frames are RGBA; qcms expects BGRA.
                 swap_rgba_to_bgra(frame.buffer_mut());
-                apply_pipeline_to_buffer(&pipeline, frame.buffer_mut().as_mut());
+                apply_pipeline_to_buffer(plan.steps(), frame.buffer_mut().as_mut());
                 frames.push(frame);
             }
 
@@ -522,7 +562,7 @@ impl ImageDocument {
                 let lazy = LazyAnimation::new(
                     Arc::<[u8]>::from(bytes),
                     format,
-                    make_frame_processor(pipeline.clone()),
+                    make_frame_processor(plan.steps().to_vec()),
                     frame_count as u32,
                     frames,
                 );
@@ -546,7 +586,7 @@ impl ImageDocument {
         }
 
         let mut frames = decode_static(bytes, format)?;
-        apply_color_pipeline_decoded(&mut frames, &pipeline)?;
+        apply_color_plan(&mut frames, &plan)?;
         let Some(first) = frames.first() else {
             return Err("image contained no frames".to_string().into());
         };

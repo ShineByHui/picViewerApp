@@ -766,3 +766,62 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The main window's own `SaveImageAs` listener runs inside
+/// `MainWindow::update`. Opening the dialog marks it as a keyboard blocker,
+/// which republishes the menu for the active main window — reading that same
+/// entity again while the listener still holds it. GPUI aborts on the second
+/// lease, so this path never reached the dialog before the menu publish was
+/// deferred.
+#[gpui::test]
+async fn save_image_as_from_the_main_window_opens_the_export_dialog(cx: &mut TestAppContext) {
+    let dir = temp_dir("save-as-action");
+    let path = dir.join("shot.png");
+    write_png(&path, [180, 60, 60, 255]);
+
+    // SAFETY: set before this app's state is initialised, matching the other
+    // UI tests; the test binary owns the environment for its own app.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, path.clone());
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::SaveImageAs);
+    cx.run_until_parked();
+
+    let (window, cached) = cx.update(|cx| {
+        let state = cx.global::<picviewer::app_state::AppState>();
+        (
+            state.ui.dialogs.export.window,
+            state.ui.dialogs.export.view.clone(),
+        )
+    });
+    assert!(
+        window.is_some(),
+        "Save Image As should open the export dialog"
+    );
+    assert!(
+        cached.is_some(),
+        "the export view should be cached for reuse"
+    );
+    assert_eq!(
+        app_menu_disabled(cx, "SaveImageAs"),
+        Some(true),
+        "the dialog should block viewer commands while it owns the keyboard"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -549,17 +549,16 @@ mod tests {
         let dir = temp_dir("atomic-readonly");
         let path = dir.join("locked.png");
         std::fs::write(&path, b"old").unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        let original = std::fs::metadata(&path).unwrap().permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&path, locked).unwrap();
 
         let error = write_atomic(&path, b"new").unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
 
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_readonly(false);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        std::fs::set_permissions(&path, original).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -33,7 +33,22 @@ impl MainWindow {
             // matters at 40 MP.
             let rgba = document.frame_rgba(frame)?;
             let dib = crate::platform::clipboard_dib(&rgba);
-            Some((encode_png(&rgba)?, dib))
+            // The pixels are in the working space (Display P3 on macOS), so the
+            // clipboard PNG must carry the matching ICC or the receiving app
+            // reads P3 numbers as sRGB and every colour shifts. Reuse the
+            // export encoder for exactly the same tagging as "Save Image As";
+            // on Windows/Linux the working space is sRGB and no profile is
+            // written.
+            let png = crate::exporter::encode_rgba(
+                &rgba,
+                crate::exporter::ExportOptions {
+                    format: image::ImageFormat::Png,
+                    icc: crate::image_document::working_space_icc(),
+                    ..Default::default()
+                },
+            )
+            .ok()?;
+            Some((png, dib))
         });
         cx.spawn(async move |this, cx| {
             let encoded = task.await;
@@ -119,23 +134,6 @@ impl MainWindow {
             crate::windows::open_url(cx, url);
         }
     }
-}
-
-/// Encode an RGBA frame as PNG without copying the pixels first.
-fn encode_png(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
-    use image::ImageEncoder as _;
-
-    let (width, height) = rgba.dimensions();
-    let mut png = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut png)
-        .write_image(
-            rgba.as_raw(),
-            width,
-            height,
-            image::ExtendedColorType::Rgba8,
-        )
-        .ok()?;
-    Some(png)
 }
 
 /// Clipboard entries that let other applications paste the file itself.

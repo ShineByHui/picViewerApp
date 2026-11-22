@@ -35,7 +35,7 @@ enum OverwriteError {
 /// re-decodes the file untouched and replays the same rotation and crop
 /// rectangle, so the encoded values stay as the original.
 ///
-/// Returns `None` when there is nothing to preserve (untagged or sRGB source),
+/// Returns `None` when there is nothing to preserve (grayscale/CMYK source),
 /// when the crop rectangle is unknown, or when the re-decode fails; the caller
 /// then falls back to the working-space pixels it already holds.
 fn source_space_crop(
@@ -43,17 +43,25 @@ fn source_space_crop(
     rotation: u16,
     area: Option<crate::image_document::CropArea>,
 ) -> Option<(image::RgbaImage, Option<Vec<u8>>)> {
-    let icc = crate::image_document::embedded_profile(path)?;
+    let icc = crate::image_document::embedded_profile(path);
     // Grayscale/CMYK sources are decoded into RGB, so their profile no longer
-    // describes the bytes; an sRGB tag needs no preservation either.
-    if !crate::image_document::is_rgb_profile(&icc) || crate::image_document::is_srgb_profile(&icc)
-    {
+    // describes the bytes; nothing about the source encoding can be kept.
+    if !crate::image_document::can_preserve_source_space(icc.as_deref()) {
+        return None;
+    }
+    // sRGB and untagged files need the extra decode only when the working
+    // space is wider than sRGB (macOS); elsewhere the document already holds
+    // the source's own values.
+    let source_is_srgb = icc
+        .as_deref()
+        .is_none_or(crate::image_document::is_srgb_profile);
+    if source_is_srgb && crate::image_document::working_profile().name == "sRGB" {
         return None;
     }
     let area = area?;
     let document = crate::image_document::ImageDocument::load_source_space(path).ok()?;
     let document = document.rotated(rotation).ok()?.cropped(area).ok()?;
-    Some((document.frame_rgba(0)?, Some(icc)))
+    Some((document.frame_rgba(0)?, icc))
 }
 
 impl CropWindow {

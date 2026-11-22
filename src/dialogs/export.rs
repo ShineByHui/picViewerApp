@@ -399,8 +399,8 @@ impl ExportDialog {
             format,
             quality,
             scale_percent: self.scale.clamp(10, 400) as u32,
-            // Pixels live in the window working space; tag the file so other
-            // viewers don't read Display P3 values as sRGB.
+            // Fallback tag for working-space pixels; `start_export` replaces
+            // this when it can keep the source file's own colour space.
             icc: crate::image_document::working_space_icc(),
         };
         let target = self.target_path(format);

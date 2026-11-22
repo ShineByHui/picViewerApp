@@ -726,3 +726,127 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// An export must keep the source file's own colour space, the same way
+/// save-in-place does. The working-space pixels were already clipped during
+/// decode, so writing them back would permanently narrow a wide-gamut file even
+/// though the viewer looked correct.
+#[gpui::test]
+async fn export_keeps_the_source_colour_space(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("export-colour");
+    let path = dir.join("tagged.png");
+    let icc = linear_icc();
+    let source = ImageBuffer::from_pixel(64, 48, Rgba([128u8, 128, 128, 255]));
+    let bytes = picviewer::exporter::encode_rgba(
+        &source,
+        picviewer::exporter::ExportOptions {
+            format: image::ImageFormat::Png,
+            icc: Some(icc.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("tagged PNG should encode");
+    std::fs::write(&path, &bytes).unwrap();
+    init_app(cx, &dir);
+
+    // The viewer converts into the working space, where mid-gray reads ~187.
+    let document = picviewer::image_document::ImageDocument::load_with(
+        &path,
+        picviewer::image_document::ColorSpaceMode::AutoDetect,
+    )
+    .unwrap();
+    let working = document.frame_rgba(0).expect("one frame");
+    assert!(
+        working.get_pixel(0, 0).0[0] > 160,
+        "the working-space copy should already be lifted"
+    );
+
+    let out = dir.join("out.png");
+    cx.update(|cx| {
+        picviewer::windows::start_export(
+            cx,
+            document,
+            0,
+            out.clone(),
+            picviewer::exporter::ExportOptions {
+                format: image::ImageFormat::Png,
+                icc: picviewer::image_document::working_space_icc(),
+                ..Default::default()
+            },
+            0,
+            Some(path.clone()),
+            None,
+        );
+    });
+    wait_until(cx, |_| out.exists());
+
+    // Exported pixels keep the file's own values...
+    let written = image::open(&out).expect("read back the export").to_rgba8();
+    assert_eq!(
+        written.get_pixel(0, 0).0,
+        [128, 128, 128, 255],
+        "export must not bake the working-space conversion back into the file"
+    );
+    // ...and its profile, so those values stay meaningful.
+    assert_eq!(
+        picviewer::image_document::embedded_profile(&out),
+        Some(icc),
+        "the source profile should travel with the exported file"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An sRGB/untagged source must stay that way. Re-encoding the working-space
+/// pixels would turn it into a Display P3 file on macOS even though the colours
+/// look the same there, which changes what every other application sees.
+#[gpui::test]
+async fn export_keeps_an_untagged_file_untagged(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("export-untagged");
+    let path = dir.join("plain.png");
+    ImageBuffer::from_pixel(64, 48, Rgba([90u8, 120, 150, 255]))
+        .save(&path)
+        .unwrap();
+    init_app(cx, &dir);
+
+    let document = picviewer::image_document::ImageDocument::load_with(
+        &path,
+        picviewer::image_document::ColorSpaceMode::AutoDetect,
+    )
+    .unwrap();
+
+    let out = dir.join("copy.png");
+    cx.update(|cx| {
+        picviewer::windows::start_export(
+            cx,
+            document,
+            0,
+            out.clone(),
+            picviewer::exporter::ExportOptions {
+                format: image::ImageFormat::Png,
+                icc: picviewer::image_document::working_space_icc(),
+                ..Default::default()
+            },
+            0,
+            Some(path.clone()),
+            None,
+        );
+    });
+    wait_until(cx, |_| out.exists());
+
+    let written = image::open(&out).expect("read back the export").to_rgba8();
+    assert_eq!(
+        written.get_pixel(0, 0).0,
+        [90, 120, 150, 255],
+        "an untagged source must keep its encoded values"
+    );
+    assert_eq!(
+        picviewer::image_document::embedded_profile(&out),
+        None,
+        "an untagged source must stay untagged instead of becoming P3"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

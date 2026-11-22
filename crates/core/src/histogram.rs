@@ -165,7 +165,7 @@ mod tests {
         let columns = fold(&bins, 64);
         assert_eq!(columns.len(), 64);
         assert_eq!(columns.iter().sum::<u32>(), total);
-        assert_eq!(columns[0], 0 + 1 + 2 + 3);
+        assert_eq!(columns[0], 1 + 2 + 3);
     }
 
     #[test]

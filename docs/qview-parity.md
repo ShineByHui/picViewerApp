@@ -55,7 +55,10 @@
   （png/jpg，其余回退 PNG），JPEG 质量默认沿用上次使用的值（首次 92），并显示目标
   路径（首次使用为用户 Downloads，之后沿用上次选定/使用过的目录，可点 Choose… 改选）；
   动画导出当前帧；后台编码不阻塞界面；同名覆盖由应用内确认框二次确认；
-  非 sRGB 工作空间（macOS Display P3）会把 ICC 写入导出文件，避免被当作 sRGB 解读。
+  静态图默认保留源文件的色彩空间：源文件带 RGB 且非 sRGB 的 profile 时，导出在后台按源编码
+  重新解码（跳过 ICC 变换），重放旋转与缩放后写回原 profile，超出工作色域的颜色不再丢失。
+  未标记 / sRGB / 灰度 / CMYK profile / 动画 / 内存来源（剪贴板、URL）回退到工作色域，
+  此时 macOS（Display P3）写入工作 ICC，避免被当作 sRGB 解读，Windows/Linux 不写标签。
   Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；
@@ -196,13 +199,26 @@
   （此前 Windows/Linux 上目标 profile 解析为 `None`，整条管线空转，广色域图片被当 sRGB 显示）。
   JXL/JP2 经 `ImageDecoder::icc_profile` 读取容器 profile（JXL 总是返回其渲染 profile），
   AVIF 读 `colr` box 的 ICC；这三类若 profile 无法解析会退化为「未标记」而不是加载失败。
+  PNG/JPEG 等严格路径遇到无法解析的 ICC 同样降级为「未标记」并记日志，不再让整张图打不开。
+  「禁用」是 qView 的语义：忽略内嵌 profile、把文件当 sRGB，但仍转到工作色域（surface 只有一种
+  标记，不转换会让 sRGB 值在 macOS 的 P3 层上偏色）；「自动检测」才使用内嵌 profile。
+  灰度 profile 走独立路径：读 `kTRC`（`curv` 的 gamma/table、`para` type 0）生成 256 项 LUT，
+  按源曲线还原线性光后用 sRGB 曲线重编码，Gray Gamma 2.2 / 1.8 的中间调不再被当成 sRGB。
+  曲线类型不认识时退回「未标记」。CMYK 解码后已是 RGB，原 profile 不再描述字节，仍按「未标记」。
   SVG 不走色彩管线，按 sRGB 栅格化。
+- 复制到剪贴板：先写原文件路径，再异步补一份位图。位图 PNG 复用导出编码器并带工作色域 ICC
+  （macOS 为 Display P3；Windows/Linux 是 sRGB，不写标签），所以接收方按标签解释不会偏色；
+  Windows 额外写的 CF_DIB 是 sRGB 原值。只给路径不能满足旋转、当前动画帧与无文件来源的图片。
 - 覆盖保存的色域：显示用文档始终在工作色域（macOS P3，其他 sRGB），但覆盖保存不复用这份像素。
   `ImageDocument::load_source_space` 重新解码且不施加 ICC 变换，裁剪窗口用 `applied_area` 重放同一
   旋转与选区，编码时写入原文件 ICC（`embedded_profile` 读文件头）——因此裁剪一张 Adobe RGB / ProPhoto
-  原图不会把它压成 sRGB，像素值也保持不变。源文件未标记、本身是 sRGB 或 profile 不是 RGB（灰度/CMYK）
-  时没有可保留的色域，退回工作色域路径（macOS 写 P3 ICC，其他平台不写标签）。代价是这类文件覆盖时
-  多一次全分辨率解码，在后台 Preparing 阶段完成。
+  原图不会把它压成 sRGB，像素值也保持不变。工作色域宽于 sRGB 的平台（macOS）上，sRGB 与未标记
+  文件同样走这条路径（未标记就不写标签），否则一张普通 sRGB 文件会被静默改写成 P3 文件；
+  Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素。只有源 profile 不是 RGB（灰度/CMYK）、
+  选区未知或重解码失败时，退回工作色域路径（macOS 写 P3 ICC，其他平台不写标签）。代价是这类文件
+  覆盖时多一次全分辨率解码，在后台 Preparing 阶段完成。Save Image As 复用同一机制
+  （`windows::export_pixels` 优先 `load_source_space`），区别是导出还要重放缩放百分比，
+  且动画图统一回退工作色域以免逐帧重解码。
 - i18n：简/繁中文已补齐代码引用的界面文案；de/ja/fr/es/ru/pt_BR 已补菜单、设置、引导页、属性面板与裁剪窗口的 72 条词条，其余错误提示与技术文案仍回退英文；语言在 Apply/OK 后即时生效。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单经 AccessKit 进入辅助功能树（VoiceOver 可读可激活），但不是原生 NSMenu；

@@ -23,12 +23,13 @@ pub fn use_srgb_working_space() {
 /// `colorspaceconversion` setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorSpaceMode {
-    /// Keep the source profile's colors; they are still converted into the
-    /// window's working space because a GPU texture cannot carry a per-image
-    /// profile (Qt lets the compositor do the equivalent conversion).
+    /// Ignore the embedded profile and treat the file as sRGB, mirroring
+    /// qView's "Disabled" setting: the profile is not trusted, but the pixels
+    /// are still moved into the window's working space because a GPU texture
+    /// cannot carry a per-image profile.
     Disabled,
-    /// Convert into the window's working space (Display P3 on macOS, sRGB
-    /// elsewhere).
+    /// Convert into the window's working space using the embedded profile
+    /// (Display P3 on macOS, sRGB elsewhere).
     AutoDetect,
     /// Clip to sRGB first, then convert into the working space.
     Srgb,
@@ -150,9 +151,162 @@ pub fn is_srgb_profile(icc: &[u8]) -> bool {
 ///
 /// The ICC header's data colour space signature sits at offset 16. Grayscale
 /// and CMYK sources are decoded into RGB, so re-embedding their profile would
-/// mislabel the bytes — save-in-place must not do that.
+/// mislabel the bytes — save-in-place must not do that. The display pipeline
+/// uses the same check as a guard: qcms would need Gray8/CMYK input for those
+/// profiles, and a BGRA8 buffer fed to them is either misread or rejected.
 pub fn is_rgb_profile(icc: &[u8]) -> bool {
     icc.get(16..20) == Some(b"RGB ")
+}
+
+/// Whether the profile describes grayscale data.
+///
+/// qcms cannot turn a Gray8 buffer into the BGRA8 the window expects, so gray
+/// profiles take a separate path: their tone curve is applied directly (see
+/// [`gray_lut_for`]). Accepting them here keeps a Gray Gamma 2.2 file from
+/// being displayed with the sRGB curve, which lifts the midtones.
+pub fn is_gray_profile(icc: &[u8]) -> bool {
+    icc.get(16..20) == Some(b"GRAY")
+}
+
+/// Whether a file's own encoding can be written back on save/export.
+///
+/// Untagged files qualify: their bytes are still the source values, so writing
+/// them back unchanged is the most faithful result. Only a non-RGB profile
+/// disqualifies a file — the decode produced RGB, so the old profile no longer
+/// describes those bytes and re-embedding it would mislabel them.
+pub fn can_preserve_source_space(icc: Option<&[u8]>) -> bool {
+    icc.is_none_or(is_rgb_profile)
+}
+
+/// Build the 256-entry tone map for a grayscale source profile.
+///
+/// The decoded buffer is already RGB, but all three channels carry the file's
+/// gray value. Re-encoding that value through the profile's `kTRC` and then
+/// through the sRGB curve puts it in the window's working space (Display P3
+/// shares the sRGB transfer function). `None` means "nothing to apply": the
+/// mode ignores profiles, the profile is not grayscale, or its curve type is
+/// one this parser does not know — in which case the file keeps its old
+/// untagged behaviour instead of being converted with a guessed curve.
+pub(super) fn gray_lut_for(icc: Option<&[u8]>, mode: ColorSpaceMode) -> Option<[u8; 256]> {
+    if mode == ColorSpaceMode::Disabled {
+        return None;
+    }
+    let icc = icc.filter(|icc| is_gray_profile(icc))?;
+    let curve = gray_tone_curve(icc)?;
+    let mut lut = [0u8; 256];
+    for (value, slot) in lut.iter_mut().enumerate() {
+        *slot = srgb_encode(curve.linear(value as f64 / 255.0));
+    }
+    Some(lut)
+}
+
+/// Apply a gray tone map to a BGRA buffer, keeping alpha untouched.
+pub(super) fn apply_gray_lut(buffer: &mut [u8], lut: &[u8; 256]) {
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        let gray = lut[pixel[2] as usize];
+        pixel[0] = gray;
+        pixel[1] = gray;
+        pixel[2] = gray;
+    }
+}
+
+/// The tone curve of a grayscale ICC profile.
+enum ToneCurve {
+    Gamma(f64),
+    Table(Vec<u16>),
+}
+
+impl ToneCurve {
+    /// Device value in 0..=1 to linear light in 0..=1.
+    fn linear(&self, value: f64) -> f64 {
+        let value = value.clamp(0.0, 1.0);
+        match self {
+            Self::Gamma(gamma) => value.powf(*gamma),
+            Self::Table(table) => {
+                if table.len() < 2 {
+                    return value;
+                }
+                let position = value * (table.len() - 1) as f64;
+                let index = position.floor() as usize;
+                let fraction = position - index as f64;
+                let low = table[index] as f64 / 65535.0;
+                let high = table[(index + 1).min(table.len() - 1)] as f64 / 65535.0;
+                low + (high - low) * fraction
+            }
+        }
+    }
+}
+
+/// Read the `kTRC` tag of a grayscale profile.
+///
+/// Only `curv` (gamma or sampled table) and `para` type 0 (pure gamma) are
+/// understood. The other parametric types combine offsets and gains that have
+/// no equivalent in the sRGB encode below, so they fall back to "untagged".
+fn gray_tone_curve(icc: &[u8]) -> Option<ToneCurve> {
+    let count = u32::from_be_bytes(icc.get(128..132)?.try_into().ok()?) as usize;
+    // A tag table that claims more entries than the profile can hold is
+    // corrupt; refuse it instead of walking out of bounds.
+    let table_end = 132usize.checked_add(count.checked_mul(12)?)?;
+    if table_end > icc.len() {
+        return None;
+    }
+    for index in 0..count {
+        let entry = 132 + index * 12;
+        if icc.get(entry..entry + 4)? != b"kTRC" {
+            continue;
+        }
+        let offset = u32::from_be_bytes(icc.get(entry + 4..entry + 8)?.try_into().ok()?) as usize;
+        let size = u32::from_be_bytes(icc.get(entry + 8..entry + 12)?.try_into().ok()?) as usize;
+        let data = icc.get(offset..offset.checked_add(size)?)?;
+        let kind = data.get(0..4)?;
+        if kind == b"curv" {
+            let values = u32::from_be_bytes(data.get(8..12)?.try_into().ok()?) as usize;
+            return match values {
+                0 => Some(ToneCurve::Gamma(1.0)),
+                1 => {
+                    let fixed = u16::from_be_bytes(data.get(12..14)?.try_into().ok()?);
+                    Some(ToneCurve::Gamma(fixed as f64 / 256.0))
+                }
+                n => {
+                    let table: Vec<u16> = (0..n)
+                        .map(|i| {
+                            let at = 12 + i * 2;
+                            data.get(at..at + 2)
+                                .and_then(|bytes| bytes.try_into().ok())
+                                .map(u16::from_be_bytes)
+                        })
+                        .collect::<Option<_>>()?;
+                    Some(ToneCurve::Table(table))
+                }
+            };
+        }
+        if kind == b"para" {
+            let function = u16::from_be_bytes(data.get(8..10)?.try_into().ok()?);
+            if function != 0 {
+                return None;
+            }
+            let gamma = s15_fixed16(data.get(12..16)?)?;
+            return Some(ToneCurve::Gamma(gamma));
+        }
+        return None;
+    }
+    None
+}
+
+fn s15_fixed16(bytes: &[u8]) -> Option<f64> {
+    let raw = i32::from_be_bytes(bytes.try_into().ok()?);
+    Some(raw as f64 / 65536.0)
+}
+
+/// Encode linear light with the sRGB transfer function.
+fn srgb_encode(linear: f64) -> u8 {
+    let linear = linear.clamp(0.0, 1.0);
+    let encoded = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 /// The sRGB profile the pipeline converts into on sRGB targets.
@@ -222,15 +376,38 @@ pub(super) fn resolve_color_pipeline(
     };
     let srgb = srgb_profile();
     let target_is_srgb = Arc::ptr_eq(&working, &srgb);
-    let (source, source_is_srgb) = match icc {
-        Some(icc) => {
-            let profile = profile_from_icc(icc).ok_or_else(|| {
-                ImageError::from("could not read the embedded ICC profile".to_string())
-                    .or_kind(ImageErrorKind::Color)
-            })?;
-            let is_srgb = profile.is_sRGB();
-            (profile, is_srgb)
-        }
+    // `Disabled` means "do not trust the embedded profile", not "skip the
+    // pipeline": the window surface has a single fixed tag (Display P3 on
+    // macOS), so an sRGB file left unconverted would be read as P3 and shift.
+    // Treating the source as untagged reproduces qView's Disabled behaviour.
+    let icc = if mode == ColorSpaceMode::Disabled {
+        None
+    } else {
+        icc
+    };
+    // Only RGB profiles may drive a BGRA8 transform. qcms needs Gray8 or CMYK
+    // input for the other colour models: handing it BGRA8 makes a Gray profile
+    // read as GrayA8 (shifted pixels) and a CMYK profile fail to build, so
+    // those files are displayed as if they were untagged — which is exactly how
+    // they behaved before the pipeline ran on every platform.
+    let rgb_icc = icc.filter(|icc| is_rgb_profile(icc));
+    let (source, source_is_srgb) = match rgb_icc {
+        Some(icc) => match profile_from_icc(icc) {
+            Some(profile) => {
+                let is_srgb = profile.is_sRGB();
+                (profile, is_srgb)
+            }
+            None => {
+                // A corrupt or unsupported profile must not make the image
+                // unopenable; qView still displays the file. Degrade to
+                // "untagged" and keep the original bytes untouched on disk.
+                crate::log_warn!("ignoring an ICC profile that qcms cannot parse");
+                if target_is_srgb {
+                    return Ok(Vec::new());
+                }
+                (srgb.clone(), true)
+            }
+        },
         None => {
             // Untagged images are treated as sRGB, like qView. Don't ask qcms
             // to classify the system profile: an untagged file is sRGB by
@@ -270,15 +447,22 @@ pub(super) fn embedded_icc(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>>
     }
 }
 
-/// Drop a profile qcms cannot parse.
+/// Drop a profile this pipeline cannot use.
 ///
-/// Formats whose decoder hands us a container profile (JXL/JP2/AVIF) are
+/// Formats whose decoder hands us a container profile (JXL/JP2/AVIF/HEIF) are
 /// filtered through this so a profile qcms does not understand degrades to
 /// "untagged" instead of making the image unopenable. Profiles extracted by
-/// `embedded_icc` keep the strict path: a corrupt PNG/JPEG profile still
-/// fails the load, which is the existing behaviour.
+/// `embedded_icc` keep the strict path: a corrupt PNG/JPEG profile is handled
+/// by [`resolve_color_pipeline`], which also degrades to "untagged". Grayscale
+/// profiles stay as long as their tone curve can be read — they never reach
+/// qcms, so a profile qcms rejects is still usable here.
 pub(super) fn readable_icc(icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
-    icc.filter(|icc| profile_from_icc(icc).is_some())
+    icc.filter(|icc| {
+        if is_gray_profile(icc) {
+            return gray_tone_curve(icc).is_some();
+        }
+        is_rgb_profile(icc) && profile_from_icc(icc).is_some()
+    })
 }
 
 /// Apply a single ICC transform to every frame. Kept for callers that already
@@ -293,15 +477,21 @@ pub fn apply_color_conversion(
     };
     let srgb = srgb_profile();
     let target_is_srgb = Arc::ptr_eq(&target_profile, &srgb);
-    let (source, source_is_srgb) = match icc {
-        Some(icc) => {
-            let profile = profile_from_icc(icc).ok_or_else(|| {
-                ImageError::from("could not read the source ICC profile".to_string())
-                    .or_kind(ImageErrorKind::Color)
-            })?;
-            let is_srgb = profile.is_sRGB();
-            (profile, is_srgb)
-        }
+    let rgb_icc = icc.filter(|icc| is_rgb_profile(icc));
+    let (source, source_is_srgb) = match rgb_icc {
+        Some(icc) => match profile_from_icc(icc) {
+            Some(profile) => {
+                let is_srgb = profile.is_sRGB();
+                (profile, is_srgb)
+            }
+            None => {
+                crate::log_warn!("ignoring an ICC profile that qcms cannot parse");
+                if target_is_srgb {
+                    return Ok(());
+                }
+                (srgb, true)
+            }
+        },
         None => {
             if target_is_srgb {
                 return Ok(());
