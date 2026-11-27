@@ -251,12 +251,37 @@ pub trait FileDialogs: Send + Sync {
     }
 }
 
+/// What a double-click on the application-drawn title bar should do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlebarDoubleClick {
+    /// Leave the window unchanged.
+    Nothing,
+    /// Miniaturize the window.
+    Minimize,
+    /// Toggle the zoomed/maximized state.
+    Zoom,
+}
+
 /// Native window and desktop integration.
 pub trait DesktopShell: Send + Sync {
     /// Keep the active window above normal windows (or release it). Called
     /// while the window is active, so platforms may address the focused
     /// window directly.
     fn set_always_on_top(&self, _on_top: bool) {}
+
+    /// What a double-click on the self-drawn title bar should do. macOS lets
+    /// the user pick minimize / zoom / nothing in System Settings; other
+    /// platforms keep the maximize behavior.
+    fn titlebar_double_click(&self) -> TitlebarDoubleClick {
+        TitlebarDoubleClick::Zoom
+    }
+
+    /// Whether the system asks windows to avoid translucent surfaces
+    /// ("Reduce transparency" / "Increase contrast"). The macOS glass title
+    /// bar turns opaque when true.
+    fn prefers_opaque_surfaces(&self) -> bool {
+        false
+    }
 
     /// Add a file to the platform's recent-documents list (Dock menu, etc.).
     fn note_recent_document(&self, _path: &Path) {}

@@ -12,7 +12,7 @@ use std::{
 
 use super::{
     AppPaths, DesktopShell, FileDialogs, FileManager, IMAGE_EXTENSIONS, Locale, OpenWithApp,
-    OpenWithService, PlatformLabels, SettingsVisibility, Shortcuts, SortName,
+    OpenWithService, PlatformLabels, SettingsVisibility, Shortcuts, SortName, TitlebarDoubleClick,
 };
 use crate::errors::FileOpError;
 
@@ -419,6 +419,32 @@ impl DesktopShell for MacPlatform {
         // NSFloatingWindowLevel keeps the window above normal windows;
         // NSNormalWindowLevel restores the default stacking.
         window.setLevel(if on_top { 3 } else { 0 });
+    }
+    fn titlebar_double_click(&self) -> TitlebarDoubleClick {
+        use objc2_foundation::{NSString, NSUserDefaults};
+
+        let defaults = NSUserDefaults::standardUserDefaults();
+        let key = NSString::from_str("AppleActionOnDoubleClick");
+        let value = defaults.stringForKey(&key);
+        titlebar_double_click_from(value.as_deref().map(|value| value.to_string()).as_deref())
+    }
+    fn prefers_opaque_surfaces(&self) -> bool {
+        use objc2_app_kit::NSWorkspace;
+
+        let workspace = NSWorkspace::sharedWorkspace();
+        workspace.accessibilityDisplayShouldReduceTransparency()
+            || workspace.accessibilityDisplayShouldIncreaseContrast()
+    }
+}
+
+/// Map the `AppleActionOnDoubleClick` preference to a title bar action. The
+/// System Settings values are "Minimize", "Maximize" (shown as Zoom) and
+/// "None"; an absent key uses the system default, which zooms.
+fn titlebar_double_click_from(value: Option<&str>) -> TitlebarDoubleClick {
+    match value {
+        Some(value) if value.eq_ignore_ascii_case("minimize") => TitlebarDoubleClick::Minimize,
+        Some(value) if value.eq_ignore_ascii_case("none") => TitlebarDoubleClick::Nothing,
+        _ => TitlebarDoubleClick::Zoom,
     }
 }
 
@@ -844,6 +870,23 @@ mod tests {
         );
         assert!(!apps.is_empty(), "expected at least one registered handler");
         assert!(apps.iter().all(|app| app.path.exists()));
+    }
+
+    #[test]
+    fn titlebar_double_click_follows_the_system_preference() {
+        assert_eq!(
+            titlebar_double_click_from(Some("Minimize")),
+            TitlebarDoubleClick::Minimize
+        );
+        assert_eq!(
+            titlebar_double_click_from(Some("None")),
+            TitlebarDoubleClick::Nothing
+        );
+        assert_eq!(
+            titlebar_double_click_from(Some("Maximize")),
+            TitlebarDoubleClick::Zoom
+        );
+        assert_eq!(titlebar_double_click_from(None), TitlebarDoubleClick::Zoom);
     }
 
     #[test]

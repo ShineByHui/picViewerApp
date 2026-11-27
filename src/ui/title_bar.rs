@@ -20,6 +20,7 @@ use gpui_kit::{
     SharedString, TitlebarOptions, Window, WindowDecorations, div, point, prelude::*, px, rgb,
 };
 
+use crate::platform::TitlebarDoubleClick;
 use crate::theme::{Palette, icons, lucide};
 
 /// Height of the Wayland title bar strip.
@@ -227,7 +228,14 @@ pub fn render_main(
     // The glass tint stays semi-transparent so the image shows through;
     // elsewhere the bar is a plain opaque surface.
     let bar_bg = if macos {
-        gpui_kit::rgba((tint << 8) | glass_alpha)
+        // "Reduce transparency" / "Increase contrast" wins over the glass tint:
+        // the bar becomes an opaque surface of the same colour.
+        let alpha = if crate::platform::current().prefers_opaque_surfaces() {
+            255
+        } else {
+            glass_alpha
+        };
+        gpui_kit::rgba((tint << 8) | alpha)
     } else {
         rgb(tint)
     };
@@ -321,9 +329,13 @@ fn drag_area(
                 // toggles full screen.
                 cx.stop_propagation();
                 if event.click_count == 2 {
-                    // Non-resizable dialogs ignore the maximize gesture.
+                    // Non-resizable dialogs ignore the title-bar gesture.
                     if allow_zoom {
-                        window.zoom_window();
+                        match crate::platform::current().titlebar_double_click() {
+                            TitlebarDoubleClick::Nothing => {}
+                            TitlebarDoubleClick::Minimize => window.minimize_window(),
+                            TitlebarDoubleClick::Zoom => window.zoom_window(),
+                        }
                     }
                 } else {
                     window.start_window_move();
