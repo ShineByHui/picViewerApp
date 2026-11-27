@@ -66,6 +66,9 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, _cx| {
                 this.reveal_in_finder();
             }))
+            .on_action(cx.listener(|this, _: &CopyPath, _window, cx| {
+                this.copy_current_path(cx);
+            }))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
                 this.zoom_in(window, cx);
             }))

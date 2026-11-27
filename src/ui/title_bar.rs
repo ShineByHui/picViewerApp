@@ -198,7 +198,13 @@ pub fn render(
         // most of the separation, like GNOME's header bar above content.
         .border_b(px(1.))
         .border_color(rgb(palette.separator))
-        .child(drag_area(title.into(), palette, 12., controls.maximize))
+        .child(drag_area(
+            title.into(),
+            palette,
+            12.,
+            controls.maximize,
+            |_, _, _| {},
+        ))
         .child(control_row)
         .into_any_element()
 }
@@ -216,6 +222,7 @@ pub fn render_main(
     actions: MainActions,
     on_slideshow: impl Fn(&mut Window, &mut App) + 'static,
     on_pin: impl Fn(&mut Window, &mut App) + 'static,
+    on_title_menu: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let macos = cfg!(target_os = "macos");
@@ -285,6 +292,7 @@ pub fn render_main(
             palette,
             if macos { MAC_TRAFFIC_LIGHT_INSET } else { 12. },
             true,
+            on_title_menu,
         ))
         .child(action_row);
     if !macos {
@@ -307,12 +315,14 @@ pub fn render_main(
 }
 
 /// The drag-to-move strip carrying the title. Double-click zooms when the
-/// window is resizable; right-click opens the window menu.
+/// window is resizable; secondary-click runs `on_title_menu` (path actions on
+/// the macOS main window), right-click opens the window menu.
 fn drag_area(
     title: SharedString,
     palette: Palette,
     left_pad: f32,
     allow_zoom: bool,
+    on_title_menu: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::Div {
     div()
         .flex()
@@ -337,6 +347,10 @@ fn drag_area(
                             TitlebarDoubleClick::Zoom => window.zoom_window(),
                         }
                     }
+                } else if event.modifiers.secondary(cx) {
+                    // Native macOS apps show the represented document here;
+                    // the self-drawn bar has no proxy icon to click.
+                    on_title_menu(event, window, cx);
                 } else {
                     window.start_window_move();
                 }

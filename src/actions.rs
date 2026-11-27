@@ -21,6 +21,7 @@ gpui_kit::actions!(
         DeletePermanently,
         RestoreFromTrash,
         Copy,
+        CopyPath,
         Paste,
         Rename,
         ZoomIn,

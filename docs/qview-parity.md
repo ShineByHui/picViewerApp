@@ -245,7 +245,8 @@
 - macOS 主窗口标题栏：为在标题栏右端放幻灯片/置顶按钮（GPUI 会隐藏原生 titlebar accessory
   view，原生按钮方案不可行），主窗口改用透明 full-size-content 标题栏 + 自绘栏
   （`app_owns_titlebar_drag`，锁定版 gpui 支持的自绘路径），只保留原生红绿灯。与 qView 的
-  原生标题栏相比：标题左对齐（红绿灯后）、不再显示 proxy icon、双击动作跟随系统
+  原生标题栏相比：标题左对齐（红绿灯后）、不再显示 proxy icon（⌘-点击标题栏弹出
+  「Show in Finder / Copy Path」菜单作为路径操作补偿）、双击动作跟随系统
   `AppleActionOnDoubleClick` 偏好、右键仍弹窗口菜单；对话框保持原生标题栏。「隐藏标题栏」设置
   改为控制自绘栏是否绘制（隐藏后图片铺满到红绿灯下，与原先一致）。置顶实现：macOS
   `NSWindow.setLevel`（floating/normal）并给该窗口的 `collectionBehavior` 加/去

@@ -129,13 +129,64 @@ impl MainWindow {
             entries: self.build_context_menu_entries(cx),
             built_for: self.commands.clone(),
             language: app_state::state(cx).settings().language.clone(),
+            path_menu: false,
         }
+    }
+
+    /// Path actions shown when the title bar is secondary-clicked (⌘-click on
+    /// macOS): the app-drawn bar has no native proxy icon, so this is the
+    /// shortcut to Finder and the path itself.
+    fn title_path_menu_entries(&self) -> Vec<MenuEntry> {
+        let platform = crate::platform::current();
+        let has_file = self.session.file_path().is_some();
+        vec![
+            MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
+                .icon(icons::FOLDER_OPEN)
+                .enabled(has_file),
+            MenuEntry::action("Copy Path", CopyPath)
+                .icon(icons::CONTENT_COPY)
+                .enabled(has_file),
+        ]
+    }
+
+    fn build_title_path_menu_entries(&self) -> Rc<Vec<MenuEntry>> {
+        let mut entries = self.title_path_menu_entries();
+        crate::ui::menu::translate_entries(&mut entries);
+        Rc::new(entries)
+    }
+
+    /// Used by UI tests to assert the title bar path menu without rendering.
+    #[doc(hidden)]
+    pub fn preview_title_path_menu_entries(&self) -> Vec<MenuEntry> {
+        self.title_path_menu_entries()
+    }
+
+    /// Open the title bar path menu at `position`.
+    pub fn open_title_path_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.session.file_path().is_none() {
+            return;
+        }
+        self.chrome.menu_bar = None;
+        self.context_menu = Some(ContextMenuState {
+            position,
+            open_submenu: None,
+            highlight: None,
+            entries: self.build_title_path_menu_entries(),
+            built_for: self.commands.clone(),
+            language: app_state::state(cx).settings().language.clone(),
+            path_menu: true,
+        });
+        cx.notify();
     }
 
     /// Rebuild the open context menu's entries when the command state or the
     /// language changed. Hover and animation frames only move the highlight.
     pub(super) fn refresh_context_menu_entries(&mut self, cx: &mut Context<Self>) {
         let language = app_state::state(cx).settings().language.clone();
+        let path_menu = self
+            .context_menu
+            .as_ref()
+            .is_some_and(|menu| menu.path_menu);
         let stale = self
             .context_menu
             .as_ref()
@@ -143,7 +194,11 @@ impl MainWindow {
         if !stale {
             return;
         }
-        let entries = self.build_context_menu_entries(cx);
+        let entries = if path_menu {
+            self.build_title_path_menu_entries()
+        } else {
+            self.build_context_menu_entries(cx)
+        };
         if let Some(menu) = &mut self.context_menu {
             menu.entries = entries;
             menu.built_for = self.commands.clone();

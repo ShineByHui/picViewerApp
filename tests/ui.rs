@@ -766,3 +766,49 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn title_path_menu_offers_finder_and_copy_path(cx: &mut TestAppContext) {
+    let dir = temp_dir("title-path-menu");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+
+    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
+    // to 1), so nothing else reads the environment while it is being mutated.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, a);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    view.update(cx, |main, cx| {
+        main.open_title_path_menu(gpui_kit::point(px(12.), px(12.)), cx);
+    });
+    assert!(cx.update(|cx| view.read(cx).context_menu_is_open()));
+
+    let entries = cx.update(|cx| {
+        let mut flat = Vec::new();
+        flatten_menu(&view.read(cx).preview_title_path_menu_entries(), &mut flat);
+        flat
+    });
+    assert_eq!(entries.len(), 2, "path menu only carries path actions");
+    assert_eq!(menu_state(&entries, "Copy Path"), Some(true));
+    assert!(
+        entries[0].1,
+        "file actions are enabled while an image is open"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

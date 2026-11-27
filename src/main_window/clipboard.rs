@@ -62,6 +62,18 @@ impl MainWindow {
         .detach();
     }
 
+    /// Path actions for the title bar menu.
+    pub(super) fn copy_current_path(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.session.file_path_owned() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::String(ClipboardString::new(
+                path.display().to_string(),
+            ))],
+        });
+    }
+
     pub(super) fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
             return;

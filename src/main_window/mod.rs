@@ -118,6 +118,9 @@ struct ContextMenuState {
     entries: Rc<Vec<MenuEntry>>,
     built_for: CommandState,
     language: String,
+    /// True for the ⌘-click title bar path menu; its entries are rebuilt from
+    /// the path action list instead of the full viewer menu.
+    path_menu: bool,
 }
 
 impl ContextMenuState {
