@@ -264,10 +264,13 @@ pub enum TitlebarDoubleClick {
 
 /// Native window and desktop integration.
 pub trait DesktopShell: Send + Sync {
-    /// Keep the active window above normal windows (or release it). Called
-    /// while the window is active, so platforms may address the focused
-    /// window directly.
-    fn set_always_on_top(&self, _on_top: bool) {}
+    /// Keep the given window above normal windows (or release it).
+    ///
+    /// `window_token` is an opaque native window/view handle produced by the
+    /// UI layer on platforms where the active-window lookup is not specific
+    /// enough (macOS uses it to address the window whose button was clicked).
+    /// Platforms that cannot use it keep addressing their active window.
+    fn set_always_on_top(&self, _window_token: Option<usize>, _on_top: bool) {}
 
     /// What a double-click on the self-drawn title bar should do. macOS lets
     /// the user pick minimize / zoom / nothing in System Settings; other

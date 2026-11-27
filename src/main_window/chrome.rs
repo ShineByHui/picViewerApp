@@ -68,11 +68,13 @@ impl Default for WindowChrome {
 }
 
 impl MainWindow {
-    /// Flip the window's keep-above state. The platform call addresses the
-    /// active native window, which is this one whenever the action fires.
-    pub(super) fn toggle_always_on_top(&mut self, cx: &mut Context<Self>) {
+    /// Flip the window's keep-above state. The token identifies this window even
+    /// when it is not the key window (the title bar button or a Window-menu
+    /// entry can target a background main window).
+    pub(super) fn toggle_always_on_top(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.always_on_top = !self.always_on_top;
-        crate::platform::current().set_always_on_top(self.always_on_top);
+        crate::platform::current()
+            .set_always_on_top(crate::ui::window::window_token(window), self.always_on_top);
         self.publish_menu_state(cx);
         cx.notify();
     }

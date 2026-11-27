@@ -245,10 +245,12 @@
 - macOS 主窗口标题栏：为在标题栏右端放幻灯片/置顶按钮（GPUI 会隐藏原生 titlebar accessory
   view，原生按钮方案不可行），主窗口改用透明 full-size-content 标题栏 + 自绘栏
   （`app_owns_titlebar_drag`，锁定版 gpui 支持的自绘路径），只保留原生红绿灯。与 qView 的
-  原生标题栏相比：标题左对齐（红绿灯后）、不再显示 proxy icon、双击最大化（不跟随系统
-  「双击标题栏最小化」偏好）、右键仍弹窗口菜单；对话框保持原生标题栏。「隐藏标题栏」设置
+  原生标题栏相比：标题左对齐（红绿灯后）、不再显示 proxy icon、双击动作跟随系统
+  `AppleActionOnDoubleClick` 偏好、右键仍弹窗口菜单；对话框保持原生标题栏。「隐藏标题栏」设置
   改为控制自绘栏是否绘制（隐藏后图片铺满到红绿灯下，与原先一致）。置顶实现：macOS
-  `NSWindow.setLevel`（floating/normal）、Windows `SetWindowPos`（TOPMOST/NOTOPMOST）、
+  `NSWindow.setLevel`（floating/normal）并给该窗口的 `collectionBehavior` 加/去
+  `CanJoinAllSpaces | FullScreenAuxiliary`（跟随所有 Space、浮在其它应用的全屏之上），
+  平台调用携带触发窗口的 NSView token，多窗口下不会误改 key window；Windows `SetWindowPos`（TOPMOST/NOTOPMOST）、
   Linux X11 `_NET_WM_STATE_ABOVE`（Wayland 无通用协议，不生效）。
   macOS 标题栏带玻璃效果：图片铺满整窗、标题栏悬浮其上并以半透明色调（`GLASS_TINT`）
   透出图片颜色；空白画布保持不透明背景色，按图片调整窗口尺寸按整窗高度计算；

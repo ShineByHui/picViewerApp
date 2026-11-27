@@ -405,20 +405,30 @@ impl DesktopShell for MacPlatform {
             }
         }
     }
-    fn set_always_on_top(&self, on_top: bool) {
+    fn set_always_on_top(&self, window_token: Option<usize>, on_top: bool) {
         use objc2::MainThreadMarker;
         use objc2_app_kit::NSApplication;
 
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let app = NSApplication::sharedApplication(mtm);
-        let Some(window) = app.mainWindow().or_else(|| app.keyWindow()) else {
+        let window = window_token
+            .and_then(|token| unsafe { ns_window_from_view(token) })
+            .or_else(|| {
+                let app = NSApplication::sharedApplication(mtm);
+                app.mainWindow().or_else(|| app.keyWindow())
+            });
+        let Some(window) = window else {
             return;
         };
         // NSFloatingWindowLevel keeps the window above normal windows;
         // NSNormalWindowLevel restores the default stacking.
         window.setLevel(if on_top { 3 } else { 0 });
+        // A floating window still leaves its Space when the user switches and
+        // stays hidden behind another app's full-screen space unless it opts
+        // into both. Remove exactly these flags again when the pin is released.
+        let behavior = pinned_collection_behavior(window.collectionBehavior(), on_top);
+        window.setCollectionBehavior(behavior);
     }
     fn titlebar_double_click(&self) -> TitlebarDoubleClick {
         use objc2_foundation::{NSString, NSUserDefaults};
@@ -445,6 +455,38 @@ fn titlebar_double_click_from(value: Option<&str>) -> TitlebarDoubleClick {
         Some(value) if value.eq_ignore_ascii_case("minimize") => TitlebarDoubleClick::Minimize,
         Some(value) if value.eq_ignore_ascii_case("none") => TitlebarDoubleClick::Nothing,
         _ => TitlebarDoubleClick::Zoom,
+    }
+}
+
+/// Resolve the NSWindow that owns a UI-layer view token.
+///
+/// # Safety
+///
+/// `view` must be a live NSView pointer supplied by the UI layer, and this
+/// must run on the main thread.
+unsafe fn ns_window_from_view(view: usize) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    let view = view as *mut objc2::runtime::AnyObject;
+    if view.is_null() {
+        return None;
+    }
+    let window: *mut objc2_app_kit::NSWindow = unsafe { objc2::msg_send![view, window] };
+    unsafe { objc2::rc::Retained::retain(window) }
+}
+
+/// Add/remove the behaviours that keep a pinned window on every Space and
+/// above other apps' full-screen spaces, leaving unrelated bits untouched.
+fn pinned_collection_behavior(
+    current: objc2_app_kit::NSWindowCollectionBehavior,
+    pinned: bool,
+) -> objc2_app_kit::NSWindowCollectionBehavior {
+    use objc2_app_kit::NSWindowCollectionBehavior;
+
+    let flags = NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::FullScreenAuxiliary;
+    if pinned {
+        current.union(flags)
+    } else {
+        current.difference(flags)
     }
 }
 
@@ -887,6 +929,21 @@ mod tests {
             TitlebarDoubleClick::Zoom
         );
         assert_eq!(titlebar_double_click_from(None), TitlebarDoubleClick::Zoom);
+    }
+
+    #[test]
+    fn pinning_adds_spaces_and_full_screen_behavior() {
+        use objc2_app_kit::NSWindowCollectionBehavior as Behavior;
+
+        let pinned = pinned_collection_behavior(Behavior::Managed, true);
+        assert!(pinned.contains(Behavior::CanJoinAllSpaces));
+        assert!(pinned.contains(Behavior::FullScreenAuxiliary));
+        assert!(pinned.contains(Behavior::Managed));
+
+        let unpinned = pinned_collection_behavior(pinned, false);
+        assert!(!unpinned.contains(Behavior::CanJoinAllSpaces));
+        assert!(!unpinned.contains(Behavior::FullScreenAuxiliary));
+        assert!(unpinned.contains(Behavior::Managed));
     }
 
     #[test]

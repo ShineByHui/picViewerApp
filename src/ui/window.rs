@@ -133,6 +133,17 @@ mod platform {
         };
         crate::platform::ensure_window_color_space(appkit.ns_view.as_ptr())
     }
+
+    /// Opaque NSView pointer for platform calls that must address this exact
+    /// window (always-on-top), rather than whichever window happens to be key.
+    pub fn window_token(window: &Window) -> Option<usize> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return None;
+        };
+        let pointer = appkit.ns_view.as_ptr();
+        (!pointer.is_null()).then_some(pointer as usize)
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -233,12 +244,17 @@ mod platform {
     pub fn is_open(_window: &Window) -> bool {
         true
     }
+
+    /// Always-on-top keeps addressing the active window on this platform.
+    pub fn window_token(_window: &Window) -> Option<usize> {
+        None
+    }
 }
 
 pub use platform::{
     configure_dialog as configure_dialog_window, ensure_working_color_space, hide as hide_window,
     is_open as window_is_open, maximize as maximize_window, set_dark_appearance, set_resizable,
-    show as show_window,
+    show as show_window, window_token,
 };
 
 /// Make the native close button hide the window instead of destroying it.

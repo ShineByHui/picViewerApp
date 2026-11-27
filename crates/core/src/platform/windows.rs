@@ -228,7 +228,7 @@ impl OpenWithService for WindowsPlatform {
     }
 }
 impl DesktopShell for WindowsPlatform {
-    fn set_always_on_top(&self, on_top: bool) {
+    fn set_always_on_top(&self, _window_token: Option<usize>, on_top: bool) {
         #[link(name = "user32")]
         unsafe extern "system" {
             fn GetForegroundWindow() -> *mut core::ffi::c_void;
