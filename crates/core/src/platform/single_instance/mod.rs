@@ -35,6 +35,7 @@ pub struct InstanceServer {
 }
 
 impl InstanceServer {
+    #[cfg(not(target_os = "macos"))]
     fn new() -> Self {
         Self {
             handler: Arc::new(Mutex::new(None)),
@@ -48,6 +49,7 @@ impl InstanceServer {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn dispatch(&self, args: Vec<String>) {
         if let Ok(slot) = self.handler.lock()
             && let Some(handler) = slot.as_ref()
@@ -66,12 +68,15 @@ impl Clone for InstanceServer {
 }
 
 /// NUL never appears in a path or an option, so this round-trips exactly.
+#[cfg(any(not(target_os = "macos"), test))]
 const SEPARATOR: char = '\0';
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn encode(args: &[String]) -> String {
     args.join(&SEPARATOR.to_string())
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn decode(payload: &str) -> Vec<String> {
     payload
         .split(SEPARATOR)

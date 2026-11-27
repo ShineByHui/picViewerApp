@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "7.1.147"
+version = "7.1.148"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
@@ -26,8 +26,8 @@ path = "src/main.rs"
 
 [dependencies]
 picviewer-core = { path = "crates/core" }
-gpui-kit = { version = "0.9.1", default-features = false }
-gpui-pre-platform = { version = "=0.3.12", optional = true }
+gpui-kit = { version = "0.11.0", default-features = false }
+gpui-pre-platform = { version = "=0.3.14", optional = true }
 image = "0.25"
 # The `HttpClient` trait's send future is typed with `anyhow::Result`; the
 # re-export gpui-pre used to provide went private in 0.3.12.
@@ -87,5 +87,5 @@ required-features = ["snapshot"]
 
 [dev-dependencies]
 # Test-only window harness (headless platform, keystrokes, frame rendering).
-gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
 serde_json = "1"
