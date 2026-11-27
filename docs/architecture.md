@@ -240,6 +240,9 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
   所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、共享窗口读帧；
   `Save Frame As`/Copy 走 `ensure()`。小动画仍整段解码；2 GiB / 10000 帧上限保留。
+  动画与幻灯片都跟随 `Window::observe_window_visibility`（macOS 为 NSWindow occlusionState，
+  含最小化、被完全遮挡、其他 Space、显示器休眠）：不可见时任务保留但不推进、不解码不预取，
+  每 250ms 轮询一次；恢复可见后从当前帧继续。多窗口各自独立判断。
 - **ICC / 工作色域**：目标 profile 由 `color::working_pipeline_profile()` 解析——macOS 是
   Display P3（`ui::window::ensure_working_color_space` 给每个窗口的 CAMetalLayer 设
   `displayP3ColorSpace`），Windows/Linux 是 qcms 内置 sRGB（surface 未标记）。解码时按

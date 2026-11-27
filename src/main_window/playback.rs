@@ -13,6 +13,10 @@ pub(super) struct SlideshowController {
     /// True while a lazily decoded animation is waiting for the next frame.
     pub(super) animation_buffering: bool,
     pub(super) animation_task: Option<Task<()>>,
+    /// Whether the platform is presenting this window. Hidden, minimized and
+    /// fully covered windows keep their tasks alive but stop advancing, so a
+    /// background viewer does not keep decoding and resampling.
+    pub(super) window_visible: bool,
 }
 
 impl Default for SlideshowController {
@@ -26,6 +30,7 @@ impl Default for SlideshowController {
             animation_speed: 100,
             animation_buffering: false,
             animation_task: None,
+            window_visible: true,
         }
     }
 }
@@ -52,6 +57,18 @@ impl MainWindow {
             // cost `interval + decode` instead of `interval`.
             let mut cycle_start = Instant::now();
             loop {
+                // Hidden windows keep the task alive but advance nothing:
+                // no file loads, prefetch or resampling until the window is
+                // presented again.
+                let visible = this
+                    .update(cx, |this, _cx| this.playback.window_visible)
+                    .unwrap_or(true);
+                if !visible {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(BACKGROUND_POLL_MS))
+                        .await;
+                    continue;
+                }
                 // Wait for the image to be on screen — this is what stops a slow
                 // decode from being skipped — but the time spent here counts
                 // against the interval below rather than extending it.

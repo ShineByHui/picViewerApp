@@ -92,6 +92,9 @@ const SLIDESHOW_LOAD_POLL_MS: u32 = 25;
 /// If decoding takes longer than the slideshow interval, the frame still gets
 /// this much screen time before the next step instead of flashing past.
 const MIN_SLIDE_DISPLAY_MS: u64 = 250;
+/// How often a hidden (minimized, covered, other Space, sleeping display)
+/// window's animation / slideshow task checks whether it is presented again.
+const BACKGROUND_POLL_MS: u64 = 250;
 
 /// Cache key for the display-sized texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

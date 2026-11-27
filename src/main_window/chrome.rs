@@ -32,6 +32,9 @@ pub(super) struct WindowChrome {
     /// native menu follows the active main window without doing that work on
     /// every repaint.
     pub(super) activation_subscription: Option<gpui_kit::Subscription>,
+    /// Keeps `playback.window_visible` in step with the platform's presentation
+    /// state (minimized, fully covered, on another Space, sleeping display).
+    pub(super) visibility_subscription: Option<gpui_kit::Subscription>,
     pub(super) applied_dark_mode: Option<bool>,
     pub(super) window_title_key: Option<WindowTitleKey>,
     /// True while an external file drag hovers this window; drives the drop hint.
@@ -56,6 +59,7 @@ impl Default for WindowChrome {
             guide_saved_bounds: None,
             first_frame: true,
             activation_subscription: None,
+            visibility_subscription: None,
             applied_dark_mode: None,
             window_title_key: None,
             file_drag_active: false,
@@ -96,6 +100,14 @@ impl MainWindow {
                     }
                     this.publish_menu_state(cx);
                 }));
+            self.playback.window_visible = window.is_visible();
+            let this = cx.entity();
+            self.chrome.visibility_subscription = Some(window.observe_window_visibility(
+                move |visibility, _window, cx| {
+                    let visible = visibility.is_visible();
+                    this.update(cx, |this, _cx| this.playback.window_visible = visible);
+                },
+            ));
             // The initial activation happened before the observer was in
             // place; publish once so the first frame still owns the menus.
             self.publish_menu_state(cx);
