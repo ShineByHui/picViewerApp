@@ -228,11 +228,17 @@ mod platform {
     pub fn ensure_working_color_space(_window: &Window) -> bool {
         false
     }
+
+    /// Non-macOS closes destroy the window, so a live handle is always open.
+    pub fn is_open(_window: &Window) -> bool {
+        true
+    }
 }
 
 pub use platform::{
     configure_dialog as configure_dialog_window, ensure_working_color_space, hide as hide_window,
-    maximize as maximize_window, set_dark_appearance, set_resizable, show as show_window,
+    is_open as window_is_open, maximize as maximize_window, set_dark_appearance, set_resizable,
+    show as show_window,
 };
 
 /// Make the native close button hide the window instead of destroying it.

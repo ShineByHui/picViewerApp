@@ -51,6 +51,9 @@ pub fn run() {
     application.on_open_urls(move |urls| {
         let _ = open_tx.unbounded_send(urls);
     });
+    // Dock icon click / reactivation after every window was hidden: AppKit
+    // only calls this when it sees no open windows.
+    application.on_reopen(reopen_main_window);
     application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         crate::load_fonts(cx);
@@ -207,6 +210,7 @@ fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
 fn open_paths(cx: &mut App, paths: Vec<PathBuf>) {
     let mut paths = paths.into_iter();
     if let Some(first) = paths.next() {
+        reveal_main_window_if_needed(cx);
         if let Some(view) = active_main_view(cx) {
             view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
         } else {

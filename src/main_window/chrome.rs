@@ -119,7 +119,10 @@ impl MainWindow {
             bounds.size.width.as_f32(),
             bounds.size.height.as_f32(),
         );
-        if self.chrome.last_window_bounds != Some(key) && !self.chrome.guide_active {
+        if !window.is_fullscreen()
+            && self.chrome.last_window_bounds != Some(key)
+            && !self.chrome.guide_active
+        {
             self.chrome.last_window_bounds = Some(key);
             self.schedule_geometry_save(bounds, cx);
         }

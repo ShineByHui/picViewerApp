@@ -85,6 +85,11 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 `isVisible`/`isMiniaturized` 判断，隐藏的同级窗口不算）关闭时 `cx.quit()`，否则只隐藏。
 系统红绿灯按钮与 ⌘W 走同一套 `close_main_window`，避免两条关闭路径行为分叉。
 
+`windows::run()` 用 `Application::on_reopen` 接住 Dock 图标重激活：没有可见主窗口时恢复
+上次活动的那个（没有则新建空窗口）。Open / Open URL / Open Recent 在选目标窗口前先调用
+`reveal_main_window_if_needed`，避免把内容装进隐藏窗口。窗口几何在 `is_fullscreen()` 时
+跳过落盘，恢复时由 `reachable_window_bounds` 把离屏或超出屏幕的窗口收回主屏可见区域。
+
 ### 菜单
 
 File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`），
