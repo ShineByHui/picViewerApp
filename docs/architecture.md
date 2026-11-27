@@ -253,6 +253,15 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   **不要**只给 CAMetalLayer 标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
   格式覆盖：JPEG/PNG/WebP/TIFF 从容器读 ICC，HEIC 由解码器给出，JXL/JP2 走
   `ImageDecoder::icc_profile`，AVIF 读 `colr` box；SVG 按 sRGB 栅格化，不参与转换。
+- **色域上限与取舍**（2026-11 评估）：工作色域固定 Display P3。GPUI 的纹理只能整层打标签、
+  不能携带 per-image profile，所以解码期必须选一个全局目标色域；超出 P3 的显示器
+  （Rec.2020/EDR）由 Core Animation 把 P3 映射上去，源文件中原本超出 P3 的颜色在解码时
+  已被裁掉；surface 是 8-bit，16-bit/HDR 源量化后可能出现色带。不按显示器 profile 选目标
+  色域：解码缓存与在途解码任务跨窗口共享（键只含 color mode），逐屏目标会让同一文件按显示器
+  重复解码，窗口跨屏移动还要重解。sRGB 与 P3 显示器上的结果与 qView 一致。首次打标以 debug
+  级别记录显示器色彩空间名（`ensure_working_color_space`），打标失败会 warning 一次，
+  避免像素被当成 P3 却按未标记 sRGB 解释。若上游 GPUI 提供 10-bit 或可携带 per-image
+  profile 的 surface，再重新评估。
 - **覆盖保存不回写工作色域**：显示文档的像素在工作色域里（`ColorSpaceMode::Srgb` 模式还会先裁剪），
   直接保存会把广色域原图压成 sRGB。裁剪窗口因此记住 `applied_area`，覆盖时用
   `ImageDocument::load_source_space`（`ColorHandling::Preserve`，不建任何 ICC 变换）重新解码，

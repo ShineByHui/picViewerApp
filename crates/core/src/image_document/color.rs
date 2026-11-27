@@ -19,6 +19,13 @@ pub fn use_srgb_working_space() {
     SRGB_WORKING_SPACE.store(true, Ordering::Relaxed);
 }
 
+/// Whether [`use_srgb_working_space`] was called. Headless renders have no
+/// tagged layer, so window tagging is intentionally skipped there.
+#[doc(hidden)]
+pub fn srgb_working_space() -> bool {
+    SRGB_WORKING_SPACE.load(Ordering::Relaxed)
+}
+
 /// How decoded colors should be interpreted, mirroring qView's
 /// `colorspaceconversion` setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -124,14 +124,46 @@ mod platform {
     /// leaves the layer untagged; tagging it is what makes the compositor treat
     /// those values as wide-gamut instead of assuming sRGB and converting them
     /// a second time.
+    ///
+    /// Pixels are converted to P3 at decode time, so losing the tag silently
+    /// turns every image oversaturated. Report the first failure and the
+    /// display profile once so a GPUI upgrade that changes the layer type is
+    /// easy to diagnose.
     pub fn ensure_working_color_space(window: &Window) -> bool {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static REPORTED: AtomicBool = AtomicBool::new(false);
+        static WARNED: AtomicBool = AtomicBool::new(false);
+
+        // Headless snapshots/tests decode into sRGB on purpose; there is no
+        // tagged layer to configure and no failure to report.
+        if crate::image_document::srgb_working_space() {
+            return false;
+        }
         let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return false;
         };
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
             return false;
         };
-        crate::platform::ensure_window_color_space(appkit.ns_view.as_ptr())
+        let tagged = crate::platform::ensure_window_color_space(appkit.ns_view.as_ptr());
+        if !tagged {
+            if !WARNED.swap(true, Ordering::Relaxed) {
+                crate::log_warn!(
+                    "could not tag the window layer as Display P3; colors will be oversaturated"
+                );
+            }
+            return false;
+        }
+        if !REPORTED.swap(true, Ordering::Relaxed) {
+            // Debug-only: Core Animation maps the P3 working space into this
+            // display profile, so recording it helps colour investigations.
+            crate::log_debug!(
+                "working colour space: Display P3 (display: {})",
+                display_color_space_name(appkit.ns_view.as_ptr())
+            );
+        }
+        true
     }
 
     /// Opaque NSView pointer for platform calls that must address this exact
@@ -143,6 +175,45 @@ mod platform {
         };
         let pointer = appkit.ns_view.as_ptr();
         (!pointer.is_null()).then_some(pointer as usize)
+    }
+
+    /// Localized name of the screen's color space, for colour diagnostics.
+    /// Returns "unknown" when AppKit gives us nothing usable.
+    fn display_color_space_name(ns_view: *mut std::ffi::c_void) -> String {
+        use objc2::runtime::AnyObject;
+
+        // SAFETY: `ns_view` is a live GPUIView pointer and each message is
+        // sent on the main thread; returned objects stay valid until the
+        // autorelease pool drains, and the C string is copied immediately.
+        unsafe {
+            let view = ns_view as *mut AnyObject;
+            if view.is_null() {
+                return "unknown".to_owned();
+            }
+            let window: *mut AnyObject = objc2::msg_send![view, window];
+            if window.is_null() {
+                return "unknown".to_owned();
+            }
+            let screen: *mut AnyObject = objc2::msg_send![window, screen];
+            if screen.is_null() {
+                return "unknown".to_owned();
+            }
+            let space: *mut AnyObject = objc2::msg_send![screen, colorSpace];
+            if space.is_null() {
+                return "unknown".to_owned();
+            }
+            let name: *mut AnyObject = objc2::msg_send![space, localizedName];
+            if name.is_null() {
+                return "unknown".to_owned();
+            }
+            let utf8: *const std::ffi::c_char = objc2::msg_send![name, UTF8String];
+            if utf8.is_null() {
+                return "unknown".to_owned();
+            }
+            std::ffi::CStr::from_ptr(utf8)
+                .to_string_lossy()
+                .into_owned()
+        }
     }
 }
 
