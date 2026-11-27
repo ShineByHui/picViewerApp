@@ -175,8 +175,9 @@ fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
     open_paths(cx, paths);
 }
 
-/// A forwarded launch from another process (Windows/Linux single instance):
-/// reconstruct the behaviour a fresh start would give the same arguments.
+/// A forwarded launch from another process (single instance on Windows, Linux
+/// and macOS): reconstruct the behaviour a fresh start would give the same
+/// arguments.
 fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
     let mut paths = Vec::new();
     let mut open_settings = false;

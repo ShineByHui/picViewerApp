@@ -71,9 +71,10 @@
   CLI `--help/--version`；Dock 右键 / Apple 菜单的系统最近项目在 macOS 上默认关闭
   （`systemrecents`，Settings → Miscellaneous 可开）。标题栏 proxy icon 仅保留在
   Windows/Linux 与 macOS 对话框（macOS 主窗口标题栏自绘后不再显示）。
-- 单实例：Windows 用命名管道、Linux 用 Unix 域套接字（按用户隔离），把后续启动的
-  文件与开关转发给已运行实例，复用同一份解码缓存与设置；macOS 由 LaunchServices
-  负责。通道无法创建时退化为独立进程，不阻塞启动。
+- 单实例：Windows 用命名管道，macOS/Linux 用 Unix 域套接字（按用户隔离；macOS 的 socket
+  固定在用户临时目录，避免 Finder 启动与终端环境的 `XDG_RUNTIME_DIR` 不一致导致双实例），
+  把后续命令行启动的文件与开关转发给已运行实例，复用同一份解码缓存与设置；Finder 的打开
+  事件仍由 LaunchServices 路由。通道无法创建时退化为独立进程，不阻塞启动。
 - 多窗口：active-window 路由；设置实时应用到所有主窗口。
 
 ### 界面与设置

@@ -171,7 +171,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 
 | 状态 | 注入点 | 未注入回退 |
 | --- | --- | --- |
-| 单实例通道 | `windows::run()` 在 help/version 之后、rayon 初始化之前（Windows 命名管道 / Linux Unix socket） | `Instance::Disabled`（每个文件独立进程） |
+| 单实例通道 | `windows::run()` 在 help/version 之后、rayon 初始化之前（Windows 命名管道 / macOS、Linux Unix socket） | `Instance::Disabled`（每个文件独立进程） |
 | rayon 全局池（限核一半） | `windows::run()` 启动前 | 默认池（测试/snapshot 不限核） |
 | panic hook（崩溃报告） | `windows::run()` 第一行 `crash::install()` | 默认 hook（测试二进制不安装） |
 | 帧工厂 `FrameFactory` | `app_state::init` → `frame_bridge::init`（OnceLock，重复 no-op） | 纯 CPU 帧（core 单测/fuzz） |
@@ -182,7 +182,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 | 暗色覆盖 | 仅 snapshot feature：`theme::set_dark_appearance_override`（无头测试平台窗口恒亮且无 AppKit 外观通知，走查强制暗色） | 关（按窗口外观） |
 | proxy 预算覆盖 | 仅测试 `set_proxy_budget_override`，Drop 归零 | 按物理内存自适应 |
 
-入口顺序：`run()` = 单实例探测（Windows/Linux；第二个进程转发参数后直接退出）→ rayon →
+入口顺序：`run()` = 单实例探测（Windows/Linux/macOS；第二个进程转发参数后直接退出）→ rayon →
 GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::init` → actions/键位 → 窗口。
 测试/snapshot = GPUI init → fonts → `app_state::init`。
 应用侧 `gpu()` downcast 以「帧工厂已注入」为前提；绕过 `app_state::init` 的新入口会在
