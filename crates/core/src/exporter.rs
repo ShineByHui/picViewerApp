@@ -474,16 +474,26 @@ mod tests {
         dir
     }
 
-    #[cfg(unix)]
     #[test]
     fn atomic_write_rewrites_the_symlink_target() {
-        use std::os::unix::fs::symlink;
-
         let dir = temp_dir("atomic-symlink");
         let target = dir.join("real.png");
         std::fs::write(&target, b"old").unwrap();
         let link = dir.join("link.png");
-        symlink(&target, &link).unwrap();
+
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&target, &link).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let linked = false;
+
+        if !linked {
+            // Windows without developer mode cannot create symlinks; unix
+            // still covers the behaviour in this same test.
+            std::fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
 
         write_atomic(&link, b"new").unwrap();
 

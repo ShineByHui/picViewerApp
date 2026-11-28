@@ -540,12 +540,26 @@ impl MainWindow {
         if self.inspector.open {
             self.inspector.open = false;
         } else if self.session.file_path().is_some() || self.session.document.is_some() {
-            self.inspector.set_info(self.current_file_info());
-            self.inspector
-                .sync_histogram(self.session.document.as_ref());
+            // Paint the panel immediately from the decoded document; the
+            // filesystem snapshot arrives from `refresh_file_info`, so opening
+            // the panel never blocks on a slow volume.
+            self.inspector.set_info(self.file_info_without_stat());
             self.inspector.open = true;
+            self.refresh_file_info(cx);
         }
         cx.notify();
+    }
+
+    /// Metadata known without touching the filesystem.
+    fn file_info_without_stat(&self) -> FileInfo {
+        match self.session.document.as_ref() {
+            Some(document) => FileInfo::from_document(document),
+            None => self
+                .session
+                .file_path()
+                .map(FileInfo::from_path_name)
+                .unwrap_or_default(),
+        }
     }
 
     fn current_file_info(&self) -> FileInfo {

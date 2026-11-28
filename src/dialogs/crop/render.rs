@@ -76,6 +76,11 @@ impl Render for CropWindow {
             0.
         };
         let viewport = window.viewport_size();
+        // The "Screen" aspect preset follows the monitor, not the image area.
+        if let Some(display) = window.display(cx) {
+            let bounds = display.bounds();
+            self.screen_size = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        }
         let area_width = viewport.width.as_f32().max(1.0);
         let area_height = (viewport.height.as_f32() - title_inset - TOOLBAR_HEIGHT).max(1.0);
         let mut scale = (area_width / image_width).min(area_height / image_height);
@@ -209,9 +214,9 @@ impl Render for CropWindow {
         if !self.phase.is_review() && self.ratio_menu_open {
             let image_width = self.document.meta.width.max(1) as f32;
             let image_height = self.document.meta.height.max(1) as f32;
-            // "Screen" means the window's image area, not the image's own fit.
-            let display_width = self.area.0;
-            let display_height = self.area.1;
+            // "Screen" is the monitor size, matching Picview's preset.
+            let display_width = self.screen_size.0;
+            let display_height = self.screen_size.1;
             let mut menu = div()
                 .flex()
                 .flex_col()
@@ -270,7 +275,8 @@ impl Render for CropWindow {
             );
         }
 
-        crate::ui::title_bar::wrap(
+        let weak = cx.entity().downgrade();
+        crate::ui::title_bar::wrap_with_close(
             window,
             root.into_any_element(),
             crate::i18n::t(if self.phase.is_review() {
@@ -281,6 +287,11 @@ impl Render for CropWindow {
             palette,
             palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
+            move |window, cx| {
+                if let Some(this) = weak.upgrade() {
+                    let _ = this.update(cx, |this, cx| this.close(window, cx));
+                }
+            },
         )
     }
 }

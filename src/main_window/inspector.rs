@@ -189,7 +189,7 @@ impl FileInfo {
             return "—".to_string();
         }
         let megapixels = self.width as f64 * self.height as f64 / 1_000_000.0;
-        format!("{megapixels}")
+        format!("{megapixels:.1}")
     }
 
     fn size_text(&self) -> String {
@@ -668,7 +668,7 @@ mod tests {
 
         let rows: std::collections::HashMap<_, _> = info.rows().into_iter().collect();
         assert_eq!(rows["Dimensions"], "5152 x 7728");
-        assert_eq!(rows["Megapixels"], "39.814656");
+        assert_eq!(rows["Megapixels"], "39.8");
         assert_eq!(rows["Focal Length"], "18.0mm");
         assert_eq!(rows["35mm Equivalent"], "27.0");
         assert_eq!(rows["ISO Speed"], "500");

@@ -170,6 +170,11 @@ impl CropWindow {
         });
         cx.spawn(async move |this, cx| {
             let result = encode_task.await;
+            // Windows/Linux destroy the window on close; do not pop a dialog
+            // that has nowhere to appear.
+            if handle.update(cx, |_, _, _| ()).is_err() {
+                return;
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.overwrite_generation != generation {
                     return;

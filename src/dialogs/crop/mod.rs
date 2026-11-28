@@ -100,6 +100,9 @@ pub struct CropWindow {
     layout: CropLayout,
     area: (f32, f32),
     fit: (f32, f32),
+    /// Display bounds in logical pixels, refreshed each frame. The "Screen"
+    /// aspect preset must use the monitor, not the window's image area.
+    screen_size: (f32, f32),
     scale_factor: f32,
     preview: Option<Arc<RenderImage>>,
     preview_generation: u64,
@@ -148,6 +151,7 @@ impl CropWindow {
             layout,
             area,
             fit,
+            screen_size: (0.0, 0.0),
             scale_factor,
             preview: None,
             preview_generation: 0,
@@ -607,7 +611,7 @@ impl CropWindow {
         let ratio = self
             .selection
             .ratio
-            .value(image_width, image_height, self.area.0, self.area.1);
+            .value(image_width, image_height, self.screen_size.0, self.screen_size.1);
         self.selection.select_all(image_width, image_height, ratio);
         self.ratio_menu_open = false;
         cx.notify();
@@ -622,7 +626,7 @@ impl CropWindow {
         let ratio = self
             .selection
             .ratio
-            .value(image_width, image_height, self.area.0, self.area.1);
+            .value(image_width, image_height, self.screen_size.0, self.screen_size.1);
         let rect = self.selection.rect;
         let rx = origin_x + rect.x * scale;
         let ry = origin_y + rect.y * scale;
