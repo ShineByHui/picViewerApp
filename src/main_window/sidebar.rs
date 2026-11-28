@@ -26,6 +26,11 @@ const KEEP_MARGIN: usize = 60;
 /// Concurrent thumbnail decodes; full-resolution decodes of large photos are
 /// memory-hungry, so the strip feeds itself a few at a time.
 const MAX_INFLIGHT: usize = 4;
+/// A background revalidation batch slower than this marks the folder as slow:
+/// periodic checks pause until the folder changes, a reload happens, or the
+/// window regains focus. This covers volumes the platform misreports as local
+/// (NFS/CIFS on Linux, junctions or cloud placeholders elsewhere).
+const SLOW_REVALIDATION: Duration = Duration::from_secs(2);
 
 /// Per-window thumbnail cache and scroll state for the sidebar.
 #[derive(Default)]
@@ -53,6 +58,14 @@ pub(super) struct SidebarController {
     network: bool,
     /// Color mode the cached tiles were decoded with; a change drops them.
     mode: Option<ColorSpaceMode>,
+    /// Background revalidation of the visible tiles. The UI thread must not
+    /// `stat` the whole strip: a slow (or misdetected) network share used to
+    /// stall every 2 s tick.
+    revalidate_task: Option<Task<()>>,
+    revalidate_generation: u64,
+    /// The last batch exceeded [`SLOW_REVALIDATION`]; skip periodic checks
+    /// until the folder changes, a reload happens, or focus returns.
+    slow_volume: bool,
 }
 
 impl SidebarController {
@@ -85,6 +98,9 @@ impl SidebarController {
         self.mode = None;
         self.was_active = false;
         self.network = false;
+        self.revalidate_task = None;
+        self.revalidate_generation = self.revalidate_generation.wrapping_add(1);
+        self.slow_volume = false;
     }
 }
 
@@ -180,6 +196,8 @@ impl MainWindow {
             self.sidebar.generation = generation;
             self.sidebar.last_index = None;
             self.sidebar.last_range = None;
+            // A new folder or a reload is a fresh chance for a slow volume.
+            self.sidebar.slow_volume = false;
         }
 
         let mode = color_mode(cx);
@@ -257,11 +275,19 @@ impl MainWindow {
         let active = window.is_window_active();
         let focus_gained = active && !self.sidebar.was_active;
         self.sidebar.was_active = active;
+        if focus_gained {
+            // Give a previously slow volume one more probe on focus.
+            self.sidebar.slow_volume = false;
+        }
         let now = Instant::now();
         let revalidate = !self.sidebar.network
+            && !self.sidebar.slow_volume
             && revalidation_due(focus_gained, self.sidebar.last_validation, now);
         if revalidate {
             self.sidebar.last_validation = Some(now);
+            // Periodic mtime checks run on the background executor; the loop
+            // below only stats tiles that were never decoded.
+            self.spawn_sidebar_revalidation(top, bottom, mode, device, thumb_pixels, cx);
         }
         let thumbs = self.sidebar.thumbs.clone();
         let owner = self.sidebar.owner;
@@ -278,11 +304,93 @@ impl MainWindow {
                 mode,
                 thumb_pixels,
                 device,
-                revalidate,
+                false,
                 MissingTile::Drop,
                 cx,
             );
         }
+    }
+
+    /// Validate the visible tiles' mtimes off the UI thread, then hand each
+    /// result back to [`Self::pump_thumbnail_at`]. Only the tiles that changed
+    /// (or appeared) are decoded again.
+    fn spawn_sidebar_revalidation(
+        &mut self,
+        top: usize,
+        bottom: usize,
+        mode: ColorSpaceMode,
+        device: u32,
+        thumb_pixels: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar.revalidate_task.is_some() || top >= bottom {
+            return;
+        }
+        let paths: Vec<PathBuf> = self.sidebar.entries[top..bottom].to_vec();
+        let started = Instant::now();
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                paths
+                    .into_iter()
+                    .map(|path| {
+                        let modified = std::fs::metadata(&path)
+                            .and_then(|meta| meta.modified())
+                            .ok();
+                        (path, modified)
+                    })
+                    .collect::<Vec<_>>()
+            });
+        self.sidebar.revalidate_generation = self.sidebar.revalidate_generation.wrapping_add(1);
+        let generation = self.sidebar.revalidate_generation;
+        let thumbs = self.sidebar.thumbs.clone();
+        let owner = self.sidebar.owner;
+        self.sidebar.revalidate_task = Some(cx.spawn(async move |this, cx| {
+            let stats = task.await;
+            let elapsed = started.elapsed();
+            let _ = this.update(cx, |this, cx| {
+                if this.sidebar.revalidate_generation != generation {
+                    return;
+                }
+                this.sidebar.revalidate_task = None;
+                if elapsed >= SLOW_REVALIDATION {
+                    // The volume is slower than a local disk (or the platform
+                    // misreported it): stop periodic checks and let Reload or a
+                    // focus regain probe it again.
+                    this.sidebar.slow_volume = true;
+                    crate::log_debug!(
+                        "sidebar revalidation took {elapsed:?}; pausing periodic checks"
+                    );
+                }
+                for (path, modified) in stats {
+                    // The folder or the visible range may have changed while
+                    // the stats were running; only refresh tiles still shown.
+                    let Some(index) = this.sidebar.index_of.get(&path).copied() else {
+                        continue;
+                    };
+                    if this
+                        .sidebar
+                        .last_range
+                        .is_none_or(|(top, bottom)| index < top || index >= bottom)
+                    {
+                        continue;
+                    }
+                    let key = ThumbKey::new(path, mode, device, device);
+                    this.pump_thumbnail_at(
+                        &thumbs,
+                        owner,
+                        key,
+                        mode,
+                        thumb_pixels,
+                        device,
+                        modified,
+                        MissingTile::Drop,
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        }));
     }
 
     /// Thumbnail decode attempts so far. Used by UI tests to assert that a

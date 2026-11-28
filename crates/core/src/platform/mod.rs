@@ -6,6 +6,11 @@
 //! best-effort implementations so the rest of the application stays portable.
 
 mod common;
+#[cfg(any(
+    not(any(target_os = "macos", target_os = "windows")),
+    test
+))]
+mod mountinfo;
 pub mod single_instance;
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

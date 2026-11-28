@@ -55,7 +55,40 @@ impl MainWindow {
             return;
         }
         let path = key.path.clone();
-        let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
+        let modified = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok();
+        self.pump_thumbnail_at(
+            thumbs,
+            owner,
+            key,
+            mode,
+            thumb_pixels,
+            device,
+            modified,
+            missing,
+            cx,
+        );
+    }
+
+    /// Same as [`Self::pump_thumbnail`] with the mtime already known. The
+    /// sidebar's background revalidation uses this so a slow `stat` never runs
+    /// on the UI thread.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn pump_thumbnail_at(
+        &mut self,
+        thumbs: &ThumbnailCache,
+        owner: ThumbOwner,
+        key: ThumbKey,
+        mode: ColorSpaceMode,
+        thumb_pixels: u64,
+        device: u32,
+        modified: Option<std::time::SystemTime>,
+        missing: MissingTile,
+        cx: &mut Context<Self>,
+    ) {
+        let path = key.path.clone();
+        let Some(modified) = modified else {
             if matches!(missing, MissingTile::Drop) {
                 if let Some(previous) = thumbs.remove(&key) {
                     release_images(vec![previous], cx);

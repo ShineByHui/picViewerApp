@@ -68,6 +68,22 @@ impl FileManager for LinuxPlatform {
             .map(|name| name.to_string_lossy().starts_with('.'))
             .unwrap_or(false)
     }
+    fn is_network_path(&self, path: &Path) -> bool {
+        // `statfs` cannot distinguish several FUSE filesystems, so read the
+        // mount table and use the filesystem type of the longest mount point.
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            match std::env::current_dir() {
+                Ok(dir) => dir.join(path),
+                Err(_) => return false,
+            }
+        };
+        let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") else {
+            return false;
+        };
+        super::mountinfo::network_mount_for(&absolute, &mountinfo)
+    }
 }
 
 // Remaining services use the trait defaults: no native picker (GPUI's prompt is
