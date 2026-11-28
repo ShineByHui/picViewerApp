@@ -10,7 +10,7 @@ use crate::app_state::DialogSlot;
 /// Linux destroy the window, which leaves a dangling handle and view behind.
 /// Every opener goes through this check so a dismissed dialog is rebuilt instead
 /// of silently failing to show.
-fn take_live_dialog<T: 'static>(
+pub(super) fn take_live_dialog<T: 'static>(
     cx: &mut App,
     slot: impl Fn(&mut AppState) -> &mut DialogSlot<T>,
 ) -> Option<(AnyWindowHandle, Entity<T>)> {

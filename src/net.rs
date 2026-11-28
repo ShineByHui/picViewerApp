@@ -43,6 +43,11 @@ impl UreqHttpClient {
             .user_agent(user_agent.clone())
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(30)))
+            // Without these a server that accepts the connection and then goes
+            // silent leaves the download task (and the progress window) hanging
+            // forever. They bound the wait between bytes, not the whole transfer.
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_recv_body(Some(Duration::from_secs(30)))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),

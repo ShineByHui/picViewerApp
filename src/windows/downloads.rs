@@ -1,5 +1,6 @@
 //! Open URL downloads and progress reporting.
 
+use super::dialogs::take_live_dialog;
 use super::*;
 
 /// Download an image URL into memory and open it.
@@ -55,7 +56,7 @@ pub fn open_url(cx: &mut App, url: String) {
             if total.is_some_and(|total| total > MAX_DOWNLOAD) {
                 return Err(PlatformError::new(
                     crate::errors::PlatformErrorKind::Http,
-                    "Image download exceeded 64 MB.",
+                    crate::i18n::t("Image download exceeded 64 MB.").to_string(),
                 ));
             }
 
@@ -77,7 +78,7 @@ pub fn open_url(cx: &mut App, url: String) {
                 if received > MAX_DOWNLOAD {
                     return Err(PlatformError::new(
                         crate::errors::PlatformErrorKind::Http,
-                        "Image download exceeded 64 MB.",
+                        crate::i18n::t("Image download exceeded 64 MB.").to_string(),
                     ));
                 }
                 bytes.extend_from_slice(&buffer[..read]);
@@ -92,8 +93,9 @@ pub fn open_url(cx: &mut App, url: String) {
             }
 
             // Trust the bytes, not the server's Content-Type.
-            let mime = crate::image_document::sniff_image(&bytes)
-                .ok_or_else(|| "Downloaded data is not a supported image.".to_string())?;
+            let mime = crate::image_document::sniff_image(&bytes).ok_or_else(|| {
+                crate::i18n::t("Downloaded data is not a supported image.").to_string()
+            })?;
             let extension = image_extension_from(mime, &content_type, &url);
             let name = download_name(&url, &extension);
             if cancelled.load(Ordering::SeqCst) {
@@ -162,16 +164,10 @@ fn open_download_progress(
     if let Some(previous) = cx.global::<AppState>().ui.dialogs.progress.cancel.clone() {
         previous.store(true, Ordering::SeqCst);
     }
-    let existing = {
-        let state = cx.global::<AppState>();
-        match (
-            state.ui.dialogs.progress.slot.window,
-            state.ui.dialogs.progress.slot.view.clone(),
-        ) {
-            (Some(window), Some(view)) => Some((window, view)),
-            _ => None,
-        }
-    };
+    // Reuse the progress window only while it still exists. Windows and Linux
+    // destroy it on Cancel, so a cached handle would otherwise be reused for the
+    // next download and never shown.
+    let existing = take_live_dialog(cx, |state| &mut state.ui.dialogs.progress.slot);
     if let Some((window, view)) = existing {
         let _ = window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Open URL..."));
