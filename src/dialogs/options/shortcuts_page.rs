@@ -19,10 +19,12 @@ impl super::OptionsDialog {
             values,
             error: None,
         }));
-        if !self.bindings_suspended {
-            cx.clear_key_bindings();
-            self.bindings_suspended = true;
-        }
+        // Clear unconditionally. Closing the dialog through the system close
+        // button restores the bindings without resetting this flag, so trusting
+        // it would skip the pause on the next edit and let a global shortcut
+        // fire while the user is recording a new one.
+        cx.clear_key_bindings();
+        self.bindings_suspended = true;
         window.focus(&self.capture_focus, cx);
         cx.notify();
     }

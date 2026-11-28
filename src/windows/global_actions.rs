@@ -28,7 +28,7 @@ fn close_window(cx: &mut App) {
         }
         crate::windows::set_crop_active(cx, false);
     }
-    if handle.root_entity_type_name().contains("MainWindow") {
+    if is_main_window(handle, cx) {
         let _ = handle.update(cx, |_, window, cx| {
             crate::ui::window::close_main_window(window, cx);
         });
@@ -52,6 +52,10 @@ fn close_crop_window(cx: &mut App, handle: gpui_kit::AnyWindowHandle) -> bool {
 fn close_all_windows(cx: &mut App) {
     crate::windows::set_crop_active(cx, false);
     crate::windows::clear_dialog_blockers(cx);
+    // Close All hides every window at once, so the usual save in
+    // `close_main_window` never runs; persist the frame here instead of losing
+    // whatever the user resized during this session.
+    save_active_window_geometry(cx);
     let windows = cx.windows();
     let crop_handle = cx.global::<AppState>().ui.dialogs.crop.window;
     for handle in windows {

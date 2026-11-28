@@ -114,6 +114,21 @@ fn window_entity_id(handle: AnyWindowHandle, cx: &mut App) -> Option<gpui_kit::E
     handle.update(cx, |view, _, _| view.entity_id()).ok()
 }
 
+/// Whether `handle` belongs to a registered main window.
+///
+/// Used where the root type name would otherwise have to be string-matched
+/// (Close Window routing).
+pub fn is_main_window(handle: AnyWindowHandle, cx: &mut App) -> bool {
+    let Some(id) = window_entity_id(handle, cx) else {
+        return false;
+    };
+    cx.global::<AppState>()
+        .windows
+        .main_windows
+        .iter()
+        .any(|view| view.entity_id() == id)
+}
+
 /// macOS hides windows on close instead of destroying them. When every main
 /// window is hidden, bring the window that new content would target back on
 /// screen first; otherwise Open / Open URL / Open Recent would load into an

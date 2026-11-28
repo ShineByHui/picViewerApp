@@ -67,6 +67,7 @@ pub use main_windows::dialog_directory;
 pub use main_windows::empty_main_view;
 pub use main_windows::entity_is_alive;
 pub use main_windows::focus_main_window;
+pub use main_windows::is_main_window;
 pub use main_windows::mark_dialog_blocker;
 pub use main_windows::open_main_window;
 pub use main_windows::open_recent;
