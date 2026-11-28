@@ -260,6 +260,90 @@ struct DragState {
 const PRELOAD_ADJACENT_BUDGET: u64 = 256_000 * 1024;
 const PRELOAD_EXTENDED_BUDGET: u64 = 2_048_000 * 1024;
 
+/// Per-window render timing, printed once a second while debug logging is on.
+///
+/// Decode, probe and resample log their own durations; a slow frame is the one
+/// cost that shows up as lag instead of as a slow operation. Kept per window so
+/// a busy slideshow cannot hide behind an idle window's numbers.
+#[derive(Default)]
+struct FrameTimings {
+    frames: u32,
+    total: std::time::Duration,
+    worst: std::time::Duration,
+    /// Start of the current one-second sample.
+    since: Option<std::time::Instant>,
+    last_frame: Option<std::time::Instant>,
+}
+
+impl FrameTimings {
+    fn record(&mut self, elapsed: std::time::Duration, now: std::time::Instant) {
+        // A gap longer than a second means the window simply was not repainting;
+        // keeping that time in the sample would report a frame rate that has
+        // nothing to do with drawing cost.
+        if let Some(last) = self.last_frame
+            && now.duration_since(last) > std::time::Duration::from_secs(1)
+        {
+            self.frames = 0;
+            self.total = std::time::Duration::ZERO;
+            self.worst = std::time::Duration::ZERO;
+            self.since = Some(now);
+        }
+        let since = *self.since.get_or_insert(now);
+        self.frames = self.frames.saturating_add(1);
+        self.total += elapsed;
+        self.worst = self.worst.max(elapsed);
+        self.last_frame = Some(now);
+        let window = now.duration_since(since);
+        if window < std::time::Duration::from_secs(1) || self.frames == 0 {
+            return;
+        }
+        crate::log_debug!(
+            "render: {:.0} frame/s, avg {:.2} ms, worst {:.2} ms",
+            self.frames as f64 / window.as_secs_f64(),
+            self.total.as_secs_f64() * 1000.0 / self.frames as f64,
+            self.worst.as_secs_f64() * 1000.0,
+        );
+        self.frames = 0;
+        self.total = std::time::Duration::ZERO;
+        self.worst = std::time::Duration::ZERO;
+        self.since = Some(now);
+    }
+}
+
+#[cfg(test)]
+mod frame_timing_tests {
+    use super::FrameTimings;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_one_second_sample_is_flushed_and_restarts() {
+        let mut timings = FrameTimings::default();
+        let start = Instant::now();
+        // 101 frames ten milliseconds apart: the sample spans one second.
+        for index in 0..=100 {
+            timings.record(
+                Duration::from_millis(5),
+                start + Duration::from_millis(index * 10),
+            );
+        }
+        assert_eq!(
+            timings.frames, 0,
+            "the sample should be flushed once a second elapses"
+        );
+    }
+
+    #[test]
+    fn an_idle_gap_does_not_dilute_the_frame_rate() {
+        let mut timings = FrameTimings::default();
+        let start = Instant::now();
+        timings.record(Duration::from_millis(5), start);
+        // Three idle seconds, then one frame: the sample restarts instead of
+        // reporting one frame over three seconds.
+        timings.record(Duration::from_millis(5), start + Duration::from_secs(3));
+        assert_eq!(timings.frames, 1);
+    }
+}
+
 pub struct MainWindow {
     focus_handle: FocusHandle,
     context_menu: Option<ContextMenuState>,
@@ -281,6 +365,7 @@ pub struct MainWindow {
     /// window level is applied on toggle.
     always_on_top: bool,
     chrome: WindowChrome,
+    frame_timings: FrameTimings,
 }
 
 impl MainWindow {
@@ -307,6 +392,7 @@ impl MainWindow {
             playback: SlideshowController::default(),
             always_on_top: false,
             chrome: WindowChrome::default(),
+            frame_timings: FrameTimings::default(),
         }
     }
 
@@ -1011,8 +1097,16 @@ impl MainWindow {
 
 impl gpui_kit::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Only pay for the clock reads when the numbers will actually be printed.
+        let started =
+            crate::logging::enabled(crate::logging::Level::Debug).then(std::time::Instant::now);
         let (settings, fullscreen) = self.sync_window_state(window, cx);
-        self.render_root(settings, fullscreen, window, cx)
+        let root = self.render_root(settings, fullscreen, window, cx);
+        if let Some(started) = started {
+            self.frame_timings
+                .record(started.elapsed(), std::time::Instant::now());
+        }
+        root
     }
 }
 
