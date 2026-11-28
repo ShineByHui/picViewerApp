@@ -89,10 +89,24 @@ fn save_frame_to(
         let document = document
             .full_resolution(rotation)
             .map_err(|error| error.to_string())?;
-        let Some(png) = document.frame_png_bytes(frame) else {
-            return Err(crate::i18n::t("Could not encode the current frame.").to_string());
-        };
-        std::fs::write(&path, png)
+        // Same encoder and colour tagging as "Save Image As": the frame is in
+        // the working space (Display P3 on macOS), so a bare PNG would be read
+        // as sRGB by the receiving application.
+        let rgba = document
+            .frame_rgba(frame)
+            .ok_or_else(|| crate::i18n::t("Could not encode the current frame.").to_string())?;
+        let bytes = crate::exporter::encode_rgba(
+            &rgba,
+            crate::exporter::ExportOptions {
+                format: image::ImageFormat::Png,
+                icc: crate::image_document::working_space_icc(),
+                ..Default::default()
+            },
+        )
+        .map_err(|error| crate::i18n::tf("Could not save frame: {}", &[&error.as_str()]))?;
+        // Write through a temp file so an interrupted save cannot truncate an
+        // existing file with the same name.
+        crate::exporter::write_atomic(&path, &bytes)
             .map_err(|error| crate::i18n::tf("Could not save frame: {}", &[&error.to_string()]))
     });
     cx.spawn(async move |cx| {
