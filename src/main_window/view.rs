@@ -31,6 +31,20 @@ impl MainWindow {
         // semi-transparent tint; the canvas keeps its opaque background.
         let glass = crate::ui::title_bar::glass_enabled(window, settings.hide_titlebar);
         let viewport_size = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        // One geometry source for every floating overlay: the quick bar centres
+        // inside what the side panels leave, and the navigator clears the bar.
+        let inspector_visible = self.inspector.open
+            && (self.session.file_path().is_some() || self.session.document.is_some());
+        let quick_bar_visible = settings.quick_bar_enabled && self.commands.has_image;
+        let overlay = OverlayInsets::for_window(
+            self.sidebar.visible(settings.sidebar_enabled),
+            if inspector_visible {
+                self.inspector.right_inset()
+            } else {
+                0.0
+            },
+            quick_bar_visible,
+        );
         let mut root = div()
             .id("main-window")
             .relative()
@@ -343,7 +357,8 @@ impl MainWindow {
             );
         }
 
-        if let Some(navigator) = self.render_navigator(&settings, viewport_size, window, cx) {
+        if let Some(navigator) = self.render_navigator(&settings, viewport_size, &overlay, window, cx)
+        {
             viewport = viewport.child(navigator);
         }
 
@@ -355,7 +370,7 @@ impl MainWindow {
             viewport = viewport.child(inspector);
         }
 
-        if let Some(tool_bar) = self.render_tool_bar(&settings, window, cx) {
+        if let Some(tool_bar) = self.render_tool_bar(&settings, &overlay, window, cx) {
             viewport = viewport.child(tool_bar);
         }
 
@@ -587,5 +602,28 @@ impl MainWindow {
         }
 
         root.children(overlays).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_insets_reserve_only_visible_panels() {
+        assert_eq!(
+            OverlayInsets::for_window(false, 0.0, false),
+            OverlayInsets::default()
+        );
+
+        let all = OverlayInsets::for_window(true, INSPECTOR_WIDTH, true);
+        assert_eq!(all.left, SIDEBAR_WIDTH);
+        assert_eq!(all.right, INSPECTOR_WIDTH);
+        assert!(all.bottom > tool_bar::BAR_HEIGHT);
+    }
+
+    #[test]
+    fn hidden_quick_bar_releases_the_bottom_inset() {
+        assert_eq!(OverlayInsets::for_window(false, 0.0, false).bottom, 0.0);
     }
 }

@@ -7,7 +7,7 @@
 
 use super::*;
 
-const SIDEBAR_WIDTH: f32 = 64.;
+pub(super) const SIDEBAR_WIDTH: f32 = 64.;
 /// Square thumbnails, like Picview's filmstrip tiles.
 const TILE_SIZE: f32 = 40.;
 const TILE_GAP: f32 = 6.;
@@ -56,6 +56,12 @@ pub(super) struct SidebarController {
 }
 
 impl SidebarController {
+    /// Whether the strip is actually drawn for these settings. Used by the
+    /// overlay layout so the quick bar only reserves space for a visible strip.
+    pub(super) fn visible(&self, enabled: bool) -> bool {
+        enabled && !self.entries.is_empty()
+    }
+
     pub(super) fn new(thumbs: ThumbnailCache, owner: ThumbOwner) -> Self {
         Self {
             thumbs,

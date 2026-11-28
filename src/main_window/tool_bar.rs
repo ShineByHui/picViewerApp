@@ -9,8 +9,8 @@ use crate::theme::lucide;
 use crate::ui::numeric::{NumericKey, clipboard_number};
 use gpui_kit::KeyDownEvent;
 
-const BAR_HEIGHT: f32 = 40.;
-const BAR_MARGIN: f32 = 12.;
+pub(super) const BAR_HEIGHT: f32 = 40.;
+pub(super) const BAR_MARGIN: f32 = 12.;
 const BUTTON_SIZE: f32 = 30.;
 const ICON_SIZE: f32 = 16.;
 /// Charcoal float, close to Picview's bar over the image.
@@ -27,6 +27,7 @@ impl MainWindow {
     pub(super) fn render_tool_bar(
         &mut self,
         settings: &RenderSettings,
+        overlay: &OverlayInsets,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -38,6 +39,13 @@ impl MainWindow {
         if !settings.quick_bar_enabled || !self.commands.has_image {
             return None;
         }
+        // The bar centres between the side panels and drops secondary groups
+        // instead of overlapping them when the window gets narrow.
+        let available = window.viewport_size().width.as_f32()
+            - overlay.left
+            - overlay.right
+            - BAR_MARGIN * 2.0;
+        let visible = quick_bar_visibility(available);
         let percent = self
             .viewport
             .view
@@ -52,7 +60,7 @@ impl MainWindow {
         let folder = self.commands.has_folder;
         let file = self.commands.has_file;
 
-        let bar = div()
+        let mut bar = div()
             .flex()
             .items_center()
             .gap(px(2.))
@@ -87,56 +95,63 @@ impl MainWindow {
                 |window, cx| {
                     window.dispatch_action(Box::new(ResetZoom), cx);
                 },
-            ))
-            .child(div().w(px(6.)))
-            .child(tool_button(
-                "tool-previous",
-                "Previous File",
-                lucide::PREV,
-                folder,
-                |window, cx| {
-                    window.dispatch_action(Box::new(PreviousFile), cx);
-                },
-            ))
-            .child(tool_label(format!("{position}/{count}"), 44.))
-            .child(tool_button(
-                "tool-next",
-                "Next File",
-                lucide::NEXT,
-                folder,
-                |window, cx| {
-                    window.dispatch_action(Box::new(NextFile), cx);
-                },
-            ))
-            .child(div().w(px(6.)))
-            .child(tool_button(
-                "tool-rotate",
-                "Rotate Right",
-                lucide::ROTATE,
-                true,
-                |window, cx| {
-                    window.dispatch_action(Box::new(RotateRight), cx);
-                },
-            ))
-            .child(tool_button(
-                "tool-mirror",
-                "Mirror",
-                lucide::MIRROR,
-                true,
-                |window, cx| {
-                    window.dispatch_action(Box::new(Mirror), cx);
-                },
-            ))
-            .child(tool_button(
-                "tool-delete",
-                "Move to Trash",
-                lucide::TRASH,
-                file,
-                |window, cx| {
-                    window.dispatch_action(Box::new(MoveToTrash), cx);
-                },
-            ))
-            .child(tool_button(
+            ));
+        if visible.navigation {
+            bar = bar
+                .child(div().w(px(6.)))
+                .child(tool_button(
+                    "tool-previous",
+                    "Previous File",
+                    lucide::PREV,
+                    folder,
+                    |window, cx| {
+                        window.dispatch_action(Box::new(PreviousFile), cx);
+                    },
+                ))
+                .child(tool_label(format!("{position}/{count}"), 44.))
+                .child(tool_button(
+                    "tool-next",
+                    "Next File",
+                    lucide::NEXT,
+                    folder,
+                    |window, cx| {
+                        window.dispatch_action(Box::new(NextFile), cx);
+                    },
+                ));
+        }
+        if visible.transform {
+            bar = bar
+                .child(div().w(px(6.)))
+                .child(tool_button(
+                    "tool-rotate",
+                    "Rotate Right",
+                    lucide::ROTATE,
+                    true,
+                    |window, cx| {
+                        window.dispatch_action(Box::new(RotateRight), cx);
+                    },
+                ))
+                .child(tool_button(
+                    "tool-mirror",
+                    "Mirror",
+                    lucide::MIRROR,
+                    true,
+                    |window, cx| {
+                        window.dispatch_action(Box::new(Mirror), cx);
+                    },
+                ));
+        }
+        bar = bar.child(tool_button(
+            "tool-delete",
+            "Move to Trash",
+            lucide::TRASH,
+            file,
+            |window, cx| {
+                window.dispatch_action(Box::new(MoveToTrash), cx);
+            },
+        ));
+        if visible.crop {
+            bar = bar.child(tool_button(
                 "tool-crop",
                 "Crop",
                 lucide::CROP,
@@ -144,15 +159,19 @@ impl MainWindow {
                 |window, cx| {
                     window.dispatch_action(Box::new(Crop), cx);
                 },
-            ))
-            .child(
-                div()
-                    .w(px(1.))
-                    .h(px(18.))
-                    .mx(px(6.))
-                    .bg(gpui_kit::rgba(SEPARATOR)),
-            )
-            .child(sidebar_toggle_button(settings.sidebar_enabled))
+            ));
+        }
+        bar = bar.child(
+            div()
+                .w(px(1.))
+                .h(px(18.))
+                .mx(px(6.))
+                .bg(gpui_kit::rgba(SEPARATOR)),
+        );
+        if visible.sidebar {
+            bar = bar.child(sidebar_toggle_button(settings.sidebar_enabled));
+        }
+        bar = bar
             .child(info_toggle_button(self.inspector.open))
             .child(
                 div()
@@ -187,8 +206,8 @@ impl MainWindow {
             div()
                 .absolute()
                 .bottom(px(BAR_MARGIN))
-                .left(px(0.))
-                .right(px(0.))
+                .left(px(overlay.left + BAR_MARGIN))
+                .right(px(overlay.right + BAR_MARGIN))
                 .flex()
                 .justify_center()
                 // Clicks and wheel on the bar must not pan or zoom the image
@@ -466,4 +485,79 @@ fn tool_label(text: String, min_width: f32) -> AnyElement {
         .text_color(rgb(LABEL_COLOR))
         .child(text)
         .into_any_element()
+}
+
+/// Optional control groups of the quick bar. Zoom, delete, info and "more"
+/// always stay; a hidden group remains reachable from the context menu and its
+/// shortcut, so a narrow window loses no functionality.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct QuickBarVisibility {
+    pub navigation: bool,
+    pub transform: bool,
+    pub crop: bool,
+    pub sidebar: bool,
+}
+
+/// Width of the fully populated bar, including its own padding.
+const BAR_CONTENT_WIDTH: f32 = 530.0;
+const NAVIGATION_WIDTH: f32 = 104.0;
+const TRANSFORM_WIDTH: f32 = 62.0;
+const CROP_WIDTH: f32 = 32.0;
+const SIDEBAR_TOGGLE_WIDTH: f32 = 32.0;
+
+/// Which groups still fit. Groups are shed in order of how easily their action
+/// can be reached elsewhere (context menu, shortcut, View menu).
+pub(super) fn quick_bar_visibility(available: f32) -> QuickBarVisibility {
+    let mut visible = QuickBarVisibility {
+        navigation: true,
+        transform: true,
+        crop: true,
+        sidebar: true,
+    };
+    let mut width = BAR_CONTENT_WIDTH;
+    if width > available {
+        visible.transform = false;
+        width -= TRANSFORM_WIDTH;
+    }
+    if width > available {
+        visible.crop = false;
+        width -= CROP_WIDTH;
+    }
+    if width > available {
+        visible.sidebar = false;
+        width -= SIDEBAR_TOGGLE_WIDTH;
+    }
+    if width > available {
+        visible.navigation = false;
+        width -= NAVIGATION_WIDTH;
+    }
+    debug_assert!(width > 0.0, "the bar keeps a positive core width");
+    visible
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_windows_keep_every_group() {
+        let visible = quick_bar_visibility(600.0);
+        assert!(visible.navigation && visible.transform && visible.crop && visible.sidebar);
+        // Exactly the content width still fits.
+        assert!(quick_bar_visibility(BAR_CONTENT_WIDTH).transform);
+    }
+
+    #[test]
+    fn narrow_windows_shed_secondary_groups_in_order() {
+        let medium = quick_bar_visibility(500.0);
+        assert!(!medium.transform);
+        assert!(medium.crop && medium.sidebar && medium.navigation);
+
+        let narrow = quick_bar_visibility(420.0);
+        assert!(!narrow.transform && !narrow.crop && !narrow.sidebar);
+        assert!(narrow.navigation);
+
+        let tiny = quick_bar_visibility(310.0);
+        assert!(!tiny.navigation);
+    }
 }

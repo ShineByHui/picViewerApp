@@ -95,6 +95,36 @@ const MIN_SLIDE_DISPLAY_MS: u64 = 250;
 /// How often a hidden (minimized, covered, other Space, sleeping display)
 /// window's animation / slideshow task checks whether it is presented again.
 const BACKGROUND_POLL_MS: u64 = 250;
+/// Gap between the quick bar and the navigator thumbnail above it.
+const NAV_BAR_GAP: f32 = 8.0;
+
+/// Space along the window edges taken by overlays. The quick bar centres
+/// inside the remaining image area and the navigator clears the bar, so a
+/// narrow window no longer stacks them on top of each other.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct OverlayInsets {
+    pub left: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl OverlayInsets {
+    pub(super) fn for_window(
+        sidebar_visible: bool,
+        inspector_width: f32,
+        quick_bar_visible: bool,
+    ) -> Self {
+        Self {
+            left: if sidebar_visible { SIDEBAR_WIDTH } else { 0.0 },
+            right: inspector_width,
+            bottom: if quick_bar_visible {
+                tool_bar::BAR_MARGIN + tool_bar::BAR_HEIGHT + NAV_BAR_GAP
+            } else {
+                0.0
+            },
+        }
+    }
+}
 
 /// Cache key for the display-sized texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

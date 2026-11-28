@@ -444,6 +444,7 @@ impl MainWindow {
         &self,
         settings: &RenderSettings,
         viewport_size: Size<Pixels>,
+        overlay: &OverlayInsets,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -556,8 +557,8 @@ impl MainWindow {
                 })
                 .id("navigator")
                 .absolute()
-                .bottom(px(NAV_MARGIN))
-                .right(px(NAV_MARGIN + self.inspector.right_inset()))
+                .bottom(px(overlay.bottom.max(NAV_MARGIN)))
+                .right(px(NAV_MARGIN + overlay.right))
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,

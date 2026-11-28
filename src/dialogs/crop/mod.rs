@@ -419,7 +419,9 @@ impl CropWindow {
         self.document = self.base_document.clone();
         let width = self.document.meta.width.max(1) as f32;
         let height = self.document.meta.height.max(1) as f32;
-        let scale = (self.area.0 / width).min(self.area.1 / height);
+        // Match `apply()` and the render pass: never upscale a small image past
+        // 100% when returning from the review stage to the selection frame.
+        let scale = (self.area.0 / width).min(self.area.1 / height).min(1.0);
         self.fit = (width * scale, height * scale);
         self.ratio_menu_open = false;
         self.drop_preview(cx);
