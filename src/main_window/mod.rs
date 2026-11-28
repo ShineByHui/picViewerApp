@@ -310,40 +310,6 @@ impl FrameTimings {
     }
 }
 
-#[cfg(test)]
-mod frame_timing_tests {
-    use super::FrameTimings;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn a_one_second_sample_is_flushed_and_restarts() {
-        let mut timings = FrameTimings::default();
-        let start = Instant::now();
-        // 101 frames ten milliseconds apart: the sample spans one second.
-        for index in 0..=100 {
-            timings.record(
-                Duration::from_millis(5),
-                start + Duration::from_millis(index * 10),
-            );
-        }
-        assert_eq!(
-            timings.frames, 0,
-            "the sample should be flushed once a second elapses"
-        );
-    }
-
-    #[test]
-    fn an_idle_gap_does_not_dilute_the_frame_rate() {
-        let mut timings = FrameTimings::default();
-        let start = Instant::now();
-        timings.record(Duration::from_millis(5), start);
-        // Three idle seconds, then one frame: the sample restarts instead of
-        // reporting one frame over three seconds.
-        timings.record(Duration::from_millis(5), start + Duration::from_secs(3));
-        assert_eq!(timings.frames, 1);
-    }
-}
-
 pub struct MainWindow {
     focus_handle: FocusHandle,
     context_menu: Option<ContextMenuState>,
@@ -1189,4 +1155,38 @@ fn perceived_brightness(color: u32) -> f32 {
     let g = ((color >> 8) & 0xFF) as f32;
     let b = (color & 0xFF) as f32;
     (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
+}
+
+#[cfg(test)]
+mod frame_timing_tests {
+    use super::FrameTimings;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_one_second_sample_is_flushed_and_restarts() {
+        let mut timings = FrameTimings::default();
+        let start = Instant::now();
+        // 101 frames ten milliseconds apart: the sample spans one second.
+        for index in 0..=100 {
+            timings.record(
+                Duration::from_millis(5),
+                start + Duration::from_millis(index * 10),
+            );
+        }
+        assert_eq!(
+            timings.frames, 0,
+            "the sample should be flushed once a second elapses"
+        );
+    }
+
+    #[test]
+    fn an_idle_gap_does_not_dilute_the_frame_rate() {
+        let mut timings = FrameTimings::default();
+        let start = Instant::now();
+        timings.record(Duration::from_millis(5), start);
+        // Three idle seconds, then one frame: the sample restarts instead of
+        // reporting one frame over three seconds.
+        timings.record(Duration::from_millis(5), start + Duration::from_secs(3));
+        assert_eq!(timings.frames, 1);
+    }
 }

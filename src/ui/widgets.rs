@@ -20,6 +20,24 @@ use crate::{
 pub const FORM_LABEL_WIDTH: f32 = 168.;
 pub const ROW_HEIGHT: f32 = 22.;
 
+/// Opacity of every control in its disabled state, so a greyed-out check box
+/// reads the same as a greyed-out button or spin box.
+const DISABLED_OPACITY: f32 = 0.55;
+
+/// Largest byte offset in `text` that is at or before `pos` and still sits on a
+/// character boundary.
+///
+/// Carets are byte offsets, and a click offset or a caller's value can point
+/// inside a multi-byte character. Slicing the text there would panic, so every
+/// offset that crosses into this module is snapped to a boundary first.
+pub(super) fn floor_boundary(text: &str, pos: usize) -> usize {
+    let mut pos = pos.min(text.len());
+    while !text.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    pos
+}
+
 pub fn v_space(amount: f32) -> AnyElement {
     div().h(px(amount)).w_full().into_any_element()
 }
@@ -98,7 +116,7 @@ pub fn button<T: 'static>(
                 on_click(this, window, cx);
             }));
     } else {
-        element = element.opacity(0.55);
+        element = element.opacity(DISABLED_OPACITY);
     }
     element.into_any_element()
 }
@@ -164,6 +182,10 @@ pub fn checkbox<T: 'static>(
                 on_toggle(this, window, cx);
             },
         ));
+    } else {
+        // The label alone going grey left the accent-colored box looking
+        // clickable; dim the whole control like a disabled button.
+        element = element.opacity(DISABLED_OPACITY);
     }
     element.into_any_element()
 }
@@ -219,6 +241,8 @@ pub fn radio<T: 'static>(
                 on_select(this, window, cx);
             },
         ));
+    } else {
+        element = element.opacity(DISABLED_OPACITY);
     }
     element.into_any_element()
 }
@@ -329,7 +353,7 @@ pub fn spin_box_shell<T: 'static>(
         .border_1()
         .border_color(rgb(palette.control_border))
         .bg(rgb(palette.control_bg))
-        .opacity(if enabled { 1.0 } else { 0.6 })
+        .opacity(if enabled { 1.0 } else { DISABLED_OPACITY })
         .child(div().flex_1().h_full().px(px(5.)).child(value))
         .when(!suffix.is_empty(), |this| {
             this.child(
@@ -372,13 +396,7 @@ pub fn editable_value<T: 'static>(
 ) -> AnyElement {
     let focus_handle = focus_handle.clone();
     let value = value.to_string();
-    let caret = caret.map(|pos| {
-        let mut pos = pos.min(value.len());
-        while pos > 0 && !value.is_char_boundary(pos) {
-            pos -= 1;
-        }
-        pos
-    });
+    let caret = caret.map(|pos| floor_boundary(&value, pos));
     let text_origin: Rc<RefCell<Option<Pixels>>> = Rc::new(RefCell::new(None));
     let origin_for_prepaint = text_origin.clone();
     let origin_for_click = text_origin.clone();
@@ -520,7 +538,7 @@ pub fn select_box<T: 'static>(
         .bg(rgb(palette.control_bg))
         .text_size(px(13.))
         .text_color(rgb(text_color))
-        .opacity(if enabled { 1.0 } else { 0.6 })
+        .opacity(if enabled { 1.0 } else { DISABLED_OPACITY })
         .child(div().flex_1().child(i18n::t(&value)))
         .child(icon(icons::ARROW_DROP_DOWN, 12., palette.secondary_text));
 
@@ -561,13 +579,7 @@ pub fn text_field<T: 'static>(
     let text_color = palette.text;
     // Clamp a stale offset (the value may have shrunk) to a character boundary;
     // splitting mid-codepoint would panic.
-    let caret = caret.map(|pos| {
-        let mut pos = pos.min(value.len());
-        while pos > 0 && !value.is_char_boundary(pos) {
-            pos -= 1;
-        }
-        pos
-    });
+    let caret = caret.map(|pos| floor_boundary(value, pos));
     let focused = caret.is_some();
     // Window-space x of the text's left edge, captured every prepaint so a click
     // can be converted into a position inside the string.
@@ -676,7 +688,9 @@ fn caret_index_for_click(window: &Window, text: &str, x: Pixels, text_size: Pixe
     let layout = window
         .text_system()
         .layout_line(text, text_size, &[run], None);
-    layout.closest_index_for_x(x).min(text.len())
+    // The shaped line reports an index per glyph. Snap it rather than trust
+    // it: every caller slices the text at the offset this returns.
+    floor_boundary(text, layout.closest_index_for_x(x))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -830,4 +844,27 @@ pub fn divider_with_space(palette: Palette, space: f32) -> AnyElement {
 
 pub fn min_width_spacer(width: Pixels) -> AnyElement {
     div().w(width).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::floor_boundary;
+
+    #[test]
+    fn offsets_snap_down_to_a_character_boundary() {
+        // "你" is three bytes, "a" is one.
+        let text = "你a";
+        assert_eq!(floor_boundary(text, 0), 0);
+        assert_eq!(floor_boundary(text, 1), 0);
+        assert_eq!(floor_boundary(text, 2), 0);
+        assert_eq!(floor_boundary(text, 3), 3);
+        assert_eq!(floor_boundary(text, 4), 4);
+    }
+
+    #[test]
+    fn offsets_past_the_end_land_on_the_end() {
+        assert_eq!(floor_boundary("", 7), 0);
+        assert_eq!(floor_boundary("12", 99), 2);
+        assert_eq!(floor_boundary("你", 99), 3);
+    }
 }
