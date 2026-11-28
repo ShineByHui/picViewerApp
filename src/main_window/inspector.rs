@@ -4,7 +4,7 @@
 //! its shortcut. The panel overlays the right edge of the viewer and refreshes
 //! whenever the document changes.
 
-use std::{path::Path, sync::Arc, time::SystemTime};
+use std::{path::Path, rc::Rc, sync::Arc, time::SystemTime};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 
@@ -227,9 +227,31 @@ pub struct Inspector {
     pub histogram: Option<Arc<Histogram>>,
     /// Discards a background refresh whose image has already been replaced.
     pub(super) generation: u64,
+    /// Picview rows built from `info`, reused across frames. Values are
+    /// `SharedString`s so a repaint clones a refcount instead of formatting
+    /// every row again — animations repaint continuously while the panel is
+    /// open, which used to allocate this whole list on every frame.
+    cached_rows: Rc<Vec<(&'static str, SharedString)>>,
 }
 
 impl Inspector {
+    /// Replace the metadata snapshot and rebuild the cached rows exactly once.
+    pub fn set_info(&mut self, info: FileInfo) {
+        self.info = info;
+        self.cached_rows = Rc::new(
+            self.info
+                .rows()
+                .into_iter()
+                .map(|(label, value)| (label, SharedString::from(value)))
+                .collect(),
+        );
+    }
+
+    /// The rows to paint, shared with the element tree for this frame.
+    pub(super) fn rows(&self) -> Rc<Vec<(&'static str, SharedString)>> {
+        self.cached_rows.clone()
+    }
+
     /// Horizontal inset the rest of the overlay UI has to keep clear of.
     pub(super) fn right_inset(&self) -> f32 {
         if self.open { INSPECTOR_WIDTH } else { 0. }
@@ -248,7 +270,7 @@ impl MainWindow {
     /// Snapshot-only helper: open the inspector for a visual regression capture.
     #[cfg(feature = "snapshot")]
     pub fn preview_inspector(&mut self, cx: &mut Context<Self>) {
-        self.inspector.info = self.current_file_info();
+        self.inspector.set_info(self.current_file_info());
         self.inspector
             .sync_histogram(self.session.document.as_ref());
         self.inspector.open = true;
@@ -295,8 +317,9 @@ impl MainWindow {
             rows = rows.child(histogram_chart(histogram));
             rows = rows.child(div().h(px(10.)));
         }
-        for (label, value) in self.inspector.info.rows() {
-            rows = rows.child(inspector_row(label, value, text));
+        let info_rows = self.inspector.rows();
+        for (label, value) in info_rows.iter() {
+            rows = rows.child(inspector_row(label, value.clone(), text));
         }
 
         Some(
@@ -388,7 +411,7 @@ fn histogram_chart(counts: &Histogram) -> AnyElement {
     chart.into_any_element()
 }
 
-fn inspector_row(label: &'static str, value: String, text: u32) -> AnyElement {
+fn inspector_row(label: &'static str, value: SharedString, text: u32) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -657,5 +680,31 @@ mod tests {
         assert_eq!(rows["White Balance"], "auto");
         assert_eq!(rows["Exposure Mode"], "auto");
         assert_eq!(rows["Exposure Bias"], "0.0");
+    }
+
+    #[test]
+    fn set_info_caches_rows_until_the_snapshot_changes() {
+        let mut inspector = Inspector::default();
+        assert!(inspector.rows().is_empty());
+
+        inspector.set_info(FileInfo {
+            name: "photo".to_string(),
+            width: 640,
+            height: 480,
+            ..Default::default()
+        });
+        let rows = inspector.rows();
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0].0, "Name");
+        assert_eq!(rows[0].1.to_string(), "photo");
+        assert_eq!(rows[5].0, "Dimensions");
+        assert_eq!(rows[5].1.to_string(), "640 x 480");
+
+        // A new snapshot replaces the cached list.
+        inspector.set_info(FileInfo {
+            name: "other".to_string(),
+            ..Default::default()
+        });
+        assert_eq!(inspector.rows()[0].1.to_string(), "other");
     }
 }

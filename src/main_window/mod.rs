@@ -540,7 +540,7 @@ impl MainWindow {
         if self.inspector.open {
             self.inspector.open = false;
         } else if self.session.file_path().is_some() || self.session.document.is_some() {
-            self.inspector.info = self.current_file_info();
+            self.inspector.set_info(self.current_file_info());
             self.inspector
                 .sync_histogram(self.session.document.as_ref());
             self.inspector.open = true;
@@ -700,7 +700,7 @@ impl MainWindow {
             .sync_histogram(self.session.document.as_ref());
         let Some(path) = self.session.file_path_owned() else {
             // Memory-backed images have no filesystem snapshot to read.
-            self.inspector.info = self.current_file_info();
+            self.inspector.set_info(self.current_file_info());
             cx.notify();
             return;
         };
@@ -738,7 +738,7 @@ impl MainWindow {
                 if let Some(header) = header {
                     info.apply_meta(&header);
                 }
-                this.inspector.info = info;
+                this.inspector.set_info(info);
                 cx.notify();
             })
             .ok();
