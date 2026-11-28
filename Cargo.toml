@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "7.2.20"
+version = "7.2.21"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
@@ -26,6 +26,14 @@ path = "src/main.rs"
 
 [dependencies]
 picviewer-core = { path = "crates/core" }
+# default-features = false drops three default features on purpose:
+#   component — longbridge's widget library; it conflicts with the hand-drawn
+#               macOS-style controls in src/ui/widgets.rs
+#   assets    — duplicate of the font loading and SVG rendering in crates/core
+#   x11       — Linux support targets Wayland only (Ubuntu 26.04 ships no X11
+#               session), so linking libxkbcommon-x11 would be dead weight.
+#               Consequence: on an X11 session the app starts without a window
+#               and without an error. See docs/development.md "平台".
 gpui-kit = { version = "0.11.0", default-features = false }
 gpui-pre-platform = { version = "=0.3.14", optional = true }
 image = "0.25"

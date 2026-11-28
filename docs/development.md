@@ -25,6 +25,17 @@ cargo run --offline -- --welcome
 cargo run --offline -- --about
 ```
 
+### 平台
+
+- macOS、Windows：完整支持。
+- Linux：**只支持 Wayland 会话**。`gpui-kit` 在 `Cargo.toml` 里设了 `default-features = false`，
+  其中 `x11` 是刻意关闭的——Ubuntu 26.04 的 GNOME 已不再提供 X11 会话，为它链接
+  `libxkbcommon-x11` 是死重量。代价是在 X11 会话下启动**不会创建窗口，也不报错**；
+  遇到「双击没反应」先确认 `echo $XDG_SESSION_TYPE` 是 `wayland`。
+- 同一个 `default-features = false` 还关掉了 `component` 与 `assets`：前者是通用组件库，
+  与本项目在 `src/ui/widgets.rs` 里自绘的 macOS 风格控件路线冲突；后者与本项目已有的
+  字体加载、SVG 渲染重复。改动这一行前先看这三条理由，不要把默认特性加回来。
+
 需要观察性能时设置 `PICVIEWER_LOG=debug`，会打印目录扫描、preload probe、解码和重采样的耗时。
 排查内存时同样开 `debug`：每次装图、停止幻灯片都会输出一行 `cache [...]` 快照
 （条目数、缓存/当前图/代理备份/存活图像缓冲数、全局字节数、预算与进程 RSS），可直接对照
