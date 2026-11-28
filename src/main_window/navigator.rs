@@ -3,9 +3,9 @@
 //! corner with a white rectangle marking the visible region. Dragging the
 //! rectangle — or clicking elsewhere in the thumbnail — pans the main view.
 //!
-//! The thumbnail is resampled on the background executor from the document's
-//! own pixels, never from the display-sized texture: zooming does not rebuild
-//! it, and the full-resolution frame is not uploaded to the atlas for it.
+//! The thumbnail is resampled on the background executor; large animation
+//! frames start from the display-sized copy the playback pipeline already
+//! keeps, and the full-resolution frame is never uploaded to the atlas for it.
 
 use super::*;
 
@@ -175,6 +175,19 @@ fn logical_size(image_width: u32, image_height: u32) -> (f32, f32) {
     (image_width as f32 * factor, image_height as f32 * factor)
 }
 
+/// Source pixels above which the navigator starts from the display-sized frame
+/// instead of the full-resolution one.
+const LARGE_FRAME_PIXELS: u64 = 4_000_000;
+
+/// Whether the display-sized copy is worth using as the navigator's source:
+/// the original must be large enough for the sampling cost to matter, and the
+/// copy at least four times smaller (otherwise the saving is noise).
+fn use_display_frame(source: (u32, u32), display: (u32, u32)) -> bool {
+    let source_pixels = u64::from(source.0) * u64::from(source.1);
+    let display_pixels = u64::from(display.0) * u64::from(display.1);
+    source_pixels > LARGE_FRAME_PIXELS && display_pixels.saturating_mul(4) <= source_pixels
+}
+
 fn device_size(image_width: u32, image_height: u32, pixel_ratio: f32) -> (u32, u32) {
     let (width, height) = logical_size(image_width, image_height);
     (
@@ -295,12 +308,22 @@ impl MainWindow {
         {
             self.navigator.set_thumb(None, cx);
         }
-        let Some(source) = document
+        let Some(full) = document
             .frame_image(wanted)
             .or_else(|| document.first_render())
         else {
             return;
         };
+        // The playback pipeline already keeps a display-sized copy of recent
+        // animation frames, and its CPU bytes are readable. Starting from that
+        // copy costs a fraction of resampling the full frame down to 100 px on
+        // every tick. Small images and cache misses keep the full frame; this
+        // only borrows the existing cache and never grows it.
+        let source = self
+            .resample
+            .cached_animation_frame(wanted)
+            .filter(|display| use_display_frame(full.size(), display.size()))
+            .unwrap_or(full);
         self.navigator.last_rebuild = Some(now);
         self.navigator.stats.note_rebuild();
         self.navigator.pending = Some(key);
@@ -683,5 +706,17 @@ mod tests {
         stats.report(now + STATS_INTERVAL);
         assert_eq!(stats.requests, 0);
         assert_eq!(stats.since, None);
+    }
+
+    #[test]
+    fn display_frame_is_only_used_for_large_sources() {
+        // 42 MP source with a ~1.9 MP display copy: worth switching.
+        assert!(use_display_frame((6000, 7000), (1600, 1200)));
+        // A 2 MP source is cheap enough to sample directly.
+        assert!(!use_display_frame((1600, 1200), (800, 600)));
+        // A copy that is barely smaller saves nothing.
+        assert!(!use_display_frame((6000, 7000), (5000, 6000)));
+        // Equal sizes never switch.
+        assert!(!use_display_frame((6000, 7000), (6000, 7000)));
     }
 }

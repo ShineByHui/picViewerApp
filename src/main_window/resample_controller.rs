@@ -2,6 +2,8 @@ use super::*;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use picviewer_core::frame::FrameImage;
+
 /// Frames where a still painted its full-resolution texture (which uploads it
 /// to the sprite atlas). Should stay ~0 during normal navigation; a rising
 /// count means the full-res upload path is active again.
@@ -355,6 +357,23 @@ impl ResampleController {
         // let the GPU scale it.
         self.prefetch_animation_resamples(document, playback, cx);
         cached.or(Some(frame))
+    }
+
+    /// A display-sized frame already prepared for playback, when the current
+    /// zoom target matches. The navigator uses it as a small source instead of
+    /// resampling a full-resolution frame down to 100 px on every tick.
+    pub(super) fn cached_animation_frame(&self, frame: usize) -> Option<Arc<dyn FrameImage>> {
+        let (width, height, smooth) = self.target?;
+        let key = ResampleKey {
+            frame,
+            width,
+            height,
+            smooth,
+        };
+        let image = self.animation.get(&key)?;
+        // The texture keeps its CPU bytes, so it can feed `resample` directly
+        // without a pixel copy.
+        Some(Arc::new(GpuFrame::new(image.clone())))
     }
 
     /// Queue background resampling for the current frame and a short lookahead.
