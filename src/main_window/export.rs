@@ -103,7 +103,7 @@ fn save_frame_to(
                 ..Default::default()
             },
         )
-        .map_err(|error| crate::i18n::tf("Could not save frame: {}", &[&error.as_str()]))?;
+        .map_err(|error| crate::i18n::tf("Could not save frame: {}", &[error.as_str()]))?;
         // Write through a temp file so an interrupted save cannot truncate an
         // existing file with the same name.
         crate::exporter::write_atomic(&path, &bytes)

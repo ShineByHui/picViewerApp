@@ -526,19 +526,19 @@ async fn crop_overwrite_refuses_a_read_only_file(cx: &mut TestAppContext) {
     .unwrap();
 
     wait_until(cx, |cx| {
-        cx.update(|cx| cx.global::<AppState>().ui.dialogs.message.view.is_some())
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.alert.view.is_some())
     });
-    let message_view = cx.update(|cx| {
+    let alert_view = cx.update(|cx| {
         cx.global::<AppState>()
             .ui
             .dialogs
-            .message
+            .alert
             .view
             .clone()
             .expect("the read-only alert should open")
     });
     assert!(
-        !cx.update(|cx| message_view.read(cx).has_confirm_action_for_test()),
+        !cx.update(|cx| alert_view.read(cx).has_confirm_action_for_test()),
         "a read-only file must not reach the overwrite confirmation"
     );
     assert_eq!(
@@ -592,7 +592,7 @@ async fn crop_keeps_the_session_of_another_window(cx: &mut TestAppContext) {
         "the other window's crop selection must survive"
     );
     wait_until(cx, |cx| {
-        cx.update(|cx| cx.global::<AppState>().ui.dialogs.message.view.is_some())
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.alert.view.is_some())
     });
 
     let _ = std::fs::remove_dir_all(dir);
@@ -653,19 +653,19 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
     .unwrap();
 
     wait_until(cx, |cx| {
-        cx.update(|cx| cx.global::<AppState>().ui.dialogs.message.view.is_some())
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.alert.view.is_some())
     });
-    let message_view = cx.update(|cx| {
+    let alert_view = cx.update(|cx| {
         cx.global::<AppState>()
             .ui
             .dialogs
-            .message
+            .alert
             .view
             .clone()
             .expect("the read-only alert should open")
     });
     assert!(
-        !cx.update(|cx| message_view.read(cx).has_confirm_action_for_test()),
+        !cx.update(|cx| alert_view.read(cx).has_confirm_action_for_test()),
         "a read-only target must not reach the replace confirmation"
     );
     assert_eq!(

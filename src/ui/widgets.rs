@@ -71,6 +71,8 @@ pub fn button<T: 'static>(
 
     let mut element = div()
         .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label.clone())
         .flex()
         .items_center()
         .justify_center()
@@ -140,6 +142,9 @@ pub fn checkbox<T: 'static>(
 
     let mut element = div()
         .id(id)
+        .role(gpui_kit::Role::CheckBox)
+        .aria_label(label.clone())
+        .aria_selected(checked)
         .flex()
         .items_center()
         .gap(px(6.))
@@ -172,6 +177,7 @@ pub fn radio<T: 'static>(
     palette: Palette,
     on_select: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
+    let label: SharedString = label.into();
     let dot = div()
         .flex()
         .items_center()
@@ -191,6 +197,9 @@ pub fn radio<T: 'static>(
 
     let mut element = div()
         .id(id)
+        .role(gpui_kit::Role::RadioButton)
+        .aria_label(label.clone())
+        .aria_selected(selected)
         .flex()
         .items_center()
         .gap(px(6.))
@@ -202,7 +211,7 @@ pub fn radio<T: 'static>(
             palette.disabled_text
         }))
         .child(dot)
-        .child(i18n::t(&label.into()));
+        .child(i18n::t(&label));
 
     if enabled {
         element = element.cursor_pointer().on_click(cx.listener(
@@ -263,12 +272,16 @@ pub fn spin_box_shell<T: 'static>(
     on_increment: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
     let suffix: SharedString = suffix.into();
+    // The arrows need ids of their own. Deriving them from the box's id keeps
+    // them unique: the settings page renders several spin boxes in one frame,
+    // and a fixed `spin-up` would make them share hover/active state.
+    let base_id: ElementId = id.into();
     let text_color = if enabled {
         palette.text
     } else {
         palette.disabled_text
     };
-    let stepper = |id: &'static str, glyph: &'static str| {
+    let stepper = |id: ElementId, glyph: &'static str| {
         div()
             .id(id)
             .flex()
@@ -282,8 +295,14 @@ pub fn spin_box_shell<T: 'static>(
             .child(glyph)
     };
 
-    let mut up = stepper("spin-up", icons::ARROW_DROP_UP);
-    let mut down = stepper("spin-down", icons::ARROW_DROP_DOWN);
+    let mut up = stepper(
+        ElementId::from((base_id.clone(), "spin-up")),
+        icons::ARROW_DROP_UP,
+    );
+    let mut down = stepper(
+        ElementId::from((base_id.clone(), "spin-down")),
+        icons::ARROW_DROP_DOWN,
+    );
 
     if enabled {
         up = up
@@ -301,7 +320,7 @@ pub fn spin_box_shell<T: 'static>(
     }
 
     div()
-        .id(id)
+        .id(base_id)
         .flex()
         .items_center()
         .h(px(ROW_HEIGHT))
@@ -488,6 +507,8 @@ pub fn select_box<T: 'static>(
     };
     let mut element = div()
         .id(id)
+        .role(gpui_kit::Role::ComboBox)
+        .aria_label(value.clone())
         .flex()
         .items_center()
         .h(px(ROW_HEIGHT))
@@ -557,6 +578,7 @@ pub fn text_field<T: 'static>(
     let focus_for_click = focus_handle.clone();
     let mut field = div()
         .id(id)
+        .role(gpui_kit::Role::TextInput)
         .flex()
         .items_center()
         .h(px(24.))
@@ -671,6 +693,7 @@ pub fn key_capture_field<T: 'static>(
     let focus_handle = focus_handle.clone();
     div()
         .id(id)
+        .role(gpui_kit::Role::TextInput)
         .flex()
         .items_center()
         .h(px(40.))
