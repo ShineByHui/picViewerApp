@@ -128,6 +128,11 @@ impl MessageDialog {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A dismissed confirmation must not keep its pending action: the
+        // closures can hold paths or decoded documents, and a later reuse that
+        // forgot to `reset` would run them on the wrong file.
+        self.delete_action = None;
+        self.confirm_action = None;
         crate::windows::mark_dialog_blocker(cx, window.window_handle().window_id(), false);
         crate::ui::window::hide_window(window);
     }

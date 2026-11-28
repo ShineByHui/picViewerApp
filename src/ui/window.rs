@@ -373,13 +373,23 @@ pub fn close_main_window(window: &mut Window, cx: &mut gpui_kit::App) {
 #[cfg(target_os = "macos")]
 fn other_main_window_open(window: &Window, cx: &mut gpui_kit::App) -> bool {
     let closing = window.window_handle().window_id();
+    // Match the registry's entity ids (see `main_window_handles`) instead of
+    // the root type name, which is only a string comparison.
+    let ids: Vec<gpui_kit::EntityId> = cx
+        .global::<crate::app_state::AppState>()
+        .windows
+        .main_windows
+        .iter()
+        .map(|view| view.entity_id())
+        .collect();
     cx.windows()
         .into_iter()
         .filter(|handle| handle.window_id() != closing)
-        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
         .any(|handle| {
             handle
-                .update(cx, |_, window, _| platform::is_open(window))
+                .update(cx, |view, window, _| {
+                    ids.contains(&view.entity_id()) && platform::is_open(window)
+                })
                 .unwrap_or(false)
         })
 }

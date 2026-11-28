@@ -423,11 +423,17 @@ pub fn open_open_url_window(cx: &mut App) {
 pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
     let apps = crate::platform::current().list_open_with_apps(&path, None);
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.open_with) {
-        let apps = apps.clone();
-        let path = path.clone();
-        dialog
-            .view
-            .update(cx, |this, cx| this.reset(apps, path, cx));
+        // Do not reset a window the user is already choosing from; only refresh
+        // it when it was dismissed and is being reopened for another file. This
+        // dialog does not block the viewer, so a second Open With on a different
+        // window is easy to trigger.
+        if !dialog.visible {
+            let apps = apps.clone();
+            let path = path.clone();
+            dialog
+                .view
+                .update(cx, |this, cx| this.reset(apps, path, cx));
+        }
         defer_show(dialog.window, cx);
         return;
     }

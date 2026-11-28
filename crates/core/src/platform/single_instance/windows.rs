@@ -124,23 +124,36 @@ fn serve(pipe: Handle) -> InstanceServer {
         loop {
             let connected = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
             if connected == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
-                // The handle is gone; the process is shutting down.
+                // The handle is gone; the process is shutting down. Close it so
+                // the name is released: otherwise a later launch would write
+                // into a pipe nobody reads and report success.
+                unsafe {
+                    CloseHandle(pipe);
+                }
                 break;
             }
-            let mut read = 0u32;
-            let ok = unsafe {
-                ReadFile(
-                    pipe,
-                    buffer.as_mut_ptr() as *mut c_void,
-                    buffer.len() as u32,
-                    &mut read,
-                    ptr::null_mut(),
-                )
-            };
-            if ok != 0
-                && read > 0
-                && let Ok(text) = std::str::from_utf8(&buffer[..read as usize])
-            {
+            // A forwarded batch can exceed one buffer, so keep reading until the
+            // sender closes the pipe and decode the whole payload at once.
+            let mut payload = Vec::new();
+            loop {
+                let mut read = 0u32;
+                let ok = unsafe {
+                    ReadFile(
+                        pipe,
+                        buffer.as_mut_ptr() as *mut c_void,
+                        buffer.len() as u32,
+                        &mut read,
+                        ptr::null_mut(),
+                    )
+                };
+                if ok == 0 || read == 0 {
+                    break;
+                }
+                payload.extend_from_slice(&buffer[..read as usize]);
+            }
+            if let Ok(text) = std::str::from_utf8(&payload) {
+                // An empty payload is a bare relaunch (`picViewerApp` with no
+                // arguments); still dispatch so the running window is raised.
                 thread_server.dispatch(decode(text));
             }
             unsafe {

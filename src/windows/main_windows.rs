@@ -88,10 +88,25 @@ pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
 }
 
 /// Main-window handles that still exist, in creation order.
-fn main_window_handles(cx: &App) -> Vec<AnyWindowHandle> {
+///
+/// Matched through the registry's entity ids rather than the root type name: a
+/// rename, or a similar type such as `MainWindowPreview`, would silently break
+/// a string comparison.
+fn main_window_handles(cx: &mut App) -> Vec<AnyWindowHandle> {
+    let ids: Vec<gpui_kit::EntityId> = cx
+        .global::<AppState>()
+        .windows
+        .main_windows
+        .iter()
+        .map(|view| view.entity_id())
+        .collect();
     cx.windows()
         .into_iter()
-        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        .filter(|handle| {
+            handle
+                .update(cx, |view, _, _| ids.contains(&view.entity_id()))
+                .unwrap_or(false)
+        })
         .collect()
 }
 
@@ -340,11 +355,7 @@ pub fn focus_main_window(cx: &mut App, index: usize) {
 /// Persist the active main window's frame. Used by Cmd+Q/AppleScript quit,
 /// where no window-close callback runs.
 pub fn save_active_window_geometry(cx: &mut App) {
-    let handles: Vec<AnyWindowHandle> = cx
-        .windows()
-        .into_iter()
-        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
-        .collect();
+    let handles = main_window_handles(cx);
     // Quitting while a dialog owns the keyboard leaves `active_window()` on the
     // dialog; fall back to the main window the user last worked in rather than
     // an arbitrary one.

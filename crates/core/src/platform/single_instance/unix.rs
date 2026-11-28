@@ -81,7 +81,9 @@ pub fn acquire(args: &[String]) -> Instance {
     thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut payload = String::new();
-            if stream.read_to_string(&mut payload).is_ok() && !payload.is_empty() {
+            if stream.read_to_string(&mut payload).is_ok() {
+                // An empty payload is a bare relaunch (`picViewerApp` with no
+                // arguments); still dispatch so the running window is raised.
                 thread_server.dispatch(decode(&payload));
             }
         }
