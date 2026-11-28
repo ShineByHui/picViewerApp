@@ -608,10 +608,12 @@ impl CropWindow {
         }
         let image_width = self.document.meta.width.max(1) as f32;
         let image_height = self.document.meta.height.max(1) as f32;
-        let ratio = self
-            .selection
-            .ratio
-            .value(image_width, image_height, self.screen_size.0, self.screen_size.1);
+        let ratio = self.selection.ratio.value(
+            image_width,
+            image_height,
+            self.screen_size.0,
+            self.screen_size.1,
+        );
         self.selection.select_all(image_width, image_height, ratio);
         self.ratio_menu_open = false;
         cx.notify();
@@ -623,10 +625,12 @@ impl CropWindow {
         let scale = (self.fit.0 / image_width).max(0.0001);
         let origin_x = (self.area.0 - self.fit.0) / 2.0;
         let origin_y = (self.area.1 - self.fit.1) / 2.0;
-        let ratio = self
-            .selection
-            .ratio
-            .value(image_width, image_height, self.screen_size.0, self.screen_size.1);
+        let ratio = self.selection.ratio.value(
+            image_width,
+            image_height,
+            self.screen_size.0,
+            self.screen_size.1,
+        );
         let rect = self.selection.rect;
         let rx = origin_x + rect.x * scale;
         let ry = origin_y + rect.y * scale;

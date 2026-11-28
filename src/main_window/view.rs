@@ -357,7 +357,8 @@ impl MainWindow {
             );
         }
 
-        if let Some(navigator) = self.render_navigator(&settings, viewport_size, &overlay, window, cx)
+        if let Some(navigator) =
+            self.render_navigator(&settings, viewport_size, &overlay, window, cx)
         {
             viewport = viewport.child(navigator);
         }

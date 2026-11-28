@@ -41,10 +41,8 @@ impl MainWindow {
         }
         // The bar centres between the side panels and drops secondary groups
         // instead of overlapping them when the window gets narrow.
-        let available = window.viewport_size().width.as_f32()
-            - overlay.left
-            - overlay.right
-            - BAR_MARGIN * 2.0;
+        let available =
+            window.viewport_size().width.as_f32() - overlay.left - overlay.right - BAR_MARGIN * 2.0;
         let visible = quick_bar_visibility(available);
         let percent = self
             .viewport
@@ -171,36 +169,34 @@ impl MainWindow {
         if visible.sidebar {
             bar = bar.child(sidebar_toggle_button(settings.sidebar_enabled));
         }
-        bar = bar
-            .child(info_toggle_button(self.inspector.open))
-            .child(
-                div()
-                    .id("tool-more")
-                    .role(gpui_kit::Role::Button)
-                    .aria_label(crate::i18n::t("More"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(BUTTON_SIZE))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(gpui_kit::rgba((LABEL_COLOR << 8) | HOVER_TINT)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                            cx.stop_propagation();
-                            // The menu snaps to the window, so anchoring at
-                            // the bar flips it upwards near the bottom edge.
-                            this.open_context_menu_at(event.position, cx);
-                        }),
-                    )
-                    .child(
-                        gpui_kit::svg()
-                            .data(lucide::MORE.as_bytes())
-                            .size(px(ICON_SIZE))
-                            .text_color(rgb(LABEL_COLOR)),
-                    ),
-            );
+        bar = bar.child(info_toggle_button(self.inspector.open)).child(
+            div()
+                .id("tool-more")
+                .role(gpui_kit::Role::Button)
+                .aria_label(crate::i18n::t("More"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(BUTTON_SIZE))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|style| style.bg(gpui_kit::rgba((LABEL_COLOR << 8) | HOVER_TINT)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                        // The menu snaps to the window, so anchoring at
+                        // the bar flips it upwards near the bottom edge.
+                        this.open_context_menu_at(event.position, cx);
+                    }),
+                )
+                .child(
+                    gpui_kit::svg()
+                        .data(lucide::MORE.as_bytes())
+                        .size(px(ICON_SIZE))
+                        .text_color(rgb(LABEL_COLOR)),
+                ),
+        );
 
         Some(
             div()

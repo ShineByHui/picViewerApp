@@ -289,7 +289,7 @@ impl Render for CropWindow {
             crate::ui::title_bar::DIALOG_CONTROLS,
             move |window, cx| {
                 if let Some(this) = weak.upgrade() {
-                    let _ = this.update(cx, |this, cx| this.close(window, cx));
+                    this.update(cx, |this, cx| this.close(window, cx));
                 }
             },
         )
