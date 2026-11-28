@@ -220,6 +220,15 @@ fn remove_current_follows_after_delete_mode() {
 
     let mut folder = Folder::scan(&three, &Settings::default()).unwrap();
     assert_eq!(folder.remove_current(2, true).unwrap(), one);
+
+    // Deleting the first file with Move Back keeps the new first file:
+    // qView's goToFile(previous) clamps to index 0 instead of clearing.
+    let mut folder = Folder::scan(&one, &Settings::default()).unwrap();
+    assert_eq!(folder.remove_current(0, false).unwrap(), two);
+
+    // Deleting the last file with Move Forward keeps the new last file.
+    let mut folder = Folder::scan(&three, &Settings::default()).unwrap();
+    assert_eq!(folder.remove_current(2, false).unwrap(), two);
 }
 
 #[test]

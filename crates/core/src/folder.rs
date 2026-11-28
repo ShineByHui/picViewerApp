@@ -388,8 +388,10 @@ impl Folder {
                     self.index = len - 1;
                     Some(self.entries[self.index].clone())
                 } else {
+                    // qView's previousFile() clamps to index 0 and reloads
+                    // whatever is now first, instead of clearing the viewer.
                     self.index = 0;
-                    None
+                    Some(self.entries[0].clone())
                 }
             }
             1 => {
@@ -403,8 +405,9 @@ impl Folder {
                     self.index = 0;
                     Some(self.entries[self.index].clone())
                 } else {
+                    // qView's nextFile() clamps to the new last file.
                     self.index = len - 1;
-                    None
+                    Some(self.entries[self.index].clone())
                 }
             }
         }
