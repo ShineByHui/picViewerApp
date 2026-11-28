@@ -15,7 +15,20 @@ pub(super) enum PreloadProbe {
 
 /// Process-wide cap for decoded-image caches. A single window may use its own
 /// mode budget, but N windows must not multiply that into unbounded memory.
-pub(super) const GLOBAL_CACHE_BUDGET: u64 = PRELOAD_EXTENDED_BUDGET;
+///
+/// Capped at a quarter of physical memory so a 4–8 GB machine does not let the
+/// extended budget push the process into swap. Probed once: the value cannot
+/// change while the app runs, and `trim_cache` is a per-insert hot path.
+fn global_cache_budget() -> u64 {
+    static BUDGET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        let cap = PRELOAD_EXTENDED_BUDGET;
+        crate::platform::current()
+            .total_memory()
+            .map(|total| cap.min(total / 4))
+            .unwrap_or(cap)
+    })
+}
 /// Small-image entries a single window's budget may keep, matching the old
 /// per-window cache bound.
 const CACHE_ENTRIES_PER_WINDOW: usize = 32;
@@ -291,7 +304,7 @@ impl DocumentService {
             (cache.bytes(), cache.total_bytes())
         };
         let other_bytes = total_bytes.saturating_sub(cache_bytes);
-        let global_limit = GLOBAL_CACHE_BUDGET.saturating_sub(other_bytes);
+        let global_limit = global_cache_budget().saturating_sub(other_bytes);
         self.cache.borrow_mut().trim(
             self.owner,
             self.cache_budget,
