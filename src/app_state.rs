@@ -72,6 +72,12 @@ pub struct CommandState {
 }
 
 impl CommandState {
+    /// True while a modal surface (crop window or dialog) owns the keyboard, so
+    /// viewer commands must not run.
+    pub fn blocked(&self) -> bool {
+        self.crop_active || self.dialog_active
+    }
+
     /// Fields that decide the menu's labels and enablement, excluding the
     /// current image. Used to keep slideshow ticks from rebuilding the menu.
     pub fn stable_menu_eq(&self, other: &Self) -> bool {

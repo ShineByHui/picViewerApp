@@ -436,7 +436,7 @@ impl MainWindow {
         entries.push(
             MenuEntry::action("Other...", OpenWithOther)
                 .icon(icons::OPEN_IN_NEW)
-                .enabled(has_file),
+                .enabled(has_file && !self.commands.blocked()),
         );
         entries
     }
@@ -444,12 +444,18 @@ impl MainWindow {
     /// qView's File menu.
     pub(super) fn file_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let state = app_state::state(cx);
-        let has_image = self.has_image();
-        let has_file = self.has_file();
+        // Mirror the native menu rules: a crop window or dialog owning the
+        // keyboard disables viewer commands here too, so the menu never offers
+        // an action that cannot run.
+        let blocked = self.commands.blocked();
+        let viewer = self.has_image() && !blocked;
+        let viewer_file = self.has_file() && !blocked;
         let platform = crate::platform::current();
         let sc = |key: &str| shortcut_hint(cx, key);
 
         let mut entries = vec![
+            MenuEntry::action("New Window", NewWindow)
+                .shortcut(sc("newwindow").unwrap_or_default()),
             MenuEntry::action("Open...", Open)
                 .icon(icons::FOLDER_OPEN)
                 .shortcut(sc("open").unwrap_or_default()),
@@ -466,19 +472,21 @@ impl MainWindow {
         entries.extend([
             MenuEntry::action("Reload File", ReloadFile)
                 .shortcut(sc("reloadfile").unwrap_or_default())
-                .enabled(has_file),
+                .enabled(viewer_file),
+            MenuEntry::action("Close Window", CloseWindow)
+                .shortcut(sc("closewindow").unwrap_or_default()),
             MenuEntry::separator(),
             MenuEntry::submenu("Open With", self.open_with_menu_entries())
                 .icon(icons::OPEN_IN_NEW)
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
                 .icon(icons::FOLDER_OPEN)
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::action("Show File Info", ShowFileInfo)
                 .icon(icons::INFO)
                 .shortcut(sc("showfileinfo").unwrap_or_default())
                 .checked(self.inspector.open)
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::separator(),
             MenuEntry::action("Quit", Quit).shortcut(sc("quit").unwrap_or_default()),
         ]);
@@ -488,8 +496,9 @@ impl MainWindow {
     /// qView's Edit menu: undo/redo the last trash operation plus clipboard and
     /// file mutations.
     pub(super) fn edit_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
-        let has_image = self.has_image();
-        let has_file = self.has_file();
+        let blocked = self.commands.blocked();
+        let viewer = self.has_image() && !blocked;
+        let viewer_file = self.has_file() && !blocked;
         let platform = crate::platform::current();
         let sc = |key: &str| shortcut_hint(cx, key);
 
@@ -497,33 +506,34 @@ impl MainWindow {
             MenuEntry::action(platform.restore_label(), RestoreFromTrash)
                 .icon(icons::UNDO)
                 .shortcut(sc("undo").unwrap_or_default())
-                .enabled(self.commands.has_undo),
+                .enabled(self.commands.has_undo && !blocked),
             MenuEntry::separator(),
             MenuEntry::action("Copy", Copy)
                 .icon(icons::CONTENT_COPY)
                 .shortcut(sc("copy").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Paste", Paste)
                 .icon(icons::CONTENT_PASTE)
-                .shortcut(sc("paste").unwrap_or_default()),
+                .shortcut(sc("paste").unwrap_or_default())
+                .enabled(!blocked),
             MenuEntry::action("Rename...", Rename)
                 .icon(icons::EDIT)
                 .shortcut(sc("rename").unwrap_or_default())
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::separator(),
             MenuEntry::action(platform.move_to_trash_label(), MoveToTrash)
                 .icon(icons::DELETE)
                 .shortcut(sc("delete").unwrap_or_default())
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::action("Delete Permanently", DeletePermanently)
                 .shortcut(sc("deletepermanent").unwrap_or_default())
-                .enabled(has_file),
+                .enabled(viewer_file),
         ]
     }
 
     /// qView's View menu.
     pub(super) fn view_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
-        let has_image = self.has_image();
+        let viewer = self.has_image() && !self.commands.blocked();
         let fullscreen = self.commands.fullscreen;
         let sc = |key: &str| shortcut_hint(cx, key);
 
@@ -531,36 +541,36 @@ impl MainWindow {
             MenuEntry::action("Zoom In", ZoomIn)
                 .icon(icons::ZOOM_IN)
                 .shortcut(sc("zoomin").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Zoom Out", ZoomOut)
                 .icon(icons::ZOOM_OUT)
                 .shortcut(sc("zoomout").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Reset Zoom", ResetZoom)
                 .shortcut(sc("resetzoom").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Original Size", OriginalSize)
                 .shortcut(sc("originalsize").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::separator(),
             MenuEntry::action("Crop", Crop)
                 .shortcut(sc("crop").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Rotate Right", RotateRight)
                 .icon(icons::ROTATE_RIGHT)
                 .shortcut(sc("rotateright").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Rotate Left", RotateLeft)
                 .icon(icons::ROTATE_LEFT)
                 .shortcut(sc("rotateleft").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::separator(),
             MenuEntry::action("Mirror", Mirror)
                 .shortcut(sc("mirror").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Flip", Flip)
                 .shortcut(sc("flip").unwrap_or_default())
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::separator(),
             MenuEntry::action("Always on Top", ToggleAlwaysOnTop)
                 .icon(icons::PUSH_PIN)
@@ -587,57 +597,55 @@ impl MainWindow {
 
     /// qView's Go menu.
     pub(super) fn go_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
-        let has_folder = self
-            .session
-            .folder
-            .as_ref()
-            .map(|folder| !folder.is_empty())
-            .unwrap_or(false);
+        let folder = self.has_folder() && !self.commands.blocked();
         let sc = |key: &str| shortcut_hint(cx, key);
 
         vec![
             MenuEntry::action("First File", FirstFile)
                 .icon(icons::FIRST)
                 .shortcut(sc("firstfile").unwrap_or_default())
-                .enabled(has_folder),
+                .enabled(folder),
             MenuEntry::action("Previous File", PreviousFile)
                 .icon(icons::PREV)
                 .shortcut(sc("previousfile").unwrap_or_default())
-                .enabled(has_folder),
+                .enabled(folder),
             MenuEntry::action("Next File", NextFile)
                 .icon(icons::NEXT)
                 .shortcut(sc("nextfile").unwrap_or_default())
-                .enabled(has_folder),
+                .enabled(folder),
             MenuEntry::action("Last File", LastFile)
                 .icon(icons::LAST)
                 .shortcut(sc("lastfile").unwrap_or_default())
-                .enabled(has_folder),
+                .enabled(folder),
             MenuEntry::action("Random File", RandomFile)
                 .icon(icons::SHUFFLE)
-                .enabled(has_folder),
+                .shortcut(sc("randomfile").unwrap_or_default())
+                .enabled(folder),
         ]
     }
 
     /// qView's Tools menu: animation playback, slideshow and Settings.
     pub(super) fn tools_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
-        let has_image = self.has_image();
-        let has_folder = self.has_folder();
-        let has_animation = self
+        let blocked = self.commands.blocked();
+        let viewer = self.has_image() && !blocked;
+        let folder = self.has_folder() && !blocked;
+        let animation = self
             .session
             .document
             .as_ref()
             .map(|document| document.is_animated())
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && !blocked;
         let sc = |key: &str| shortcut_hint(cx, key);
 
         vec![
             MenuEntry::action("Save Image As...", SaveImageAs)
                 .icon(icons::SAVE)
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::action("Save Frame As...", SaveFrameAs)
                 .icon(icons::SAVE)
                 .shortcut(sc("saveframeas").unwrap_or_default())
-                .enabled(has_animation),
+                .enabled(animation),
             MenuEntry::action(
                 if self.playback.animation_paused {
                     "Resume"
@@ -646,22 +654,26 @@ impl MainWindow {
                 },
                 Pause,
             )
-            .icon(icons::PAUSE)
+            .icon(if self.playback.animation_paused {
+                icons::PLAY
+            } else {
+                icons::PAUSE
+            })
             .shortcut(sc("pause").unwrap_or_default())
-            .enabled(has_animation),
+            .enabled(animation),
             MenuEntry::action("Next Frame", NextFrame)
                 .shortcut(sc("nextframe").unwrap_or_default())
-                .enabled(has_animation),
+                .enabled(animation),
             MenuEntry::separator(),
             MenuEntry::action("Decrease Speed", DecreaseSpeed)
                 .shortcut(sc("decreasespeed").unwrap_or_default())
-                .enabled(has_animation),
+                .enabled(animation),
             MenuEntry::action("Reset Speed", ResetSpeed)
                 .shortcut(sc("resetspeed").unwrap_or_default())
-                .enabled(has_animation),
+                .enabled(animation),
             MenuEntry::action("Increase Speed", IncreaseSpeed)
                 .shortcut(sc("increasespeed").unwrap_or_default())
-                .enabled(has_animation),
+                .enabled(animation),
             MenuEntry::separator(),
             MenuEntry::action(
                 if self.playback.active {
@@ -672,7 +684,7 @@ impl MainWindow {
                 ToggleSlideshow,
             )
             .icon(icons::PLAY)
-            .enabled(has_folder),
+            .enabled(folder),
             MenuEntry::action("Settings...", Settings)
                 .icon(icons::SETTINGS)
                 .shortcut(sc("options").unwrap_or_default()),
@@ -690,8 +702,12 @@ impl MainWindow {
 
     pub(super) fn context_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
         let state = app_state::state(cx);
-        let has_image = self.has_image();
-        let has_file = self.has_file();
+        // Mirror the native menu rules: a crop window or dialog owning the
+        // keyboard disables viewer commands here too, so the menu never offers
+        // an action that cannot run.
+        let blocked = self.commands.blocked();
+        let viewer = self.has_image() && !blocked;
+        let viewer_file = self.has_file() && !blocked;
         let platform = crate::platform::current();
         let sc = |key: &str| shortcut_hint(cx, key);
 
@@ -712,33 +728,33 @@ impl MainWindow {
         entries.extend([
             MenuEntry::submenu("Open With", self.open_with_menu_entries())
                 .icon(icons::OPEN_IN_NEW)
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::action(platform.show_in_file_manager_label(), OpenContainingFolder)
                 .icon(icons::FOLDER_OPEN)
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::action("Show File Info", ShowFileInfo)
                 .icon(icons::INFO)
                 .shortcut(sc("showfileinfo").unwrap_or_default())
                 .checked(self.inspector.open)
-                .enabled(has_image),
+                .enabled(viewer),
             MenuEntry::separator(),
             MenuEntry::action("Rename...", Rename)
                 .icon(icons::EDIT)
                 .shortcut(sc("rename").unwrap_or_default())
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::action(platform.move_to_trash_label(), MoveToTrash)
                 .icon(icons::DELETE)
                 .shortcut(sc("delete").unwrap_or_default())
-                .enabled(has_file),
+                .enabled(viewer_file),
             MenuEntry::separator(),
             MenuEntry::action("Next File", NextFile)
                 .icon(icons::NEXT)
                 .shortcut(sc("nextfile").unwrap_or_default())
-                .enabled(self.has_folder()),
+                .enabled(self.has_folder() && !blocked),
             MenuEntry::action("Previous File", PreviousFile)
                 .icon(icons::PREV)
                 .shortcut(sc("previousfile").unwrap_or_default())
-                .enabled(self.has_folder()),
+                .enabled(self.has_folder() && !blocked),
             MenuEntry::separator(),
             MenuEntry::submenu("View", self.view_menu_entries(cx)).icon(icons::IMAGE),
             MenuEntry::submenu("Tools", self.tools_menu_entries(cx)).icon(icons::TUNE),
