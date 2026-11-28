@@ -118,7 +118,9 @@ impl MainWindow {
                         urls.push(text);
                     } else {
                         let candidate = PathBuf::from(&text);
-                        if candidate.is_file() {
+                        // A dropped folder is opened as "its first image", so
+                        // clipboard text pointing at one takes the same path.
+                        if candidate.is_file() || candidate.is_dir() {
                             text_paths.push(candidate);
                         }
                     }
@@ -135,6 +137,10 @@ impl MainWindow {
                 crate::log_warn!(
                     "clipboard contained {} images; opening the first one",
                     images.len()
+                );
+                crate::windows::open_alert(
+                    cx,
+                    crate::i18n::t("Only the first image on the clipboard was opened.").to_string(),
                 );
             }
             let (name, bytes) = images.remove(0);

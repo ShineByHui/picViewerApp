@@ -109,17 +109,11 @@ pub fn check_deletable(path: &Path) -> Result<(), FileOpError> {
         )
         .into());
     }
-    // qView checks the file itself, so mirror that instead of only checking the
-    // containing directory (which is what an actual delete/unlink needs).
-    match std::fs::OpenOptions::new().write(true).open(path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Err(crate::i18n::tf(
-            "Can't delete {}:\nNo write permission or file is read-only.",
-            &[&name],
-        )
-        .into()),
-        Err(_) => Ok(()),
-    }
+    // qView uses QFileInfo::isWritable(), a stat-only check. Opening the file
+    // for writing pulled cloud placeholders down and could stall on a network
+    // share; an ACL-only denial still fails at the actual delete and is
+    // reported there.
+    Ok(())
 }
 
 /// Shared file-name validation: no separators, no `.`/`..`, no NUL.
@@ -156,6 +150,9 @@ pub fn restore_from_trash(trash_path: &Path, original_path: &Path) -> Result<(),
                     "could not restore file: rename failed ({rename_error}), copy failed ({copy_error})"
                 ))
             })?;
+            // `std::fs::copy` carries only the bytes; keep tags/ACL on the
+            // restored file (timestamps are not restored).
+            crate::exporter::copy_file_metadata(trash_path, original_path);
             std::fs::remove_file(trash_path).map_err(|error| {
                 FileOpError::from(format!(
                     "restored file but could not remove Trash copy: {error}"
