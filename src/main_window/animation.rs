@@ -55,6 +55,11 @@ impl MainWindow {
                         if this.playback.animation_paused || this.playback.animation_speed <= 0 {
                             return None;
                         }
+                        if !this.playback.window_visible {
+                            // Keep the task alive but stop decoding frames and
+                            // prefetching while the window is not presented.
+                            return Some(Duration::from_millis(BACKGROUND_POLL_MS));
+                        }
                         let base = document
                             .delays
                             .get(this.playback.animation_frame)
@@ -71,6 +76,13 @@ impl MainWindow {
                     break;
                 };
                 cx.background_executor().timer(delay).await;
+
+                let visible = this
+                    .update(cx, |this, _cx| this.playback.window_visible)
+                    .unwrap_or(true);
+                if !visible {
+                    continue;
+                }
 
                 // Lazy animations can decode slower than playback. Wait briefly
                 // for the next frame instead of skipping it outright; give up

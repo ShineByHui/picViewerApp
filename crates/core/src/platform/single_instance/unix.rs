@@ -1,8 +1,11 @@
 //! Unix-domain socket channel.
 //!
-//! The socket lives in `XDG_RUNTIME_DIR` (or the temp directory) and is scoped
-//! to the user id, so two accounts never collide. A socket left behind by a
-//! crash is removed before binding.
+//! The socket lives in `XDG_RUNTIME_DIR` on Linux and in the per-user temp
+//! directory on macOS (ignoring `XDG_RUNTIME_DIR` there: a Finder launch gets
+//! launchd's environment while a shell launch may carry a different value, and
+//! a split channel would start a second instance). The name is scoped to the
+//! user id, so two accounts never collide. A socket left behind by a crash is
+//! removed before binding.
 
 use std::{
     io::{Read, Write},
@@ -17,12 +20,29 @@ use std::{
 use super::{Instance, InstanceServer, decode, encode};
 
 fn socket_path() -> PathBuf {
-    let directory = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
-    directory.join(format!("picViewerApp-{uid}.sock"))
+    socket_path_for(runtime_dir, std::env::temp_dir(), uid)
+}
+
+fn socket_path_for(
+    runtime_dir: Option<std::ffi::OsString>,
+    temp_dir: PathBuf,
+    uid: u32,
+) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = runtime_dir;
+        temp_dir.join(format!("picViewerApp-{uid}.sock"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        runtime_dir
+            .map(PathBuf::from)
+            .unwrap_or(temp_dir)
+            .join(format!("picViewerApp-{uid}.sock"))
+    }
 }
 
 pub fn acquire(args: &[String]) -> Instance {
@@ -51,4 +71,42 @@ pub fn acquire(args: &[String]) -> Instance {
         }
     });
     Instance::Primary(server)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::socket_path_for;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn socket_name_is_user_scoped() {
+        let path = socket_path_for(None, PathBuf::from("/tmp"), 501);
+        assert_eq!(path, PathBuf::from("/tmp/picViewerApp-501.sock"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_ignores_xdg_runtime_dir() {
+        let path = socket_path_for(
+            Some(OsString::from("/run/user/501")),
+            PathBuf::from("/var/folders/xx/T"),
+            501,
+        );
+        assert_eq!(
+            path,
+            PathBuf::from("/var/folders/xx/T/picViewerApp-501.sock")
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn linux_prefers_xdg_runtime_dir() {
+        let path = socket_path_for(
+            Some(OsString::from("/run/user/501")),
+            PathBuf::from("/tmp"),
+            501,
+        );
+        assert_eq!(path, PathBuf::from("/run/user/501/picViewerApp-501.sock"));
+    }
 }

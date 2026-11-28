@@ -48,8 +48,8 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &ToggleSlideshow, _window, cx| {
                 this.toggle_slideshow(cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, _window, cx| {
-                this.toggle_always_on_top(cx);
+            .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, window, cx| {
+                this.toggle_always_on_top(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _window, cx| {
                 this.toggle_sidebar(cx);
@@ -65,6 +65,9 @@ impl MainWindow {
             }))
             .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, _cx| {
                 this.reveal_in_finder();
+            }))
+            .on_action(cx.listener(|this, _: &CopyPath, _window, cx| {
+                this.copy_current_path(cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
                 this.zoom_in(window, cx);

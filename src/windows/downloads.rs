@@ -119,6 +119,7 @@ pub fn open_url(cx: &mut App, url: String) {
         match outcome {
             Ok(Some((name, bytes))) => {
                 cx.update(move |cx| {
+                    reveal_main_window_if_needed(cx);
                     let target = match aim_main_view(cx) {
                         Some(view) => view,
                         None => open_main_window(cx, None),

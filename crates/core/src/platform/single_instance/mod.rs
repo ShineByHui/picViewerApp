@@ -1,14 +1,14 @@
 //! Single-instance guard and command-line forwarding.
 //!
-//! macOS routes Finder launches to the running app through LaunchServices, so
-//! the guard is a no-op there. Windows and Linux need an explicit channel: the
-//! first process owns it, later launches forward their arguments and exit.
-//! Without this, opening five files from Explorer starts five processes, each
-//! with its own decoder cache and its own copy of the settings snapshot.
+//! Finder launches are routed to the running bundle by LaunchServices, but a
+//! direct CLI launch (`cargo run`, the executable inside the .app, or any
+//! launcher that spawns the binary itself) would otherwise start a second
+//! process with its own decoder cache and settings snapshot. Every platform
+//! owns an explicit channel: a named pipe on Windows, a Unix-domain socket on
+//! macOS and Linux. The first process owns it; later launches forward their
+//! arguments and exit.
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(unix)]
 mod unix;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -21,8 +21,8 @@ pub enum Instance {
     Primary(InstanceServer),
     /// Another process received the arguments; exit quietly.
     Secondary,
-    /// The platform routes launches itself (macOS), or the channel could not
-    /// be taken; keep running as an independent process.
+    /// The channel could not be taken (or the platform has none); keep running
+    /// as an independent process rather than blocking startup.
     Disabled,
 }
 
@@ -80,9 +80,7 @@ fn decode(payload: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
-pub use macos::acquire;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(unix)]
 pub use unix::acquire;
 #[cfg(target_os = "windows")]
 pub use windows::acquire;

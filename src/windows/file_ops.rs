@@ -40,6 +40,7 @@ fn open_selected_images(cx: &mut App, paths: Vec<PathBuf>) {
     let Some(first) = paths.next() else {
         return;
     };
+    reveal_main_window_if_needed(cx);
     if let Some(view) = active_main_view(cx) {
         view.update(cx, |main, cx| main.open_path_from_dialog(first, cx));
     } else {

@@ -74,9 +74,10 @@
   CLI `--help/--version`；Dock 右键 / Apple 菜单的系统最近项目在 macOS 上默认关闭
   （`systemrecents`，Settings → Miscellaneous 可开）。标题栏 proxy icon 仅保留在
   Windows/Linux 与 macOS 对话框（macOS 主窗口标题栏自绘后不再显示）。
-- 单实例：Windows 用命名管道、Linux 用 Unix 域套接字（按用户隔离），把后续启动的
-  文件与开关转发给已运行实例，复用同一份解码缓存与设置；macOS 由 LaunchServices
-  负责。通道无法创建时退化为独立进程，不阻塞启动。
+- 单实例：Windows 用命名管道，macOS/Linux 用 Unix 域套接字（按用户隔离；macOS 的 socket
+  固定在用户临时目录，避免 Finder 启动与终端环境的 `XDG_RUNTIME_DIR` 不一致导致双实例），
+  把后续命令行启动的文件与开关转发给已运行实例，复用同一份解码缓存与设置；Finder 的打开
+  事件仍由 LaunchServices 路由。通道无法创建时退化为独立进程，不阻塞启动。
 - 多窗口：active-window 路由；设置实时应用到所有主窗口。
 
 ### 界面与设置
@@ -190,6 +191,7 @@
 | 文件对话框过滤 | macOS 用 `NSOpenPanel`/`NSSavePanel`；Windows 用 comdlg32；Linux 用 `zenity`/`kdialog`（缺失时回退 GPUI 对话框） | 全部平台原生过滤 |
 | 窗口尺寸上下限 | 百分比下拉选项（5% 步进；最大值按最小值过滤，反之亦然；旧配置的非 5 倍数或越界值作为额外选项保留） | 数值框（5% 步进） |
 | 幻灯片预载 | 仅播放时只朝行进方向预载（前进预前方、反向预后方），避免重解码刚离开的图、削减少量并发解码；手动浏览仍双向 | 恒双向预载 |
+| 后台播放 | 窗口不可见（最小化 / 被完全遮挡 / 其他 Space / 显示器休眠）时，动画与幻灯片暂停推进并停止解码、预取，恢复可见后从当前帧继续；多窗口各自独立判断 | 继续推进 |
 | 幻灯片停止 | 立即取消幻灯片翻页发起的在途解码（含代理升级），停止即刻生效、不再多跳一张；手动停止或自然播到结尾都会清掉本窗口预载缓存并抑制在途预载结果入缓存；解码帧最后一个 CPU 引用释放时 macOS 立即归还像素页；下次手动导航恢复正常预载（停止后立即回看上一张会重解码） | 只停计时器，在途加载仍会落地；预载缓存保留 |
 | 设置默认值 | 有意偏离做自己的默认：`titlebarmode`=3（详细）、`loopfoldersenabled`=false（不循环）、`quitonlastwindow`=true（最后一个窗口关闭即退出）、`forcedarkmode`=false（跟随系统外观）、`systemrecents`=false（不写入系统最近项目）、`slideshowtimer`=1（1 秒，另设 `slideshowtimerdefault` 供恢复默认读取）；仅影响新配置，已保存的用户值不变 | `titlebarmode`=1（最简）、`loopfoldersenabled`=true、`quitonlastwindow`=false、`forcedarkmode`=true、`slideshowtimer`=5 |
 
@@ -223,6 +225,10 @@
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
 - 右键菜单经 AccessKit 进入辅助功能树（VoiceOver 可读可激活），但不是原生 NSMenu；
   原生菜单栏可正常键盘/辅助功能访问。
+- macOS 窗口生命周期：隐藏全部主窗口后，点 Dock 图标 / 应用重激活会恢复上次活动的主窗口
+  （没有则新建空窗口）；Open / Open URL / Open Recent 在选目标窗口前也会先恢复隐藏窗口，
+  不再把内容装进不可见窗口。窗口几何只在非全屏时落盘（全屏下退出应用不会把屏幕大小写成
+  窗口尺寸）；恢复的几何若与所有显示器可见区域的重叠不足，会按主屏可见区域居中并收缩。
 - 网络卷扫描：按文件名排序时不为隐藏标记逐条 `stat`（网络卷上隐藏判断退化为文件名），
   避免 SMB/NFS 冷缓存下每项数毫秒、大目录累计数秒的延迟；日期/大小排序仍读取元数据。
   扫描期间标题显示「Scanning...（已完成/总数）」，Esc 可取消；同目录再次打开且目录 mtime
@@ -256,14 +262,19 @@
 - macOS 主窗口标题栏：为在标题栏右端放幻灯片/置顶按钮（GPUI 会隐藏原生 titlebar accessory
   view，原生按钮方案不可行），主窗口改用透明 full-size-content 标题栏 + 自绘栏
   （`app_owns_titlebar_drag`，锁定版 gpui 支持的自绘路径），只保留原生红绿灯。与 qView 的
-  原生标题栏相比：标题左对齐（红绿灯后）、不再显示 proxy icon、双击最大化（不跟随系统
-  「双击标题栏最小化」偏好）、右键仍弹窗口菜单；对话框保持原生标题栏。「隐藏标题栏」设置
+  原生标题栏相比：标题左对齐（红绿灯后）、不再显示 proxy icon（⌘-点击标题栏弹出
+  「Show in Finder / Copy Path」菜单作为路径操作补偿）、双击动作跟随系统
+  `AppleActionOnDoubleClick` 偏好、右键仍弹窗口菜单；对话框保持原生标题栏。「隐藏标题栏」设置
   改为控制自绘栏是否绘制（隐藏后图片铺满到红绿灯下，与原先一致）。置顶实现：macOS
-  `NSWindow.setLevel`（floating/normal）、Windows `SetWindowPos`（TOPMOST/NOTOPMOST）、
+  `NSWindow.setLevel`（floating/normal）并给该窗口的 `collectionBehavior` 加/去
+  `CanJoinAllSpaces | FullScreenAuxiliary`（跟随所有 Space、浮在其它应用的全屏之上），
+  平台调用携带触发窗口的 NSView token，多窗口下不会误改 key window；Windows `SetWindowPos`（TOPMOST/NOTOPMOST）、
   Linux X11 `_NET_WM_STATE_ABOVE`（Wayland 无通用协议，不生效）。
   macOS 标题栏带玻璃效果：图片铺满整窗、标题栏悬浮其上并以半透明色调（`GLASS_TINT`）
   透出图片颜色；空白画布保持不透明背景色，按图片调整窗口尺寸按整窗高度计算；
   其他平台与对话框不受影响。gpui 无 backdrop-filter，栏下图片不做模糊。
+  双击自绘栏的动作跟随系统 `AppleActionOnDoubleClick`（最小化 / 缩放 / 不操作，缺省缩放）；
+  系统开启「降低透明度」或「提高对比度」时，玻璃栏改用同色不透明底色。
 
 ## 工程债与待办
 
@@ -276,7 +287,7 @@
 | 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见 [development.md](development.md) 的 bench 数据） |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | 配置迁移 | `config_schema` 已有 v0→v1 迁移链；`config_version` 仅记录写入时的应用版本 |
-| 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域 |
+| 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域。2026-11 评估：8-bit 输出与固定目标色域是 GPUI 纹理模型的边界，不按显示器 profile 逐屏重解（缓存/任务跨窗口共享）；首次打标有 debug 诊断、打标失败 warning 一次 |
 | 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
 | 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；覆盖 Rust panic，原生崩溃需 minidump 类方案（未做） |

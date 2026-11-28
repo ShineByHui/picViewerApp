@@ -82,7 +82,7 @@ impl OpenWithService for LinuxPlatform {
     }
 }
 impl DesktopShell for LinuxPlatform {
-    fn set_always_on_top(&self, on_top: bool) {
+    fn set_always_on_top(&self, _window_token: Option<usize>, on_top: bool) {
         // Wayland has no portable always-on-top protocol; the EWMH request
         // below only applies to X11 sessions.
         if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {

@@ -373,6 +373,9 @@ impl MainWindow {
                 },
                 |window, cx| window.dispatch_action(Box::new(ToggleSlideshow), cx),
                 |window, cx| window.dispatch_action(Box::new(ToggleAlwaysOnTop), cx),
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    this.open_title_path_menu(event.position, cx);
+                }),
                 crate::ui::title_bar::close_window,
             ))
         } else {

@@ -302,5 +302,6 @@
 "bytes": "bytes",
 "Loading…": "Carregando…",
 "Buffering…": "Armazenando em buffer…",
-"Scanning...": "Verificando..."
+"Scanning...": "Verificando...",
+"Copy Path": "Copiar caminho"
 }

@@ -73,6 +73,8 @@ pub use main_windows::open_recent;
 pub use main_windows::prune_main_windows;
 pub use main_windows::refresh_menus;
 pub use main_windows::remember_dialog_directory;
+pub use main_windows::reopen_main_window;
+pub use main_windows::reveal_main_window_if_needed;
 pub use main_windows::save_active_window_geometry;
 pub use main_windows::save_dialog_directory;
 pub use main_windows::set_crop_active;

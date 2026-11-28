@@ -85,6 +85,11 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 `isVisible`/`isMiniaturized` 判断，隐藏的同级窗口不算）关闭时 `cx.quit()`，否则只隐藏。
 系统红绿灯按钮与 ⌘W 走同一套 `close_main_window`，避免两条关闭路径行为分叉。
 
+`windows::run()` 用 `Application::on_reopen` 接住 Dock 图标重激活：没有可见主窗口时恢复
+上次活动的那个（没有则新建空窗口）。Open / Open URL / Open Recent 在选目标窗口前先调用
+`reveal_main_window_if_needed`，避免把内容装进隐藏窗口。窗口几何在 `is_fullscreen()` 时
+跳过落盘，恢复时由 `reachable_window_bounds` 把离屏或超出屏幕的窗口收回主屏可见区域。
+
 ### 菜单
 
 File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`），
@@ -173,7 +178,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 
 | 状态 | 注入点 | 未注入回退 |
 | --- | --- | --- |
-| 单实例通道 | `windows::run()` 在 help/version 之后、rayon 初始化之前（Windows 命名管道 / Linux Unix socket） | `Instance::Disabled`（每个文件独立进程） |
+| 单实例通道 | `windows::run()` 在 help/version 之后、rayon 初始化之前（Windows 命名管道 / macOS、Linux Unix socket） | `Instance::Disabled`（每个文件独立进程） |
 | rayon 全局池（限核一半） | `windows::run()` 启动前 | 默认池（测试/snapshot 不限核） |
 | panic hook（崩溃报告） | `windows::run()` 第一行 `crash::install()` | 默认 hook（测试二进制不安装） |
 | 帧工厂 `FrameFactory` | `app_state::init` → `frame_bridge::init`（OnceLock，重复 no-op） | 纯 CPU 帧（core 单测/fuzz） |
@@ -184,7 +189,7 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 | 暗色覆盖 | 仅 snapshot feature：`theme::set_dark_appearance_override`（无头测试平台窗口恒亮且无 AppKit 外观通知，走查强制暗色） | 关（按窗口外观） |
 | proxy 预算覆盖 | 仅测试 `set_proxy_budget_override`，Drop 归零 | 按物理内存自适应 |
 
-入口顺序：`run()` = 单实例探测（Windows/Linux；第二个进程转发参数后直接退出）→ rayon →
+入口顺序：`run()` = 单实例探测（Windows/Linux/macOS；第二个进程转发参数后直接退出）→ rayon →
 GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::init` → actions/键位 → 窗口。
 测试/snapshot = GPUI init → fonts → `app_state::init`。
 应用侧 `gpu()` downcast 以「帧工厂已注入」为前提；绕过 `app_state::init` 的新入口会在
@@ -242,6 +247,9 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   之后由专用解码线程按播放位置解码、按距离淘汰窗口。`image::Frames` 不是 `Send`，
   所以解码器放在 `std::thread`，UI 通过 `mpsc` 请求、共享窗口读帧；
   `Save Frame As`/Copy 走 `ensure()`。小动画仍整段解码；2 GiB / 10000 帧上限保留。
+  动画与幻灯片都跟随 `Window::observe_window_visibility`（macOS 为 NSWindow occlusionState，
+  含最小化、被完全遮挡、其他 Space、显示器休眠）：不可见时任务保留但不推进、不解码不预取，
+  每 250ms 轮询一次；恢复可见后从当前帧继续。多窗口各自独立判断。
 - **ICC / 工作色域**：目标 profile 由 `color::working_pipeline_profile()` 解析——macOS 是
   Display P3（`ui::window::ensure_working_color_space` 给每个窗口的 CAMetalLayer 设
   `displayP3ColorSpace`），Windows/Linux 是 qcms 内置 sRGB（surface 未标记）。解码时按
@@ -261,6 +269,15 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   独立路径：读 `kTRC`（`curv` 的 gamma/table，或 `para` type 0）生成 256 项 LUT，把每个通道的
   编码值还原成线性光后按 sRGB 曲线重编码（Display P3 与 sRGB 共用该传递函数）；曲线类型不认识
   时退回「未标记」。CMYK 没有 LUT 路径，按未标记处理。
+- **色域上限与取舍**（2026-11 评估）：工作色域固定 Display P3。GPUI 的纹理只能整层打标签、
+  不能携带 per-image profile，所以解码期必须选一个全局目标色域；超出 P3 的显示器
+  （Rec.2020/EDR）由 Core Animation 把 P3 映射上去，源文件中原本超出 P3 的颜色在解码时
+  已被裁掉；surface 是 8-bit，16-bit/HDR 源量化后可能出现色带。不按显示器 profile 选目标
+  色域：解码缓存与在途解码任务跨窗口共享（键只含 color mode），逐屏目标会让同一文件按显示器
+  重复解码，窗口跨屏移动还要重解。sRGB 与 P3 显示器上的结果与 qView 一致。首次打标以 debug
+  级别记录显示器色彩空间名（`ensure_working_color_space`），打标失败会 warning 一次，
+  避免像素被当成 P3 却按未标记 sRGB 解释。若上游 GPUI 提供 10-bit 或可携带 per-image
+  profile 的 surface，再重新评估。
 - **覆盖保存不回写工作色域**：显示文档的像素在工作色域里（`ColorSpaceMode::Srgb` 模式还会先裁剪），
   直接保存会把广色域原图压成 sRGB。裁剪窗口因此记住 `applied_area`，覆盖时用
   `ImageDocument::load_source_space`（`ColorHandling::Preserve`，不建任何 ICC 变换）重新解码，

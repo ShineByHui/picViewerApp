@@ -87,6 +87,83 @@ pub fn active_main_view(cx: &App) -> Option<Entity<MainWindow>> {
         .cloned()
 }
 
+/// Main-window handles that still exist, in creation order.
+fn main_window_handles(cx: &App) -> Vec<AnyWindowHandle> {
+    cx.windows()
+        .into_iter()
+        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        .collect()
+}
+
+fn window_entity_id(handle: AnyWindowHandle, cx: &mut App) -> Option<gpui_kit::EntityId> {
+    handle.update(cx, |view, _, _| view.entity_id()).ok()
+}
+
+/// macOS hides windows on close instead of destroying them. When every main
+/// window is hidden, bring the window that new content would target back on
+/// screen first; otherwise Open / Open URL / Open Recent would load into an
+/// invisible window.
+pub fn reveal_main_window_if_needed(cx: &mut App) {
+    let handles = main_window_handles(cx);
+    if handles.is_empty() {
+        return;
+    }
+    let any_open = handles.iter().any(|handle| {
+        handle
+            .update(cx, |_, window, _| crate::ui::window::window_is_open(window))
+            .unwrap_or(false)
+    });
+    if any_open {
+        return;
+    }
+    let target_id = cx
+        .global::<AppState>()
+        .windows
+        .active_main
+        .as_ref()
+        .map(|view| view.entity_id());
+    let target = handles
+        .iter()
+        .copied()
+        .find(|handle| target_id.is_some() && window_entity_id(*handle, cx) == target_id)
+        .or_else(|| handles.last().copied());
+    let Some(target) = target else {
+        return;
+    };
+    let revealed = target.update(cx, |view, window, cx| {
+        crate::ui::window::show_window(window);
+        window.activate_window();
+        let id = view.entity_id();
+        cx.notify(id);
+        id
+    });
+    if let Ok(id) = revealed {
+        let state = cx.global_mut::<AppState>();
+        if let Some(view) = state
+            .windows
+            .main_windows
+            .iter()
+            .find(|view| view.entity_id() == id)
+            .cloned()
+        {
+            state.windows.active_main = Some(view);
+        }
+        cx.activate(true);
+    }
+}
+
+/// Dock icon click / app reactivation with no visible windows: show the last
+/// main window (or open an empty one when none is left) instead of doing
+/// nothing, which is the default after hide-on-close.
+pub fn reopen_main_window(cx: &mut App) {
+    if main_window_handles(cx).is_empty() {
+        open_main_window(cx, None);
+    } else {
+        reveal_main_window_if_needed(cx);
+    }
+    cx.activate(true);
+}
+
 /// Mark the crop window as (in)active so viewer commands show as disabled
 /// while it owns the keyboard, then rebuild the menu snapshot.
 pub fn set_crop_active(cx: &mut App, active: bool) {
@@ -174,6 +251,7 @@ pub fn open_recent(cx: &mut App, index: usize) {
     let Some(path) = path else {
         return;
     };
+    reveal_main_window_if_needed(cx);
     if let Some(view) = aim_main_view(cx) {
         view.update(cx, |main, cx| main.open_path_from_dialog(path, cx));
     } else {
@@ -274,9 +352,16 @@ pub fn save_active_window_geometry(cx: &mut App) {
     let Some(handle) = handle else {
         return;
     };
-    let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
+    let Ok((bounds, fullscreen)) =
+        handle.update(cx, |_, window, _| (window.bounds(), window.is_fullscreen()))
+    else {
         return;
     };
+    // Quitting while full screen must not replace the windowed geometry saved
+    // before the transition with the screen-sized full-screen frame.
+    if fullscreen {
+        return;
+    }
     let state = cx.global_mut::<AppState>();
     state.prefs.window_geometry = Some(crate::settings::WindowGeometry {
         x: bounds.origin.x.as_f32(),
@@ -325,11 +410,37 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
         .window_geometry
         .clone()
         .filter(|geometry| geometry.width >= 160. && geometry.height >= 120.);
+    let displays: Vec<(f32, f32, f32, f32)> = cx
+        .displays()
+        .iter()
+        .map(|display| {
+            let bounds = display.visible_bounds();
+            (
+                bounds.origin.x.as_f32(),
+                bounds.origin.y.as_f32(),
+                bounds.size.width.as_f32(),
+                bounds.size.height.as_f32(),
+            )
+        })
+        .collect();
+    let primary = cx.primary_display().map(|display| {
+        let bounds = display.visible_bounds();
+        (
+            bounds.origin.x.as_f32(),
+            bounds.origin.y.as_f32(),
+            bounds.size.width.as_f32(),
+            bounds.size.height.as_f32(),
+        )
+    });
     let bounds = geometry
         .map(|geometry| {
+            let saved = (geometry.x, geometry.y, geometry.width, geometry.height);
+            let (x, y, width, height) = primary.map_or(saved, |primary| {
+                reachable_window_bounds(saved, &displays, primary)
+            });
             WindowBounds::Windowed(Bounds::new(
-                point(px(geometry.x), px(geometry.y)),
-                size(px(geometry.width), px(geometry.height)),
+                point(px(x), px(y)),
+                size(px(width), px(height)),
             ))
         })
         .unwrap_or_else(|| {
@@ -379,4 +490,88 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
         refresh_menus(cx);
     }
     view
+}
+
+/// Keep a restored window reachable. Saved frames can point at a display that
+/// is no longer attached (or a resolution that no longer exists), leaving the
+/// window off-screen. When no visible frame still overlaps it, centre a
+/// size-capped copy on the primary display.
+fn reachable_window_bounds(
+    saved: (f32, f32, f32, f32),
+    displays: &[(f32, f32, f32, f32)],
+    primary: (f32, f32, f32, f32),
+) -> (f32, f32, f32, f32) {
+    const MIN_VISIBLE_W: f32 = 120.;
+    const MIN_VISIBLE_H: f32 = 24.;
+    let (x, y, width, height) = saved;
+    let reachable = displays.iter().any(|&(vx, vy, vw, vh)| {
+        let overlap_w = (x + width).min(vx + vw) - x.max(vx);
+        let overlap_h = (y + height).min(vy + vh) - y.max(vy);
+        overlap_w >= MIN_VISIBLE_W && overlap_h >= MIN_VISIBLE_H
+    });
+    let (vx, vy, vw, vh) = primary;
+    if reachable || vw <= 0. || vh <= 0. {
+        return saved;
+    }
+    let width = width.min(vw);
+    let height = height.min(vh);
+    (
+        vx + (vw - width) / 2.,
+        vy + (vh - height) / 2.,
+        width,
+        height,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reachable_window_bounds;
+
+    const PRIMARY: (f32, f32, f32, f32) = (0., 25., 1440., 875.);
+
+    #[test]
+    fn keeps_a_window_that_is_visible() {
+        let saved = (200., 180., 900., 600.);
+        assert_eq!(reachable_window_bounds(saved, &[PRIMARY], PRIMARY), saved);
+    }
+
+    #[test]
+    fn keeps_a_partially_visible_window() {
+        let saved = (1300., 300., 640., 480.);
+        assert_eq!(reachable_window_bounds(saved, &[PRIMARY], PRIMARY), saved);
+    }
+
+    #[test]
+    fn keeps_bounds_on_a_secondary_display() {
+        let secondary = (1440., 0., 2560., 1440.);
+        let saved = (1800., 200., 800., 600.);
+        assert_eq!(
+            reachable_window_bounds(saved, &[PRIMARY, secondary], PRIMARY),
+            saved
+        );
+    }
+
+    #[test]
+    fn recentres_a_window_from_a_disconnected_display() {
+        let saved = (2200., 200., 800., 600.);
+        assert_eq!(
+            reachable_window_bounds(saved, &[PRIMARY], PRIMARY),
+            (320., 162.5, 800., 600.)
+        );
+    }
+
+    #[test]
+    fn caps_size_when_recentring() {
+        let saved = (2200., 200., 3000., 2000.);
+        assert_eq!(
+            reachable_window_bounds(saved, &[PRIMARY], PRIMARY),
+            (0., 25., 1440., 875.)
+        );
+    }
+
+    #[test]
+    fn keeps_saved_bounds_without_display_geometry() {
+        let saved = (10., 20., 300., 200.);
+        assert_eq!(reachable_window_bounds(saved, &[], (0., 0., 0., 0.)), saved);
+    }
 }
