@@ -125,7 +125,12 @@ pub struct Dialogs {
     pub welcome: DialogSlot<WelcomeDialog>,
     pub crop: DialogSlot<CropWindow>,
     pub prompt: DialogSlot<PromptDialog>,
+    /// Confirmations and delete prompts. Kept separate from `alert` so an
+    /// error shown while a confirmation is open cannot clear its pending
+    /// action.
     pub message: DialogSlot<MessageDialog>,
+    /// OK-only error dialogs.
+    pub alert: DialogSlot<MessageDialog>,
     pub progress: ProgressDialogs,
     pub open_with: DialogSlot<OpenWithDialog>,
 }

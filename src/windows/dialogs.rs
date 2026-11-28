@@ -347,7 +347,7 @@ pub fn open_crop_window(
         // editing in; opening Crop elsewhere must not discard that session.
         if dialog.visible && !dialog.view.read(cx).is_bound_to(&main) {
             defer_show_maximized(dialog.window, cx);
-            let message_window = cx.global::<AppState>().ui.dialogs.message.window;
+            let message_window = cx.global::<AppState>().ui.dialogs.alert.window;
             let message_visible = message_window
                 .and_then(|handle| handle.update(cx, |_, window, _| window.is_visible()).ok())
                 .unwrap_or(false);
@@ -471,8 +471,13 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         let message = message.clone();
         let checkbox = checkbox.clone();
         let path = path.clone();
+        // The dialog is reused across files, so its height has to follow the
+        // new file name instead of keeping the size of whatever was shown last.
+        let extra = if checkbox.is_some() { 24. } else { 0. };
+        let window_height = message_window_height(&message, 430.) + extra;
         let _ = dialog.window.update(cx, |_, window, _| {
-            window.set_window_title(&crate::i18n::t("Delete"))
+            window.set_window_title(&crate::i18n::t("Delete"));
+            window.resize(size(px(430.), px(window_height)));
         });
         dialog.view.update(cx, |this, cx| {
             this.reset(message, checkbox, confirm, cx);
@@ -482,7 +487,13 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         return;
     }
 
-    let options = dialog_options("Delete", 430., 162., cx);
+    let extra = if checkbox.is_some() { 24. } else { 0. };
+    let options = dialog_options(
+        "Delete",
+        430.,
+        message_dialog_height(&message, 430.) + extra,
+        cx,
+    );
     open_dialog(
         cx,
         |state| &mut state.ui.dialogs.message,
@@ -600,6 +611,7 @@ fn open_confirm(
         dialog.view.update(cx, |this, cx| {
             this.reset(message, None, confirm, cx);
             this.set_confirm_action(action);
+            this.set_title_key(title);
         });
         dialog.block(cx);
         defer_show(dialog.window, cx);
@@ -618,22 +630,27 @@ fn open_confirm(
             cx.new(move |cx| {
                 let mut dialog = MessageDialog::new(message, None, confirm, cx);
                 dialog.set_confirm_action(action);
+                dialog.set_title_key(title);
                 dialog
             })
         },
     );
 }
 
-/// Show a simple OK-only error dialog, reusing the message window slot.
+/// Show a simple OK-only error dialog, reusing the alert window slot.
 pub fn open_alert(cx: &mut App, message: impl ToString) {
     open_alert_with_link(cx, message, None);
 }
 
 /// Like [`open_alert`], with an optional "Download" button that opens `link`
 /// in the browser (used by the update check).
+///
+/// Alerts own a slot separate from confirmations: an error must never replace a
+/// shown "Delete?"/"Overwrite?" prompt, because resetting that dialog drops the
+/// action the user is about to confirm.
 pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<String>) {
     let message = message.to_string();
-    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.message) {
+    if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.alert) {
         let window_height = message_window_height(&message, 460.);
         let _ = dialog.window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Error"));
@@ -642,7 +659,6 @@ pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<S
         dialog.view.update(cx, |this, cx| {
             this.reset_alert_with_link(message.clone(), link.clone(), cx)
         });
-        dialog.block(cx);
         defer_show(dialog.window, cx);
         return;
     }
@@ -650,7 +666,7 @@ pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<S
     let options = dialog_options("Error", 460., message_dialog_height(&message, 460.), cx);
     open_dialog(
         cx,
-        |state| &mut state.ui.dialogs.message,
+        |state| &mut state.ui.dialogs.alert,
         options,
         "Error",
         false,

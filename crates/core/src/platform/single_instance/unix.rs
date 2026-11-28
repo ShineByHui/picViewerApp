@@ -10,7 +10,7 @@
 use std::{
     io::{Read, Write},
     os::unix::{
-        fs::PermissionsExt,
+        fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::PathBuf,
@@ -47,14 +47,30 @@ fn socket_path_for(
 
 pub fn acquire(args: &[String]) -> Instance {
     let path = socket_path();
-    if let Ok(mut stream) = UnixStream::connect(&path) {
-        let payload = encode(args);
-        if stream.write_all(payload.as_bytes()).is_ok() {
+    match UnixStream::connect(&path) {
+        Ok(mut stream) => {
+            // A live owner answered. Forward and exit even when the write
+            // fails: replacing its socket here would start a second primary
+            // and hijack the channel from the process that already owns it.
+            let _ = stream.write_all(encode(args).as_bytes());
             return Instance::Secondary;
         }
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            // The socket file survived a crash but nobody is listening, so it
+            // is safe to replace — but only if the path really is a socket.
+            // Anything else (a plain file someone put there, a permissions
+            // problem) must not be deleted.
+            let is_socket = std::fs::symlink_metadata(&path)
+                .map(|meta| meta.file_type().is_socket())
+                .unwrap_or(false);
+            if !is_socket {
+                return Instance::Disabled;
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Instance::Disabled,
     }
-    // No live owner, or a socket left behind by a crash.
-    let _ = std::fs::remove_file(&path);
     let Ok(listener) = UnixListener::bind(&path) else {
         return Instance::Disabled;
     };

@@ -16,6 +16,12 @@ pub struct MessageDialog {
     applied_language: String,
     focus_requested: bool,
     alert: bool,
+    /// Window title for confirmations; delete prompts override it through
+    /// `delete_action`.
+    title_key: &'static str,
+    /// Last title pushed to the native window, so a title change (Replace vs
+    /// Overwrite) is not swallowed by the language check.
+    applied_title: &'static str,
     /// Optional "Download" target shown by update alerts.
     link: Option<String>,
     delete_action: Option<(PathBuf, bool)>,
@@ -43,6 +49,8 @@ impl MessageDialog {
             applied_language: crate::i18n::language(),
             focus_requested: true,
             alert: false,
+            title_key: "Error",
+            applied_title: "",
             link: None,
             delete_action: None,
             confirm_action: None,
@@ -113,6 +121,12 @@ impl MessageDialog {
         self.confirm_action = Some(Box::new(action));
     }
 
+    /// Title used for non-delete confirmations ("Replace File", "Overwrite
+    /// File", …). Applied on the next render.
+    pub fn set_title_key(&mut self, title: &'static str) {
+        self.title_key = title;
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::windows::mark_dialog_blocker(cx, window.window_handle().window_id(), false);
         crate::ui::window::hide_window(window);
@@ -148,13 +162,12 @@ impl gpui_kit::Render for MessageDialog {
         let language = crate::i18n::language();
         let title = if self.delete_action.is_some() {
             "Delete"
-        } else if self.confirm_action.is_some() {
-            "Replace File"
         } else {
-            "Error"
+            self.title_key
         };
-        if self.applied_language != language {
+        if self.applied_language != language || self.applied_title != title {
             self.applied_language = language;
+            self.applied_title = title;
             window.set_window_title(&crate::i18n::t(title));
         }
         if self.first_frame {

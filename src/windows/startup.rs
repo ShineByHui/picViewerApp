@@ -192,6 +192,7 @@ fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
             _ => paths.push(PathBuf::from(arg)),
         }
     }
+    let had_paths = !paths.is_empty();
     open_paths(cx, paths);
     if open_settings {
         open_options_window(cx);
@@ -201,6 +202,12 @@ fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
     }
     if open_about {
         open_about_window(cx);
+    }
+    // A bare relaunch (`picViewerApp` with no arguments) forwards an empty
+    // batch. Without this the user only sees the app activate and nothing
+    // else, even when the existing window is hidden or buried.
+    if !had_paths && !open_settings && !open_welcome && !open_about {
+        reopen_main_window(cx);
     }
     cx.activate(true);
 }

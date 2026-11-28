@@ -340,15 +340,32 @@ pub fn focus_main_window(cx: &mut App, index: usize) {
 /// Persist the active main window's frame. Used by Cmd+Q/AppleScript quit,
 /// where no window-close callback runs.
 pub fn save_active_window_geometry(cx: &mut App) {
-    let handles = cx.windows();
+    let handles: Vec<AnyWindowHandle> = cx
+        .windows()
+        .into_iter()
+        .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
+        .collect();
+    // Quitting while a dialog owns the keyboard leaves `active_window()` on the
+    // dialog; fall back to the main window the user last worked in rather than
+    // an arbitrary one.
+    let active_id = cx
+        .global::<AppState>()
+        .windows
+        .active_main
+        .as_ref()
+        .map(|view| view.entity_id());
     let handle = cx
         .active_window()
         .filter(|handle| handle.root_entity_type_name().contains("MainWindow"))
         .or_else(|| {
-            handles
-                .into_iter()
-                .find(|handle| handle.root_entity_type_name().contains("MainWindow"))
-        });
+            active_id.and_then(|id| {
+                handles
+                    .iter()
+                    .copied()
+                    .find(|handle| window_entity_id(*handle, cx) == Some(id))
+            })
+        })
+        .or_else(|| handles.first().copied());
     let Some(handle) = handle else {
         return;
     };
