@@ -89,9 +89,10 @@ pub fn start_export(
     after_export: Option<ExportCompletion>,
 ) {
     let path = crate::exporter::with_extension(&path, options.format);
-    let target_existed = path.exists();
     let saved_path = path.clone();
     let task = cx.background_executor().spawn(async move {
+        // Probe on the worker: a network share can stall on `exists`.
+        let target_existed = path.exists();
         let (rgba, icc) = export_pixels(&document, frame, rotation, options.scale_percent)?;
         // The dialog passes the working-space profile as a fallback; the pixels
         // above may instead be the source's own encoding.

@@ -375,6 +375,11 @@ impl ExportDialog {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // While the read-only probe is in flight, closing would hide the dialog
+        // but leave the export running; keep it open like Escape does.
+        if self.preparing {
+            return;
+        }
         crate::windows::mark_dialog_blocker(cx, window.window_handle().window_id(), false);
         crate::ui::window::hide_window(window);
     }
@@ -413,13 +418,14 @@ impl ExportDialog {
         self.preparing = true;
         cx.notify();
         let check_path = target.clone();
-        let read_only = cx.background_executor().spawn(async move {
-            std::fs::metadata(&check_path)
+        let probe = cx.background_executor().spawn(async move {
+            let read_only = std::fs::metadata(&check_path)
                 .ok()
-                .is_some_and(|metadata| metadata.permissions().readonly())
+                .is_some_and(|metadata| metadata.permissions().readonly());
+            (read_only, check_path.exists())
         });
         cx.spawn(async move |this, cx| {
-            let read_only = read_only.await;
+            let (read_only, target_exists) = probe.await;
             let _ = this.update(cx, |this, cx| {
                 this.preparing = false;
                 cx.notify();
@@ -431,7 +437,7 @@ impl ExportDialog {
                     return;
                 }
                 let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
-                if target.exists() {
+                if target_exists {
                     crate::windows::open_replace_confirmation(cx, target.clone(), move |cx| {
                         crate::windows::start_export(
                             cx,
@@ -486,6 +492,7 @@ impl gpui_kit::Render for ExportDialog {
         }
 
         let palette = Palette::for_window(window);
+        let weak = cx.entity().downgrade();
         let format = self.format();
         let is_jpeg = format == image::ImageFormat::Jpeg;
         let mut format_row = div().flex().gap(px(6.));
@@ -540,7 +547,7 @@ impl gpui_kit::Render for ExportDialog {
             !self.preparing,
         );
 
-        crate::ui::title_bar::wrap(
+        crate::ui::title_bar::wrap_with_close(
             window,
             div()
                 .id("export-window")
@@ -611,7 +618,7 @@ impl gpui_kit::Render for ExportDialog {
                             "export-cancel",
                             "Cancel",
                             false,
-                            true,
+                            !self.preparing,
                             palette,
                             |this, window, cx| this.close(window, cx),
                         ))
@@ -630,6 +637,11 @@ impl gpui_kit::Render for ExportDialog {
             palette,
             palette.window_bg,
             crate::ui::title_bar::DIALOG_CONTROLS,
+            move |window, cx| {
+                if let Some(this) = weak.upgrade() {
+                    this.update(cx, |this, cx| this.close(window, cx));
+                }
+            },
         )
     }
 }
