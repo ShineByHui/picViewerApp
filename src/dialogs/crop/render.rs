@@ -256,6 +256,7 @@ impl Render for CropWindow {
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.record_history();
+                                this.last_nudge = None;
                                 this.selection.set_ratio(
                                     ratio,
                                     image_width,

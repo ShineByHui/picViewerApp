@@ -3,7 +3,13 @@
 //! Confirming crops a full-resolution copy in the background and hands it back
 //! to the main viewer.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, FocusHandle, MouseButton, MouseDownEvent,
@@ -116,6 +122,9 @@ pub struct CropWindow {
     /// Selection snapshot taken on mouse-down; committed to the history only if
     /// the drag actually moved the rectangle.
     drag_snapshot: Option<SelectionSnapshot>,
+    /// When the arrow key last fired. A held key repeats every few milliseconds,
+    /// so the whole hold collapses into one undo step; a pause starts a new one.
+    last_nudge: Option<Instant>,
     ratio_menu_open: bool,
     focus_handle: FocusHandle,
     first_frame: bool,
@@ -165,6 +174,7 @@ impl CropWindow {
             selection: CropSelection::default(),
             history: SelectionHistory::default(),
             drag_snapshot: None,
+            last_nudge: None,
             ratio_menu_open: false,
             focus_handle: cx.focus_handle(),
             first_frame: true,
@@ -200,6 +210,7 @@ impl CropWindow {
             .start(document.meta.width, document.meta.height);
         self.history.reset();
         self.drag_snapshot = None;
+        self.last_nudge = None;
         self.base_document = document.clone();
         self.document = document;
         self.applied_area = None;
@@ -607,7 +618,15 @@ impl CropWindow {
             "up" => (0.0, -step),
             _ => (0.0, step),
         };
-        self.record_history();
+        // A held key repeats every few milliseconds: only the first press of a
+        // run records, so "undo" means "undo my adjustment", not "undo one
+        // pixel". Every press refreshes the timestamp so a long hold stays one
+        // step no matter how long it lasts.
+        let now = Instant::now();
+        if nudge_starts_step(self.last_nudge, now) {
+            self.record_history();
+        }
+        self.last_nudge = Some(now);
         self.selection.nudge(dx, dy, image_width, image_height);
         cx.notify();
     }
@@ -625,6 +644,7 @@ impl CropWindow {
             self.screen_size.1,
         );
         self.record_history();
+        self.last_nudge = None;
         self.selection.select_all(image_width, image_height, ratio);
         self.ratio_menu_open = false;
         cx.notify();
@@ -734,6 +754,9 @@ impl CropWindow {
                     this.selection.pointer_up();
                     if let Some(before) = this.drag_snapshot.take() {
                         this.history.record_drag(before, this.selection.rect);
+                        // A drag ends any nudge run: the next arrow press must
+                        // open a fresh step instead of folding into the old one.
+                        this.last_nudge = None;
                     }
                     cx.notify();
                 }),
@@ -1142,6 +1165,71 @@ mod tests {
             None,
             "the duplicate record must not survive"
         );
+    }
+
+    #[test]
+    fn consecutive_nudges_collapse_into_one_history_step() {
+        let mut selection = CropSelection::default();
+        selection.start(1000, 500);
+        let initial = selection.snapshot();
+        let mut history = SelectionHistory::default();
+
+        // Holding the right arrow: a repeat every ~30 ms for a second. Only the
+        // first press may record, so the run is one undo.
+        let start = Instant::now();
+        let mut last = None;
+        for press in 0..30 {
+            let now = start + Duration::from_millis(press * 30);
+            if nudge_starts_step(last, now) {
+                history.record(selection.snapshot());
+            }
+            last = Some(now);
+            selection.nudge(1.0, 0.0, 1000.0, 500.0);
+        }
+        let moved = selection.snapshot();
+        assert_ne!(
+            moved.rect, initial.rect,
+            "the run should move the selection"
+        );
+
+        assert_eq!(history.undo(moved), Some(initial));
+        assert_eq!(
+            history.undo(initial),
+            None,
+            "the 29 later repeats must not be separate steps"
+        );
+    }
+
+    #[test]
+    fn a_pause_ends_the_nudge_run() {
+        let mut selection = CropSelection::default();
+        selection.start(1000, 500);
+        let initial = selection.snapshot();
+        let mut history = SelectionHistory::default();
+        let start = Instant::now();
+
+        // First run: three quick presses.
+        let mut last = None;
+        for press in 0..3 {
+            let now = start + Duration::from_millis(press * 30);
+            if nudge_starts_step(last, now) {
+                history.record(selection.snapshot());
+            }
+            last = Some(now);
+            selection.nudge(1.0, 0.0, 1000.0, 500.0);
+        }
+        let after_first_run = selection.snapshot();
+
+        // After a pause the next press opens a new step.
+        let later = start + Duration::from_millis(1200);
+        assert!(nudge_starts_step(last, later));
+        history.record(selection.snapshot());
+        selection.nudge(1.0, 0.0, 1000.0, 500.0);
+        let after_second_run = selection.snapshot();
+        assert_ne!(after_second_run.rect, after_first_run.rect);
+
+        assert_eq!(history.undo(after_second_run), Some(after_first_run));
+        assert_eq!(history.undo(after_first_run), Some(initial));
     }
 
     #[test]

@@ -943,11 +943,13 @@ async fn crop_window_undo_and_redo_step_through_the_selection(cx: &mut TestAppCo
         initial.0 + 1,
         "the nudge moves one source pixel"
     );
+    // A pause ends the nudge run, so this press records its own step.
+    std::thread::sleep(std::time::Duration::from_millis(600));
     cx.simulate_keystrokes(crop_handle, "right");
     let two_steps = selection(cx);
     assert_eq!(two_steps.0, initial.0 + 2);
 
-    // Each nudge is its own step: two undos walk back to the start.
+    // Two recorded steps: two undos walk back to the start.
     cx.simulate_keystrokes(crop_handle, "cmd-z");
     assert_eq!(selection(cx), one_step);
     cx.simulate_keystrokes(crop_handle, "cmd-z");

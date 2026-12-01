@@ -195,6 +195,28 @@ impl CropSelection {
 /// without bound.
 pub(super) const HISTORY_LIMIT: usize = 64;
 
+/// How long a nudged selection keeps folding into the previous history step.
+///
+/// A held arrow key generates repeats every ~30 ms; without grouping, a couple
+/// of seconds of nudging would bury the drag the user actually wants to undo.
+pub(super) const NUDGE_GROUP: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whether a nudge should open a new history step.
+///
+/// `last` is when the arrow key last fired, not when a step was last recorded:
+/// a held key repeats every ~30 ms for as long as it is held, so comparing
+/// against the previous press keeps the whole hold in one step however long the
+/// user leans on the key. A pause ends the gesture, so the next press records.
+pub(super) fn nudge_starts_step(
+    last_press: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    match last_press {
+        None => true,
+        Some(last) => now.saturating_duration_since(last) >= NUDGE_GROUP,
+    }
+}
+
 /// Undo/redo for the crop selection.
 ///
 /// Both stacks hold whole states rather than deltas: a crop rectangle is four
