@@ -23,9 +23,6 @@ use gpui_kit::{
 
 /// Size of the badge that follows the pointer.
 const PREVIEW_SIZE: f32 = 88.0;
-/// Keeps the badge clear of the cursor: it sits to the lower right, the way
-/// Finder places a dragged file's proxy, so the pointer never covers the icon.
-const PREVIEW_OFFSET: f32 = 10.0;
 
 /// Value carried by the in-window drag. The external payload is derived from
 /// it when the pointer leaves the window.
@@ -50,11 +47,12 @@ impl Render for DragPreview {
         let hidden = self.hidden;
         let offset = self.offset;
         div().w(px(0.)).h(px(0.)).when(!hidden, |element| {
-            // Top-left corner at `mouse + PREVIEW_OFFSET`, not centred on the
-            // cursor: a centred badge puts the pointer straight through the
-            // icon.
-            let left = offset.x.as_f32() + PREVIEW_OFFSET;
-            let top = offset.y.as_f32() + PREVIEW_OFFSET;
+            // Centred on the cursor. This is the placement that reads correctly
+            // on screen; shifting towards the pointer's lower right (the way
+            // Finder does it) lands the badge far away from the cursor here,
+            // because the preview root is already positioned by GPUI.
+            let left = offset.x.as_f32() - PREVIEW_SIZE / 2.0;
+            let top = offset.y.as_f32() - PREVIEW_SIZE / 2.0;
             element.child(
                 div()
                     .absolute()
