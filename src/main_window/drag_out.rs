@@ -21,8 +21,9 @@ use gpui_kit::{
     Div, ExternalDragPayload, FileDragPaths, Render, Stateful, StatefulInteractiveElement,
 };
 
-/// Size of the badge that follows the pointer.
-const PREVIEW_SIZE: f32 = 88.0;
+/// Size of the badge that follows the pointer. Kept close to the glyph size so
+/// the badge does not read as a mostly-transparent plate.
+const PREVIEW_SIZE: f32 = 76.0;
 
 /// Value carried by the in-window drag. The external payload is derived from
 /// it when the pointer leaves the window.
@@ -68,7 +69,7 @@ impl Render for DragPreview {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(crate::ui::widgets::icon(icons::IMAGE, 32.0, 0xFFFFFF)),
+                    .child(crate::ui::widgets::icon(icons::IMAGE, 80.0, 0xFFFFFF)),
             )
         })
     }
