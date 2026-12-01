@@ -84,7 +84,7 @@ $Arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x86_64"
 $InnoArch = if ($Arch -eq "arm64") { "winarm64" } else { "win64" }
 
 if (-not $SkipBuild) {
-    cargo build --release
+    cargo build --release --offline
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 

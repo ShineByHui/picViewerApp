@@ -16,7 +16,7 @@ $Arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x86_64"
 $Stage = "dist\picViewerApp-$Version-windows-$Arch"
 $ExeName = "picViewerApp-$Version.exe"
 
-cargo build --release
+cargo build --release --offline
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
