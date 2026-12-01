@@ -34,7 +34,6 @@ static MAPS: &[(&str, &str)] = &[
     ("pt_BR", include_str!("../assets/i18n/pt_BR.json")),
     ("pt_PT", include_str!("../assets/i18n/pt_PT.json")),
     ("ru", include_str!("../assets/i18n/ru.json")),
-    ("sl", include_str!("../assets/i18n/sl.json")),
     ("sv", include_str!("../assets/i18n/sv.json")),
     ("tr", include_str!("../assets/i18n/tr.json")),
     ("uk", include_str!("../assets/i18n/uk.json")),

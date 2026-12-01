@@ -646,7 +646,6 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("pt_BR", "Português do Brasil (pt_BR)"),
     ("pt_PT", "Português (pt_PT)"),
     ("ru", "Русский (ru)"),
-    ("sl", "Slovenščina (sl)"),
     ("sv", "Svenska (sv)"),
     ("tr", "Türkçe (tr)"),
     ("uk", "Українська (uk)"),

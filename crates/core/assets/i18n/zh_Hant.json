@@ -470,5 +470,6 @@
 "The file may have been moved or deleted.": "檔案可能已被移動或刪除。",
 "The image header could not be read.": "無法讀取影像標頭。",
 "Choose...": "選擇...",
-"Copy Path": "複製路徑"
+"Copy Path": "複製路徑",
+"Only the first image on the clipboard was opened.": "只開啟了剪貼簿中的第一張圖片。"
 }

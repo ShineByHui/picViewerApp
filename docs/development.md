@@ -131,7 +131,9 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - `tests/settings_edit.rs`、`tests/export_edit.rs`、`tests/window_size_options.rs` 是
   GPUI 接线测试：设置/导出的数值框输入与粘贴必须落到应用后的偏好和编码参数，
   窗口尺寸上下限下拉互相过滤。
-- `tests/i18n.rs` 扫描源码中的 `t("…")` 等字面量，守护简中翻译表不缺词条；
+- `tests/i18n.rs` 扫描源码中的 `t("…")` 等字面量（含 `t(` 后换行的调用），守护简中
+  翻译表不缺词条、十种完整词表（简繁中文与 de/fr/ja/es/ru/pt_BR/it/ko）与英文源文案
+  全量同步，以及语言列表里每种语言都有非空词表；
   `tests/viewer_flow.rs` 做目录扫描 → 解码 → 变换 → 动画的跨模块集成检查。
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
   Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏与暗色主题；此前 11-06

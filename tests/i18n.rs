@@ -16,13 +16,13 @@ use std::{
 const ALLOWED_UNTRANSLATED: &[&str] = &["a string that has no translation"];
 
 const NEEDLES: &[&str] = &[
-    "t(\"",
-    "tf(\"",
-    "menu_action(\"",
-    "menu(\"",
-    "MenuEntry::action(\"",
-    "MenuEntry::submenu(\"",
-    "MenuItem::action(\"",
+    "t(",
+    "tf(",
+    "menu_action(",
+    "menu(",
+    "MenuEntry::action(",
+    "MenuEntry::submenu(",
+    "MenuItem::action(",
 ];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -74,14 +74,20 @@ fn parse_literal(text: &str) -> Option<String> {
     }
 }
 
-/// Find literals following `needle` (which must end with the opening quote).
+/// Find literals following `needle` (which ends with the opening parenthesis).
+///
+/// The literal is not always on the same line: UI code wraps long strings after
+/// `t(`, and those calls used to escape this guard entirely. Skip whitespace
+/// before requiring the opening quote so wrapped literals are scanned too.
 fn scan(text: &str, needle: &str, out: &mut BTreeSet<String>) {
     let mut offset = 0;
     while let Some(relative) = text[offset..].find(needle) {
         let at = offset + relative;
         let before = text[..at].chars().next_back();
+        let rest = text[at + needle.len()..].trim_start();
         if before.is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'))
-            && let Some(value) = parse_literal(&text[at + needle.len()..])
+            && let Some(literal) = rest.strip_prefix('"')
+            && let Some(value) = parse_literal(literal)
         {
             out.insert(value);
         }
@@ -94,12 +100,73 @@ fn scanner_skips_identifiers_that_end_in_t() {
     let mut found = BTreeSet::new();
     scan(
         r#"t("Hello"); crate::i18n::t("Open..."); try_t("Skip me");"#,
-        "t(\"",
+        "t(",
         &mut found,
     );
     assert!(found.contains("Hello"));
     assert!(found.contains("Open..."));
     assert!(!found.contains("Skip me"));
+}
+
+#[test]
+fn scanner_reads_literals_wrapped_onto_the_next_line() {
+    let mut found = BTreeSet::new();
+    scan(
+        "alert(cx, crate::i18n::t(\n    \"Open...\",\n).to_string());",
+        "t(",
+        &mut found,
+    );
+    assert!(found.contains("Open..."));
+}
+
+/// Catalogues kept in sync with the source strings. Adding a UI string means
+/// updating all of them in the same change; the other qView catalogues are
+/// partial by design (upstream never finished them) and are left alone.
+const FULLY_TRANSLATED: &[&str] = &[
+    "zh_Hans", "zh_Hant", "de", "fr", "ja", "es", "ru", "pt_BR", "it", "ko",
+];
+
+fn read_catalog(manifest: &Path, code: &str) -> HashMap<String, String> {
+    let path = manifest.join(format!("crates/core/assets/i18n/{code}.json"));
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", path.display()));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{} must parse: {error}", path.display()))
+}
+
+#[test]
+fn fully_translated_catalogues_cover_the_source_catalogue() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let reference = read_catalog(manifest, "zh_Hans");
+    for code in FULLY_TRANSLATED {
+        let catalog = read_catalog(manifest, code);
+        let mut missing: Vec<&str> = reference
+            .keys()
+            .filter(|key| !catalog.contains_key(*key))
+            .map(String::as_str)
+            .collect();
+        missing.sort_unstable();
+        assert!(
+            missing.is_empty(),
+            "{code}.json is missing {} strings: {missing:#?}",
+            missing.len()
+        );
+    }
+}
+
+#[test]
+fn every_offered_language_has_a_non_empty_catalogue() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (code, label) in picviewer_core::settings::LANGUAGES {
+        if matches!(*code, "system" | "en") {
+            continue;
+        }
+        let catalog = read_catalog(manifest, code);
+        assert!(
+            !catalog.is_empty(),
+            "{label} is offered in Settings but {code}.json is empty"
+        );
+    }
 }
 
 #[test]
