@@ -175,6 +175,9 @@ pub struct UiState {
     pub crop_review: bool,
     /// Windows of dialogs that currently block viewer commands.
     pub blocking_dialogs: std::collections::HashSet<gpui_kit::WindowId>,
+    /// Zoom and pan are mirrored across main windows (View → Sync View).
+    /// Session-only: it is a comparison aid, not a preference.
+    pub sync_view: bool,
     pub dialogs: Dialogs,
 }
 

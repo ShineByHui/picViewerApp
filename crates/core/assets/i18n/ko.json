@@ -475,5 +475,6 @@
 "Only the first image on the clipboard was opened.": "클립보드의 첫 번째 이미지만 열었습니다.",
 "Find File": "파일 찾기",
 "Type to filter files": "입력하여 파일 필터링",
-"No matching files": "일치하는 파일이 없습니다"
+"No matching files": "일치하는 파일이 없습니다",
+"Sync View": "보기 동기화"
 }

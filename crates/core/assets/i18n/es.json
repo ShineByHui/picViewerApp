@@ -475,5 +475,6 @@
 "Only the first image on the clipboard was opened.": "Solo se abrió la primera imagen del portapapeles.",
 "Find File": "Buscar archivo",
 "Type to filter files": "Escriba para filtrar archivos",
-"No matching files": "No hay archivos coincidentes"
+"No matching files": "No hay archivos coincidentes",
+"Sync View": "Sincronizar vista"
 }

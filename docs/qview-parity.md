@@ -86,7 +86,10 @@
   固定在用户临时目录，避免 Finder 启动与终端环境的 `XDG_RUNTIME_DIR` 不一致导致双实例），
   把后续命令行启动的文件与开关转发给已运行实例，复用同一份解码缓存与设置；Finder 的打开
   事件仍由 LaunchServices 路由。通道无法创建时退化为独立进程，不阻塞启动。
-- 多窗口：active-window 路由；设置实时应用到所有主窗口。
+- 多窗口：active-window 路由；设置实时应用到所有主窗口。View → Sync View（本项目新增）
+  把缩放与平移镜像到所有主窗口：共享的是缩放比例与「相对显示尺寸的平移比例」，
+  同尺寸图片完全对齐、不同尺寸保持相对取景；适应窗口状态下各窗口按自身尺寸适配；
+  切换图片不会拖动其他窗口；会话级开关，不写入配置。
 
 ### 界面与设置
 
@@ -154,7 +157,8 @@
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
   本项目另多 `ToggleAlwaysOnTop`（标题栏按钮 + View 菜单勾选项）、`Crop`
-  （Picview 式独立裁剪窗口，菜单项 + 快捷键）与 `FindFile`（文件夹内查找）。
+  （Picview 式独立裁剪窗口，菜单项 + 快捷键）、`FindFile`（文件夹内查找）
+  与 `ToggleSyncView`（多窗口视图同步，View 菜单勾选）。
 - `randomfile`（上游 2026-07 加入）已实现，不是差异。
 - 导航缩略图：上游无此功能，按 Picview 实机样式做（2026-11-12 截屏对照）：放大超出窗口时右下角
   出现整图缩略图（最长边 100 逻辑像素、直角、无面板边框），白直角框标出可视区域、框外罩 35% 黑；

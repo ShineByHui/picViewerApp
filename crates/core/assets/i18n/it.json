@@ -475,5 +475,6 @@
 "Only the first image on the clipboard was opened.": "È stata aperta solo la prima immagine degli appunti.",
 "Find File": "Trova file",
 "Type to filter files": "Digita per filtrare i file",
-"No matching files": "Nessun file corrispondente"
+"No matching files": "Nessun file corrispondente",
+"Sync View": "Sincronizza vista"
 }

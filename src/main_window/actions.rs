@@ -51,6 +51,9 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, window, cx| {
                 this.toggle_always_on_top(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleSyncView, _window, cx| {
+                this.toggle_sync_view(cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _window, cx| {
                 this.toggle_sidebar(cx);
             }))

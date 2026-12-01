@@ -474,5 +474,6 @@
 "Only the first image on the clipboard was opened.": "只開啟了剪貼簿中的第一張圖片。",
 "Find File": "尋找檔案",
 "Type to filter files": "輸入以篩選檔案",
-"No matching files": "沒有符合的檔案"
+"No matching files": "沒有符合的檔案",
+"Sync View": "同步檢視"
 }

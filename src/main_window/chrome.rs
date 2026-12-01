@@ -234,6 +234,10 @@ impl MainWindow {
                 }
             }
         }
+        // Publish this window's zoom/pan when View → Sync View is on. Placed
+        // after the clamp above so the shared value is the one actually on
+        // screen.
+        self.sync_view_state(cx);
         self.sync_navigator(&settings, window, cx);
         self.sync_empty_state(window, cx);
         self.sync_sidebar(&settings, window, cx);

@@ -264,3 +264,93 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn sync_view_mirrors_zoom_across_windows(cx: &mut TestAppContext) {
+    let dir = temp_dir("sync-view");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png_sized(&a, 400, 300, [255, 0, 0, 255]);
+    write_png_sized(&b, 400, 300, [0, 0, 255, 255]);
+
+    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
+    // to 1), so nothing else reads the environment while it is being mutated.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle_a, view_a) = open_window(cx, a);
+    let (handle_b, view_b) = open_window(cx, b);
+    register(cx, &view_a);
+    register(cx, &view_b);
+    draw(cx, handle_a);
+    draw(cx, handle_b);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view_a.read(cx).image_ready() && view_b.read(cx).image_ready())
+    });
+
+    // Sync View is off by default: zooming A leaves B where it was.
+    let b_initial = cx.update(|cx| view_b.read(cx).view_scale_for_test());
+    cx.update_window(handle_a.into(), |_, window, cx| {
+        view_a.update(cx, |main, cx| main.zoom_for_test(1.5, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    draw(cx, handle_a);
+    let b_still = cx.update(|cx| view_b.read(cx).view_scale_for_test());
+    assert!(
+        (b_still - b_initial).abs() < 0.001,
+        "B must not follow while sync is off: {b_still} vs {b_initial}"
+    );
+
+    // Turning sync on aligns B to A right away.
+    cx.dispatch_action(handle_a.into(), picviewer::actions::ToggleSyncView);
+    draw(cx, handle_a);
+    assert!(cx.update(|cx| cx.global::<AppState>().ui.sync_view));
+    let a_after_toggle = cx.update(|cx| view_a.read(cx).view_scale_for_test());
+    let b_after_toggle = cx.update(|cx| view_b.read(cx).view_scale_for_test());
+    assert!(
+        (b_after_toggle - a_after_toggle).abs() < 0.001,
+        "enabling sync must align B to A: {b_after_toggle} vs {a_after_toggle}"
+    );
+
+    // A later zoom on A mirrors to B.
+    cx.update_window(handle_a.into(), |_, window, cx| {
+        view_a.update(cx, |main, cx| main.zoom_for_test(2.5, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    draw(cx, handle_a);
+    let a_scale = cx.update(|cx| view_a.read(cx).view_scale_for_test());
+    let b_scale = cx.update(|cx| view_b.read(cx).view_scale_for_test());
+    assert!(
+        (b_scale - a_scale).abs() < 0.001,
+        "B must follow A's zoom: {b_scale} vs {a_scale}"
+    );
+
+    // Turning it off stops the mirroring without moving either window.
+    cx.dispatch_action(handle_a.into(), picviewer::actions::ToggleSyncView);
+    draw(cx, handle_a);
+    assert!(!cx.update(|cx| cx.global::<AppState>().ui.sync_view));
+    let b_before_off = cx.update(|cx| view_b.read(cx).view_scale_for_test());
+    cx.update_window(handle_a.into(), |_, window, cx| {
+        view_a.update(cx, |main, cx| main.zoom_for_test(1.0, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    draw(cx, handle_a);
+    let b_after_off = cx.update(|cx| view_b.read(cx).view_scale_for_test());
+    assert!(
+        (b_after_off - b_before_off).abs() < 0.001,
+        "B must stay put once sync is off: {b_after_off} vs {b_before_off}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

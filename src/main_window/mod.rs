@@ -50,6 +50,7 @@ mod thumbnails;
 mod tool_bar;
 mod transform;
 mod view;
+mod view_sync;
 mod viewport_controller;
 
 use chrome::*;
@@ -64,6 +65,7 @@ use session::*;
 use sidebar::*;
 use texture::*;
 use thumbnails::*;
+use view_sync::*;
 use viewport_controller::*;
 
 use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache, decode_cover};
@@ -321,6 +323,8 @@ pub struct MainWindow {
     session: DocumentSession,
     service: DocumentService,
     viewport: ViewportController,
+    /// Cross-window view sync bookkeeping (View → Sync View).
+    view_sync: ViewSyncState,
     /// Editing buffer for the quick bar's zoom percentage.
     zoom_edit: NumericEdit,
     /// File finder overlay (⌘F) state.
@@ -353,6 +357,7 @@ impl MainWindow {
             session: DocumentSession::default(),
             service: DocumentService::new(documents, owner),
             viewport: ViewportController::default(),
+            view_sync: ViewSyncState::default(),
             zoom_edit: NumericEdit::new(cx),
             find: Finder::new(cx),
             resample: ResampleController::default(),
@@ -1003,6 +1008,13 @@ impl MainWindow {
     #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn finder_match_count_for_test(&self) -> usize {
         self.find.matches().len()
+    }
+
+    /// Current zoom scale, for the cross-window sync tests.
+    #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
+    pub fn view_scale_for_test(&self) -> f32 {
+        self.viewport.view.scale
     }
 
     /// Whether the installed document is a downscaled proxy. Used by UI tests.

@@ -475,5 +475,6 @@
 "Only the first image on the clipboard was opened.": "Es wurde nur das erste Bild aus der Zwischenablage geöffnet.",
 "Find File": "Datei suchen",
 "Type to filter files": "Tippen, um Dateien zu filtern",
-"No matching files": "Keine passenden Dateien"
+"No matching files": "Keine passenden Dateien",
+"Sync View": "Ansicht synchronisieren"
 }

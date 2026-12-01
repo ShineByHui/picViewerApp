@@ -157,6 +157,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Flip", Flip).disabled(!viewer),
         MenuItem::separator(),
         menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.ui.commands.always_on_top),
+        menu_action("Sync View", ToggleSyncView).checked(state.ui.sync_view),
         menu_action("Sidebar", ToggleSidebar).checked(state.settings().sidebar_enabled),
     ];
     if macos {

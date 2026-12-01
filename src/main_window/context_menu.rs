@@ -575,6 +575,9 @@ impl MainWindow {
             MenuEntry::action("Always on Top", ToggleAlwaysOnTop)
                 .icon(icons::PUSH_PIN)
                 .checked(self.always_on_top),
+            MenuEntry::action("Sync View", ToggleSyncView)
+                .icon(icons::SYNC)
+                .checked(app_state::state(cx).ui.sync_view),
             MenuEntry::action("Sidebar", ToggleSidebar)
                 .icon(icons::VIEW_SIDEBAR)
                 .checked(app_state::state(cx).settings().sidebar_enabled),

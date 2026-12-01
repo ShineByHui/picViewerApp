@@ -475,5 +475,6 @@
 "Only the first image on the clipboard was opened.": "クリップボードの最初の画像のみを開きました。",
 "Find File": "ファイルを検索",
 "Type to filter files": "入力してファイルを絞り込む",
-"No matching files": "一致するファイルがありません"
+"No matching files": "一致するファイルがありません",
+"Sync View": "表示を同期"
 }

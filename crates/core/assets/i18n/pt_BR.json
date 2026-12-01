@@ -475,5 +475,6 @@
 "Only the first image on the clipboard was opened.": "Somente a primeira imagem da área de transferência foi aberta.",
 "Find File": "Localizar arquivo",
 "Type to filter files": "Digite para filtrar arquivos",
-"No matching files": "Nenhum arquivo correspondente"
+"No matching files": "Nenhum arquivo correspondente",
+"Sync View": "Sincronizar visualização"
 }

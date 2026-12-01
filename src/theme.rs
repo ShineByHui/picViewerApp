@@ -282,6 +282,7 @@ pub mod icons {
     pub const NEXT: &str = "\u{e5cc}";
     pub const SHUFFLE: &str = "\u{e043}";
     pub const SEARCH: &str = "\u{e8b6}";
+    pub const SYNC: &str = "\u{e627}";
     pub const CHECK: &str = "\u{e5ca}";
     pub const CLOSE: &str = "\u{e5cd}";
     pub const MINIMIZE: &str = "\u{e931}";

@@ -475,5 +475,6 @@
 "Only the first image on the clipboard was opened.": "Открыто только первое изображение из буфера обмена.",
 "Find File": "Найти файл",
 "Type to filter files": "Введите текст для фильтрации файлов",
-"No matching files": "Нет подходящих файлов"
+"No matching files": "Нет подходящих файлов",
+"Sync View": "Синхронизировать вид"
 }
