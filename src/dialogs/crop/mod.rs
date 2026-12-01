@@ -113,6 +113,9 @@ pub struct CropWindow {
     selection: CropSelection,
     /// Undo/redo for `selection` (⌘Z / ⇧⌘Z).
     history: SelectionHistory,
+    /// Selection snapshot taken on mouse-down; committed to the history only if
+    /// the drag actually moved the rectangle.
+    drag_snapshot: Option<SelectionSnapshot>,
     ratio_menu_open: bool,
     focus_handle: FocusHandle,
     first_frame: bool,
@@ -161,6 +164,7 @@ impl CropWindow {
             key_interceptor: None,
             selection: CropSelection::default(),
             history: SelectionHistory::default(),
+            drag_snapshot: None,
             ratio_menu_open: false,
             focus_handle: cx.focus_handle(),
             first_frame: true,
@@ -195,6 +199,7 @@ impl CropWindow {
         self.selection
             .start(document.meta.width, document.meta.height);
         self.history.reset();
+        self.drag_snapshot = None;
         self.base_document = document.clone();
         self.document = document;
         self.applied_area = None;
@@ -697,7 +702,7 @@ impl CropWindow {
                         this.select_all(cx);
                         return;
                     }
-                    this.record_history();
+                    this.drag_snapshot = Some(this.selection.snapshot());
                     this.selection
                         .pointer_down(x, y, scale, image_width, image_height, ratio);
                     cx.notify();
@@ -727,6 +732,9 @@ impl CropWindow {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
                     this.selection.pointer_up();
+                    if let Some(before) = this.drag_snapshot.take() {
+                        this.history.record_drag(before, this.selection.rect);
+                    }
                     cx.notify();
                 }),
             )
@@ -1134,6 +1142,46 @@ mod tests {
             None,
             "the duplicate record must not survive"
         );
+    }
+
+    #[test]
+    fn a_click_that_never_moves_is_not_a_history_step() {
+        let mut history = SelectionHistory::default();
+        let before = snapshot_at(0.0);
+        // pointer_up leaves the rect untouched, so the drag must not be recorded.
+        history.record_drag(before, before.rect);
+        assert_eq!(
+            history.undo(before),
+            None,
+            "a plain click must not leave a step that undo would consume"
+        );
+    }
+
+    #[test]
+    fn a_drag_that_moves_the_rect_adds_exactly_one_step() {
+        let mut history = SelectionHistory::default();
+        let before = snapshot_at(0.0);
+        let mut moved = before;
+        moved.rect.x = 12.0;
+        history.record_drag(before, moved.rect);
+        assert_eq!(history.undo(moved), Some(before));
+        assert_eq!(history.undo(before), None);
+    }
+
+    #[test]
+    fn a_drag_through_pointer_events_records_the_previous_rect() {
+        let mut selection = CropSelection::default();
+        selection.start(1000, 500);
+        let before = selection.snapshot();
+        let mut history = SelectionHistory::default();
+
+        selection.pointer_down(500.0, 250.0, 1.0, 1000.0, 500.0, None);
+        selection.pointer_move(600.0, 320.0, 1000.0, 500.0);
+        selection.pointer_up();
+        history.record_drag(before, selection.rect);
+
+        assert_ne!(selection.rect, before.rect, "the drag should move the rect");
+        assert_eq!(history.undo(selection.snapshot()), Some(before));
     }
 
     #[test]

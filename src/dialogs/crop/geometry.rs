@@ -228,6 +228,19 @@ impl SelectionHistory {
         self.redo.clear();
     }
 
+    /// Record the state from before a drag, unless the drag left the rectangle
+    /// where it was.
+    ///
+    /// Two cases end with an unchanged rect and must not add a history step:
+    /// a click that never became a drag, and a new selection too small to keep
+    /// (`pointer_up` rolls those back). Recording them would make the first
+    /// undo appear to do nothing.
+    pub(super) fn record_drag(&mut self, before: SelectionSnapshot, after: RectF) {
+        if before.rect != after {
+            self.record(before);
+        }
+    }
+
     pub(super) fn undo(&mut self, current: SelectionSnapshot) -> Option<SelectionSnapshot> {
         let previous = self.undo.pop()?;
         self.redo.push(current);
