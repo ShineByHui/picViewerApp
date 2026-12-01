@@ -6,9 +6,16 @@
 //! `can_start_external_drag() == false`, so dragging out there is a no-op
 //! rather than an error.
 //!
-//! The drag source is only attached while the image is fully visible inside
-//! the viewport: once it is zoomed in, dragging means panning, and stealing
-//! that gesture would break the more common interaction.
+//! Three gestures share the left button, so the rule is explicit:
+//!
+//! * ⌘/Ctrl + drag moves the window (handled in `view.rs` before anything else)
+//! * a drag while the image is zoomed in pans it (no drag source is attached)
+//! * a drag while the whole image fits exports it once the pointer leaves
+//!
+//! The drag preview is deliberately invisible. GPUI starts an in-window drag as
+//! soon as the pointer moves and does not look at modifiers, so a visible
+//! preview would flash on every window-move and on every no-op drag. Once the
+//! pointer leaves the window the platform draws the real file icon.
 
 use super::*;
 use gpui_kit::{Div, ExternalDragPayload, FileDragPaths, InteractiveElement, Render};
@@ -17,27 +24,28 @@ use gpui_kit::{Div, ExternalDragPayload, FileDragPaths, InteractiveElement, Rend
 /// it when the pointer leaves the window.
 pub(super) struct DraggedImage {
     path: PathBuf,
-    label: String,
 }
 
-/// Follows the pointer while the drag is in flight. A plain label rather than a
-/// thumbnail: the image is already on screen, and decoding a second texture for
-/// the cursor would cost a frame.
-struct DragPreview {
-    label: String,
-}
+/// Invisible drag preview; see the module comment.
+struct DragPreview;
 
 impl Render for DragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .bg(gpui_kit::rgba(0x000000CC))
-            .text_size(px(12.))
-            .text_color(rgb(0xFFFFFF))
-            .child(self.label.clone())
+        div().size(px(0.))
     }
+}
+
+/// Whether a drag on the image should export the file.
+///
+/// Only when the whole image fits: otherwise dragging pans, and stealing that
+/// gesture would break the more common interaction.
+pub(super) fn can_drag_out(
+    display_width: f32,
+    display_height: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> bool {
+    display_width <= viewport_width && display_height <= viewport_height
 }
 
 impl MainWindow {
@@ -49,17 +57,13 @@ impl MainWindow {
         let Some(path) = self.session.file_path().map(Path::to_path_buf) else {
             return element;
         };
-        let label = self.session.title_text.to_string();
-        // `Div` only exposes the builder form of these two through `Stateful`,
-        // so go through its interactivity directly.
-        element.interactivity().on_drag(
-            DraggedImage { path, label },
-            |value, _offset, _window, cx| {
-                cx.new(|_| DragPreview {
-                    label: value.label.clone(),
-                })
-            },
-        );
+        // `Div` only exposes these two through `Stateful`, so go through its
+        // interactivity directly.
+        element
+            .interactivity()
+            .on_drag(DraggedImage { path }, |_value, _offset, _window, cx| {
+                cx.new(|_| DragPreview)
+            });
         element
             .interactivity()
             .external_drag_payload::<DraggedImage>(|value, _, _| {
@@ -69,5 +73,25 @@ impl MainWindow {
                 )])))
             });
         element
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_drag_out;
+
+    #[test]
+    fn a_fully_visible_image_can_be_dragged_out() {
+        assert!(can_drag_out(400.0, 300.0, 800.0, 600.0));
+        // Exactly filling the viewport still counts as fully visible.
+        assert!(can_drag_out(800.0, 600.0, 800.0, 600.0));
+    }
+
+    #[test]
+    fn a_zoomed_image_pans_instead() {
+        // Wider than the viewport: dragging must keep panning.
+        assert!(!can_drag_out(801.0, 600.0, 800.0, 600.0));
+        // Taller than the viewport.
+        assert!(!can_drag_out(800.0, 601.0, 800.0, 600.0));
     }
 }

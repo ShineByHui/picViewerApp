@@ -5,6 +5,7 @@
 //! which only builds elements. Keeping the two apart makes the view easy to
 //! read and leaves the platform calls in one place.
 
+use super::drag_out::can_drag_out;
 use super::*;
 
 impl MainWindow {
@@ -266,9 +267,12 @@ impl MainWindow {
                 .h(px(display_height.max(1.0)));
             // Dragging out is only offered while the whole image fits: when it
             // is zoomed in, dragging pans and must keep doing so.
-            if display_width <= viewport_size.width.as_f32()
-                && display_height <= viewport_size.height.as_f32()
-            {
+            if can_drag_out(
+                display_width,
+                display_height,
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+            ) {
                 image_box = self.attach_image_drag(image_box);
             }
             viewport = viewport.child(
