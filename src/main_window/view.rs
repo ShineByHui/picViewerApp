@@ -260,6 +260,9 @@ impl MainWindow {
                 display_height,
             );
             let mut image_box = div()
+                // The id is what lets GPUI register the drag listener; without
+                // it `on_drag` would never fire.
+                .id("viewer-image-drag")
                 .absolute()
                 .left(px(origin_x))
                 .top(px(origin_y))

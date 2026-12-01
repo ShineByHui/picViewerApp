@@ -18,7 +18,9 @@
 //! pointer leaves the window the platform draws the real file icon.
 
 use super::*;
-use gpui_kit::{Div, ExternalDragPayload, FileDragPaths, InteractiveElement, Render};
+use gpui_kit::{
+    Div, ExternalDragPayload, FileDragPaths, Render, Stateful, StatefulInteractiveElement,
+};
 
 /// Value carried by the in-window drag. The external payload is derived from
 /// it when the pointer leaves the window.
@@ -51,28 +53,27 @@ pub(super) fn can_drag_out(
 impl MainWindow {
     /// Attach the drag source to the image element.
     ///
+    /// Takes a `Stateful` element because `on_drag` only does something on an
+    /// element that has an id: GPUI registers the mouse listeners through the
+    /// element state that `id()` creates. Calling `on_drag` on a plain `Div`
+    /// compiles and then silently never fires.
+    ///
     /// Returns the element unchanged when the image came from the clipboard, a
     /// URL or a crop preview: there is no file to hand to another application.
-    pub(super) fn attach_image_drag(&self, mut element: Div) -> Div {
+    pub(super) fn attach_image_drag(&self, element: Stateful<Div>) -> Stateful<Div> {
         let Some(path) = self.session.file_path().map(Path::to_path_buf) else {
             return element;
         };
-        // `Div` only exposes these two through `Stateful`, so go through its
-        // interactivity directly.
         element
-            .interactivity()
             .on_drag(DraggedImage { path }, |_value, _offset, _window, cx| {
                 cx.new(|_| DragPreview)
-            });
-        element
-            .interactivity()
+            })
             .external_drag_payload::<DraggedImage>(|value, _, _| {
                 Some(ExternalDragPayload::Files(FileDragPaths::new([(
                     value.path.clone(),
                     false,
                 )])))
-            });
-        element
+            })
     }
 }
 
