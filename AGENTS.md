@@ -109,9 +109,11 @@ cargo build --release --offline
 - **feature 门控代码也要过编译**：`examples/snapshot.rs` 带 `#![cfg(feature = "snapshot")]`，
   不开 feature 时是空壳，`--all-targets` 抓不到它的签名落伍。改对话框/公开 API 签名后跑
   `cargo check --offline --features snapshot --all-targets`（macOS/Linux）。
-- **本地门禁脚本**：`./scripts/check.sh` 一次跑 fmt / clippy `-D warnings` / snapshot 编译检查 /
-  全量测试；`./scripts/install-hooks.sh` 装成 pre-push，钩子只在 patch 号能被 20 整除的版本
-  （7.2.20、7.2.40…）上跑门禁，其余推送直接放行。CI 不排期，发版前手动跑一轮。
+- **本地门禁脚本**：`./scripts/check-fast.sh` 跑 fmt 与 `cargo check --all-targets`
+  （增量约 1 秒）；`./scripts/check.sh` 跑完整门禁（fmt / clippy `-D warnings` /
+  snapshot 编译检查 / 全量测试）。`./scripts/install-hooks.sh` 装成 pre-push 后分层执行：
+  **每次 push 都跑 `check-fast.sh`**，完整门禁只在 patch 号能被 20 整除的版本
+  （7.2.20、7.2.40…）追加运行。CI 不排期，发版前手动跑一轮完整门禁。
 - **完整测试的平台差异**：各测试文件的平台限制见 [docs/development.md](docs/development.md)「测试与 CI」。
   写 GPUI 窗口测试（`tests/ui.rs` 模式）需要先 `init` + `register_global_actions` + `rebind_keys`，
   并用 `PICVIEWER_CONFIG_DIR` 指到临时目录，避免污染真实配置。
