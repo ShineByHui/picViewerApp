@@ -110,7 +110,7 @@ fn decode(payload: &str) -> Vec<String> {
 }
 
 #[cfg(unix)]
-pub use unix::acquire;
+pub use unix::{acquire, acquire_at};
 #[cfg(target_os = "windows")]
 pub use windows::acquire;
 

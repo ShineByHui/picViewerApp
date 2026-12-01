@@ -13,7 +13,7 @@ use std::{
         fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
 };
 
@@ -46,8 +46,17 @@ fn socket_path_for(
 }
 
 pub fn acquire(args: &[String]) -> Instance {
-    let path = socket_path();
-    match UnixStream::connect(&path) {
+    acquire_at(&socket_path(), args)
+}
+
+/// Channel logic with the socket path supplied by the caller.
+///
+/// Split out from [`acquire`] so tests can point the channel at a temporary
+/// path instead of the per-user socket. The application always calls
+/// [`acquire`]; nothing else should reach for this.
+#[doc(hidden)]
+pub fn acquire_at(path: &Path, args: &[String]) -> Instance {
+    match UnixStream::connect(path) {
         Ok(mut stream) => {
             // A live owner answered. Forward and exit even when the write
             // fails: replacing its socket here would start a second primary
