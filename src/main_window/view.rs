@@ -258,19 +258,26 @@ impl MainWindow {
                 display_width,
                 display_height,
             );
+            let mut image_box = div()
+                .absolute()
+                .left(px(origin_x))
+                .top(px(origin_y))
+                .w(px(display_width.max(1.0)))
+                .h(px(display_height.max(1.0)));
+            // Dragging out is only offered while the whole image fits: when it
+            // is zoomed in, dragging pans and must keep doing so.
+            if display_width <= viewport_size.width.as_f32()
+                && display_height <= viewport_size.height.as_f32()
+            {
+                image_box = self.attach_image_drag(image_box);
+            }
             viewport = viewport.child(
-                div()
-                    .absolute()
-                    .left(px(origin_x))
-                    .top(px(origin_y))
-                    .w(px(display_width.max(1.0)))
-                    .h(px(display_height.max(1.0)))
-                    .child(
-                        img(render)
-                            .id("viewer-image")
-                            .size_full()
-                            .object_fit(ObjectFit::Fill),
-                    ),
+                image_box.child(
+                    img(render)
+                        .id("viewer-image")
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                ),
             );
         } else if let Some(error) = &self.session.image_error {
             let error_kind = error.kind();

@@ -31,6 +31,7 @@ mod clipboard;
 mod context_menu;
 mod document_controller;
 mod document_service;
+mod drag_out;
 mod empty_state;
 mod export;
 mod file_ops;
