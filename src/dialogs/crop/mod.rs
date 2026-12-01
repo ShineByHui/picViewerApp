@@ -111,6 +111,8 @@ pub struct CropWindow {
     /// Suppresses the viewer's arrow-key bindings while this window is key.
     key_interceptor: Option<gpui_kit::Subscription>,
     selection: CropSelection,
+    /// Undo/redo for `selection` (⌘Z / ⇧⌘Z).
+    history: SelectionHistory,
     ratio_menu_open: bool,
     focus_handle: FocusHandle,
     first_frame: bool,
@@ -158,6 +160,7 @@ impl CropWindow {
             preview_debounce: None,
             key_interceptor: None,
             selection: CropSelection::default(),
+            history: SelectionHistory::default(),
             ratio_menu_open: false,
             focus_handle: cx.focus_handle(),
             first_frame: true,
@@ -191,6 +194,7 @@ impl CropWindow {
         self.scale_factor = scale_factor;
         self.selection
             .start(document.meta.width, document.meta.height);
+        self.history.reset();
         self.base_document = document.clone();
         self.document = document;
         self.applied_area = None;
@@ -598,6 +602,7 @@ impl CropWindow {
             "up" => (0.0, -step),
             _ => (0.0, step),
         };
+        self.record_history();
         self.selection.nudge(dx, dy, image_width, image_height);
         cx.notify();
     }
@@ -614,9 +619,32 @@ impl CropWindow {
             self.screen_size.0,
             self.screen_size.1,
         );
+        self.record_history();
         self.selection.select_all(image_width, image_height, ratio);
         self.ratio_menu_open = false;
         cx.notify();
+    }
+
+    /// Record the selection before a change so undo can come back to it.
+    fn record_history(&mut self) {
+        self.history.record(self.selection.snapshot());
+    }
+
+    /// ⌘Z (undo) and ⇧⌘Z (redo) for the selection rectangle.
+    fn undo_selection(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if self.phase != CropPhase::Editing {
+            return;
+        }
+        let current = self.selection.snapshot();
+        let restored = if redo {
+            self.history.redo(current)
+        } else {
+            self.history.undo(current)
+        };
+        if let Some(snapshot) = restored {
+            self.selection.restore(snapshot);
+            cx.notify();
+        }
     }
 
     fn render_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -669,6 +697,7 @@ impl CropWindow {
                         this.select_all(cx);
                         return;
                     }
+                    this.record_history();
                     this.selection
                         .pointer_down(x, y, scale, image_width, image_height, ratio);
                     cx.notify();
@@ -1044,6 +1073,80 @@ mod tests {
         assert!(!CropPhase::Applying.is_review());
         assert!(CropPhase::Review.is_review());
         assert!(CropPhase::PreparingOverwrite.is_review());
+    }
+
+    fn snapshot_at(x: f32) -> SelectionSnapshot {
+        SelectionSnapshot {
+            rect: RectF {
+                x,
+                y: 0.0,
+                w: 100.0,
+                h: 50.0,
+            },
+            ratio: CropRatio::Freeform,
+        }
+    }
+
+    #[test]
+    fn selection_history_undoes_and_redoes_whole_states() {
+        let mut history = SelectionHistory::default();
+        let first = snapshot_at(0.0);
+        let second = snapshot_at(10.0);
+
+        history.record(first);
+        assert_eq!(
+            history.undo(second),
+            Some(first),
+            "undo returns the state from before the change"
+        );
+        assert_eq!(
+            history.redo(first),
+            Some(second),
+            "redo restores the state undo left behind"
+        );
+    }
+
+    #[test]
+    fn a_new_edit_drops_the_redo_branch() {
+        let mut history = SelectionHistory::default();
+        let a = snapshot_at(0.0);
+        let b = snapshot_at(10.0);
+        let c = snapshot_at(20.0);
+
+        history.record(a);
+        assert_eq!(history.undo(b), Some(a));
+        // Editing after an undo makes the undone state unreachable again.
+        history.record(c);
+        assert_eq!(history.redo(b), None);
+    }
+
+    #[test]
+    fn recording_the_same_state_twice_does_not_add_a_step() {
+        let mut history = SelectionHistory::default();
+        let a = snapshot_at(0.0);
+        let b = snapshot_at(5.0);
+
+        history.record(a);
+        history.record(a);
+        assert_eq!(history.undo(b), Some(a));
+        assert_eq!(
+            history.undo(b),
+            None,
+            "the duplicate record must not survive"
+        );
+    }
+
+    #[test]
+    fn history_drops_the_oldest_steps_at_the_limit() {
+        let mut history = SelectionHistory::default();
+        for step in 0..HISTORY_LIMIT + 8 {
+            history.record(snapshot_at(step as f32));
+        }
+        let mut undone = 0;
+        while history.undo(snapshot_at(-1.0)).is_some() {
+            undone += 1;
+        }
+        assert_eq!(undone, HISTORY_LIMIT);
     }
 
     #[test]

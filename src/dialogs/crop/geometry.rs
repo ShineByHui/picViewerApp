@@ -166,6 +166,81 @@ pub(super) struct CropSelection {
     pub(super) drag: Option<CropDrag>,
 }
 
+/// The part of a selection worth undoing: the rectangle and the aspect preset
+/// that produced it. The in-flight drag is deliberately excluded — undo must
+/// never land in the middle of a gesture.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct SelectionSnapshot {
+    pub(super) rect: RectF,
+    pub(super) ratio: CropRatio,
+}
+
+impl CropSelection {
+    pub(super) fn snapshot(&self) -> SelectionSnapshot {
+        SelectionSnapshot {
+            rect: self.rect,
+            ratio: self.ratio,
+        }
+    }
+
+    pub(super) fn restore(&mut self, snapshot: SelectionSnapshot) {
+        self.rect = snapshot.rect;
+        self.ratio = snapshot.ratio;
+        self.drag = None;
+    }
+}
+
+/// How many selection states are kept. A nudge is one step, so holding an
+/// arrow key fills this quickly; older steps are dropped rather than growing
+/// without bound.
+pub(super) const HISTORY_LIMIT: usize = 64;
+
+/// Undo/redo for the crop selection.
+///
+/// Both stacks hold whole states rather than deltas: a crop rectangle is four
+/// floats, and restoring one cannot drift the way replaying a delta can.
+#[derive(Default)]
+pub(super) struct SelectionHistory {
+    undo: Vec<SelectionSnapshot>,
+    redo: Vec<SelectionSnapshot>,
+}
+
+impl SelectionHistory {
+    /// Forget everything and start from `initial` (a new image in the window).
+    ///
+    /// The initial state is not pushed: the first `record` already captures the
+    /// state before the user's first edit.
+    pub(super) fn reset(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    /// Record the state *before* a change, so undo can return to it.
+    pub(super) fn record(&mut self, previous: SelectionSnapshot) {
+        if self.undo.last() == Some(&previous) {
+            return;
+        }
+        if self.undo.len() == HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+        self.undo.push(previous);
+        // A new edit invalidates the redo branch.
+        self.redo.clear();
+    }
+
+    pub(super) fn undo(&mut self, current: SelectionSnapshot) -> Option<SelectionSnapshot> {
+        let previous = self.undo.pop()?;
+        self.redo.push(current);
+        Some(previous)
+    }
+
+    pub(super) fn redo(&mut self, current: SelectionSnapshot) -> Option<SelectionSnapshot> {
+        let next = self.redo.pop()?;
+        self.undo.push(current);
+        Some(next)
+    }
+}
+
 impl CropSelection {
     pub(super) fn start(&mut self, image_width: u32, image_height: u32) {
         let width = image_width.max(1) as f32;

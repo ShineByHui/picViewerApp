@@ -56,6 +56,13 @@ impl Render for CropWindow {
                         cx.stop_propagation();
                         let _ = this.update(cx, |this, cx| this.select_all(cx));
                     }
+                    "z" if event.keystroke.modifiers.platform
+                        || event.keystroke.modifiers.control =>
+                    {
+                        cx.stop_propagation();
+                        let redo = event.keystroke.modifiers.shift;
+                        let _ = this.update(cx, |this, cx| this.undo_selection(redo, cx));
+                    }
                     _ => {}
                 }
             }));
@@ -248,6 +255,7 @@ impl Render for CropWindow {
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
+                                this.record_history();
                                 this.selection.set_ratio(
                                     ratio,
                                     image_width,
