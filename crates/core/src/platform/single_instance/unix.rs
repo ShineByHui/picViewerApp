@@ -69,22 +69,22 @@ pub fn acquire_at(path: &Path, args: &[String]) -> Instance {
             // is safe to replace — but only if the path really is a socket.
             // Anything else (a plain file someone put there, a permissions
             // problem) must not be deleted.
-            let is_socket = std::fs::symlink_metadata(&path)
+            let is_socket = std::fs::symlink_metadata(path)
                 .map(|meta| meta.file_type().is_socket())
                 .unwrap_or(false);
             if !is_socket {
                 return Instance::Disabled;
             }
-            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(path);
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Instance::Disabled,
     }
-    let Ok(listener) = UnixListener::bind(&path) else {
+    let Ok(listener) = UnixListener::bind(path) else {
         return Instance::Disabled;
     };
     // Only this user may forward launches.
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     let server = InstanceServer::new();
     let thread_server = server.clone();
     thread::spawn(move || {

@@ -286,7 +286,7 @@ impl MainWindow {
                 if !DRAG_ATTACHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     crate::log_debug!("drag source attached (first time this session)");
                 }
-                image_box = self.attach_image_drag(image_box, Some(render.clone()));
+                image_box = self.attach_image_drag(image_box);
                 // The drag preview is invisible, so without this a drag inside
                 // the window looks like nothing happened. A ring and a grabbing
                 // cursor appear for as long as an in-window drag is active; the

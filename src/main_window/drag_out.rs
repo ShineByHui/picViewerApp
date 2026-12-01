@@ -12,36 +12,35 @@
 //! * a drag while the image is zoomed in pans it (no drag source is attached)
 //! * a drag while the whole image fits exports it once the pointer leaves
 //!
-//! While the drag stays inside the window, a thumbnail follows the pointer the
-//! way Finder does it. Once the pointer leaves, the platform draws the real
-//! file icon and this preview is gone.
-
-use std::sync::Arc;
+//! While the drag stays inside the window, a small generic image badge follows
+//! the pointer — the way Finder shows a file proxy. Once the pointer leaves,
+//! the platform draws the real file icon and this badge is gone.
 
 use super::*;
 use gpui_kit::{
     Div, ExternalDragPayload, FileDragPaths, Render, Stateful, StatefulInteractiveElement,
 };
 
-/// Longest edge of the thumbnail that follows the pointer.
-const PREVIEW_SIZE: f32 = 96.0;
+/// Size of the badge that follows the pointer.
+const PREVIEW_SIZE: f32 = 88.0;
+/// Keeps the badge clear of the cursor: it sits to the lower right, the way
+/// Finder places a dragged file's proxy, so the pointer never covers the icon.
+const PREVIEW_OFFSET: f32 = 10.0;
 
 /// Value carried by the in-window drag. The external payload is derived from
 /// it when the pointer leaves the window.
 pub(super) struct DraggedImage {
     path: PathBuf,
-    thumbnail: Option<Arc<RenderImage>>,
 }
 
 /// Follows the pointer while the drag is in flight.
 struct DragPreview {
     /// Pointer offset inside the image element when the drag started. GPUI puts
-    /// this element's origin at `mouse - offset`, so the thumbnail has to shift
+    /// this element's origin at `mouse - offset`, so the badge has to shift
     /// back by the same amount to sit under the cursor.
     offset: Point<Pixels>,
-    thumbnail: Option<Arc<RenderImage>>,
     /// Hidden for ⌘/Ctrl + drag: that gesture moves the window, and GPUI starts
-    /// a drag regardless of modifiers, so a visible preview there would flash on
+    /// a drag regardless of modifiers, so a visible badge there would flash on
     /// every window move.
     hidden: bool,
 }
@@ -50,24 +49,29 @@ impl Render for DragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let hidden = self.hidden;
         let offset = self.offset;
-        let thumbnail = self.thumbnail.clone();
         div().w(px(0.)).h(px(0.)).when(!hidden, |element| {
-            let left = offset.x.as_f32() - PREVIEW_SIZE / 2.0;
-            let top = offset.y.as_f32() - PREVIEW_SIZE / 2.0;
-            let mut preview = div()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(PREVIEW_SIZE))
-                .h(px(PREVIEW_SIZE))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(gpui_kit::rgba(0xFFFFFFB0))
-                .overflow_hidden();
-            if let Some(thumbnail) = thumbnail {
-                preview = preview.child(img(thumbnail).size_full().object_fit(ObjectFit::Contain));
-            }
-            element.child(preview)
+            // Top-left corner at `mouse + PREVIEW_OFFSET`, not centred on the
+            // cursor: a centred badge puts the pointer straight through the
+            // icon.
+            let left = offset.x.as_f32() + PREVIEW_OFFSET;
+            let top = offset.y.as_f32() + PREVIEW_OFFSET;
+            element.child(
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .size(px(PREVIEW_SIZE))
+                    .rounded(px(12.))
+                    // A dark scrim plus a pale glyph reads on both light and
+                    // dark images without pulling attention away from the photo.
+                    .bg(gpui_kit::rgba(0x00000066))
+                    .border_1()
+                    .border_color(gpui_kit::rgba(0xFFFFFF40))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::ui::widgets::icon(icons::IMAGE, 32.0, 0xFFFFFF)),
+            )
         })
     }
 }
@@ -101,28 +105,16 @@ impl MainWindow {
     ///
     /// Returns the element unchanged when the image came from the clipboard, a
     /// URL or a crop preview: there is no file to hand to another application.
-    pub(super) fn attach_image_drag(
-        &self,
-        element: Stateful<Div>,
-        thumbnail: Option<Arc<RenderImage>>,
-    ) -> Stateful<Div> {
+    pub(super) fn attach_image_drag(&self, element: Stateful<Div>) -> Stateful<Div> {
         let Some(path) = self.session.file_path().map(Path::to_path_buf) else {
             return element;
         };
         element
-            .on_drag(
-                DraggedImage { path, thumbnail },
-                |value, offset, window, cx| {
-                    let modifiers = window.modifiers();
-                    let hidden = modifiers.platform || modifiers.control;
-                    let thumbnail = value.thumbnail.clone();
-                    cx.new(|_| DragPreview {
-                        offset,
-                        thumbnail,
-                        hidden,
-                    })
-                },
-            )
+            .on_drag(DraggedImage { path }, |_value, offset, window, cx| {
+                let modifiers = window.modifiers();
+                let hidden = modifiers.platform || modifiers.control;
+                cx.new(|_| DragPreview { offset, hidden })
+            })
             .external_drag_payload::<DraggedImage>(|value, _, _| {
                 crate::log_debug!(
                     "external drag payload requested for {}",
