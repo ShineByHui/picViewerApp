@@ -27,6 +27,38 @@ pub(super) struct ViewSignature {
 const EPSILON: f32 = 1e-3;
 
 impl ViewSignature {
+    /// Derive the shared transform from one window's viewport.
+    fn of(view: &ViewState, image_width: f32, image_height: f32) -> Self {
+        // Fit-to-window is a shared *state*, not a shared scale: each window
+        // fits its own viewport, so the scales differ by design. Publishing
+        // them would make two differently sized windows bounce the value back
+        // and forth every frame, so the signature is constant while fitting.
+        if view.auto_fit {
+            return Self {
+                scale: 1.0,
+                pan_u: 0.0,
+                pan_v: 0.0,
+                auto_fit: true,
+            };
+        }
+        let display_width = image_width * view.scale;
+        let display_height = image_height * view.scale;
+        Self {
+            scale: view.scale,
+            pan_u: if display_width > 0.0 {
+                view.pan_x / display_width
+            } else {
+                0.0
+            },
+            pan_v: if display_height > 0.0 {
+                view.pan_y / display_height
+            } else {
+                0.0
+            },
+            auto_fit: false,
+        }
+    }
+
     fn approx_eq(self, other: Self) -> bool {
         let scale_tolerance = EPSILON * self.scale.abs().max(1.0);
         (self.scale - other.scale).abs() <= scale_tolerance
@@ -56,22 +88,7 @@ impl MainWindow {
             return None;
         }
         let view = &self.viewport.view;
-        let display_width = width * view.scale;
-        let display_height = height * view.scale;
-        Some(ViewSignature {
-            scale: view.scale,
-            pan_u: if display_width > 0.0 {
-                view.pan_x / display_width
-            } else {
-                0.0
-            },
-            pan_v: if display_height > 0.0 {
-                view.pan_y / display_height
-            } else {
-                0.0
-            },
-            auto_fit: view.auto_fit,
-        })
+        Some(ViewSignature::of(view, width, height))
     }
 
     /// Publish this window's transform when it changed, once per frame.
@@ -88,11 +105,15 @@ impl MainWindow {
         let Some(signature) = self.view_signature() else {
             return;
         };
-        let image = self.image_path_ref().map(Path::to_path_buf);
-        if self.view_sync.image != image {
-            // First frame of a different image: remember the framing so a later
-            // zoom can broadcast, but do not move the other windows.
-            self.view_sync.image = image;
+        // Compare against the cached path without allocating: this runs every
+        // frame, and cloning a PathBuf per frame just to compare is waste.
+        let image_changed = match (self.view_sync.image.as_deref(), self.image_path_ref()) {
+            (Some(cached), Some(current)) => cached != current,
+            (None, None) => false,
+            _ => true,
+        };
+        if image_changed {
+            self.view_sync.image = self.image_path_ref().map(Path::to_path_buf);
             self.view_sync.last = Some(signature);
             return;
         }
@@ -166,5 +187,47 @@ impl MainWindow {
         }
         crate::windows::refresh_menus(cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(scale: f32, pan_x: f32, auto_fit: bool) -> ViewState {
+        ViewState {
+            scale,
+            pan_x,
+            pan_y: 0.0,
+            auto_fit,
+        }
+    }
+
+    #[test]
+    fn fitting_windows_agree_regardless_of_their_scale() {
+        // Two windows of different sizes fit the same image at different
+        // scales; the shared signature must still match or they bounce.
+        let small = ViewSignature::of(&view(0.75, 0.0, true), 400.0, 300.0);
+        let large = ViewSignature::of(&view(2.25, 0.0, true), 400.0, 300.0);
+        assert!(small.approx_eq(large));
+    }
+
+    #[test]
+    fn manual_zoom_shares_scale_and_pan_ratio() {
+        let a = ViewSignature::of(&view(2.0, 100.0, false), 400.0, 300.0);
+        let b = ViewSignature::of(&view(2.0, 100.0, false), 400.0, 300.0);
+        assert!(a.approx_eq(b));
+
+        let panned = ViewSignature::of(&view(2.0, 200.0, false), 400.0, 300.0);
+        assert!(!a.approx_eq(panned), "a different pan must broadcast");
+    }
+
+    #[test]
+    fn different_image_sizes_keep_the_same_relative_framing() {
+        // The same 10% pan on a 400 px and an 800 px image is a different
+        // pixel offset but the same signature.
+        let small = ViewSignature::of(&view(1.0, 40.0, false), 400.0, 300.0);
+        let large = ViewSignature::of(&view(1.0, 80.0, false), 800.0, 600.0);
+        assert!(small.approx_eq(large));
     }
 }

@@ -22,6 +22,14 @@ const MAX_QUERY_CHARS: usize = 120;
 const PANEL_WIDTH: f32 = 460.;
 const ROW_HEIGHT: f32 = 26.;
 
+/// First row to draw so the selected row stays inside the visible window.
+///
+/// The match list holds `MATCH_BUDGET` entries but only `MAX_RESULTS` are
+/// drawn; without scrolling, Up/Down would move the highlight off screen.
+fn window_start(selected: usize) -> usize {
+    selected.saturating_sub(MAX_RESULTS - 1)
+}
+
 #[derive(Default)]
 pub(super) struct Finder {
     open: bool,
@@ -276,7 +284,19 @@ impl MainWindow {
             )
         } else {
             let mut list = div().flex().flex_col();
-            for (row, &index) in self.find.matches().iter().take(MAX_RESULTS).enumerate() {
+            // The match list holds far more entries than the overlay draws, and
+            // Up/Down can reach all of them. Scroll the window so the selected
+            // row is always among the visible ones.
+            let selected = self.find.selected();
+            let first = window_start(selected);
+            for (row, &index) in self
+                .find
+                .matches()
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(MAX_RESULTS)
+            {
                 let Some(entry) = self
                     .session
                     .folder
@@ -297,7 +317,7 @@ impl MainWindow {
                     .gap(px(8.))
                     .text_size(px(12.))
                     .text_color(rgb(palette.text));
-                if row == self.find.selected() {
+                if row == selected {
                     item = item.bg(gpui_kit::rgba((palette.accent << 8) | 0x33));
                 }
                 list = list.child(
@@ -355,6 +375,11 @@ impl MainWindow {
                         this.close_finder(window, cx);
                     }),
                 )
+                .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| {
+                    // The overlay sits on top; the wheel must not zoom the image
+                    // behind it while the user is typing.
+                    cx.stop_propagation();
+                }))
                 .child(
                     div()
                         .absolute()
@@ -391,4 +416,20 @@ fn finder_clipboard_text(cx: &mut Context<MainWindow>) -> Option<String> {
         .collect();
     let text = text.trim().to_string();
     (!text.is_empty()).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_start;
+
+    #[test]
+    fn the_selected_row_stays_inside_the_visible_window() {
+        // Rows 0..=7 fit on the first page.
+        assert_eq!(window_start(0), 0);
+        assert_eq!(window_start(7), 0);
+        // Row 8 scrolls the list by exactly one.
+        assert_eq!(window_start(8), 1);
+        // The last budgeted match still shows at the bottom.
+        assert_eq!(window_start(63), 56);
+    }
 }
