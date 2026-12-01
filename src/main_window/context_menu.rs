@@ -601,6 +601,10 @@ impl MainWindow {
         let sc = |key: &str| shortcut_hint(cx, key);
 
         vec![
+            MenuEntry::action("Find File", FindFile)
+                .icon(icons::SEARCH)
+                .shortcut(sc("find").unwrap_or_default())
+                .enabled(folder),
             MenuEntry::action("First File", FirstFile)
                 .icon(icons::FIRST)
                 .shortcut(sc("firstfile").unwrap_or_default())

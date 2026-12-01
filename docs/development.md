@@ -134,6 +134,8 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - `tests/settings_edit.rs`、`tests/export_edit.rs`、`tests/window_size_options.rs` 是
   GPUI 接线测试：设置/导出的数值框输入与粘贴必须落到应用后的偏好和编码参数，
   窗口尺寸上下限下拉互相过滤。
+- `tests/finder.rs` 走窗口级路径验证文件夹内查找：`⌘F` 打开、输入过滤、回车跳到匹配，
+  以及无匹配时空回车与 Esc 都不改变当前图片。
 - `tests/single_instance.rs`（仅 Unix）用真实子进程验证单实例转发：父测试持有 socket，
   子进程是同一个测试二进制加一个 `#[ignore]` 探针，转发参数后退出；另测崩溃残留 socket
   的回收，以及 socket 路径上是普通文件时不会被删除。

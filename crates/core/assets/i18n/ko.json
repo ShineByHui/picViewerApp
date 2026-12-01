@@ -472,5 +472,8 @@
 "{} — press a new key combination": "{} — 새 키 조합을 누르십시오",
 "Copy Path": "경로 복사",
 "Scanning...": "검사 중...",
-"Only the first image on the clipboard was opened.": "클립보드의 첫 번째 이미지만 열었습니다."
+"Only the first image on the clipboard was opened.": "클립보드의 첫 번째 이미지만 열었습니다.",
+"Find File": "파일 찾기",
+"Type to filter files": "입력하여 파일 필터링",
+"No matching files": "일치하는 파일이 없습니다"
 }

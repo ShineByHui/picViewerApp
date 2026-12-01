@@ -500,6 +500,9 @@ impl MainWindow {
         }
 
         let mut overlays: Vec<AnyElement> = Vec::new();
+        if let Some(finder) = self.render_finder(&settings, palette, window, cx) {
+            overlays.push(finder);
+        }
         if self.context_menu.is_some() {
             // Built when the menu opened; this only rebuilds it if the state
             // behind the entries changed while it stayed open.

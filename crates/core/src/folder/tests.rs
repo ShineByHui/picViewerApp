@@ -362,3 +362,49 @@ fn name_sorts_skip_hidden_metadata_on_network_shares() {
     };
     assert!(scan_needs_metadata(&by_size, true, true));
 }
+
+#[test]
+fn find_matches_ignores_case_and_matches_the_file_name_only() {
+    let dir = TempDir::new();
+    dir.touch("Alpha.JPG", b"x");
+    dir.touch("beta.png", b"x");
+    dir.touch("全家福.jpg", b"x");
+    let folder = Folder::scan(&dir.path().join("Alpha.JPG"), &Settings::default()).unwrap();
+
+    let names = |query: &str| -> Vec<String> {
+        folder
+            .find_matches(query, 10)
+            .into_iter()
+            .map(|index| {
+                folder.entries()[index]
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    };
+
+    assert_eq!(names("alpha"), vec!["Alpha.JPG".to_string()]);
+    // A substring, not just a prefix.
+    assert_eq!(names("PH"), vec!["Alpha.JPG".to_string()]);
+    // Non-ASCII names go through the same lowercasing path.
+    assert_eq!(names("全家"), vec!["全家福.jpg".to_string()]);
+    // An empty query must not dump the whole folder.
+    assert!(names("").is_empty());
+    assert!(names("   ").is_empty());
+    assert!(names("missing").is_empty());
+}
+
+#[test]
+fn find_matches_stops_at_the_limit() {
+    let dir = TempDir::new();
+    dir.touch("a-one.png", b"x");
+    dir.touch("a-two.png", b"x");
+    dir.touch("a-three.png", b"x");
+    let folder = Folder::scan(&dir.path().join("a-one.png"), &Settings::default()).unwrap();
+
+    assert_eq!(folder.find_matches("a-", 2).len(), 2);
+    assert_eq!(folder.find_matches("a-", 0).len(), 0);
+    assert_eq!(folder.find_matches("a-", 10).len(), 3);
+}

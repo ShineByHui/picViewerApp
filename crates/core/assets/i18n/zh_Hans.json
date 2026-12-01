@@ -471,5 +471,8 @@
 "Shortcut Group Window": "窗口",
 "Zoom Percentage": "缩放百分比",
 "Copy Path": "复制路径",
-"Only the first image on the clipboard was opened.": "只打开了剪贴板中的第一张图片。"
+"Only the first image on the clipboard was opened.": "只打开了剪贴板中的第一张图片。",
+"Find File": "查找文件",
+"Type to filter files": "输入以筛选文件",
+"No matching files": "没有匹配的文件"
 }

@@ -107,6 +107,9 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &Rename, _window, cx| {
                 this.rename_file(cx);
             }))
+            .on_action(cx.listener(|this, _: &FindFile, window, cx| {
+                this.open_finder(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenUrl, _window, cx| {
                 this.open_url_dialog(cx);
             }))

@@ -472,5 +472,8 @@
 "{} + drag to move window": "{} + ドラッグでウィンドウを移動",
 "{} already exists. Do you want to replace it?": "{} はすでに存在します。置き換えますか？",
 "{} — press a new key combination": "{} — 新しいキーの組み合わせを押してください",
-"Only the first image on the clipboard was opened.": "クリップボードの最初の画像のみを開きました。"
+"Only the first image on the clipboard was opened.": "クリップボードの最初の画像のみを開きました。",
+"Find File": "ファイルを検索",
+"Type to filter files": "入力してファイルを絞り込む",
+"No matching files": "一致するファイルがありません"
 }

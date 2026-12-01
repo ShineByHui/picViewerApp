@@ -472,5 +472,8 @@
 "{} + drag to move window": "{} + перетаскивание для перемещения окна",
 "{} already exists. Do you want to replace it?": "{} уже существует. Заменить?",
 "{} — press a new key combination": "{} — нажмите новое сочетание клавиш",
-"Only the first image on the clipboard was opened.": "Открыто только первое изображение из буфера обмена."
+"Only the first image on the clipboard was opened.": "Открыто только первое изображение из буфера обмена.",
+"Find File": "Найти файл",
+"Type to filter files": "Введите текст для фильтрации файлов",
+"No matching files": "Нет подходящих файлов"
 }

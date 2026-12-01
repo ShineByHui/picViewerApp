@@ -472,5 +472,8 @@
 "{} + drag to move window": "{} + arrastar para mover a janela",
 "{} already exists. Do you want to replace it?": "{} já existe. Deseja substituí-lo?",
 "{} — press a new key combination": "{} — pressione uma nova combinação de teclas",
-"Only the first image on the clipboard was opened.": "Somente a primeira imagem da área de transferência foi aberta."
+"Only the first image on the clipboard was opened.": "Somente a primeira imagem da área de transferência foi aberta.",
+"Find File": "Localizar arquivo",
+"Type to filter files": "Digite para filtrar arquivos",
+"No matching files": "Nenhum arquivo correspondente"
 }

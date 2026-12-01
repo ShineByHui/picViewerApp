@@ -34,6 +34,7 @@ mod document_service;
 mod empty_state;
 mod export;
 mod file_ops;
+mod find;
 mod folder_scan;
 mod inspector;
 mod menu_bar;
@@ -54,6 +55,7 @@ mod viewport_controller;
 use chrome::*;
 use document_service::*;
 use empty_state::*;
+use find::*;
 use inspector::*;
 use navigator::*;
 use playback::*;
@@ -321,6 +323,8 @@ pub struct MainWindow {
     viewport: ViewportController,
     /// Editing buffer for the quick bar's zoom percentage.
     zoom_edit: NumericEdit,
+    /// File finder overlay (⌘F) state.
+    find: Finder,
     resample: ResampleController,
     navigator: NavigatorController,
     empty_state: EmptyStateController,
@@ -350,6 +354,7 @@ impl MainWindow {
             service: DocumentService::new(documents, owner),
             viewport: ViewportController::default(),
             zoom_edit: NumericEdit::new(cx),
+            find: Finder::new(cx),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
             empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),
@@ -984,6 +989,20 @@ impl MainWindow {
     #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub fn image_ready(&self) -> bool {
         self.session.document.is_some() && !self.session.is_loading()
+    }
+
+    /// Whether the ⌘F finder overlay is open.
+    #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
+    pub fn finder_open_for_test(&self) -> bool {
+        self.find.is_open()
+    }
+
+    /// Number of rows the finder is currently offering.
+    #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
+    pub fn finder_match_count_for_test(&self) -> usize {
+        self.find.matches().len()
     }
 
     /// Whether the installed document is a downscaled proxy. Used by UI tests.

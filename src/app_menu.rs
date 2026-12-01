@@ -177,6 +177,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let view_menu = menu("View").items(view_items);
 
     let go_menu = menu("Go").items([
+        menu_action("Find File", FindFile).disabled(!folder),
         menu_action("First File", FirstFile).disabled(!folder),
         menu_action("Previous File", PreviousFile).disabled(!folder),
         menu_action("Next File", NextFile).disabled(!folder),

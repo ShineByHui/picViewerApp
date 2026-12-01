@@ -416,6 +416,32 @@ impl Folder {
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| path_matches(entry, path))
     }
+
+    /// Folder indices whose file name contains `query`, in listing order.
+    ///
+    /// Matching is a case-insensitive substring test on the file name only
+    /// (the folder prefix is identical for every entry, so including it would
+    /// match everything). An empty or whitespace-only query returns nothing:
+    /// the caller shows the folder position instead of a full list.
+    pub fn find_matches(&self, query: &str, limit: usize) -> Vec<usize> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let mut matches = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            let Some(name) = entry.file_name() else {
+                continue;
+            };
+            if name.to_string_lossy().to_lowercase().contains(&needle) {
+                matches.push(index);
+                if matches.len() == limit {
+                    break;
+                }
+            }
+        }
+        matches
+    }
 }
 
 /// Case-insensitive file-name comparison used after an exact path match fails.

@@ -24,6 +24,7 @@ gpui_kit::actions!(
         CopyPath,
         Paste,
         Rename,
+        FindFile,
         ZoomIn,
         ZoomOut,
         ResetZoom,
@@ -138,6 +139,7 @@ pub fn build_key_bindings(map: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<
     bind_shortcut!(bindings, map, cx, "copy", Copy);
     bind_shortcut!(bindings, map, cx, "paste", Paste);
     bind_shortcut!(bindings, map, cx, "rename", Rename);
+    bind_shortcut!(bindings, map, cx, "find", FindFile);
     bind_shortcut!(bindings, map, cx, "delete", MoveToTrash);
     bind_shortcut!(bindings, map, cx, "deletepermanent", DeletePermanently);
     bind_shortcut!(bindings, map, cx, "firstfile", FirstFile);

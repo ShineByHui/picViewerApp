@@ -38,6 +38,11 @@ pub const DEFS: &[ShortcutDef] = &[
         defaults: &[],
     },
     ShortcutDef {
+        key: "find",
+        readable: "Find File",
+        defaults: &["cmd-f"],
+    },
+    ShortcutDef {
         key: "showfileinfo",
         readable: "Show File Info",
         defaults: &["i"],
@@ -221,7 +226,8 @@ pub fn group(key: &str) -> &'static str {
         | "rename"
         | "delete"
         | "deletepermanent"
-        | "saveframeas" => "files",
+        | "saveframeas"
+        | "find" => "files",
         "firstfile" | "previousfile" | "nextfile" | "lastfile" | "randomfile" | "zoomin"
         | "zoomout" | "resetzoom" | "originalsize" | "crop" | "rotateright" | "rotateleft"
         | "mirror" | "flip" => "view",
