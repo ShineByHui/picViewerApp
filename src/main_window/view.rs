@@ -8,6 +8,12 @@
 use super::drag_out::can_drag_out;
 use super::*;
 
+/// One-shot diagnostics: whether the drag source was ever attached, so a
+/// user reporting "dragging does nothing" only needs one run to see where it
+/// stopped. Logged once per process to keep the debug stream readable.
+static DRAG_ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DRAG_SKIPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl MainWindow {
     /// Build the viewer, status overlays, context menu and in-window menu bar.
     ///
@@ -276,7 +282,18 @@ impl MainWindow {
                 viewport_size.width.as_f32(),
                 viewport_size.height.as_f32(),
             ) {
+                if !DRAG_ATTACHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    crate::log_debug!("drag source attached (first time this session)");
+                }
                 image_box = self.attach_image_drag(image_box);
+            } else if !DRAG_SKIPPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                crate::log_debug!(
+                    "drag source skipped: display {}x{} vs viewport {}x{}",
+                    display_width,
+                    display_height,
+                    viewport_size.width.as_f32(),
+                    viewport_size.height.as_f32()
+                );
             }
             viewport = viewport.child(
                 image_box.child(
