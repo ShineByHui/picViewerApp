@@ -281,11 +281,22 @@ impl MainWindow {
                 display_height,
                 viewport_size.width.as_f32(),
                 viewport_size.height.as_f32(),
-            ) {
+            ) && self.session.file_path().is_some()
+            {
                 if !DRAG_ATTACHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     crate::log_debug!("drag source attached (first time this session)");
                 }
-                image_box = self.attach_image_drag(image_box);
+                image_box = self.attach_image_drag(image_box, Some(render.clone()));
+                // The drag preview is invisible, so without this a drag inside
+                // the window looks like nothing happened. A ring and a grabbing
+                // cursor appear for as long as an in-window drag is active; the
+                // platform takes over once the pointer leaves.
+                if cx.has_active_drag() {
+                    image_box = image_box
+                        .border_2()
+                        .border_color(gpui_kit::rgba((palette.accent << 8) | 0xCC))
+                        .cursor(gpui_kit::CursorStyle::ClosedHand);
+                }
             } else if !DRAG_SKIPPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 crate::log_debug!(
                     "drag source skipped: display {}x{} vs viewport {}x{}",
