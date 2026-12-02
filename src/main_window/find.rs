@@ -30,6 +30,29 @@ fn window_start(selected: usize) -> usize {
     selected.saturating_sub(MAX_RESULTS - 1)
 }
 
+/// Characters of the query drawn before it has to be clipped.
+///
+/// 13 px text is at most ~13 px wide per glyph, so 32 characters plus the
+/// ellipsis stay inside `PANEL_WIDTH` even for CJK names; without a bound the
+/// text (and the caret behind it) is simply cut off by the panel.
+const MAX_VISIBLE_QUERY_CHARS: usize = 32;
+
+/// Split a query into the ellipsis marker and the part worth drawing.
+///
+/// Returns an empty marker when the whole query fits, so the caller can render
+/// the common case unchanged.
+fn visible_query(query: &str) -> (&'static str, String) {
+    let count = query.chars().count();
+    if count <= MAX_VISIBLE_QUERY_CHARS {
+        return ("", query.to_string());
+    }
+    let tail = query
+        .chars()
+        .skip(count - MAX_VISIBLE_QUERY_CHARS)
+        .collect();
+    ("…", tail)
+}
+
 #[derive(Default)]
 pub(super) struct Finder {
     open: bool,
@@ -253,17 +276,30 @@ impl MainWindow {
                 .px(px(12.))
                 .flex()
                 .items_center()
+                .overflow_hidden()
                 .text_size(px(13.))
                 .text_color(rgb(if empty {
                     palette.disabled_text
                 } else {
                     palette.text
                 }));
-            row = row.child(if empty {
-                crate::i18n::t("Type to filter files").to_string()
+            // The field is append-only and has no horizontal scrolling, so a
+            // query longer than the panel is shown as `…` plus its tail: the
+            // head is the part the user already knows, and the caret has to sit
+            // next to the character being typed.
+            let (ellipsis, tail) = visible_query(query);
+            if empty {
+                row = row.child(crate::i18n::t("Type to filter files").to_string());
             } else {
-                query.to_string()
-            });
+                if !ellipsis.is_empty() {
+                    row = row.child(
+                        div()
+                            .text_color(rgb(palette.secondary_text))
+                            .child(ellipsis),
+                    );
+                }
+                row = row.child(tail);
+            }
             // Static caret: the finder always appends, so the caret never moves.
             row = row.child(div().w(px(1.5)).h(px(15.)).bg(rgb(palette.text)));
             row
@@ -420,7 +456,7 @@ fn finder_clipboard_text(cx: &mut Context<MainWindow>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::window_start;
+    use super::{MAX_VISIBLE_QUERY_CHARS, visible_query, window_start};
 
     #[test]
     fn the_selected_row_stays_inside_the_visible_window() {
@@ -431,5 +467,31 @@ mod tests {
         assert_eq!(window_start(8), 1);
         // The last budgeted match still shows at the bottom.
         assert_eq!(window_start(63), 56);
+    }
+
+    #[test]
+    fn a_query_that_fits_is_drawn_whole() {
+        let (ellipsis, tail) = visible_query("family");
+        assert!(ellipsis.is_empty());
+        assert_eq!(tail, "family");
+    }
+
+    #[test]
+    fn a_long_query_keeps_its_tail_and_marks_the_head_as_missing() {
+        let query = "a".repeat(MAX_VISIBLE_QUERY_CHARS + 8);
+        let (ellipsis, tail) = visible_query(&query);
+        assert_eq!(ellipsis, "…");
+        assert_eq!(tail.chars().count(), MAX_VISIBLE_QUERY_CHARS);
+        assert_eq!(tail, "a".repeat(MAX_VISIBLE_QUERY_CHARS));
+    }
+
+    #[test]
+    fn the_tail_is_counted_in_characters_not_bytes() {
+        // 40 CJK characters are 120 bytes; counting bytes would cut the tail to
+        // a third of what fits on screen.
+        let query = "照片".repeat(20);
+        let (_, tail) = visible_query(&query);
+        assert_eq!(tail.chars().count(), MAX_VISIBLE_QUERY_CHARS);
+        assert!(tail.ends_with("照片"), "the newest characters stay visible");
     }
 }
