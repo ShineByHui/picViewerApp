@@ -668,6 +668,12 @@ impl CropWindow {
         };
         if let Some(snapshot) = restored {
             self.selection.restore(snapshot);
+            // Undo/redo is a step of its own: the next arrow press must open a
+            // fresh history step instead of folding into the nudge run that was
+            // interrupted. Otherwise that nudge records nothing, leaves the redo
+            // branch armed, and a later redo jumps to a state the user never
+            // asked for.
+            self.last_nudge = None;
             cx.notify();
         }
     }

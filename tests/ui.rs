@@ -961,3 +961,109 @@ async fn crop_window_undo_and_redo_step_through_the_selection(cx: &mut TestAppCo
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Undo closes the nudge run in progress. Without that, a nudge straight after
+/// ⌘Z records nothing (it looks like a held key), the redo branch survives, and
+/// ⇧⌘Z then restores a state that does not follow what is on screen.
+#[gpui::test]
+async fn a_nudge_after_undo_starts_a_new_step_and_drops_redo(cx: &mut TestAppContext) {
+    let dir = temp_dir("crop-undo-nudge");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(800, 600, Rgba([30u8, 60, 90, 255]))
+        .save(&path)
+        .unwrap();
+
+    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
+    // to 1), so nothing else reads the environment while it is being mutated.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, path);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.crop_for_test(window, cx));
+    })
+    .unwrap();
+
+    let (crop_handle, crop_view) = cx.update(|cx| {
+        let state = cx.global::<picviewer::app_state::AppState>();
+        (
+            state
+                .ui
+                .dialogs
+                .crop
+                .window
+                .expect("the crop window should be created"),
+            state
+                .ui
+                .dialogs
+                .crop
+                .view
+                .clone()
+                .expect("the crop view should be cached"),
+        )
+    });
+    cx.run_until_parked();
+    cx.update_window(crop_handle, |_, window, cx| {
+        window.activate_window();
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+
+    let selection = |cx: &mut TestAppContext| {
+        cx.update(|cx| crop_view.read(cx).selection_for_test())
+            .expect("the selection should stay valid")
+    };
+
+    let initial = selection(cx);
+    cx.simulate_keystrokes(crop_handle, "right");
+    let nudged_right = selection(cx);
+    assert_eq!(nudged_right.0, initial.0 + 1);
+
+    cx.simulate_keystrokes(crop_handle, "cmd-z");
+    assert_eq!(selection(cx), initial, "undo returns to the start");
+
+    // No pause: this press must still open a new step, and it must invalidate
+    // the redo branch the undo left behind.
+    cx.simulate_keystrokes(crop_handle, "down");
+    let nudged_down = selection(cx);
+    assert_eq!(
+        nudged_down.1,
+        initial.1 + 1,
+        "the nudge after undo moves the selection"
+    );
+    assert_ne!(
+        nudged_down, nudged_right,
+        "the two states must differ, or the redo assertion below proves nothing"
+    );
+
+    cx.simulate_keystrokes(crop_handle, "cmd-shift-z");
+    assert_eq!(
+        selection(cx),
+        nudged_down,
+        "a nudge after undo must drop the redo branch"
+    );
+
+    // And that nudge is undoable on its own.
+    cx.simulate_keystrokes(crop_handle, "cmd-z");
+    assert_eq!(
+        selection(cx),
+        initial,
+        "the nudge after undo is its own history step"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
