@@ -3,31 +3,6 @@
 //! This module is named after the windows it manages; OS-specific code lives in
 //! `platform/windows.rs`.
 
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
-
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Entity, PathPromptOptions, TitlebarOptions,
-    WindowBounds, WindowKind, WindowOptions, http_client::AsyncBody, point, px, size,
-};
-
-use crate::{
-    actions, app_menu,
-    app_state::{self, AppState},
-    dialogs::{
-        about::AboutDialog, crop::CropWindow, export::ExportDialog, message::MessageDialog,
-        open_with::OpenWithDialog, options::OptionsDialog, progress::ProgressDialog,
-        prompt::PromptDialog, welcome::WelcomeDialog,
-    },
-    errors::PlatformError,
-    main_window::MainWindow,
-};
-
 mod dialogs;
 mod downloads;
 mod exports;

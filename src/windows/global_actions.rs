@@ -1,6 +1,14 @@
 //! Global action registration and keyboard bindings.
 
-use super::*;
+use super::dialogs::{open_about_window, open_options_window, open_welcome_window};
+use super::file_ops::open_file_dialog;
+use super::main_windows::{
+    focus_main_window, is_main_window, open_main_window, open_recent, refresh_menus,
+    save_active_window_geometry,
+};
+use crate::app_state::AppState;
+use crate::{actions, app_state};
+use gpui_kit::App;
 
 pub fn rebind_keys(cx: &mut App) {
     let shortcut_map = app_state::state(cx).prefs.shortcuts.clone();

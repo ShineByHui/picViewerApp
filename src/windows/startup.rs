@@ -1,6 +1,16 @@
 //! Application startup, CLI handling and initial windows.
 
-use super::*;
+use super::dialogs::{open_about_window, open_alert, open_options_window, open_welcome_window};
+use super::downloads::open_url;
+use super::global_actions::{rebind_keys, register_global_actions};
+use super::main_windows::{
+    active_main_view, open_main_window, reopen_main_window, reveal_main_window_if_needed,
+    save_active_window_geometry,
+};
+use crate::app_state::AppState;
+use crate::{actions, app_menu, app_state};
+use gpui_kit::App;
+use std::path::PathBuf;
 
 pub fn run() {
     crate::crash::install();

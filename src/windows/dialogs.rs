@@ -1,8 +1,22 @@
 //! Reusable dialog windows and their show/reuse lifecycle.
 
-use super::*;
-
-use crate::app_state::DialogSlot;
+use crate::app_state;
+use crate::app_state::{AppState, DialogSlot};
+use crate::dialogs::about::AboutDialog;
+use crate::dialogs::crop::CropWindow;
+use crate::dialogs::export::ExportDialog;
+use crate::dialogs::message::MessageDialog;
+use crate::dialogs::open_with::OpenWithDialog;
+use crate::dialogs::options::OptionsDialog;
+use crate::dialogs::progress::ProgressDialog;
+use crate::dialogs::prompt::PromptDialog;
+use crate::dialogs::welcome::WelcomeDialog;
+use crate::main_window::MainWindow;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, Entity, TitlebarOptions, WindowBounds, WindowKind,
+    WindowOptions, px, size,
+};
+use std::path::PathBuf;
 
 /// Take the live window/view pair out of a dialog slot, clearing dead handles.
 ///

@@ -1,7 +1,16 @@
 //! Open URL downloads and progress reporting.
 
-use super::dialogs::take_live_dialog;
-use super::*;
+use super::dialogs::{open_alert, take_live_dialog};
+
+use super::main_windows::{aim_main_view, open_main_window, reveal_main_window_if_needed};
+use super::{dialog_options, show_progress_when_ready};
+use crate::app_state::AppState;
+use crate::dialogs::progress::ProgressDialog;
+use crate::errors::PlatformError;
+use gpui_kit::http_client::AsyncBody;
+use gpui_kit::{AnyWindowHandle, App, AppContext, Entity};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Download an image URL into memory and open it.
 ///

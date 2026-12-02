@@ -1,6 +1,12 @@
 //! Main-window registry, opening and action routing.
 
-use super::*;
+use crate::app_menu;
+use crate::app_state::AppState;
+use crate::main_window::MainWindow;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, Entity, WindowBounds, WindowOptions, point, px, size,
+};
+use std::path::PathBuf;
 
 /// The window currently showing `path`, if any. This keeps dialogs and
 /// background operations attached to the window that opened them even when

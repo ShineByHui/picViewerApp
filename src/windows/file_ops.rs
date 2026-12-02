@@ -1,6 +1,13 @@
 //! Application-level file selection and routing into windows.
 
-use super::*;
+use super::dialogs::open_alert;
+use super::main_windows::{
+    active_main_view, dialog_directory, open_main_window, remember_dialog_directory,
+    reveal_main_window_if_needed, view_for_image_path,
+};
+use crate::app_state::AppState;
+use gpui_kit::{App, PathPromptOptions};
+use std::path::PathBuf;
 
 /// Split selected paths into images and everything else (directories included).
 fn filter_selected_images(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {

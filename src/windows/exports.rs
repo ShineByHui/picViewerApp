@@ -1,6 +1,8 @@
 //! Background "Save Image As" writer.
 
-use super::*;
+use super::dialogs::open_alert;
+use gpui_kit::App;
+use std::path::PathBuf;
 
 use crate::{exporter::ExportOptions, image_document::ImageDocument};
 
