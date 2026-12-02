@@ -27,7 +27,11 @@ fn cached_icon_image(
             .map(|frame| gpu(&frame));
         let mut cache = cache.borrow_mut();
         if cache.len() >= 64 {
-            cache.clear();
+            // Drop one entry instead of clearing the map: a full clear makes
+            // the next menu open re-decode and re-upload every icon.
+            if let Some(key) = cache.keys().next().cloned() {
+                cache.remove(&key);
+            }
         }
         cache.insert(path.to_path_buf(), icon.clone());
         icon
