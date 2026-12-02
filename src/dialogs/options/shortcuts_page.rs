@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    InteractiveElement, IntoElement, Overlay, ParentElement, SHORTCUT_VALUE_WIDTH, ShortcutEditor,
+    StatefulInteractiveElement, Styled,
+};
+use crate::shortcuts::DEFS;
+use crate::theme::Palette;
+use crate::{i18n, shortcuts};
+use gpui_kit::{AnyElement, ClickEvent, Context, SharedString, Window, div, px, rgb};
 
 impl super::OptionsDialog {
     pub(super) fn open_shortcut_editor(

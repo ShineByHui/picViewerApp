@@ -1,4 +1,6 @@
-use super::*;
+use super::{CropPhase, CropWindow};
+use gpui_kit::{Context, Window};
+use std::path::PathBuf;
 
 /// Formats whose overwrite path re-encodes in-place. WebP is excluded: the
 /// `image` crate only has a lossless encoder, which can balloon a lossy source.

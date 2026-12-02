@@ -1,6 +1,10 @@
 use gpui_kit::CursorStyle;
 
-use super::*;
+use super::{
+    MAX_IMAGE_HEIGHT, MAX_IMAGE_WIDTH, MIN_CROP_PX, MIN_IMAGE_HEIGHT, MIN_IMAGE_WIDTH,
+    TOOLBAR_HEIGHT,
+};
+use crate::image_document::{CropArea, ImageDocument};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum CropRatio {

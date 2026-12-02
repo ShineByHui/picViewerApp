@@ -1,4 +1,10 @@
-use super::*;
+use super::numeric::NumericTarget;
+use super::{IntoElement, ParentElement, SelectId, Styled};
+use crate::settings;
+use crate::settings::{AFTER_DELETE_MODES, PRELOADING_MODES, SLIDESHOW_DIRECTIONS, SORT_MODES};
+use crate::theme::Palette;
+use crate::ui::widgets;
+use gpui_kit::{AnyElement, Context, div, px};
 
 impl super::OptionsDialog {
     pub(super) fn render_misc_page(

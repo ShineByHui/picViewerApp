@@ -1,4 +1,13 @@
-use super::*;
+use super::{
+    FluentBuilder, IntoElement, ParentElement, SelectId, Styled, combo_popup_max_height,
+    ui_widgets_select,
+};
+use crate::theme::Palette;
+use crate::ui::menu::{DropdownClose, DropdownSelect};
+use crate::ui::{menu, widgets};
+use gpui_kit::{AnyElement, Context, SharedString, div, px};
+use std::rc::Rc;
+use std::sync::Arc;
 
 impl super::OptionsDialog {
     #[allow(clippy::too_many_arguments)]

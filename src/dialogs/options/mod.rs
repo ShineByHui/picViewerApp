@@ -1,27 +1,19 @@
 //! qView's Settings dialog, reproduced category by category.
 
-use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    ScrollHandle, SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, FocusHandle, ScrollHandle, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 
 use crate::{
     app_state::{self, AppState},
     i18n,
-    settings::{
-        self, AFTER_DELETE_MODES, COLOR_SPACE_MODES, CROP_MODES, LANGUAGES, PRELOADING_MODES,
-        SCROLL_ZOOM_MODES, SLIDESHOW_DIRECTIONS, SORT_MODES, Settings, TITLEBAR_MODES,
-        WINDOW_RESIZE_MODES,
-    },
-    shortcuts::{self, DEFS},
+    settings::{LANGUAGES, Settings},
+    shortcuts,
     theme::{Palette, icons},
-    ui::{
-        menu::{self, DropdownClose, DropdownSelect},
-        numeric::NumericEdit,
-        widgets,
-    },
+    ui::{numeric::NumericEdit, widgets},
 };
 
 mod controls;

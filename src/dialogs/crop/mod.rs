@@ -13,13 +13,12 @@ use std::{
 
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, FocusHandle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task,
-    WeakEntity, Window, div, prelude::*, px, rgb,
+    MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, ScrollEvent, SharedString, Task, WeakEntity,
+    Window, div, prelude::*, px, rgb,
 };
 
 use crate::image_document::{CropArea, ImageDocument};
 use crate::main_window::MainWindow;
-use crate::theme::Palette;
 
 mod geometry;
 mod render;

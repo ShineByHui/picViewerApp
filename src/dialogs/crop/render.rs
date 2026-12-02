@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    ACCENT, CropPhase, CropRatio, CropWindow, HOVER_TINT, InteractiveElement, IntoElement,
+    NUDGE_PX, NUDGE_PX_SHIFT, ParentElement, PreviewLoad, Styled, StyledImage, TEXT,
+    TOOLBAR_HEIGHT,
+};
+use crate::theme::Palette;
+use gpui_kit::{Context, MouseButton, MouseDownEvent, Render, Window, div, px, rgb};
 
 impl Render for CropWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

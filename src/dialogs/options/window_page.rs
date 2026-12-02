@@ -1,4 +1,12 @@
-use super::*;
+use super::{
+    ColorEditor, InteractiveElement, IntoElement, Overlay, ParentElement, SelectId,
+    StatefulInteractiveElement, Styled,
+};
+use crate::settings::{TITLEBAR_MODES, WINDOW_RESIZE_MODES};
+use crate::theme::Palette;
+use crate::ui::widgets;
+use crate::{i18n, settings};
+use gpui_kit::{AnyElement, ClickEvent, Context, div, px, rgb};
 
 impl super::OptionsDialog {
     pub(super) fn render_window_page(

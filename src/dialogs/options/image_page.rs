@@ -1,4 +1,9 @@
-use super::*;
+use super::numeric::NumericTarget;
+use super::{IntoElement, ParentElement, SelectId, Styled};
+use crate::settings::{COLOR_SPACE_MODES, CROP_MODES, SCROLL_ZOOM_MODES};
+use crate::theme::Palette;
+use crate::ui::widgets;
+use gpui_kit::{AnyElement, Context, div, px};
 
 impl super::OptionsDialog {
     pub(super) fn render_image_page(

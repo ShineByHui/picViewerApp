@@ -1,4 +1,14 @@
-use super::*;
+use super::{
+    InteractiveElement, IntoElement, Overlay, ParentElement, StatefulInteractiveElement, Styled,
+};
+use crate::shortcuts::DEFS;
+use crate::theme::Palette;
+use crate::ui::widgets;
+use crate::{i18n, settings, shortcuts};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, KeyDownEvent, MouseButton, MouseDownEvent, Window, div, px,
+    rgb,
+};
 
 impl super::OptionsDialog {
     pub(super) fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
