@@ -52,6 +52,9 @@ src/
                      sidebar（Picview 式左侧缩略图侧边栏：虚拟化滚动 + 可见范围后台缩略图缓存）；
                      inspector（Picview 式右侧属性面板：点信息按钮 / 菜单 / 快捷键切换，切图实时刷新）；
                      empty_state（Picview 式无图引导页：图标/拖放提示/最近缩略图）；
+                     find（⌘F 文件夹内查找浮层：文件名子串匹配、8 行结果 / 64 条预算、直接按键输入）；
+                     drag_out（整图可见时把当前图拖出为系统文件拖拽：跟随指针的徽标 + 平台能力门控）；
+                     view_sync（View → Sync View：跨窗口广播缩放与相对平移，接收方裁剪后不回写）；
                      file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Crop（Picview 式独立裁剪窗口：
                      crop/mod 会话与预览、crop/geometry 选区几何、crop/save 覆盖保存、crop/render 元素树）/
