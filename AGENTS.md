@@ -124,6 +124,7 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 | 窗口内菜单栏只存在于 Windows/Linux | macOS 用系统菜单栏，选项在 macOS 隐藏 | 新增菜单项改 `context_menu.rs` 的 `*_menu_entries()` |
 | macOS TCC 授权随重建变化 | ad-hoc 签名重打包后桌面/网络卷权限重新询问，"只能看到一张图" | 读目录失败时应用会提示并给出系统设置路径 |
 | Linux 只支持 Wayland | X11 会话启动无窗口、无报错 | 见 `Cargo.toml` 的 `x11` feature 注释与 `docs/development.md`「平台」 |
+| 拖出文件只在 macOS / Wayland 提供 | Windows 后端 `can_start_external_drag()` 恒为 false；给图片挂上拖拽源就只剩「徽标跟着指针走、松手什么也不发生」 | 挂拖拽源前先问 `Platform::supports_file_drag_out()`，别直接调 `on_drag` |
 
 **Windows 安装包的四个不可动项**（`scripts/picViewerApp.iss`）：
 
