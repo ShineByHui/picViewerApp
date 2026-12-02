@@ -255,8 +255,7 @@ impl Render for CropWindow {
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.record_history();
-                                this.last_nudge = None;
+                                let before = this.selection.snapshot();
                                 this.selection.set_ratio(
                                     ratio,
                                     image_width,
@@ -264,6 +263,12 @@ impl Render for CropWindow {
                                     display_width,
                                     display_height,
                                 );
+                                // Clicking the preset that is already active
+                                // leaves the rectangle alone; it must not cost
+                                // the user an undo step that does nothing.
+                                this.history
+                                    .record_if_changed(before, this.selection.snapshot());
+                                this.end_nudge_run();
                                 this.ratio_menu_open = false;
                                 cx.notify();
                             }),

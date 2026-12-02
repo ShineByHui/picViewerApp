@@ -228,10 +228,12 @@ pub(super) struct SelectionHistory {
 }
 
 impl SelectionHistory {
-    /// Forget everything and start from `initial` (a new image in the window).
+    /// Forget everything, ready for a new image in the window.
     ///
-    /// The initial state is not pushed: the first `record` already captures the
-    /// state before the user's first edit.
+    /// The starting state is not pushed: the first [`record_if_changed`] already
+    /// captures the state before the user's first edit.
+    ///
+    /// [`record_if_changed`]: Self::record_if_changed
     pub(super) fn reset(&mut self) {
         self.undo.clear();
         self.redo.clear();
@@ -250,17 +252,24 @@ impl SelectionHistory {
         self.redo.clear();
     }
 
-    /// Record the state from before a drag, unless the drag left the rectangle
-    /// where it was.
+    /// Record `before` only when the command actually changed the selection, and
+    /// report whether a step was taken.
     ///
-    /// Two cases end with an unchanged rect and must not add a history step:
-    /// a click that never became a drag, and a new selection too small to keep
-    /// (`pointer_up` rolls those back). Recording them would make the first
-    /// undo appear to do nothing.
-    pub(super) fn record_drag(&mut self, before: SelectionSnapshot, after: RectF) {
-        if before.rect != after {
-            self.record(before);
+    /// Several commands can be no-ops: a click that never became a drag, a new
+    /// selection too small to keep, the ratio preset that is already active, ⌘A
+    /// on a complete selection, an arrow key pressed against the edge. Adding a
+    /// step for those would make the first undo appear to do nothing — and would
+    /// also throw away a redo branch the user had not touched.
+    pub(super) fn record_if_changed(
+        &mut self,
+        before: SelectionSnapshot,
+        after: SelectionSnapshot,
+    ) -> bool {
+        if before == after {
+            return false;
         }
+        self.record(before);
+        true
     }
 
     pub(super) fn undo(&mut self, current: SelectionSnapshot) -> Option<SelectionSnapshot> {

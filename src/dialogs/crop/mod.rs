@@ -125,6 +125,12 @@ pub struct CropWindow {
     /// When the arrow key last fired. A held key repeats every few milliseconds,
     /// so the whole hold collapses into one undo step; a pause starts a new one.
     last_nudge: Option<Instant>,
+    /// Whether the current nudge run already produced its history step.
+    ///
+    /// The step is taken at the run's first move rather than its first press: an
+    /// arrow key pressed against the edge of the image moves nothing, and
+    /// recording that would make the next undo appear to do nothing.
+    nudge_recorded: bool,
     ratio_menu_open: bool,
     focus_handle: FocusHandle,
     first_frame: bool,
@@ -175,6 +181,7 @@ impl CropWindow {
             history: SelectionHistory::default(),
             drag_snapshot: None,
             last_nudge: None,
+            nudge_recorded: false,
             ratio_menu_open: false,
             focus_handle: cx.focus_handle(),
             first_frame: true,
@@ -210,7 +217,7 @@ impl CropWindow {
             .start(document.meta.width, document.meta.height);
         self.history.reset();
         self.drag_snapshot = None;
-        self.last_nudge = None;
+        self.end_nudge_run();
         self.base_document = document.clone();
         self.document = document;
         self.applied_area = None;
@@ -624,10 +631,19 @@ impl CropWindow {
         // step no matter how long it lasts.
         let now = Instant::now();
         if nudge_starts_step(self.last_nudge, now) {
-            self.record_history();
+            // A new run owes the history one step, but it is taken at the run's
+            // first move: pressed against the selection's edge nothing changes,
+            // and recording that would make the next undo do nothing.
+            self.nudge_recorded = false;
         }
         self.last_nudge = Some(now);
+        let before = self.selection.snapshot();
         self.selection.nudge(dx, dy, image_width, image_height);
+        if !self.nudge_recorded {
+            self.nudge_recorded = self
+                .history
+                .record_if_changed(before, self.selection.snapshot());
+        }
         cx.notify();
     }
 
@@ -643,16 +659,20 @@ impl CropWindow {
             self.screen_size.0,
             self.screen_size.1,
         );
-        self.record_history();
-        self.last_nudge = None;
+        let before = self.selection.snapshot();
         self.selection.select_all(image_width, image_height, ratio);
+        // ⌘A on an already-complete selection is not a step.
+        self.history
+            .record_if_changed(before, self.selection.snapshot());
+        self.end_nudge_run();
         self.ratio_menu_open = false;
         cx.notify();
     }
 
-    /// Record the selection before a change so undo can come back to it.
-    fn record_history(&mut self) {
-        self.history.record(self.selection.snapshot());
+    /// Close the current nudge run: the next arrow press opens a fresh step.
+    fn end_nudge_run(&mut self) {
+        self.last_nudge = None;
+        self.nudge_recorded = false;
     }
 
     /// ⌘Z (undo) and ⇧⌘Z (redo) for the selection rectangle.
@@ -673,7 +693,7 @@ impl CropWindow {
             // interrupted. Otherwise that nudge records nothing, leaves the redo
             // branch armed, and a later redo jumps to a state the user never
             // asked for.
-            self.last_nudge = None;
+            self.end_nudge_run();
             cx.notify();
         }
     }
@@ -759,10 +779,11 @@ impl CropWindow {
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
                     this.selection.pointer_up();
                     if let Some(before) = this.drag_snapshot.take() {
-                        this.history.record_drag(before, this.selection.rect);
+                        this.history
+                            .record_if_changed(before, this.selection.snapshot());
                         // A drag ends any nudge run: the next arrow press must
                         // open a fresh step instead of folding into the old one.
-                        this.last_nudge = None;
+                        this.end_nudge_run();
                     }
                     cx.notify();
                 }),
@@ -1243,7 +1264,7 @@ mod tests {
         let mut history = SelectionHistory::default();
         let before = snapshot_at(0.0);
         // pointer_up leaves the rect untouched, so the drag must not be recorded.
-        history.record_drag(before, before.rect);
+        assert!(!history.record_if_changed(before, before));
         assert_eq!(
             history.undo(before),
             None,
@@ -1257,9 +1278,33 @@ mod tests {
         let before = snapshot_at(0.0);
         let mut moved = before;
         moved.rect.x = 12.0;
-        history.record_drag(before, moved.rect);
+        assert!(history.record_if_changed(before, moved));
         assert_eq!(history.undo(moved), Some(before));
         assert_eq!(history.undo(before), None);
+    }
+
+    #[test]
+    fn a_command_that_changes_nothing_keeps_the_redo_branch() {
+        // Clicking the ratio preset that is already active: the rectangle stays
+        // put, so there is no step — and the redo the previous undo armed must
+        // survive, or ⇧⌘Z would jump somewhere the user never went.
+        let mut history = SelectionHistory::default();
+        let initial = snapshot_at(0.0);
+        let mut edited = initial;
+        edited.rect.x = 10.0;
+
+        history.record(initial);
+        assert_eq!(history.undo(edited), Some(initial), "undo arms the redo");
+
+        assert!(
+            !history.record_if_changed(initial, initial),
+            "a no-op command must not add a step"
+        );
+        assert_eq!(
+            history.redo(initial),
+            Some(edited),
+            "the redo branch must survive a no-op command"
+        );
     }
 
     #[test]
@@ -1272,7 +1317,7 @@ mod tests {
         selection.pointer_down(500.0, 250.0, 1.0, 1000.0, 500.0, None);
         selection.pointer_move(600.0, 320.0, 1000.0, 500.0);
         selection.pointer_up();
-        history.record_drag(before, selection.rect);
+        history.record_if_changed(before, selection.snapshot());
 
         assert_ne!(selection.rect, before.rect, "the drag should move the rect");
         assert_eq!(history.undo(selection.snapshot()), Some(before));
