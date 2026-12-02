@@ -25,12 +25,29 @@ const RECENTS_AUDIT_INTERVAL: Duration = Duration::from_secs(2);
 /// Ordered schema migrations. `config_schema` is an index into this table;
 /// older files without the field are treated as schema 0.
 type Migration = fn(&mut Preferences);
-const MIGRATIONS: &[Migration] = &[migrate_v0_to_v1];
+const MIGRATIONS: &[Migration] = &[migrate_v0_to_v1, migrate_v1_to_v2];
 
 fn migrate_v0_to_v1(prefs: &mut Preferences) {
     // v0 predates the numeric schema. Normalize the shortcut table before the
     // next save so keys added by newer releases are present.
     prefs.ensure_shortcuts();
+}
+
+/// Point `language` at a code that has a catalogue.
+///
+/// `sl` used to be offered, because qView ships a Slovenian translation in which
+/// every string is still marked unfinished — selecting it only ever produced an
+/// English interface, so it was dropped from `LANGUAGES`. A config written
+/// before that still names it, and the two readers then disagree: the Settings
+/// dropdown falls back to "System Language" (`language_index`), while `i18n`
+/// looks up a catalogue that no longer exists and renders English. Normalizing
+/// on load makes the stored value name something real, which is also what the
+/// dropdown shows.
+fn migrate_v1_to_v2(prefs: &mut Preferences) {
+    let language = prefs.options.language.trim();
+    if !LANGUAGES.iter().any(|(code, _)| *code == language) {
+        prefs.options.language = "system".to_string();
+    }
 }
 
 fn legacy_schema() -> u32 {
@@ -923,6 +940,37 @@ mod tests {
         let schema = prefs.config_schema;
         prefs.migrate();
         assert_eq!(prefs.config_schema, schema);
+    }
+
+    #[test]
+    fn a_language_without_a_catalogue_falls_back_to_the_system_one() {
+        // "sl" was dropped when its catalogue turned out to be empty. A config
+        // that still names it must not keep the dropdown and the UI saying
+        // different things.
+        let mut prefs = Preferences::default();
+        prefs.config_schema = 1;
+        prefs.options.language = "sl".to_string();
+
+        prefs.migrate();
+
+        assert_eq!(prefs.options.language, "system");
+        assert_eq!(language_index(&prefs.options.language), 0);
+    }
+
+    #[test]
+    fn a_supported_language_survives_the_migration() {
+        for code in ["system", "en", "zh_Hant", "pt_BR"] {
+            let mut prefs = Preferences::default();
+            prefs.config_schema = 1;
+            prefs.options.language = code.to_string();
+
+            prefs.migrate();
+
+            assert_eq!(
+                prefs.options.language, code,
+                "{code} has a catalogue and must be kept"
+            );
+        }
     }
 
     #[test]
