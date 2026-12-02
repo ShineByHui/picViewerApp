@@ -6,6 +6,10 @@
 //! pixels per image pixel) plus the pan as a fraction of the displayed image
 //! size. Two same-size images line up exactly; differently sized ones keep the
 //! same relative framing.
+//!
+//! A receiving window clamps the value to its own viewport and keeps the result
+//! local: only the window the user is driving defines the shared framing, so a
+//! partner with less room to pan never pulls the source back.
 
 use super::*;
 
@@ -165,8 +169,23 @@ impl MainWindow {
             self.viewport.view.pan_x = signature.pan_u * width * scale;
             self.viewport.view.pan_y = signature.pan_v * height * scale;
             self.viewport.view.auto_fit = false;
+            // Clamp against this window's own limits *before* recording what was
+            // applied. `sync_window_state` clamps again every frame, and the
+            // difference that clamp leaves behind would otherwise look like a
+            // local edit on the next frame and be broadcast back. The tightest
+            // window then wins every round — a window that fits the whole image
+            // has no pan at all, so it would snap its partner back to the centre.
+            if let Some((view_width, view_height)) = self.chrome.last_viewport_size {
+                self.viewport
+                    .view
+                    .clamp_pan(view_width, view_height, width, height);
+            }
         }
-        self.view_sync.last = Some(signature);
+        // Record what is actually on screen, not what was requested: the next
+        // frame derives its signature from the same state, so a clamp cannot be
+        // mistaken for a change this window should publish.
+        let applied = self.view_signature().or(Some(signature));
+        self.view_sync.last = applied;
         self.view_sync.image = self.image_path_ref().map(Path::to_path_buf);
         cx.notify();
     }

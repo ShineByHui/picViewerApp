@@ -1018,6 +1018,37 @@ impl MainWindow {
         self.viewport.view.scale
     }
 
+    /// Current pan offset in logical pixels, for the cross-window sync tests.
+    #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
+    pub fn view_pan_for_test(&self) -> (f32, f32) {
+        (self.viewport.view.pan_x, self.viewport.view.pan_y)
+    }
+
+    /// Pan the image the way the wheel path does, for the cross-window sync
+    /// tests. Unlike writing `pan_x` directly this is clamped on the spot, so a
+    /// test can drive a window to its own limit the way a user would.
+    #[doc(hidden)]
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
+    pub fn pan_for_test(&mut self, dx: f32, dy: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(document) = &self.session.document else {
+            return;
+        };
+        let width = document.meta.width as f32;
+        let height = document.meta.height as f32;
+        let settings = app_state::state(cx).settings().clone();
+        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        self.viewport.view.pan_by(
+            dx,
+            dy,
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            width,
+            height,
+        );
+        cx.notify();
+    }
+
     /// Whether the installed document is a downscaled proxy. Used by UI tests.
     #[doc(hidden)]
     #[cfg(any(debug_assertions, feature = "snapshot"))]

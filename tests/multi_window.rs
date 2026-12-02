@@ -354,3 +354,112 @@ async fn sync_view_mirrors_zoom_across_windows(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Two windows can hold the same normalised pan only while both can actually
+/// scroll that far. The one with less room clamps locally, and that clamp must
+/// stay local: broadcasting it back would drag the source window to whatever the
+/// partner can show — a partner that fits its whole image has no pan at all, so
+/// it would snap the source to the centre on every frame.
+///
+/// The windows are the same size on purpose; the asymmetry comes from the images
+/// (a wide one against a square one), which does not depend on the backend
+/// honouring a requested window size.
+#[gpui::test]
+async fn sync_view_keeps_the_source_framing_when_the_partner_clamps(cx: &mut TestAppContext) {
+    let dir = temp_dir("sync-clamp");
+    let wide = dir.join("wide.png");
+    let square = dir.join("square.png");
+    write_png_sized(&wide, 2000, 400, [40, 80, 120, 255]);
+    write_png_sized(&square, 400, 400, [120, 80, 40, 255]);
+
+    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
+    // to 1), so nothing else reads the environment while it is being mutated.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    // Keep the windows at the size the test asks for. The default mode resizes
+    // them to fit the image on launch, which would give the wide image a window
+    // of its own aspect ratio and leave nothing to pan.
+    cx.update(|cx| {
+        cx.global_mut::<AppState>()
+            .settings_mut()
+            .window_resize_mode = 0;
+    });
+
+    let (source_handle, source) = open_window(cx, wide);
+    let (partner_handle, partner) = open_window(cx, square);
+    register(cx, &source);
+    register(cx, &partner);
+    draw(cx, source_handle);
+    draw(cx, partner_handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| source.read(cx).image_ready() && partner.read(cx).image_ready())
+    });
+
+    cx.dispatch_action(source_handle.into(), picviewer::actions::ToggleSyncView);
+    draw(cx, source_handle);
+    cx.update_window(source_handle.into(), |_, window, cx| {
+        source.update(cx, |main, cx| main.zoom_for_test(1.0, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    draw(cx, source_handle);
+    draw(cx, partner_handle);
+
+    let source_scale = cx.update(|cx| source.read(cx).view_scale_for_test());
+    let partner_scale = cx.update(|cx| partner.read(cx).view_scale_for_test());
+    assert!(
+        (partner_scale - source_scale).abs() < 0.001,
+        "the partner must mirror the zoom: {partner_scale} vs {source_scale}"
+    );
+    // Precondition: at this scale the wide image is wider than any window the
+    // test opens, so the source really has room to pan and the partner really
+    // has none.
+    assert!(
+        source_scale * 2000.0 > 1000.0,
+        "the wide image must overflow the window to be pannable: scale {source_scale}"
+    );
+
+    // Pan the wide image past its right edge. Only the horizontal axis is
+    // driven: the square image has no room on either axis, which is the point.
+    cx.update_window(source_handle.into(), |_, window, cx| {
+        source.update(cx, |main, cx| main.pan_for_test(5000., 0., window, cx));
+    })
+    .unwrap();
+
+    // Several frames in both directions: the partner applies and clamps, and
+    // nothing it says may travel back.
+    for _ in 0..3 {
+        draw(cx, source_handle);
+        draw(cx, partner_handle);
+        cx.run_until_parked();
+    }
+
+    let (after_x, after_y) = cx.update(|cx| source.read(cx).view_pan_for_test());
+    assert!(
+        after_x > 1.0,
+        "the partner's clamp pulled the source framing back: ({after_x}, {after_y})"
+    );
+    let (partner_x, partner_y) = cx.update(|cx| partner.read(cx).view_pan_for_test());
+    assert!(
+        partner_x.abs() < 0.5 && partner_y.abs() < 0.5,
+        "the square image has nothing to pan: {partner_x}, {partner_y}"
+    );
+
+    // Leave the process-wide state the way the other tests expect to find it.
+    cx.dispatch_action(source_handle.into(), picviewer::actions::ToggleSyncView);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>()
+            .settings_mut()
+            .window_resize_mode = 1;
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
