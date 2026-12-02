@@ -1,6 +1,11 @@
 //! Deleting, restoring and renaming files.
 
-use super::*;
+use super::{DeletedFile, MainWindow};
+use crate::app_state;
+use crate::errors::FileOpErrorKind;
+use crate::viewport::ViewState;
+use gpui_kit::Context;
+use std::path::PathBuf;
 
 impl MainWindow {
     fn report_file_error(cx: &mut Context<Self>, error: crate::errors::FileOpError) {

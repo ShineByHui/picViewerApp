@@ -1,4 +1,10 @@
-use super::*;
+use super::{MainWindow, RenderSettings, WindowTitleKey, menu_bar, viewer_size};
+use crate::app_state::AppState;
+use crate::{app_state, viewport};
+use gpui_kit::{Bounds, Context, Pixels, SharedString, Window, px, size};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Picview's guide window size; the idle empty state fixes the window to it.
 const GUIDE_WIDTH: f32 = 544.;

@@ -1,6 +1,9 @@
 //! Copying the current image and pasting images/URLs.
 
-use super::*;
+use super::MainWindow;
+use crate::image_document::MemorySource;
+use gpui_kit::{ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths};
+use std::path::PathBuf;
 
 impl MainWindow {
     pub(super) fn copy_current(&mut self, cx: &mut Context<Self>) {

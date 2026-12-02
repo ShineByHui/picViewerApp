@@ -1,4 +1,12 @@
-use super::*;
+use super::{MainWindow, PRELOAD_ADJACENT_BUDGET, PRELOAD_EXTENDED_BUDGET, full_res_still_paints};
+use crate::app_state::AppState;
+use crate::folder::Folder;
+use crate::image_document::{ColorSpaceMode, ImageDocument, ImageMeta};
+use crate::settings::Settings;
+use futures::channel::oneshot;
+use gpui_kit::{Context, Priority};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::decode_jobs::JobStart;
 use crate::document_cache::{CachePin, SharedDocumentCache};
@@ -623,6 +631,7 @@ impl Drop for DocumentService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::RefCell, rc::Rc};
 
     fn demo_document() -> (PathBuf, ImageDocument) {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/demo.jpg");

@@ -9,7 +9,12 @@ use gpui_kit::{
     px, rgb,
 };
 
-use super::*;
+use super::{
+    InteractiveElement, IntoElement, MainWindow, ParentElement, RenderSettings, Styled, menu_bar,
+};
+use crate::folder::Folder;
+use crate::theme::Palette;
+use gpui_kit::{MouseButton, ScrollEvent};
 
 /// Rows drawn in the overlay. The finder is a picker, not a directory listing;
 /// the sidebar already covers browsing.

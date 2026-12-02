@@ -13,13 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures::channel::oneshot;
-
 use gpui_kit::{
-    AnyElement, Bounds, ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths,
-    FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
-    Pixels, Point, Priority, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size, Task,
-    Window, div, img, prelude::*, px, rgb, size,
+    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point, Priority, RenderImage,
+    ScrollDelta, ScrollEvent, SharedString, Size, Task, Window, div, img, prelude::*, px, rgb,
+    size,
 };
 
 use crate::frame_bridge::{GpuFrame, gpu, gpu_all};
@@ -78,11 +76,9 @@ use crate::{
     app_state::{self, AppState, CommandState},
     errors::{FileOpErrorKind, ImageError, ImageErrorKind},
     folder::Folder,
-    image_document::{
-        ColorSpaceMode, DocumentOrigin, ImageDocument, ImageMeta, ImageTransform, MemorySource,
-    },
+    image_document::{ColorSpaceMode, ImageDocument, ImageMeta, ImageTransform},
     settings::Settings,
-    theme::{Palette, icons},
+    theme::Palette,
     ui::{
         menu::{self, MenuClose, MenuEntry, MenuHover, MenuSelect},
         numeric::NumericEdit,

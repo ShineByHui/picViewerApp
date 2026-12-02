@@ -1,6 +1,9 @@
 //! "Save Image As" entry point and animation frame export.
 
-use super::*;
+use super::MainWindow;
+use crate::image_document::ImageDocument;
+use gpui_kit::Context;
+use std::path::{Path, PathBuf};
 
 impl MainWindow {
     /// Open the export options dialog; encoding happens after the user picks a

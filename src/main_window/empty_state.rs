@@ -3,7 +3,28 @@
 //! entry and a strip of recent-file thumbnails.
 
 use super::sidebar::TILE_RADIUS;
-use super::*;
+
+use super::{
+    InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
+    StatefulInteractiveElement, Styled, StyledImage, color_mode, menu_bar, perceived_brightness,
+    release_images, revalidation_due,
+};
+use crate::actions::{ClearRecents, Open, Settings};
+use crate::app_state;
+use crate::frame_bridge::gpu;
+use crate::image_document::{ColorSpaceMode, ImageDocument};
+use crate::theme::Palette;
+use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
+use gpui_kit::{
+    AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, RenderImage, Window, div, img, px,
+    rgb,
+};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
 
 const ICON_SIZE: f32 = 128.;
 const THUMB_SIZE: f32 = 64.;

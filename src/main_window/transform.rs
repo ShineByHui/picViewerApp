@@ -5,7 +5,12 @@
 //! Requests are queued and drained by one background task; the previous image
 //! stays on screen until the transformed document is ready.
 
-use super::*;
+use super::MainWindow;
+use crate::errors::ImageError;
+use crate::image_document::{ImageDocument, ImageTransform};
+use crate::viewport::ViewState;
+use gpui_kit::{Context, Priority};
+use std::time::Instant;
 
 impl MainWindow {
     pub(super) fn apply_transform(&mut self, transform: ImageTransform, cx: &mut Context<Self>) {

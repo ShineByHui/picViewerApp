@@ -17,10 +17,13 @@
 //! the pointer — the way Finder shows a file proxy. Once the pointer leaves,
 //! the platform draws the real file icon and this badge is gone.
 
-use super::*;
+use super::{FluentBuilder, IntoElement, MainWindow, ParentElement, Styled};
+use crate::theme::icons;
+use gpui_kit::{AppContext, Context, Pixels, Point, Window, div, px};
 use gpui_kit::{
     Div, ExternalDragPayload, FileDragPaths, Render, Stateful, StatefulInteractiveElement,
 };
+use std::path::{Path, PathBuf};
 
 /// Size of the plate the badge draws. The glyph inside is deliberately larger
 /// (80 px): it then optically fills the plate instead of floating in it. Change

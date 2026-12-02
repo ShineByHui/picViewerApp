@@ -1,4 +1,6 @@
-use super::*;
+use super::{BACKGROUND_POLL_MS, MainWindow};
+use gpui_kit::Context;
+use std::time::Duration;
 
 impl MainWindow {
     pub(super) fn stop_animation(&mut self, cx: &mut Context<Self>) {
