@@ -228,6 +228,14 @@ impl OpenWithService for WindowsPlatform {
     }
 }
 impl DesktopShell for WindowsPlatform {
+    /// Nothing to do: the Windows backend of `gpui-pre-platform` inherits the
+    /// default `can_start_external_drag() == false`, so an in-window drag can
+    /// never be promoted to a shell drag. The trait default already says so;
+    /// it is spelled out here so the platform file records why the gesture is
+    /// missing on this target.
+    fn supports_file_drag_out(&self) -> bool {
+        false
+    }
     fn set_always_on_top(&self, _window_token: Option<usize>, on_top: bool) {
         #[link(name = "user32")]
         unsafe extern "system" {

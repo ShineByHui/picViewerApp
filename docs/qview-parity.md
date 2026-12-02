@@ -99,7 +99,10 @@
   窗口内不画拖拽预览：GPUI 启动内部拖拽时不看修饰键，可见预览会在移动窗口和无效拖动时闪出；
   拖出窗口后由系统画文件图标。
   平台差异：macOS 与 Linux/Wayland 生效；GPUI 的 Windows 后端
-  `can_start_external_drag()` 返回 `false`，拖出无效果（可改用「复制」或「另存为」）。
+  `can_start_external_drag()` 返回 `false`，因此
+  `Platform::supports_file_drag_out()` 在 Windows 上为 false，**根本不挂拖拽源**——
+  不出现窗口内徽标、拖出也不会静默失败，左键保持纯查看语义（Windows 上导出请用
+  「复制」或「另存为」）。
 
 ### 界面与设置
 

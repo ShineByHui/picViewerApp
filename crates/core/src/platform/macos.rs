@@ -357,6 +357,10 @@ impl FileDialogs for MacPlatform {
 }
 
 impl DesktopShell for MacPlatform {
+    /// AppKit drags files to the Finder, Mail and other applications.
+    fn supports_file_drag_out(&self) -> bool {
+        true
+    }
     fn note_recent_document(&self, path: &Path) {
         use objc2::MainThreadMarker;
         use objc2_app_kit::NSDocumentController;

@@ -304,6 +304,18 @@ pub trait DesktopShell: Send + Sync {
     fn open_url(&self, url: &str) -> Result<(), FileOpError> {
         common::open_url(url)
     }
+
+    /// Whether this windowing backend can turn an in-window drag into a real
+    /// platform file drag (`promote_external_drag_to_platform`).
+    ///
+    /// The UI attaches the drag source — and draws the badge that follows the
+    /// pointer — only when this is true. Defaults to false so a backend that
+    /// cannot promote the gesture does not advertise it: the Windows backend
+    /// reports `can_start_external_drag() == false`, and a badge that never
+    /// becomes a drop is worse than an absent gesture.
+    fn supports_file_drag_out(&self) -> bool {
+        false
+    }
 }
 
 /// Locale-specific formatting and collation.
@@ -619,5 +631,22 @@ mod tests {
         let platform = current();
         assert!(platform.is_network_path(Path::new(r"\\server\share\photo.png")));
         assert!(!platform.is_network_path(Path::new(r"C:\photo.png")));
+    }
+
+    /// The drag-out gesture is offered only where the windowing backend can
+    /// promote it. Windows cannot (`can_start_external_drag()` is false), so a
+    /// change that flips either side would bring back a badge that follows the
+    /// pointer and never drops anything.
+    #[test]
+    fn file_drag_out_matches_what_the_backend_can_do() {
+        let supported = current().supports_file_drag_out();
+        if cfg!(target_os = "windows") {
+            assert!(
+                !supported,
+                "the Windows backend cannot promote an external drag"
+            );
+        } else {
+            assert!(supported, "macOS and Wayland implement start_external_drag");
+        }
     }
 }

@@ -3,8 +3,9 @@
 //! GPUI promotes an in-window drag to a platform drag once the pointer leaves
 //! the window (`promote_external_drag_to_platform`). The platform half is
 //! implemented on macOS and on Linux/Wayland; the Windows backend reports
-//! `can_start_external_drag() == false`, so dragging out there is a no-op
-//! rather than an error.
+//! `can_start_external_drag() == false`, so `Platform::supports_file_drag_out()`
+//! returns false there and the gesture is not offered at all — no drag source,
+//! no badge, and the left button keeps its plain meaning.
 //!
 //! Three gestures share the left button, so the rule is explicit:
 //!
@@ -102,9 +103,15 @@ impl MainWindow {
     /// element state `id()` creates. Calling `on_drag` on a plain `Div`
     /// compiles and then silently never fires.
     ///
-    /// Returns the element unchanged when the image came from the clipboard, a
-    /// URL or a crop preview: there is no file to hand to another application.
+    /// Returns the element unchanged when this platform cannot promote the drag
+    /// (Windows: `can_start_external_drag()` is false), or when the image came
+    /// from the clipboard, a URL or a crop preview: there is no file to hand to
+    /// another application, and a badge that never becomes a drop would only
+    /// promise a gesture the backend silently ignores.
     pub(super) fn attach_image_drag(&self, element: Stateful<Div>) -> Stateful<Div> {
+        if !crate::platform::current().supports_file_drag_out() {
+            return element;
+        }
         let Some(path) = self.session.file_path().map(Path::to_path_buf) else {
             return element;
         };

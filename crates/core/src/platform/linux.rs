@@ -98,6 +98,13 @@ impl OpenWithService for LinuxPlatform {
     }
 }
 impl DesktopShell for LinuxPlatform {
+    /// The Wayland backend implements `start_external_drag` with
+    /// `wl_data_source`. The X11 backend has no implementation, but it is not
+    /// compiled in either (`x11` is disabled on `gpui-kit`), so an X11 session
+    /// gets no window at all rather than a broken drag.
+    fn supports_file_drag_out(&self) -> bool {
+        true
+    }
     fn set_always_on_top(&self, _window_token: Option<usize>, on_top: bool) {
         // Wayland has no portable always-on-top protocol; the EWMH request
         // below only applies to X11 sessions.
