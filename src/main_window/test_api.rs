@@ -1,0 +1,147 @@
+//! Test- and snapshot-only `MainWindow` accessors.
+//!
+//! Integration tests and the headless snapshot example drive the window
+//! through these instead of widening the production API or reaching into
+//! controller internals. The module is not compiled into release builds.
+
+use super::*;
+
+impl MainWindow {
+    /// Keep the snapshot harness from modifying the user's recent-files list.
+    pub fn suppress_recents_recording(&mut self) {
+        self.session.record_recents = false;
+    }
+
+    /// Disable the automatic window-to-image resize. Used by the headless
+    /// snapshot harness so captures keep their fixed size.
+    pub fn suppress_window_resize(&mut self) {
+        self.chrome.pending_window_resize = false;
+        self.chrome.first_image_loaded = true;
+        self.chrome.resize_suppressed = true;
+    }
+
+    /// Whether the background folder scan has finished. Used by UI tests that
+    /// depend on folder navigation being available.
+    #[doc(hidden)]
+    pub fn folder_ready(&self) -> bool {
+        !self.session.folder_scan.is_scanning() && self.session.folder.is_some()
+    }
+
+    /// Number of entries in the installed folder. Used by UI tests that check
+    /// whether Reload re-walked the directory.
+    #[doc(hidden)]
+    pub fn folder_len_for_test(&self) -> Option<usize> {
+        self.session.folder.as_ref().map(Folder::len)
+    }
+
+    /// Whether a decoded document is installed and no load is in flight.
+    #[doc(hidden)]
+    pub fn image_ready(&self) -> bool {
+        self.session.document.is_some() && !self.session.is_loading()
+    }
+
+    /// Whether the ⌘F finder overlay is open.
+    #[doc(hidden)]
+    pub fn finder_open_for_test(&self) -> bool {
+        self.find.is_open()
+    }
+
+    /// Number of rows the finder is currently offering.
+    #[doc(hidden)]
+    pub fn finder_match_count_for_test(&self) -> usize {
+        self.find.matches().len()
+    }
+
+    /// Current zoom scale, for the cross-window sync tests.
+    #[doc(hidden)]
+    pub fn view_scale_for_test(&self) -> f32 {
+        self.viewport.view.scale
+    }
+
+    /// Current pan offset in logical pixels, for the cross-window sync tests.
+    #[doc(hidden)]
+    pub fn view_pan_for_test(&self) -> (f32, f32) {
+        (self.viewport.view.pan_x, self.viewport.view.pan_y)
+    }
+
+    /// Pan the image the way the wheel path does, for the cross-window sync
+    /// tests. Unlike writing `pan_x` directly this is clamped on the spot, so a
+    /// test can drive a window to its own limit the way a user would.
+    #[doc(hidden)]
+    pub fn pan_for_test(&mut self, dx: f32, dy: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(document) = &self.session.document else {
+            return;
+        };
+        let width = document.meta.width as f32;
+        let height = document.meta.height as f32;
+        let settings = app_state::state(cx).settings().clone();
+        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        self.viewport.view.pan_by(
+            dx,
+            dy,
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            width,
+            height,
+        );
+        cx.notify();
+    }
+
+    /// Whether the installed document is a downscaled proxy. Used by UI tests.
+    #[doc(hidden)]
+    pub fn is_proxy(&self) -> bool {
+        self.session
+            .document
+            .as_ref()
+            .is_some_and(ImageDocument::is_proxy)
+    }
+
+    /// Size of the display-sized texture currently installed on the GPU, if
+    /// any. Used by UI tests to assert that a preset texture was reused instead
+    /// of falling back to a background resize.
+    #[doc(hidden)]
+    pub fn display_texture_size(&self) -> Option<(u32, u32)> {
+        self.resample
+            .resampled
+            .as_ref()
+            .map(|(key, _)| (key.width, key.height))
+    }
+
+    /// Whether the first display-sized texture is still being built (the
+    /// viewer is showing its loading state). Used by UI tests.
+    #[doc(hidden)]
+    pub fn awaiting_first_texture(&self) -> bool {
+        self.resample.awaiting_first
+    }
+
+    /// How many display-sized textures were installed from a background
+    /// prescale. Used by UI tests to tell the prescale path from the fallback.
+    #[doc(hidden)]
+    pub fn prescaled_install_count(&self) -> u64 {
+        self.resample.prescaled_installs
+    }
+
+    /// Test-only observers for the transform orchestration.
+    #[doc(hidden)]
+    pub fn rotation_for_test(&self) -> u16 {
+        self.session.rotation
+    }
+
+    #[doc(hidden)]
+    pub fn image_size_for_test(&self) -> (u32, u32) {
+        (self.session.image_width, self.session.image_height)
+    }
+
+    /// Test-only zoom entry point so integration tests can drive the proxy
+    /// upgrade/downgrade without synthesising scroll events.
+    #[doc(hidden)]
+    pub fn zoom_for_test(&mut self, target: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_to_scale(target, None, window, cx);
+    }
+
+    /// Test-only entry point for the crop window.
+    #[doc(hidden)]
+    pub fn crop_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_crop(window, cx);
+    }
+}
