@@ -42,6 +42,14 @@ pub(super) struct SidebarController {
     /// Snapshot of the folder order the tiles are rendered in.
     entries: Rc<Vec<PathBuf>>,
     index_of: HashMap<PathBuf, usize>,
+    /// Thumbnail keys and display names for `entries`, rebuilt only when the
+    /// folder, color mode or tile size changes. Render and the per-frame pump
+    /// loop index these; building a `ThumbKey` per visible tile per frame was
+    /// a `PathBuf` clone plus a hash on every repaint.
+    keys: Rc<Vec<ThumbKey>>,
+    names: Rc<Vec<SharedString>>,
+    key_mode: Option<ColorSpaceMode>,
+    key_device: u32,
     dir: Option<PathBuf>,
     generation: u64,
     enabled: bool,
@@ -83,6 +91,41 @@ impl SidebarController {
         }
     }
 
+    /// Drop the precomputed keys. Call this whenever `entries` is replaced,
+    /// including a same-length list, so the next [`Self::ensure_keys`] rebuilds.
+    fn invalidate_keys(&mut self) {
+        self.key_mode = None;
+    }
+
+    /// Rebuild the per-entry thumbnail keys and display names after the
+    /// folder, the working color mode or the device tile size changed. This is
+    /// the only place that allocates them.
+    fn ensure_keys(&mut self, mode: ColorSpaceMode, device: u32) {
+        if self.key_mode == Some(mode) && self.key_device == device {
+            return;
+        }
+        self.keys = Rc::new(
+            self.entries
+                .iter()
+                .map(|path| ThumbKey::new(path, mode, device, device))
+                .collect(),
+        );
+        self.names = Rc::new(
+            self.entries
+                .iter()
+                .map(|path| {
+                    SharedString::from(
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect(),
+        );
+        self.key_mode = Some(mode);
+        self.key_device = device;
+    }
+
     fn clear(&mut self, cx: &mut Context<MainWindow>) {
         let images = self.thumbs.clear_owner(self.owner);
         if !images.is_empty() {
@@ -90,6 +133,10 @@ impl SidebarController {
         }
         self.entries = Rc::new(Vec::new());
         self.index_of.clear();
+        self.keys = Rc::new(Vec::new());
+        self.names = Rc::new(Vec::new());
+        self.key_mode = None;
+        self.key_device = 0;
         self.dir = None;
         self.enabled = false;
         self.last_index = None;
@@ -129,21 +176,19 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let folder = self.session.folder.as_ref();
-        let single = self.session.file_path_owned();
+        // Borrow the identity fields for the change check: this runs every
+        // frame, and cloning a PathBuf just to compare it is waste. The same
+        // rule is documented in `view_sync::sync_view_state`.
+        let single = self.session.file_path();
         let (dir, generation, len, first) = match folder {
             Some(folder) if !folder.is_empty() => (
-                Some(folder.dir.clone()),
+                Some(folder.dir.as_path()),
                 self.session.folder_scan.generation,
                 folder.len(),
-                folder.entries().first().cloned(),
+                folder.entries().first().map(PathBuf::as_path),
             ),
-            _ => match &single {
-                Some(path) => (
-                    path.parent().map(Path::to_path_buf),
-                    0,
-                    1,
-                    Some(path.clone()),
-                ),
+            _ => match single {
+                Some(path) => (path.parent(), 0, 1, Some(path)),
                 None => (None, 0, 0, None),
             },
         };
@@ -164,21 +209,21 @@ impl MainWindow {
             self.sidebar.last_validation = None;
         }
 
-        let identity_changed = self.sidebar.dir != dir
+        let identity_changed = self.sidebar.dir.as_deref() != dir
             || self.sidebar.generation != generation
             || self.sidebar.entries.len() != len
-            || self.sidebar.entries.first() != first.as_ref();
+            || self.sidebar.entries.first().map(PathBuf::as_path) != first;
         if identity_changed {
-            if self.sidebar.dir != dir {
+            if self.sidebar.dir.as_deref() != dir {
                 // Another folder: this window's old tiles are useless.
                 let images = self.sidebar.thumbs.clear_owner(self.sidebar.owner);
                 if !images.is_empty() {
                     release_images(images, cx);
                 }
             }
-            let entries = match folder {
+            let entries: Vec<PathBuf> = match folder {
                 Some(folder) => folder.entries().to_vec(),
-                None => single.into_iter().collect(),
+                None => single.into_iter().map(Path::to_path_buf).collect(),
             };
             self.sidebar.index_of = entries
                 .iter()
@@ -186,8 +231,11 @@ impl MainWindow {
                 .map(|(index, path)| (path.clone(), index))
                 .collect();
             self.sidebar.entries = Rc::new(entries);
+            // The entry list changed, possibly to a same-length one: force a
+            // key rebuild instead of trusting the cached mode/device.
+            self.sidebar.invalidate_keys();
             self.sidebar.thumbs.clear_failures_owner(self.sidebar.owner);
-            self.sidebar.dir = dir;
+            self.sidebar.dir = dir.map(Path::to_path_buf);
             self.sidebar.network = self
                 .sidebar
                 .dir
@@ -212,6 +260,7 @@ impl MainWindow {
         }
         let ratio = window.scale_factor();
         let device = (TILE_SIZE * ratio).round().max(1.0) as u32;
+        self.sidebar.ensure_keys(mode, device);
         // Decode straight to the tile, not to a full-screen proxy: a folder of
         // camera originals would otherwise decode hundreds of megapixels just
         // to fill a strip of 40 px squares.
@@ -290,17 +339,16 @@ impl MainWindow {
             self.spawn_sidebar_revalidation(top, bottom, mode, device, thumb_pixels, cx);
         }
         let thumbs = self.sidebar.thumbs.clone();
+        let keys = self.sidebar.keys.clone();
         let owner = self.sidebar.owner;
         for index in top..bottom {
             if thumbs.pending_len(owner) >= MAX_INFLIGHT {
                 break;
             }
-            let path = self.sidebar.entries[index].clone();
-            let key = ThumbKey::new(path, mode, device, device);
             self.pump_thumbnail(
                 &thumbs,
                 owner,
-                key,
+                &keys[index],
                 mode,
                 thumb_pixels,
                 device,
@@ -435,20 +483,18 @@ impl MainWindow {
         let hover_border = if bright { 0x00000055 } else { 0xFFFFFF55 };
         let scrollbar_color = if bright { 0x00000040 } else { 0xFFFFFF33 };
 
-        let entries = self.sidebar.entries.clone();
+        let keys = self.sidebar.keys.clone();
+        let names = self.sidebar.names.clone();
         let thumbs = self.sidebar.thumbs.clone();
         let owner = self.sidebar.owner;
-        let mode = self.sidebar.mode.unwrap_or_else(|| color_mode(cx));
-        let device = (TILE_SIZE * window.scale_factor()).round().max(1.0) as u32;
         let current = self.session.folder.as_ref().map(Folder::index).unwrap_or(0);
         let handle = self.sidebar.scroll.clone();
         let weak = cx.entity().downgrade();
-        let count = entries.len();
+        let count = keys.len();
 
         let list = gpui_kit::uniform_list("sidebar-thumbs", count, move |range, _window, _cx| {
             range
                 .map(|index| {
-                    let path = &entries[index];
                     let is_current = index == current;
                     let weak = weak.clone();
                     // Square tile; the selection is a concentric gold ring
@@ -480,7 +526,7 @@ impl MainWindow {
                     if !is_current {
                         tile = tile.hover(move |style| style.bg(gpui_kit::rgba(hover_border)));
                     }
-                    let thumb = thumbs.get(owner, &ThumbKey::new(path, mode, device, device));
+                    let thumb = thumbs.get(owner, &keys[index]);
                     if let Some(image) = thumb {
                         // Cover crops inside the img's own bounds and the
                         // corner radii apply to the visible sprite, so the
@@ -499,14 +545,14 @@ impl MainWindow {
                                 .bg(gpui_kit::rgba(placeholder)),
                         );
                     }
-                    let name: SharedString = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_default()
-                        .into();
+                    // The tooltip is built only on hover; defer the string
+                    // clone until then instead of formatting a name per frame.
+                    let names = names.clone();
                     tile = tile.tooltip(move |_, cx| {
-                        cx.new(|_| crate::ui::title_bar::ControlTooltip { text: name.clone() })
-                            .into()
+                        cx.new(|_| crate::ui::title_bar::ControlTooltip {
+                            text: names[index].clone(),
+                        })
+                        .into()
                     });
                     div()
                         .w_full()
@@ -642,5 +688,28 @@ mod tests {
             Some(now),
             now + REVALIDATE_INTERVAL
         ));
+    }
+
+    #[test]
+    fn thumbnail_keys_follow_entries() {
+        let mut sidebar = SidebarController::new(ThumbnailCache::default(), ThumbOwner::sidebar(1));
+        sidebar.entries = Rc::new(vec![PathBuf::from("/a/1.png"), PathBuf::from("/a/2.png")]);
+        sidebar.ensure_keys(ColorSpaceMode::AutoDetect, 80);
+        assert_eq!(sidebar.keys.len(), 2);
+        assert_eq!(sidebar.keys[1].path, PathBuf::from("/a/2.png"));
+        assert_eq!(&*sidebar.names[0], "1.png");
+
+        // A same-length replacement must rebuild after `invalidate_keys`;
+        // otherwise the strip would ask the cache for the previous files.
+        sidebar.entries = Rc::new(vec![PathBuf::from("/a/3.png"), PathBuf::from("/a/4.png")]);
+        sidebar.invalidate_keys();
+        sidebar.ensure_keys(ColorSpaceMode::AutoDetect, 80);
+        assert_eq!(sidebar.keys[0].path, PathBuf::from("/a/3.png"));
+        assert_eq!(&*sidebar.names[1], "4.png");
+
+        // A new device tile size rebuilds without an explicit invalidate.
+        sidebar.ensure_keys(ColorSpaceMode::AutoDetect, 160);
+        assert_eq!(sidebar.keys[0].width, 160);
+        assert_eq!(sidebar.keys[0].height, 160);
     }
 }

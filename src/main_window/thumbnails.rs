@@ -38,12 +38,16 @@ impl MainWindow {
     /// between revalidation ticks, stat the file, claim the key with a request
     /// token, then hand the result back through the shared cache. A late
     /// completion is ignored by the owner/token check inside the cache.
+    ///
+    /// `key` is borrowed: the steady-state path is a cache hit and must not
+    /// clone a `PathBuf` per tile per frame. Only an actual decode takes an
+    /// owned copy.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pump_thumbnail(
         &mut self,
         thumbs: &ThumbnailCache,
         owner: ThumbOwner,
-        key: ThumbKey,
+        key: &ThumbKey,
         mode: ColorSpaceMode,
         thumb_pixels: u64,
         device: u32,
@@ -51,9 +55,10 @@ impl MainWindow {
         missing: MissingTile,
         cx: &mut Context<Self>,
     ) {
-        if !revalidate && thumbs.trust_without_stat(owner, &key) {
+        if !revalidate && thumbs.trust_without_stat(owner, key) {
             return;
         }
+        let key = key.clone();
         let path = key.path.clone();
         let modified = std::fs::metadata(&path)
             .and_then(|meta| meta.modified())

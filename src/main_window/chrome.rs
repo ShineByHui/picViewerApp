@@ -116,15 +116,17 @@ impl MainWindow {
         }
 
         let settings = RenderSettings::from_settings(app_state::state(cx).settings());
-        let current_file = self.session.file_path().map(Path::to_path_buf);
-        let represented_matches = match (&self.chrome.applied_represented, &current_file) {
-            (Some(Some(applied)), Some(current)) => applied == current,
+        // Compare by borrow: this runs every frame. Clone the path only when
+        // the represented file actually changes.
+        let current_file = self.session.file_path();
+        let represented_matches = match (&self.chrome.applied_represented, current_file) {
+            (Some(Some(applied)), Some(current)) => applied.as_path() == current,
             (Some(None), None) => true,
             _ => false,
         };
         if window.is_window_active() && !represented_matches {
-            crate::platform::current().set_represented_file(current_file.as_deref());
-            self.chrome.applied_represented = Some(current_file);
+            crate::platform::current().set_represented_file(current_file);
+            self.chrome.applied_represented = Some(current_file.map(Path::to_path_buf));
         }
         let bounds = window.bounds();
         let key = (

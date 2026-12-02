@@ -22,6 +22,14 @@ pub(super) struct EmptyStateController {
     grouped: Vec<crate::settings::RecentFile>,
     /// Paths the sync loop feeds to the thumbnail cache.
     paths: Vec<PathBuf>,
+    /// Thumbnail keys and click targets for `paths`, rebuilt only when the
+    /// recent list, color mode or tile size changes. Render indexes these
+    /// instead of building a `ThumbKey` and cloning a `PathBuf` per tile per
+    /// frame.
+    keys: Rc<Vec<ThumbKey>>,
+    open_paths: Rc<Vec<PathBuf>>,
+    key_mode: Option<ColorSpaceMode>,
+    key_device: u32,
     /// Last time cached mtimes were checked against the filesystem.
     last_validation: Option<Instant>,
     /// Whether the window was active on the previous sync.
@@ -37,6 +45,29 @@ impl EmptyStateController {
             owner,
             ..Self::default()
         }
+    }
+
+    /// Drop the precomputed keys. Call this whenever `paths` is replaced,
+    /// including a same-length list, so the next [`Self::ensure_keys`] rebuilds.
+    fn invalidate_keys(&mut self) {
+        self.key_mode = None;
+    }
+
+    /// Rebuild the per-path thumbnail keys and click targets after the recent
+    /// list, the working color mode or the device tile size changed.
+    fn ensure_keys(&mut self, mode: ColorSpaceMode, device: u32) {
+        if self.key_mode == Some(mode) && self.key_device == device {
+            return;
+        }
+        self.keys = Rc::new(
+            self.paths
+                .iter()
+                .map(|path| ThumbKey::new(path, mode, device, device))
+                .collect(),
+        );
+        self.open_paths = Rc::new(self.paths.clone());
+        self.key_mode = Some(mode);
+        self.key_device = device;
     }
 }
 
@@ -100,7 +131,7 @@ impl MainWindow {
         if self.session.document.is_some() {
             return;
         }
-        let recents = app_state::state(cx).prefs.recents.clone();
+        let recents_empty = app_state::state(cx).prefs.recents.is_empty();
         let owner = self.empty_state.owner;
         let mode = color_mode(cx);
         // Tiles decoded for another color mode are not interchangeable.
@@ -110,7 +141,7 @@ impl MainWindow {
             self.empty_state.mode = Some(mode);
             self.empty_state.last_validation = None;
         }
-        if recents.is_empty() {
+        if recents_empty {
             if !self.empty_state.paths.is_empty() {
                 let images = self.empty_state.thumbs.clear_owner(owner);
                 release_images(images, cx);
@@ -118,9 +149,13 @@ impl MainWindow {
             self.empty_state.last_recents.clear();
             self.empty_state.grouped.clear();
             self.empty_state.paths.clear();
+            self.empty_state.invalidate_keys();
             return;
         }
-        if recents != self.empty_state.last_recents {
+        // Compare before cloning: this runs every frame while the guide page
+        // is up, and the recent list usually has not changed.
+        if app_state::state(cx).prefs.recents != self.empty_state.last_recents {
+            let recents = app_state::state(cx).prefs.recents.clone();
             self.empty_state.last_recents = recents;
             self.empty_state.grouped = grouped_recents(&self.empty_state.last_recents);
             self.empty_state.paths = self
@@ -129,9 +164,12 @@ impl MainWindow {
                 .iter()
                 .map(|recent| PathBuf::from(&recent.path))
                 .collect();
+            // A different list can have the same length: force a key rebuild.
+            self.empty_state.invalidate_keys();
             self.empty_state.thumbs.clear_failures_owner(owner);
         }
         let device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
+        self.empty_state.ensure_keys(mode, device);
         // Same rule as the sidebar strip: decode at tile size, not full size.
         let thumb_pixels = crate::image_document::thumbnail_budget(device);
         // The page lists at most ten paths, but history can point at network
@@ -145,13 +183,12 @@ impl MainWindow {
             self.empty_state.last_validation = Some(now);
         }
         let thumbs = self.empty_state.thumbs.clone();
-        for index in 0..self.empty_state.paths.len() {
-            let path = self.empty_state.paths[index].clone();
-            let key = ThumbKey::new(path, mode, device, device);
+        let keys = self.empty_state.keys.clone();
+        for index in 0..keys.len() {
             self.pump_thumbnail(
                 &thumbs,
                 owner,
-                key,
+                &keys[index],
                 mode,
                 thumb_pixels,
                 device,
@@ -177,7 +214,6 @@ impl MainWindow {
         let muted = if bright { 0x5A5A5F } else { 0xA8A8AD };
         let top_inset = crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
             + menu_bar::inset(settings.menu_bar_enabled);
-        let thumb_device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
 
         let mut center = div()
             .flex_1()
@@ -292,10 +328,9 @@ impl MainWindow {
                 .flex()
                 .gap(px(8.))
                 .overflow_x_scroll();
-            let mode = self.empty_state.mode.unwrap_or_else(|| color_mode(cx));
-            for (index, recent) in self.empty_state.grouped.iter().enumerate() {
-                let path = PathBuf::from(&recent.path);
-                let open_path = path.clone();
+            let open_paths = self.empty_state.open_paths.clone();
+            for index in 0..self.empty_state.grouped.len() {
+                let open_paths = open_paths.clone();
                 let mut tile = div()
                     .id(("empty-recent", index as u64))
                     .size(px(THUMB_SIZE))
@@ -307,13 +342,14 @@ impl MainWindow {
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
                             cx.stop_propagation();
-                            this.open_path_from_dialog(open_path.clone(), cx);
+                            this.open_path_from_dialog(open_paths[index].clone(), cx);
                         }),
                     );
-                if let Some(image) = self.empty_state.thumbs.get(
-                    self.empty_state.owner,
-                    &ThumbKey::new(&path, mode, thumb_device, thumb_device),
-                ) {
+                if let Some(image) = self
+                    .empty_state
+                    .thumbs
+                    .get(self.empty_state.owner, &self.empty_state.keys[index])
+                {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.
                     tile = tile.child(
