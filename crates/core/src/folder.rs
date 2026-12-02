@@ -423,17 +423,23 @@ impl Folder {
     /// (the folder prefix is identical for every entry, so including it would
     /// match everything). An empty or whitespace-only query returns nothing:
     /// the caller shows the folder position instead of a full list.
+    ///
+    /// Runs once per keystroke over every entry, so the ASCII names that make up
+    /// almost every folder are compared byte-wise instead of being folded into a
+    /// fresh `String` each time (see [`name_contains`]).
     pub fn find_matches(&self, query: &str, limit: usize) -> Vec<usize> {
-        let needle = query.trim().to_lowercase();
+        let needle = query.trim();
         if needle.is_empty() || limit == 0 {
             return Vec::new();
         }
+        // Folded once for the whole folder, not once per entry.
+        let folded = needle.to_lowercase();
         let mut matches = Vec::new();
         for (index, entry) in self.entries.iter().enumerate() {
             let Some(name) = entry.file_name() else {
                 continue;
             };
-            if name.to_string_lossy().to_lowercase().contains(&needle) {
+            if name_contains(name, needle, &folded) {
                 matches.push(index);
                 if matches.len() == limit {
                     break;
@@ -442,6 +448,34 @@ impl Folder {
         }
         matches
     }
+}
+
+/// Case-insensitive substring test on one file name.
+///
+/// An ASCII needle is matched byte-wise. That is exact rather than approximate:
+/// UTF-8 never places an ASCII byte inside a multi-byte sequence, so a byte match
+/// cannot straddle a character. `to_string_lossy` borrows for valid UTF-8 names,
+/// which leaves the common case — an ASCII query against an ASCII folder —
+/// allocation-free.
+///
+/// A non-ASCII needle (a CJK file name, say) still folds both sides, because
+/// case-insensitive comparison beyond ASCII is not something bytes can answer.
+fn name_contains(name: &std::ffi::OsStr, needle: &str, folded_needle: &str) -> bool {
+    let text = name.to_string_lossy();
+    if needle.is_ascii() {
+        return contains_ignore_ascii_case(text.as_bytes(), needle.as_bytes());
+    }
+    text.to_lowercase().contains(folded_needle)
+}
+
+fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.len() >= needle.len()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// Case-insensitive file-name comparison used after an exact path match fails.

@@ -408,3 +408,36 @@ fn find_matches_stops_at_the_limit() {
     assert_eq!(folder.find_matches("a-", 0).len(), 0);
     assert_eq!(folder.find_matches("a-", 10).len(), 3);
 }
+
+#[test]
+fn ascii_names_match_whatever_the_case_of_either_side() {
+    let dir = TempDir::new();
+    dir.touch("Holiday-2019.JPG", b"x");
+    let folder = Folder::scan(&dir.path().join("Holiday-2019.JPG"), &Settings::default()).unwrap();
+
+    for query in ["holiday", "HOLIDAY", "Holiday", "DAY-2019", "y-2"] {
+        assert_eq!(
+            folder.find_matches(query, 8).len(),
+            1,
+            "{query} should match through the byte-wise path"
+        );
+    }
+    // A non-ASCII needle never matches an ASCII name, even though the byte
+    // comparison is case-insensitive.
+    assert!(folder.find_matches("假日", 8).is_empty());
+}
+
+#[test]
+fn byte_comparison_needs_the_whole_needle_to_fit() {
+    assert!(contains_ignore_ascii_case(b"abc", b""));
+    assert!(contains_ignore_ascii_case(b"abc", b"ABC"));
+    assert!(contains_ignore_ascii_case(b"xABCy", b"abc"));
+    assert!(
+        !contains_ignore_ascii_case(b"ab", b"abc"),
+        "needle longer than the name"
+    );
+    assert!(!contains_ignore_ascii_case(b"abc", b"abd"));
+    // Multi-byte characters must not produce a false hit on a partial byte
+    // sequence: 0xC3 0xA9 is "é", and "e" is not inside it.
+    assert!(!contains_ignore_ascii_case("é".as_bytes(), b"e"));
+}
