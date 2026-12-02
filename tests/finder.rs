@@ -1,5 +1,8 @@
 //! The in-window file finder: ⌘F, type a fragment, Enter to jump.
 
+mod common;
+use common::{init_app, temp_dir};
+
 use std::{path::PathBuf, time::Duration};
 
 use gpui::TestAppContext;
@@ -9,20 +12,6 @@ use gpui_kit::{
 };
 use image::{ImageBuffer, Rgba};
 use picviewer::main_window::MainWindow;
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-finder-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
 
 fn write_png(path: &PathBuf, color: [u8; 4]) {
     ImageBuffer::from_pixel(8, 6, Rgba(color))
@@ -76,18 +65,7 @@ async fn finder_filters_by_name_and_jumps_to_the_match(cx: &mut TestAppContext) 
     write_png(&bravo, [0, 255, 0, 255]);
     write_png(&charlie, [0, 0, 255, 255]);
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, alpha.clone());
     draw(cx, handle);
@@ -131,17 +109,7 @@ async fn finder_reports_no_matches_and_escape_leaves_the_image_alone(cx: &mut Te
     write_png(&first, [255, 0, 0, 255]);
     write_png(&second, [0, 0, 255, 255]);
 
-    // SAFETY: see the note in the test above.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, first.clone());
     draw(cx, handle);

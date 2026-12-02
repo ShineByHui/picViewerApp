@@ -1,5 +1,8 @@
 //! Crop window flows: overwriting the source file and proxy upgrades.
 
+mod common;
+use common::{init_app, temp_dir};
+
 use std::{path::PathBuf, time::Duration};
 
 use gpui::TestAppContext;
@@ -10,20 +13,6 @@ use gpui_kit::{
 use image::{ImageBuffer, Rgba};
 use picviewer::{app_state::AppState, dialogs::crop::CropWindow, main_window::MainWindow};
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-crop-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
-
 fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..400 {
         cx.run_until_parked();
@@ -33,19 +22,6 @@ fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppCon
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(predicate(cx), "timed out waiting for the UI state");
-}
-
-fn init_app(cx: &mut TestAppContext, dir: &std::path::Path) {
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
 }
 
 fn app_menu_disabled(cx: &mut TestAppContext, action_name: &str) -> Option<bool> {

@@ -1,5 +1,8 @@
 //! Cross-module checks: folder scanning, decoding, transforms and animation.
 
+mod common;
+use common::temp_dir;
+
 use std::{fs, path::PathBuf};
 
 use image::{Delay, Frame, ImageBuffer, Rgba, codecs::gif::GifEncoder};
@@ -8,20 +11,6 @@ use picviewer::{
     image_document::{ImageDocument, ImageTransform, is_image_path, sniff_image},
     settings::Settings,
 };
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-it-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).unwrap();
-    path
-}
 
 fn write_png(path: &PathBuf, width: u32, height: u32, color: [u8; 4]) {
     ImageBuffer::from_pixel(width, height, Rgba(color))

@@ -1,5 +1,8 @@
 //! Multi-window behavior: shared decode jobs/caches and dialog rebuilds.
 
+mod common;
+use common::{init_app, temp_dir};
+
 use std::{path::PathBuf, time::Duration};
 
 use gpui::TestAppContext;
@@ -9,20 +12,6 @@ use gpui_kit::{
 };
 use image::{ImageBuffer, Rgba};
 use picviewer::{app_state::AppState, main_window::MainWindow};
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-multi-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
 
 fn write_png(path: &PathBuf, color: [u8; 4]) {
     write_png_sized(path, 8, 6, color);
@@ -114,18 +103,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     write_png(&a, [200, 20, 20, 255]);
     write_png(&b, [20, 20, 200, 255]);
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     // Two windows ask for the same file before either has finished decoding.
     let (first_handle, first) = open_window(cx, a.clone());
@@ -273,18 +251,7 @@ async fn sync_view_mirrors_zoom_across_windows(cx: &mut TestAppContext) {
     write_png_sized(&a, 400, 300, [255, 0, 0, 255]);
     write_png_sized(&b, 400, 300, [0, 0, 255, 255]);
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle_a, view_a) = open_window(cx, a);
     let (handle_b, view_b) = open_window(cx, b);
@@ -372,18 +339,7 @@ async fn sync_view_keeps_the_source_framing_when_the_partner_clamps(cx: &mut Tes
     write_png_sized(&wide, 2000, 400, [40, 80, 120, 255]);
     write_png_sized(&square, 400, 400, [120, 80, 40, 255]);
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     // Keep the windows at the size the test asks for. The default mode resizes
     // them to fit the image on launch, which would give the wide image a window

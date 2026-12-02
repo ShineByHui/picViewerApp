@@ -10,6 +10,9 @@
 // always false there; the whole file would only produce a guaranteed failure.
 #![cfg(not(target_os = "macos"))]
 
+mod common;
+use common::{init_app, temp_dir};
+
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -18,20 +21,6 @@ use gpui_kit::{
 };
 use image::{ImageBuffer, Rgba};
 use picviewer::{app_state::AppState, main_window::MainWindow};
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-menu-bar-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
 
 fn write_png(path: &PathBuf, color: [u8; 4]) {
     ImageBuffer::from_pixel(8, 6, Rgba(color))
@@ -46,17 +35,8 @@ async fn menu_bar_opens_under_the_clicked_label(cx: &mut TestAppContext) {
     write_png(&image, [10, 200, 30, 255]);
 
     // Keep the global preferences away from the real user config.
-    // SAFETY: this test binary runs a single test, so nothing else reads the
-    // environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
+    init_app(cx, &dir);
     cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
         // qView's default is off; turn it on like the Settings checkbox does.
         cx.global_mut::<AppState>().prefs.options.menu_bar_enabled = true;
     });

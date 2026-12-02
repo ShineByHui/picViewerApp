@@ -1,6 +1,9 @@
 //! End-to-end window interaction: real key bindings, folder navigation and
 //! asynchronous image loading through GPUI's test harness.
 
+mod common;
+use common::{init_app, temp_dir};
+
 use std::{path::PathBuf, time::Duration};
 
 use gpui::TestAppContext;
@@ -124,20 +127,6 @@ fn remember_context_commands(
     }
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-ui-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
-
 fn write_png(path: &PathBuf, color: [u8; 4]) {
     ImageBuffer::from_pixel(8, 6, Rgba(color))
         .save(path)
@@ -191,16 +180,7 @@ async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
     let _budget = ProxyBudgetOverride::set(4_000_000);
     write_jpeg(&path, 6000, 4200);
 
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path);
     cx.update_window(handle.into(), |_, window, cx| {
@@ -291,18 +271,7 @@ async fn corrupt_thumbnail_is_not_retried_every_frame(cx: &mut TestAppContext) {
     let bytes = std::fs::read(&broken).unwrap();
     std::fs::write(&broken, &bytes[..bytes.len().min(40)]).unwrap();
 
-    // SAFETY: set before any state reads the config dir, like every other
-    // test in this file; they must not run in parallel.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, good.clone());
     cx.update_window(handle.into(), |_, window, cx| {
@@ -352,18 +321,7 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     write_png(&b, [0, 0, 255, 255]);
 
     // Keep the global preferences away from the real user config.
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a.clone());
     // Render once so `attach_actions` binds the window keymap.
@@ -450,18 +408,7 @@ async fn reload_forces_a_folder_rescan(cx: &mut TestAppContext) {
     // mtime after it has been captured.
     std::fs::create_dir_all(dir.join("config")).unwrap();
 
-    // SAFETY: set before this app's state is initialised, matching the other
-    // UI tests; the test binary owns the environment for its own app.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a.clone());
     cx.update_window(handle.into(), |_, window, cx| {
@@ -510,18 +457,7 @@ async fn rotation_updates_size_and_is_inherited_by_the_next_image(cx: &mut TestA
         .save(&b)
         .unwrap();
 
-    // SAFETY: set before this app's state is initialised, matching the other
-    // UI tests; the test binary owns the environment for its own app.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a.clone());
     cx.update_window(handle.into(), |_, window, cx| {
@@ -578,18 +514,7 @@ async fn context_menu_keyboard_navigation(cx: &mut TestAppContext) {
     write_png(&a, [255, 0, 0, 255]);
     write_png(&b, [0, 0, 255, 255]);
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a.clone());
     cx.update_window(handle.into(), |_, window, cx| {
@@ -658,16 +583,7 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         .save(&path)
         .unwrap();
 
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path);
     cx.update_window(handle.into(), |_, window, cx| {
@@ -848,18 +764,7 @@ async fn save_image_as_from_the_main_window_opens_the_export_dialog(cx: &mut Tes
     let path = dir.join("shot.png");
     write_png(&path, [180, 60, 60, 255]);
 
-    // SAFETY: set before this app's state is initialised, matching the other
-    // UI tests; the test binary owns the environment for its own app.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path.clone());
     cx.update_window(handle.into(), |_, window, cx| {
@@ -901,18 +806,7 @@ async fn title_path_menu_offers_finder_and_copy_path(cx: &mut TestAppContext) {
     let a = dir.join("a.png");
     write_png(&a, [255, 0, 0, 255]);
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a);
     cx.update_window(handle.into(), |_, window, cx| {
@@ -949,18 +843,7 @@ async fn crop_window_undo_and_redo_step_through_the_selection(cx: &mut TestAppCo
         .save(&path)
         .unwrap();
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path);
     cx.update_window(handle.into(), |_, window, cx| {
@@ -1042,18 +925,7 @@ async fn a_nudge_after_undo_starts_a_new_step_and_drops_redo(cx: &mut TestAppCon
         .save(&path)
         .unwrap();
 
-    // SAFETY: tests are serialized (.cargo/config.toml sets RUST_TEST_THREADS
-    // to 1), so nothing else reads the environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path);
     cx.update_window(handle.into(), |_, window, cx| {
@@ -1147,18 +1019,7 @@ async fn native_and_context_menus_agree_on_shared_commands(cx: &mut TestAppConte
     write_png(&first, [30, 60, 90, 255]);
     write_png(&dir.join("b.png"), [90, 60, 30, 255]);
 
-    // SAFETY: set before any state reads the config dir, like every other test
-    // in this file; they must not run in parallel.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, first);
     cx.update_window(handle.into(), |_, window, cx| {

@@ -1,24 +1,11 @@
 //! Choosing window-size percentages must reach the applied preferences and
 //! respect the min/max bound.
 
-use std::path::PathBuf;
+mod common;
+use common::{init_app, temp_dir};
 
 use gpui::TestAppContext;
 use picviewer::app_state::AppState;
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-window-size-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
 
 fn settings(cx: &mut TestAppContext) -> (i32, i32) {
     cx.update(|cx| {
@@ -33,18 +20,7 @@ fn settings(cx: &mut TestAppContext) -> (i32, i32) {
 #[gpui::test]
 async fn chosen_window_sizes_are_applied_and_keep_min_below_max(cx: &mut TestAppContext) {
     let dir = temp_dir("apply");
-    // SAFETY: this test binary runs a single test, so nothing else reads the
-    // environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let view = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);

@@ -1,25 +1,12 @@
 //! Typing into the export dialog must reach the value used for encoding.
 
-use std::path::PathBuf;
+mod common;
+use common::{init_app, temp_dir};
 
 use gpui::TestAppContext;
 use gpui_kit::AppContext;
 use image::{ImageBuffer, Rgba};
 use picviewer::app_state::AppState;
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "picviewer-export-edit-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
 
 #[gpui::test]
 async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext) {
@@ -29,18 +16,7 @@ async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext)
         .save(&image_path)
         .unwrap();
 
-    // SAFETY: this test binary runs a single test, so nothing else reads the
-    // environment while it is being mutated.
-    unsafe {
-        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
-    }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        picviewer::load_fonts(cx);
-        picviewer::app_state::init(cx);
-        picviewer::windows::register_global_actions(cx);
-        picviewer::windows::rebind_keys(cx);
-    });
+    init_app(cx, &dir);
 
     let document =
         picviewer::image_document::ImageDocument::load(&image_path).expect("load the source image");
