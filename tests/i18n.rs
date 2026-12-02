@@ -154,6 +154,34 @@ fn fully_translated_catalogues_cover_the_source_catalogue() {
     }
 }
 
+/// The ten maintained catalogues mirror the source catalogue exactly: every
+/// string it has, and nothing else.
+///
+/// The "nothing else" half matters: a renamed UI string leaves the old key
+/// behind in the other catalogues unless someone cleans every file by hand.
+/// `Location:` was renamed to `Folder:` on 2026-11-07 and survived in 24
+/// catalogues because only the coverage half was checked here.
+#[test]
+fn fully_translated_catalogues_carry_no_extra_strings() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let reference = read_catalog(manifest, "zh_Hans");
+    for code in FULLY_TRANSLATED {
+        let catalog = read_catalog(manifest, code);
+        let mut extra: Vec<&str> = catalog
+            .keys()
+            .filter(|key| !reference.contains_key(*key))
+            .map(String::as_str)
+            .collect();
+        extra.sort_unstable();
+        assert!(
+            extra.is_empty(),
+            "{code}.json carries {} strings the source catalogue does not have \
+             (renamed or removed UI strings): {extra:#?}",
+            extra.len()
+        );
+    }
+}
+
 #[test]
 fn every_offered_language_has_a_non_empty_catalogue() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -168,7 +196,6 @@ fn every_offered_language_has_a_non_empty_catalogue() {
         );
     }
 }
-
 #[test]
 fn ui_strings_have_simplified_chinese_translations() {
     let catalog: HashMap<String, String> =
