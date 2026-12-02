@@ -1244,6 +1244,32 @@ fn source_space_is_preserved_for_rgb_and_untagged_files() {
 }
 
 #[test]
+fn source_redecode_policy_follows_the_profile_and_working_space() {
+    // Grayscale/CMYK profiles cannot describe the RGB bytes a decode produced.
+    let mut gray = vec![0u8; 132];
+    gray[0..4].copy_from_slice(&132u32.to_be_bytes());
+    gray[16..20].copy_from_slice(b"GRAY");
+    for working_is_srgb in [true, false] {
+        assert!(
+            !super::load::source_redecode_worthwhile(Some(&gray), working_is_srgb),
+            "a non-RGB profile must never be re-encoded as RGB"
+        );
+    }
+
+    // An sRGB/untagged source is already in the working space on
+    // Windows/Linux, so a second decode would only cost time; on macOS the
+    // working space is P3 and the extra decode is what keeps sRGB values.
+    assert!(
+        !super::load::source_redecode_worthwhile(None, true),
+        "an untagged file needs no second decode when the working space is sRGB"
+    );
+    assert!(
+        super::load::source_redecode_worthwhile(None, false),
+        "a P3 working space must re-decode untagged files to keep their values"
+    );
+}
+
+#[test]
 fn non_rgb_profiles_do_not_enter_the_pipeline() {
     // Only the header is needed: the RGB guard runs before qcms parses the
     // profile, so this pins the decision regardless of what the rest contains.

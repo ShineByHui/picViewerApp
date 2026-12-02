@@ -14,15 +14,12 @@ pub type ExportCompletion = Box<dyn FnOnce(&mut App, &std::path::Path)>;
 /// destructive for a wide-gamut source: everything outside the working space
 /// was already clipped during decode, so no choice of tag brings it back.
 ///
-/// A still image whose file carries an RGB profile is re-decoded without the
-/// ICC transform and the rotation is replayed, so the encoded values match the
-/// source and travel with the source profile. That includes sRGB and untagged
-/// files: on macOS the working space is P3, so exporting the working-space
-/// pixels would silently turn an sRGB file into a P3 one. Everything else falls
-/// back to the working space: grayscale/CMYK profiles (the decode already
-/// produced RGB, so the old profile no longer describes the bytes), animated
-/// images (replaying every frame costs more than the export itself), in-memory
-/// sources and any decode failure.
+/// A still image whose encoding can be preserved is re-decoded untouched and
+/// rotated (the policy lives in `image_document::load_preserved_source`), so
+/// the encoded values match the source and travel with its own profile.
+/// Everything else falls back to the working space: animated images (replaying
+/// every frame costs more than the export itself), in-memory sources and any
+/// decode failure.
 fn export_pixels(
     document: &ImageDocument,
     frame: usize,
@@ -45,8 +42,8 @@ fn export_pixels(
     Ok((rgba, crate::image_document::working_space_icc()))
 }
 
-/// Re-decode `path` untouched and replay the rotation, returning the encoded
-/// values together with the profile that describes them.
+/// Re-decode `path` untouched, replay the rotation and scale, returning the
+/// encoded values together with the profile that describes them.
 ///
 /// `None` means there is nothing to preserve; the caller keeps the
 /// working-space pixels it already has.
@@ -55,23 +52,7 @@ fn source_space_pixels(
     rotation: u16,
     scale_percent: u32,
 ) -> Option<(image::RgbaImage, Option<Vec<u8>>)> {
-    let icc = crate::image_document::embedded_profile(path);
-    // Grayscale/CMYK sources are decoded into RGB, so their profile no longer
-    // describes the bytes; nothing about the source encoding can be kept.
-    if !crate::image_document::can_preserve_source_space(icc.as_deref()) {
-        return None;
-    }
-    // An sRGB or untagged file only needs the extra decode when the working
-    // space is wider than sRGB (macOS). Elsewhere the working-space pixels
-    // already are the source values, and re-decoding would only cost time.
-    let source_is_srgb = icc
-        .as_deref()
-        .is_none_or(crate::image_document::is_srgb_profile);
-    if source_is_srgb && crate::image_document::working_profile().name == "sRGB" {
-        return None;
-    }
-    let document = ImageDocument::load_source_space(path).ok()?;
-    let document = document.rotated(rotation).ok()?;
+    let (document, icc) = crate::image_document::load_preserved_source(path, rotation)?;
     let rgba = document.frame_rgba(0)?;
     Some((crate::exporter::scale_rgba(&rgba, scale_percent), icc))
 }

@@ -74,6 +74,46 @@ fn apply_color_plan(frames: &mut [DecodedFrame], plan: &ColorPlan) -> Result<(),
     }
 }
 
+/// Whether a write-back path should spend a second decode to keep the file's
+/// own encoding.
+///
+/// Split from [`load_preserved_source`] so the policy can be tested without a
+/// file. Grayscale/CMYK profiles cannot describe the RGB bytes a decode
+/// produced, so they are never preserved; an sRGB or untagged source only
+/// needs the extra decode when the working space is wider than sRGB (macOS),
+/// because elsewhere the working-space pixels already are the source values.
+pub(super) fn source_redecode_worthwhile(icc: Option<&[u8]>, working_is_srgb: bool) -> bool {
+    if !can_preserve_source_space(icc) {
+        return false;
+    }
+    !(icc.is_none_or(is_srgb_profile) && working_is_srgb)
+}
+
+/// Re-decode `path` untouched, with `rotation` replayed, for write-back paths
+/// (Save Image As and the crop overwrite).
+///
+/// The viewer stores pixels in the window working space, so saving them
+/// directly would retag the file and, on a wide-gamut source, permanently clip
+/// everything outside that space. The returned document keeps the file's own
+/// encoding; the second value is the ICC profile that describes it.
+///
+/// `None` means there is nothing to preserve and the caller should keep the
+/// working-space pixels it already has. That covers grayscale/CMYK sources,
+/// sRGB/untagged files when the working space is also sRGB (a second decode
+/// would only cost time), and any decode or rotation failure.
+pub fn load_preserved_source(
+    path: &Path,
+    rotation: u16,
+) -> Option<(ImageDocument, Option<Vec<u8>>)> {
+    let icc = embedded_profile(path);
+    if !source_redecode_worthwhile(icc.as_deref(), working_profile().name == "sRGB") {
+        return None;
+    }
+    let document = ImageDocument::load_source_space(path).ok()?;
+    let document = document.rotated(rotation).ok()?;
+    Some((document, icc))
+}
+
 impl ImageDocument {
     /// Decode an image while ignoring its embedded profile.
     pub fn load(path: &Path) -> Result<Self, ImageError> {

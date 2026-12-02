@@ -56,6 +56,7 @@ pub(crate) use animation_scan::*;
 pub use detect::{SUPPORTED_EXTENSIONS, format_mime, is_image_path, sniff_image};
 pub(crate) use detect::{is_avif, is_heic, is_jp2, is_jxl, is_svg, special_mime};
 pub(crate) use foreign::*;
+pub use load::load_preserved_source;
 pub use meta::{ImageMeta, embedded_profile};
 pub use photo::{PhotoMeta, Rational, SignedRational};
 pub use proxy::set_proxy_budget_override;
