@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "7.2.58"
+version = "7.2.59"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
@@ -41,7 +41,6 @@ image = "0.25"
 # re-export gpui-pre used to provide went private in 0.3.12.
 anyhow = "1"
 chrono = "0.4"
-mime_guess = "2"
 raw-window-handle = "0.6"
 smallvec = "1"
 futures = "0.3"

@@ -364,9 +364,6 @@ impl gpui_kit::Render for PromptDialog {
     }
 }
 
-#[allow(dead_code)]
-fn _app(_: &mut gpui_kit::App) {}
-
 /// Text on the clipboard, folded onto one line.
 ///
 /// A URL is a single line, but copied links often arrive wrapped: strip the
