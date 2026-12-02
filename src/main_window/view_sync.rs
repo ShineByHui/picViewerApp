@@ -11,7 +11,12 @@
 //! local: only the window the user is driving defines the shared framing, so a
 //! partner with less room to pan never pulls the source back.
 
-use super::*;
+use super::MainWindow;
+use crate::app_state;
+use crate::app_state::AppState;
+use crate::viewport::ViewState;
+use gpui_kit::Context;
+use std::path::{Path, PathBuf};
 
 /// The transform shared between windows.
 #[derive(Clone, Copy, PartialEq)]

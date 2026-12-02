@@ -8,10 +8,17 @@ use std::{path::Path, rc::Rc, sync::Arc, time::SystemTime};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 
-use super::*;
+use super::{
+    InteractiveElement, IntoElement, MainWindow, ParentElement, RenderSettings, Styled,
+    perceived_brightness,
+};
 use crate::histogram::{self, Histogram};
 use crate::image_document::{DocumentOrigin, ImageDocument, ImageMeta, PhotoMeta};
 use crate::ui::format::format_bytes;
+use gpui_kit::{
+    AnyElement, Context, MouseButton, MouseDownEvent, ScrollEvent, SharedString, Window, div, px,
+    rgb,
+};
 
 /// Inspector width in logical pixels, matching Picview's panel.
 pub(super) const INSPECTOR_WIDTH: f32 = 236.;

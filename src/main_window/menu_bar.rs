@@ -6,7 +6,17 @@
 //! natively on macOS, so the Windows and Linux builds draw the same tree here
 //! and honour the same setting.
 
-use super::*;
+use super::{
+    InteractiveElement, IntoElement, MainWindow, ParentElement, StatefulInteractiveElement, Styled,
+};
+use crate::app_state;
+use crate::app_state::CommandState;
+use crate::theme::Palette;
+use crate::ui::menu::MenuEntry;
+use gpui_kit::{
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, Pixels, Point, div, px, rgb,
+};
+use std::rc::Rc;
 
 /// Height of the menu bar strip, including its bottom border.
 pub const MENU_BAR_HEIGHT: f32 = 26.;
@@ -250,6 +260,7 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn cached_state(commands: CommandState, language: &str) -> MenuBarState {
         MenuBarState {

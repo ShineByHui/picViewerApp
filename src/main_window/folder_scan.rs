@@ -1,7 +1,11 @@
 //! Background folder scanning and the navigation state derived from it.
 
-use super::*;
-use crate::folder::FolderReadError;
+use super::{FolderScanKey, MainWindow};
+use crate::app_state;
+use crate::folder::{Folder, FolderReadError};
+use gpui_kit::{Context, Priority};
+use std::path::Path;
+use std::time::Instant;
 
 /// Result of a folder-scan task. Reusing the installed folder skips the walk
 /// when the directory mtime has not changed since the previous scan.

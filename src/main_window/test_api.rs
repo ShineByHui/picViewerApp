@@ -4,7 +4,11 @@
 //! through these instead of widening the production API or reaching into
 //! controller internals. The module is not compiled into release builds.
 
-use super::*;
+use super::{MainWindow, viewer_size};
+use crate::app_state;
+use crate::folder::Folder;
+use crate::image_document::ImageDocument;
+use gpui_kit::{Context, Window};
 
 impl MainWindow {
     /// Keep the snapshot harness from modifying the user's recent-files list.

@@ -7,7 +7,20 @@
 //! frames start from the display-sized copy the playback pipeline already
 //! keeps, and the full-resolution frame is never uploaded to the atlas for it.
 
-use super::*;
+use super::{
+    DragState, InteractiveElement, IntoElement, MainWindow, OverlayInsets, ParentElement,
+    RenderSettings, Styled, StyledImage, TextureSlot, viewer_size,
+};
+use crate::app_state;
+use crate::frame_bridge::gpu;
+use gpui_kit::{
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
+    Priority, RenderImage, Size, Task, Window, div, img, px, rgb,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Longest edge of the thumbnail in logical pixels (Picview's size).
 const NAV_MAX_EDGE: f32 = 100.0;

@@ -1,4 +1,11 @@
-use super::*;
+use super::{MainWindow, ResampleKey, SlideshowController, TextureSlot, release_images};
+use crate::app_state;
+use crate::frame_bridge::{GpuFrame, gpu, gpu_all};
+use crate::image_document::ImageDocument;
+use gpui_kit::{Context, Priority, RenderImage, Task};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

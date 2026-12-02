@@ -1,6 +1,9 @@
 //! Folder navigation: previous/next/first/last/random.
 
-use super::*;
+use super::MainWindow;
+use crate::app_state;
+use crate::folder::Folder;
+use gpui_kit::Context;
 
 impl MainWindow {
     /// Move the folder cursor and open the neighbouring file. Returns false

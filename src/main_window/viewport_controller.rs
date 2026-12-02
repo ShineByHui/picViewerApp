@@ -1,4 +1,8 @@
-use super::*;
+use super::{DragState, MainWindow, viewer_size};
+use crate::settings::Settings;
+use crate::viewport::ViewState;
+use crate::{app_state, viewport};
+use gpui_kit::{Context, Window};
 
 /// Viewport transform, drag state and hit-testing for one window.
 #[derive(Default)]

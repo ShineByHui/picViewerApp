@@ -1,8 +1,15 @@
 //! Proxy upgrade/downgrade when the zoom crosses the proxy's useful range.
 
 use super::document_controller::Prescaled;
-use super::*;
+
+use super::{MainWindow, ProxyMigration, release_document_images};
 use crate::document_cache::CachePin;
+use crate::errors::ImageError;
+use crate::frame_bridge::gpu;
+use crate::image_document::ImageDocument;
+use gpui_kit::{Context, Priority};
+use std::path::Path;
+use std::time::Instant;
 
 impl MainWindow {
     /// Replace the proxy kept for zoom-out and keep global memory accounting

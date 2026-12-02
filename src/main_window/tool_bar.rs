@@ -4,10 +4,22 @@
 //! menu. Picview's crop and contact sheet buttons are omitted — this app has
 //! no such features; its filmstrip button is the sidebar toggle.
 
-use super::*;
+use gpui_kit::{
+    AnyElement, AppContext, Context, KeyDownEvent, MouseButton, MouseDownEvent, ScrollEvent,
+    SharedString, Window, div, px, rgb,
+};
+
+use super::{
+    InteractiveElement, IntoElement, MainWindow, OverlayInsets, ParentElement, RenderSettings,
+    StatefulInteractiveElement, Styled,
+};
+use crate::actions::{
+    Crop, Mirror, MoveToTrash, NextFile, PreviousFile, ResetZoom, RotateRight, ShowFileInfo,
+    ToggleSidebar, ZoomIn, ZoomOut,
+};
 use crate::theme::lucide;
 use crate::ui::numeric::{NumericKey, clipboard_number};
-use gpui_kit::KeyDownEvent;
+use crate::{app_state, viewport};
 
 pub(super) const BAR_HEIGHT: f32 = 40.;
 pub(super) const BAR_MARGIN: f32 = 12.;

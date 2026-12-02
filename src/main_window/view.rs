@@ -6,7 +6,22 @@
 //! read and leaves the platform calls in one place.
 
 use super::drag_out::can_drag_out;
-use super::*;
+
+use super::{
+    DragState, InteractiveElement, IntoElement, MainWindow, OverlayInsets, ParentElement,
+    RenderSettings, Styled, StyledImage, menu_bar, perceived_brightness, self_focus, viewer_size,
+};
+use crate::actions::{ToggleAlwaysOnTop, ToggleFullScreen, ToggleSlideshow};
+use crate::app_state;
+use crate::errors::ImageErrorKind;
+use crate::theme::Palette;
+use crate::ui::menu;
+use crate::ui::menu::{MenuClose, MenuHover, MenuSelect};
+use gpui_kit::{
+    AnyElement, Context, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, PinchEvent, ScrollEvent, Window, div, img, px, rgb,
+};
+use std::rc::Rc;
 
 /// One-shot diagnostics: whether the drag source was ever attached, so a
 /// user reporting "dragging does nothing" only needs one run to see where it
@@ -654,6 +669,7 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::main_window::{INSPECTOR_WIDTH, SIDEBAR_WIDTH, tool_bar};
 
     #[test]
     fn overlay_insets_reserve_only_visible_panels() {

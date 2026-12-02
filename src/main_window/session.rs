@@ -1,5 +1,11 @@
-use super::*;
-use crate::image_document::DocumentOrigin;
+use super::{DeletedFile, FolderScanKey};
+use crate::errors::ImageError;
+use crate::folder::Folder;
+use crate::image_document::{DocumentOrigin, ImageDocument, ImageTransform};
+use gpui_kit::{SharedString, Task};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Where a file/memory load is in its decode → prescale → install pipeline.
 ///

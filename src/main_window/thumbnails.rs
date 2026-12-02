@@ -5,7 +5,11 @@
 //! differs: the sidebar mirrors a live directory listing and drops tiles whose
 //! file vanished, while the guide page shows history and keeps the last tile.
 
-use super::*;
+use super::{MainWindow, release_images};
+use crate::image_document::ColorSpaceMode;
+use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache, decode_cover};
+use gpui_kit::{Context, Priority};
+use std::time::{Duration, Instant};
 
 /// How often cached tiles are re-checked against the filesystem. Between ticks
 /// (and while the window is inactive) a cache hit needs no `stat`, so the

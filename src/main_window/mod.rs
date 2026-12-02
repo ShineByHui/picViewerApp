@@ -5,22 +5,18 @@
 //! window chrome live in the controllers declared below.
 
 use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{
-    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point, Priority, RenderImage,
-    ScrollDelta, ScrollEvent, SharedString, Size, Task, Window, div, img, prelude::*, px, rgb,
-    size,
+    Context, FocusHandle, Pixels, Point, Priority, RenderImage, ScrollDelta, ScrollEvent,
+    SharedString, Size, Window, prelude::*, px, size,
 };
 
-use crate::frame_bridge::{GpuFrame, gpu, gpu_all};
+use crate::frame_bridge::gpu_all;
 
 mod actions;
 mod animation;
@@ -69,21 +65,16 @@ use thumbnails::*;
 use view_sync::*;
 use viewport_controller::*;
 
-use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache, decode_cover};
+use crate::thumbnail_cache::ThumbOwner;
 
 use crate::{
-    actions::*,
     app_state::{self, AppState, CommandState},
-    errors::{FileOpErrorKind, ImageError, ImageErrorKind},
+    errors::FileOpErrorKind,
     folder::Folder,
-    image_document::{ColorSpaceMode, ImageDocument, ImageMeta, ImageTransform},
+    image_document::{ColorSpaceMode, ImageDocument, ImageMeta},
     settings::Settings,
-    theme::Palette,
-    ui::{
-        menu::{self, MenuClose, MenuEntry, MenuHover, MenuSelect},
-        numeric::NumericEdit,
-    },
-    viewport::{self, ViewState},
+    ui::{menu::MenuEntry, numeric::NumericEdit},
+    viewport,
 };
 
 /// A slideshow interval only starts once the current image is on screen, so a

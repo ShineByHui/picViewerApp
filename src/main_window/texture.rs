@@ -1,6 +1,8 @@
 //! Single-texture ownership for installed display textures.
 
-use super::*;
+use super::{MainWindow, release_images};
+use gpui_kit::{Context, RenderImage};
+use std::sync::Arc;
 
 /// One texture currently installed in the window's sprite atlas.
 ///

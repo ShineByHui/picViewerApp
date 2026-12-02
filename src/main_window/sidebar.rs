@@ -5,7 +5,23 @@
 //! exactly like Picview. Toggled from the quick bar, the View menu and
 //! Settings (`sidebarenabled`).
 
-use super::*;
+use super::{
+    InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
+    StatefulInteractiveElement, Styled, StyledImage, color_mode, perceived_brightness,
+    release_images, revalidation_due,
+};
+use crate::app_state::AppState;
+use crate::folder::Folder;
+use crate::image_document::ColorSpaceMode;
+use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
+use gpui_kit::{
+    AnyElement, AppContext, Context, MouseButton, MouseDownEvent, ObjectFit, Priority, ScrollEvent,
+    SharedString, Task, Window, div, img, px, rgb,
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub(super) const SIDEBAR_WIDTH: f32 = 64.;
 /// Square thumbnails, like Picview's filmstrip tiles.
@@ -664,6 +680,7 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::main_window::REVALIDATE_INTERVAL;
 
     #[test]
     fn mix_blends_channels_and_clamps() {

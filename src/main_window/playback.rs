@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    BACKGROUND_POLL_MS, MIN_SLIDE_DISPLAY_MS, MainWindow, SLIDESHOW_LOAD_POLL_MS,
+    SLIDESHOW_LOAD_WAIT_MS,
+};
+use crate::app_state;
+use gpui_kit::{Context, Task};
+use std::time::{Duration, Instant};
 
 /// Animation playback and slideshow state.
 pub(super) struct SlideshowController {
