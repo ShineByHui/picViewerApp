@@ -22,12 +22,17 @@ use gpui_kit::{
     Div, ExternalDragPayload, FileDragPaths, Render, Stateful, StatefulInteractiveElement,
 };
 
-/// Size of the badge that follows the pointer. Kept close to the glyph size so
-/// the badge does not read as a mostly-transparent plate.
+/// Size of the plate the badge draws. The glyph inside is deliberately larger
+/// (80 px): it then optically fills the plate instead of floating in it. Change
+/// one without the other and the badge reads as a glyph on a pane — 7.2.41…
+/// 7.2.43 settled on these two numbers after three attempts.
 const PREVIEW_SIZE: f32 = 76.0;
 
 /// Value carried by the in-window drag. The external payload is derived from
 /// it when the pointer leaves the window.
+///
+/// The path is cloned once per element build (see [`MainWindow::attach_image_drag`]):
+/// `on_drag` takes its value by move, so it cannot be borrowed from the session.
 pub(super) struct DraggedImage {
     path: PathBuf,
 }
@@ -48,6 +53,11 @@ impl Render for DragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let hidden = self.hidden;
         let offset = self.offset;
+        // The root stays 0×0 and the badge is positioned inside it. GPUI anchors
+        // the preview at `mouse - offset`, so a root of the badge's own size
+        // would put its top-left corner on that point and the badge would trail
+        // the pointer by the drag offset. The negative child offsets are what
+        // centre it; "tidying" the root into a sized element moves the badge.
         div().w(px(0.)).h(px(0.)).when(!hidden, |element| {
             // Centred on the cursor. This is the placement that reads correctly
             // on screen; shifting towards the pointer's lower right (the way
@@ -108,6 +118,12 @@ impl MainWindow {
     /// from the clipboard, a URL or a crop preview: there is no file to hand to
     /// another application, and a badge that never becomes a drop would only
     /// promise a gesture the backend silently ignores.
+    ///
+    /// The path is cloned here, once per element build. `on_drag` takes its
+    /// payload by move, so an owned copy is unavoidable; avoiding the allocation
+    /// would mean the session handing out an `Arc<Path>`, which is more
+    /// machinery than one `PathBuf` per rendered frame is worth. The build only
+    /// happens while the whole image fits — see `can_drag_out`.
     pub(super) fn attach_image_drag(&self, element: Stateful<Div>) -> Stateful<Div> {
         if !crate::platform::current().supports_file_drag_out() {
             return element;
