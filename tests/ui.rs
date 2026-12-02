@@ -55,6 +55,75 @@ fn menu_state(entries: &[(String, bool)], label: &str) -> Option<bool> {
         .map(|(_, enabled)| *enabled)
 }
 
+/// One command as presented by a menu surface, keyed by its action name.
+#[derive(Debug, PartialEq)]
+struct MenuCommand {
+    label: String,
+    enabled: bool,
+    checked: bool,
+}
+
+fn action_key(action: &dyn gpui_kit::Action) -> String {
+    action
+        .name()
+        .rsplit("::")
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn remember_native_commands(
+    items: &[gpui_kit::MenuItem],
+    out: &mut std::collections::HashMap<String, MenuCommand>,
+) {
+    for item in items {
+        match item {
+            gpui_kit::MenuItem::Action {
+                name,
+                action,
+                checked,
+                disabled,
+                ..
+            } => {
+                out.insert(
+                    action_key(action.as_ref()),
+                    MenuCommand {
+                        label: name.to_string(),
+                        enabled: !*disabled,
+                        checked: *checked,
+                    },
+                );
+            }
+            gpui_kit::MenuItem::Submenu(menu) => remember_native_commands(&menu.items, out),
+            _ => {}
+        }
+    }
+}
+
+fn remember_context_commands(
+    entries: &[MenuEntry],
+    out: &mut std::collections::HashMap<String, MenuCommand>,
+) {
+    for entry in entries {
+        if entry.separator {
+            continue;
+        }
+        if let Some(action) = &entry.action {
+            out.insert(
+                action_key(action.as_ref()),
+                MenuCommand {
+                    label: entry.label.to_string(),
+                    enabled: entry.enabled,
+                    checked: entry.checked,
+                },
+            );
+        }
+        if let Some(submenu) = &entry.submenu {
+            remember_context_commands(submenu, out);
+        }
+    }
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "picviewer-ui-{tag}-{}-{}",
@@ -1064,6 +1133,114 @@ async fn a_nudge_after_undo_starts_a_new_step_and_drops_redo(cx: &mut TestAppCon
         initial,
         "the nudge after undo is its own history step"
     );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The native menu bar and the right-click menu are maintained separately.
+/// A command offered by both must present the same label, enablement and
+/// check state; otherwise the two surfaces disagree about what can be done.
+#[gpui::test]
+async fn native_and_context_menus_agree_on_shared_commands(cx: &mut TestAppContext) {
+    let dir = temp_dir("menu-drift");
+    let first = dir.join("a.png");
+    write_png(&first, [30, 60, 90, 255]);
+    write_png(&dir.join("b.png"), [90, 60, 30, 255]);
+
+    // SAFETY: set before any state reads the config dir, like every other test
+    // in this file; they must not run in parallel.
+    unsafe {
+        std::env::set_var("PICVIEWER_CONFIG_DIR", dir.join("config"));
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        picviewer::load_fonts(cx);
+        picviewer::app_state::init(cx);
+        picviewer::windows::register_global_actions(cx);
+        picviewer::windows::rebind_keys(cx);
+    });
+
+    let (handle, view) = open_window(cx, first);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
+
+    let native = cx.update(|cx| {
+        let mut out = std::collections::HashMap::new();
+        for menu in picviewer::app_menu::build(cx) {
+            remember_native_commands(&menu.items, &mut out);
+        }
+        out
+    });
+    let context = cx.update(|cx| {
+        view.update(cx, |main, cx| {
+            let mut out = std::collections::HashMap::new();
+            remember_context_commands(&main.preview_context_menu_entries(cx), &mut out);
+            out
+        })
+    });
+
+    let mut drift = Vec::new();
+    for (action, native_command) in &native {
+        if let Some(context_command) = context.get(action)
+            && native_command != context_command
+        {
+            drift.push(format!(
+                "{action}: native = {native_command:?}, context = {context_command:?}"
+            ));
+        }
+    }
+    assert!(drift.is_empty(), "menu drift:\n{}", drift.join("\n"));
+
+    // Commands both surfaces must offer. Native-only entries (Reload,
+    // Copy/Paste, window management, the macOS app menu) are out of scope.
+    const SHARED: &[&str] = &[
+        "Open",
+        "OpenUrl",
+        "SaveImageAs",
+        "ShowFileInfo",
+        "OpenContainingFolder",
+        "Rename",
+        "MoveToTrash",
+        "ZoomIn",
+        "ZoomOut",
+        "ResetZoom",
+        "OriginalSize",
+        "Crop",
+        "RotateRight",
+        "RotateLeft",
+        "Mirror",
+        "Flip",
+        "ToggleAlwaysOnTop",
+        "ToggleSyncView",
+        "ToggleSidebar",
+        "NextFile",
+        "PreviousFile",
+        "SaveFrameAs",
+        "Pause",
+        "NextFrame",
+        "DecreaseSpeed",
+        "ResetSpeed",
+        "IncreaseSpeed",
+        "ToggleSlideshow",
+        "Settings",
+        "About",
+        "Welcome",
+        "OpenLogFolder",
+    ];
+    for action in SHARED {
+        assert!(
+            native.contains_key(*action),
+            "the native menu is missing {action}"
+        );
+        assert!(
+            context.contains_key(*action),
+            "the context menu is missing {action}"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(dir);
 }
