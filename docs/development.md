@@ -28,13 +28,19 @@ cargo run --offline -- --about
 ### 平台
 
 - macOS、Windows：完整支持。
-- Linux：**只支持 Wayland 会话**。`gpui-kit` 在 `Cargo.toml` 里设了 `default-features = false`，
-  其中 `x11` 是刻意关闭的——Ubuntu 26.04 的 GNOME 已不再提供 X11 会话，为它链接
-  `libxkbcommon-x11` 是死重量。代价是在 X11 会话下启动**不会创建窗口，也不报错**；
-  遇到「双击没反应」先确认 `echo $XDG_SESSION_TYPE` 是 `wayland`。
+- Linux：Wayland 与 X11 两种会话都支持，一份构建覆盖两者。X11 后端由本项目自己的 `x11`
+  feature 打开（内部转发到 `gpui-pre-platform/x11`），**不要**改成 `gpui-kit/x11`——后者还会
+  拉 `gpui-fast-platform`，镜像上没有这个包，打开会解析失败。GPUI 的后端选择是纯环境判定：
+  `WAYLAND_DISPLAY` 有值走 Wayland，否则 `DISPLAY` 有值走 X11，两者都没有才落 headless。
+  - Wayland 会话：原生后端，拖出可用，置顶无解（没有对应协议）。
+  - X11（含只有 XWayland 的会话，例如 `env -u WAYLAND_DISPLAY ./picViewerApp`）：能开窗口、
+    置顶可用（EWMH `_NET_WM_STATE_ABOVE`，`libX11.so.6` 运行时 `dlopen`，构建期不链接），
+    但没有拖出。
+  - 两者都没有（例如纯 ssh）：落到 headless——进程活着、没有窗口、也不报错。遇到「双击没
+    反应」先看 `echo $XDG_SESSION_TYPE` 与 `WAYLAND_DISPLAY`/`DISPLAY`。
 - 同一个 `default-features = false` 还关掉了 `component` 与 `assets`：前者是通用组件库，
   与本项目在 `src/ui/widgets.rs` 里自绘的 macOS 风格控件路线冲突；后者与本项目已有的
-  字体加载、SVG 渲染重复。改动这一行前先看这三条理由，不要把默认特性加回来。
+  字体加载、SVG 渲染重复。改动这一行前先看这两条理由，不要把默认特性加回来。
 
 需要观察性能时设置 `PICVIEWER_LOG=debug`，会打印目录扫描、preload probe、解码和重采样的耗时。
 排查内存时同样开 `debug`：每次装图、停止幻灯片都会输出一行 `cache [...]` 快照

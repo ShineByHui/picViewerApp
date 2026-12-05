@@ -272,6 +272,11 @@ pub trait DesktopShell: Send + Sync {
     /// UI layer on platforms where the active-window lookup is not specific
     /// enough (macOS uses it to address the window whose button was clicked).
     /// Platforms that cannot use it keep addressing their active window.
+    ///
+    /// Linux keeps the no-op default: Wayland has no always-on-top protocol
+    /// (`zwlr_layer_shell_v1` is a window-creation kind and Mutter does not
+    /// implement it) and the X11 backend is not compiled in, so there is no
+    /// session left that could honour the request.
     fn set_always_on_top(&self, _window_token: Option<usize>, _on_top: bool) {}
 
     /// What a double-click on the self-drawn title bar should do. macOS lets

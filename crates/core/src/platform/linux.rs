@@ -2,6 +2,7 @@
 //! (`trash` crate, which also handles mount points and restore) and xdg-open.
 
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -97,84 +98,157 @@ impl OpenWithService for LinuxPlatform {
         super::linux_open_with::open_with(path, app)
     }
 }
-impl DesktopShell for LinuxPlatform {
-    /// The Wayland backend implements `start_external_drag` with
-    /// `wl_data_source`. The X11 backend has no implementation, but it is not
-    /// compiled in either (`x11` is disabled on `gpui-kit`), so an X11 session
-    /// gets no window at all rather than a broken drag.
-    fn supports_file_drag_out(&self) -> bool {
-        true
+/// Which display server this process is attached to.
+///
+/// Mirrors GPUI's own backend selection (`select_backend` in gpui's Linux
+/// platform): Wayland as soon as `WAYLAND_DISPLAY` names a socket, X11 only
+/// when it does not and `DISPLAY` is set, headless otherwise. The two have to
+/// agree — GPUI decides from the same two variables whether a window exists at
+/// all, and the per-backend behaviour below follows from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Session {
+    Wayland,
+    X11,
+    Headless,
+}
+
+impl Session {
+    fn current() -> Self {
+        Self::from_env(
+            std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+            std::env::var_os("DISPLAY").as_deref(),
+        )
     }
-    fn set_always_on_top(&self, _window_token: Option<usize>, on_top: bool) {
-        // Wayland has no portable always-on-top protocol; the EWMH request
-        // below only applies to X11 sessions.
-        if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
-            return;
+
+    fn from_env(wayland: Option<&OsStr>, display: Option<&OsStr>) -> Self {
+        let is_set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
+        match (is_set(wayland), is_set(display)) {
+            (true, _) => Self::Wayland,
+            (false, true) => Self::X11,
+            (false, false) => Self::Headless,
         }
-        x11_set_always_on_top(on_top);
+    }
+}
+
+impl DesktopShell for LinuxPlatform {
+    /// Only the Wayland backend implements `start_external_drag`
+    /// (`wl_data_source`). The X11 backend has no implementation, so offering a
+    /// drag source there leaves the badge chasing the pointer while the drop
+    /// does nothing — worse than hiding the gesture.
+    fn supports_file_drag_out(&self) -> bool {
+        Session::current() == Session::Wayland
+    }
+
+    /// Wayland has no always-on-top request; EWMH reaches X11 windows only, so
+    /// this is a no-op whenever the process is not an X11 client.
+    fn set_always_on_top(&self, _window_token: Option<usize>, on_top: bool) {
+        if Session::current() == Session::X11 {
+            x11_set_always_on_top(on_top);
+        }
     }
 }
 
 /// Ask the window manager to keep the focused window above normal windows
 /// (`_NET_WM_STATE_ABOVE`), the same request `wmctrl -r :ACTIVE: -b add,above`
-/// sends. The caller runs while our window is active, so `XGetInputFocus`
-/// names it.
+/// sends. Our window is the active one when the button is clicked, so
+/// `XGetInputFocus` names it.
+///
+/// `libX11` is resolved with `dlopen` instead of `#[link(name = "X11")]`:
+/// linking it at build time makes every Linux build depend on the X11
+/// development package (`libX11.so`), which a Wayland-only machine does not
+/// have — that is exactly what used to break the link step. `libX11.so.6`
+/// ships with every X server, so the symbols are looked up on demand.
 fn x11_set_always_on_top(on_top: bool) {
-    use std::ffi::c_void;
-
-    #[link(name = "X11")]
-    unsafe extern "C" {
-        fn XOpenDisplay(name: *const i8) -> *mut c_void;
-        fn XCloseDisplay(display: *mut c_void) -> i32;
-        fn XDefaultRootWindow(display: *mut c_void) -> u64;
-        fn XInternAtom(display: *mut c_void, name: *const i8, only_if_exists: i32) -> u64;
-        fn XGetInputFocus(
-            display: *mut c_void,
-            focus_return: *mut u64,
-            revert_to_return: *mut i32,
-        ) -> i32;
-        fn XSendEvent(
-            display: *mut c_void,
-            window: u64,
-            propagate: i32,
-            event_mask: i64,
-            event: *mut XClientMessageEvent,
-        ) -> i32;
-        fn XFlush(display: *mut c_void) -> i32;
-    }
+    use std::ffi::{CStr, c_char, c_int, c_long, c_ulong, c_void};
 
     /// `XClientMessageEvent`; `data` is the `long l[5]` arm of the union.
     #[repr(C)]
     struct XClientMessageEvent {
-        kind: i32,
-        serial: u64,
-        send_event: i32,
+        kind: c_int,
+        serial: c_ulong,
+        send_event: c_int,
         display: *mut c_void,
-        window: u64,
-        message_type: u64,
-        format: i32,
-        data: [i64; 5],
+        window: c_ulong,
+        message_type: c_ulong,
+        format: c_int,
+        data: [c_long; 5],
     }
 
-    const CLIENT_MESSAGE: i32 = 33;
-    const NET_WM_STATE_ADD: i64 = 1;
-    const NET_WM_STATE_REMOVE: i64 = 0;
-    const SUBSTRUCTURE_NOTIFY_MASK: i64 = 1 << 19;
-    const SUBSTRUCTURE_REDIRECT_MASK: i64 = 1 << 20;
+    type XOpenDisplay = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    type XCloseDisplay = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type XDefaultRootWindow = unsafe extern "C" fn(*mut c_void) -> c_ulong;
+    type XInternAtom = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_ulong;
+    type XGetInputFocus = unsafe extern "C" fn(*mut c_void, *mut c_ulong, *mut c_int) -> c_int;
+    type XSendEvent = unsafe extern "C" fn(
+        *mut c_void,
+        c_ulong,
+        c_int,
+        c_long,
+        *mut XClientMessageEvent,
+    ) -> c_int;
+    type XFlush = unsafe extern "C" fn(*mut c_void) -> c_int;
 
-    // SAFETY: a short-lived connection to the running X server; every pointer
-    // comes from XOpenDisplay/XGetInputFocus and stays valid until XCloseDisplay.
+    /// SAFETY: `T` has to be the signature of the symbol named by `name`; every
+    /// call site below states the Xlib signature it expects.
+    unsafe fn symbol<T: Copy>(library: *mut c_void, name: &CStr) -> Option<T> {
+        // SAFETY: `library` is a live handle from `dlopen`.
+        let symbol = unsafe { libc::dlsym(library, name.as_ptr()) };
+        if symbol.is_null() {
+            return None;
+        }
+        // SAFETY: `symbol` points at the function `name` describes, and `T` is
+        // a pointer-sized function pointer type.
+        Some(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&symbol) })
+    }
+
+    const CLIENT_MESSAGE: c_int = 33;
+    const NET_WM_STATE_ADD: c_long = 1;
+    const NET_WM_STATE_REMOVE: c_long = 0;
+    const SUBSTRUCTURE_NOTIFY_MASK: c_long = 1 << 19;
+    const SUBSTRUCTURE_REDIRECT_MASK: c_long = 1 << 20;
+
+    // SAFETY: a short-lived connection to the running X server. Every entry
+    // point is checked for null before use, every pointer handed to Xlib comes
+    // from XOpenDisplay/XGetInputFocus and stays valid until XCloseDisplay, and
+    // the library handle outlives both.
     unsafe {
-        let display = XOpenDisplay(std::ptr::null());
-        if display.is_null() {
+        let library = libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_NOW);
+        if library.is_null() {
             return;
         }
-        let mut window: u64 = 0;
-        let mut revert_to: i32 = 0;
-        XGetInputFocus(display, &mut window, &mut revert_to);
+        let (
+            Some(open_display),
+            Some(close_display),
+            Some(root_window),
+            Some(intern_atom),
+            Some(get_input_focus),
+            Some(send_event),
+            Some(flush),
+        ) = (
+            symbol::<XOpenDisplay>(library, c"XOpenDisplay"),
+            symbol::<XCloseDisplay>(library, c"XCloseDisplay"),
+            symbol::<XDefaultRootWindow>(library, c"XDefaultRootWindow"),
+            symbol::<XInternAtom>(library, c"XInternAtom"),
+            symbol::<XGetInputFocus>(library, c"XGetInputFocus"),
+            symbol::<XSendEvent>(library, c"XSendEvent"),
+            symbol::<XFlush>(library, c"XFlush"),
+        )
+        else {
+            libc::dlclose(library);
+            return;
+        };
+
+        let display = open_display(std::ptr::null());
+        if display.is_null() {
+            libc::dlclose(library);
+            return;
+        }
+        let mut window: c_ulong = 0;
+        let mut revert_to: c_int = 0;
+        get_input_focus(display, &mut window, &mut revert_to);
         if window != 0 {
-            let wm_state = XInternAtom(display, c"_NET_WM_STATE".as_ptr(), 0);
-            let above = XInternAtom(display, c"_NET_WM_STATE_ABOVE".as_ptr(), 0);
+            let wm_state = intern_atom(display, c"_NET_WM_STATE".as_ptr(), 0);
+            let above = intern_atom(display, c"_NET_WM_STATE_ABOVE".as_ptr(), 0);
             if wm_state != 0 && above != 0 {
                 let mut event = XClientMessageEvent {
                     kind: CLIENT_MESSAGE,
@@ -190,25 +264,27 @@ fn x11_set_always_on_top(on_top: bool) {
                         } else {
                             NET_WM_STATE_REMOVE
                         },
-                        above as i64,
+                        above as c_long,
                         0,
                         1, // source: application
                         0,
                     ],
                 };
-                XSendEvent(
+                send_event(
                     display,
-                    XDefaultRootWindow(display),
+                    root_window(display),
                     0,
                     SUBSTRUCTURE_NOTIFY_MASK | SUBSTRUCTURE_REDIRECT_MASK,
                     &mut event,
                 );
-                XFlush(display);
+                flush(display);
             }
         }
-        XCloseDisplay(display);
+        close_display(display);
+        libc::dlclose(library);
     }
 }
+
 impl Locale for LinuxPlatform {}
 impl Shortcuts for LinuxPlatform {}
 impl PlatformLabels for LinuxPlatform {}
@@ -301,4 +377,38 @@ fn xdg_download_dir() -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Session;
+    use std::ffi::OsStr;
+
+    fn set(value: &str) -> Option<&OsStr> {
+        Some(OsStr::new(value))
+    }
+
+    #[test]
+    fn wayland_wins_whenever_its_socket_is_named() {
+        // XWayland exports `DISPLAY` too, so a Wayland session must not be
+        // mistaken for an X11 one — this is the order GPUI's own backend
+        // selection uses.
+        assert_eq!(
+            Session::from_env(set("wayland-0"), set(":0")),
+            Session::Wayland
+        );
+        assert_eq!(Session::from_env(set("wayland-0"), None), Session::Wayland);
+    }
+
+    #[test]
+    fn display_without_wayland_is_an_x11_session() {
+        assert_eq!(Session::from_env(None, set(":0")), Session::X11);
+        assert_eq!(Session::from_env(set(""), set(":0")), Session::X11);
+    }
+
+    #[test]
+    fn neither_variable_is_headless() {
+        assert_eq!(Session::from_env(None, None), Session::Headless);
+        assert_eq!(Session::from_env(set(""), set("")), Session::Headless);
+    }
 }

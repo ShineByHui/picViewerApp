@@ -99,6 +99,8 @@
 - 拖拽导出（本项目新增）：图片完全可见时，在图上按下并拖出窗口，会升级为系统文件拖拽，
   可以直接拖进 Finder、邮件、聊天窗口等。左键的三种手势按此优先级：
   ⌘/Ctrl + 拖动移动窗口 → 放大状态下拖动平移图片 → 完全可见时拖出文件。
+  Linux 上只有 Wayland 会话提供它（`wl_data_source`）；X11 后端没有实现，所以 X11 会话下
+  `supports_file_drag_out()` 返回 false，不挂拖拽源，避免"徽标跟着指针走、松手什么也没发生"。
   窗口内画一个跟随指针的徽标（76px 深色半透明圆角底板 + 80px 通用图片图标，以指针为中心）：
   不用真实缩略图，避免与背景图片内容重复、抢注意力。GPUI 启动内部拖拽时不看修饰键，
   所以 ⌘/Ctrl 拖动（移动窗口）时隐藏徽标，否则移动窗口会闪出它；指针离开窗口、拖拽交给
@@ -311,7 +313,10 @@
   `NSWindow.setLevel`（floating/normal）并给该窗口的 `collectionBehavior` 加/去
   `CanJoinAllSpaces | FullScreenAuxiliary`（跟随所有 Space、浮在其它应用的全屏之上），
   平台调用携带触发窗口的 NSView token，多窗口下不会误改 key window；Windows `SetWindowPos`（TOPMOST/NOTOPMOST）、
-  Linux X11 `_NET_WM_STATE_ABOVE`（Wayland 无通用协议，不生效）。
+  Linux 按会话区分：X11（含只有 XWayland 的会话）走 EWMH `_NET_WM_STATE_ABOVE`，符号经
+  `dlopen("libX11.so.6")` 取，构建期不链接 libX11（否则 Wayland-only 的机器缺 `libX11.so`
+  会链接失败）；Wayland 会话没有置顶协议（`zwlr_layer_shell_v1` 是建窗类型，Mutter 不实现），
+  pin 按钮在那儿只是状态开关。
   macOS 标题栏带玻璃效果：图片铺满整窗、标题栏悬浮其上并以半透明色调（`GLASS_TINT`）
   透出图片颜色；空白画布保持不透明背景色，按图片调整窗口尺寸按整窗高度计算；
   其他平台与对话框不受影响。gpui 无 backdrop-filter，栏下图片不做模糊。

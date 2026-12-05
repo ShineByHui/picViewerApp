@@ -33,8 +33,9 @@
 是服务与入口（见 §3）。
 
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows 真机走查已完成
-  （2026-11-10）；Linux **只支持 Wayland**——`x11` feature 关闭，X11 会话下应用会启动
-  但没有窗口、也不报错。
+  （2026-11-10）；Linux **Wayland 与 X11 两种会话都支持**——X11 后端由本项目自己的 `x11`
+  feature 打开（不是 `gpui-kit/x11`，那个会拉镜像上没有的 `gpui-fast-platform`）。两者都
+  没有（纯 ssh）时落 headless：进程活着、没窗口、不报错。
 - **界面语言**：源码写英文，运行时经 `crate::i18n::t()` 查表；默认简体中文。
 
 > **当前阶段（2026-12）**：只做功能与体验，不排期 CI、自动发布与签名/公证。
@@ -123,7 +124,7 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 | 对话框"关闭"语义不同 | macOS 隐藏复用，Windows/Linux `hide_window` 实际销毁；关掉设置后再也打不开 | 复用缓存句柄前用 `windows/dialogs.rs::dialog_window_alive()` 探测 |
 | 窗口内菜单栏只存在于 Windows/Linux | macOS 用系统菜单栏，选项在 macOS 隐藏 | 新增菜单项改 `context_menu.rs` 的 `*_menu_entries()` |
 | macOS TCC 授权随重建变化 | ad-hoc 签名重打包后桌面/网络卷权限重新询问，"只能看到一张图" | 读目录失败时应用会提示并给出系统设置路径 |
-| Linux 只支持 Wayland | X11 会话启动无窗口、无报错 | 见 `Cargo.toml` 的 `x11` feature 注释与 `docs/development.md`「平台」 |
+| Linux 两套后端并存 | 同一份构建在 Wayland 与 X11 下行为不同：X11 没有拖出、Wayland 没有置顶 | `supports_file_drag_out()` / `set_always_on_top()` 都按 `linux.rs` 的 `Session` 判定；后端选择是纯环境判定（`WAYLAND_DISPLAY` 优先），见 `docs/development.md`「平台」 |
 | 拖出文件只在 macOS / Wayland 提供 | Windows 后端 `can_start_external_drag()` 恒为 false；给图片挂上拖拽源就只剩「徽标跟着指针走、松手什么也不发生」 | 挂拖拽源前先问 `Platform::supports_file_drag_out()`，别直接调 `on_drag` |
 
 **Windows 安装包的四个不可动项**（`scripts/picViewerApp.iss`）：
