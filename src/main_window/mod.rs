@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -339,6 +340,8 @@ impl MainWindow {
         let owner = cx.entity().entity_id().as_u64();
         let sidebar_owner = ThumbOwner::sidebar(owner);
         let guide_owner = ThumbOwner::guide(owner);
+        #[cfg(debug_assertions)]
+        spawn_frame_report(cx);
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
@@ -1036,6 +1039,7 @@ pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<Mai
         "releasing {} texture(s) back to the sprite atlas",
         images.len()
     );
+    schedule_heap_release(cx);
     cx.defer(move |cx| {
         for image in images {
             // Release the atlas entry first; if that also released the last
@@ -1044,6 +1048,64 @@ pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<Mai
             crate::frame_bridge::discard_pages_if_last(&image);
         }
     });
+}
+
+/// One heap release may already be queued; a burst of releases must not pile up
+/// trims (`malloc_trim` walks every arena).
+static HEAP_RELEASE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Return freed heap to the OS once a burst of large buffers has settled.
+///
+/// The atlas and the rasterizer drop their own copies a frame or two later, and
+/// glibc only hands back pages that are already free when it trims, so this
+/// waits instead of trimming inside the release itself. macOS and Windows
+/// return those pages on their own; there `release_free_heap` is a no-op.
+fn schedule_heap_release(cx: &mut Context<MainWindow>) {
+    if HEAP_RELEASE_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    cx.spawn(async move |_, cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(600))
+            .await;
+        HEAP_RELEASE_PENDING.store(false, Ordering::Release);
+        let platform = crate::platform::current();
+        let before = platform.process_resident_bytes();
+        platform.release_free_heap();
+        if let (Some(before), Some(after)) = (before, platform.process_resident_bytes()) {
+            crate::log_debug!(
+                "heap release: RSS {:.1} -> {:.1} MiB",
+                before as f64 / 1_048_576.0,
+                after as f64 / 1_048_576.0
+            );
+        }
+    })
+    .detach();
+}
+
+/// Print the live-frame ledger once a second, from the UI thread.
+///
+/// A frame the viewer released but something else still holds is the one case
+/// RSS growth cannot be explained from the cache numbers, so the ledger runs on
+/// its own clock instead of on load/unload events. Debug builds only: a release
+/// build has no ledger, and this task is never spawned.
+#[cfg(debug_assertions)]
+fn spawn_frame_report(cx: &mut Context<MainWindow>) {
+    /// One main window per process in practice; the guard keeps a reopened
+    /// window from starting a second ticker.
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    cx.spawn(async move |_, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            // Runs on the foreground executor, i.e. the UI thread; the task is
+            // dropped with it when the app shuts down.
+            crate::frame_bridge::log_live_images();
+        }
+    })
+    .detach();
 }
 
 fn perceived_brightness(color: u32) -> f32 {

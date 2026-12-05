@@ -64,6 +64,55 @@ impl FileManager for LinuxPlatform {
         let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
         Some(kilobytes.saturating_mul(1024))
     }
+    /// Drop the physical pages of a dead frame buffer with
+    /// `madvise(MADV_DONTNEED)`, the Linux counterpart of macOS'
+    /// `MADV_FREE_REUSABLE`.
+    ///
+    /// Without it the pages of a freed 100–150 MB decoded frame stay charged to
+    /// the process until glibc reuses that heap, so a slideshow or a long
+    /// navigation session leaves RSS at gigabytes even though every frame and
+    /// cache entry is gone (macOS and Windows hand those pages back on their
+    /// own). The pages read back as zeros if the arena reuses them, which is
+    /// fine: the buffer is dead and about to be freed.
+    unsafe fn discard_buffer_pages(&self, ptr: *mut u8, len: usize) {
+        if ptr.is_null() || len == 0 {
+            return;
+        }
+        // SAFETY: `ptr`/`len` describe a live allocation the caller is about to
+        // drop, and only whole pages inside it are advised, so the allocator's
+        // chunk header (which sits before `ptr`) and any neighbouring chunk in
+        // the boundary pages stay untouched.
+        unsafe {
+            let page = libc::sysconf(libc::_SC_PAGESIZE).max(1) as usize;
+            let start = ((ptr as usize) + page - 1) & !(page - 1);
+            let end = (ptr as usize).saturating_add(len) & !(page - 1);
+            if end <= start {
+                return;
+            }
+            let result =
+                libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_DONTNEED);
+            if result != 0 {
+                crate::log_debug!(
+                    "madvise(DONTNEED) on {:.1} MiB failed: {}",
+                    (end - start) as f64 / 1_048_576.0,
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+    }
+    /// Hand glibc's free heap back to the kernel after large buffers die.
+    /// `malloc_trim` walks every arena, so pages freed on decode worker threads
+    /// are returned too. Non-glibc targets (musl) keep their own policy and
+    /// expose no equivalent, hence the no-op there.
+    fn release_free_heap(&self) {
+        #[cfg(target_env = "gnu")]
+        // SAFETY: `malloc_trim` only returns free pages to the OS; it is
+        // glibc's documented entry point for exactly this.
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    }
+
     fn is_hidden(&self, path: &Path) -> bool {
         path.file_name()
             .map(|name| name.to_string_lossy().starts_with('.'))

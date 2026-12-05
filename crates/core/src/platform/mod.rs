@@ -181,12 +181,24 @@ pub trait FileManager: Send + Sync {
     /// Drop the physical pages of a large buffer that will never be read again
     /// (decoded image frames whose last owner is being dropped). Unlike
     /// returning already-freed pages, this runs before the allocation is
-    /// released, so libmalloc's large cache cannot keep the pixels resident.
+    /// released, so the allocator cannot keep the pixels resident: macOS uses
+    /// `MADV_FREE_REUSABLE` (libmalloc's large cache), Linux uses
+    /// `MADV_DONTNEED` (glibc keeps freed chunks in its arenas). Windows already
+    /// returns freed pages, so the default no-op is right there.
     ///
     /// # Safety
     /// `ptr`/`len` must describe a live allocation owned by the caller, and no
     /// code may read that range after this call.
     unsafe fn discard_buffer_pages(&self, _ptr: *mut u8, _len: usize) {}
+
+    /// Give the allocator's free pages back to the OS after a burst of large
+    /// allocations has been released.
+    ///
+    /// glibc keeps freed chunks in its arenas until it decides to trim, so after
+    /// a slideshow or a run of large photos the process can hold hundreds of
+    /// megabytes of dead heap and RSS never comes back down. macOS and Windows
+    /// return those pages on their own, so this stays a no-op there.
+    fn release_free_heap(&self) {}
 
     /// Whether a plain file name is valid on this platform.
     fn is_valid_file_name(&self, name: &str) -> bool {
