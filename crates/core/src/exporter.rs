@@ -198,17 +198,24 @@ unsafe fn copy_one_xattr(
     to: *const libc::c_char,
     name: &std::ffi::CStr,
 ) {
-    let size = libc::getxattr(from, name.as_ptr(), std::ptr::null_mut(), 0);
-    if size < 0 {
-        return;
+    // SAFETY: `from`/`to` are NUL-terminated C strings owned by
+    // `copy_metadata_with_xattr` and stay valid for the whole call, and `name`
+    // is a live CStr. The first `getxattr` only asks for the value length with
+    // a null buffer; the second fills a buffer allocated to exactly that size,
+    // so the `setxattr` below passes a pointer whose length matches.
+    unsafe {
+        let size = libc::getxattr(from, name.as_ptr(), std::ptr::null_mut(), 0);
+        if size < 0 {
+            return;
+        }
+        let mut value = vec![0u8; size as usize];
+        let read = libc::getxattr(from, name.as_ptr(), value.as_mut_ptr().cast(), value.len());
+        if read < 0 {
+            return;
+        }
+        value.truncate(read as usize);
+        let _ = libc::setxattr(to, name.as_ptr(), value.as_ptr().cast(), value.len(), 0);
     }
-    let mut value = vec![0u8; size as usize];
-    let read = libc::getxattr(from, name.as_ptr(), value.as_mut_ptr().cast(), value.len());
-    if read < 0 {
-        return;
-    }
-    value.truncate(read as usize);
-    let _ = libc::setxattr(to, name.as_ptr(), value.as_ptr().cast(), value.len(), 0);
 }
 
 /// Write `bytes` through a sibling temp file and rename it into place, so an
