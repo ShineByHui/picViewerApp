@@ -36,6 +36,9 @@ cargo run --offline -- --about
   - X11（含只有 XWayland 的会话，例如 `env -u WAYLAND_DISPLAY ./picViewerApp`）：能开窗口、
     置顶可用（EWMH `_NET_WM_STATE_ABOVE`，`libX11.so.6` 运行时 `dlopen`，构建期不链接），
     但没有拖出。
+  - 两种会话都由应用自绘标题栏（`src/ui/title_bar.rs`，创建窗口时请求客户端装饰）。X11 下
+    若继续用系统标题栏，幻灯片/置顶按钮会一起消失，而 X11 正是置顶唯一生效的会话；没有合成器
+    时 GPUI 自动回落服务端装饰，自绘栏随之隐藏，不会出现双标题栏。
   - 两者都没有（例如纯 ssh）：落到 headless——进程活着、没有窗口、也不报错。遇到「双击没
     反应」先看 `echo $XDG_SESSION_TYPE` 与 `WAYLAND_DISPLAY`/`DISPLAY`。
 - 同一个 `default-features = false` 还关掉了 `component` 与 `assets`：前者是通用组件库，

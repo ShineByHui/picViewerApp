@@ -1,11 +1,21 @@
 //! Self-drawn title bars.
 //!
-//! Wayland: GPUI asks the compositor for server-side decorations, but GNOME
-//! never draws them and GPUI does not implement client-side decorations
-//! either, so windows opened on a Wayland session have no title bar and cannot
-//! be moved or resized. This module draws that strip (title, window controls,
-//! drag area) and the invisible edge handles used to resize the window. X11
-//! and Windows keep their native decorations.
+//! Linux: both sessions use this strip, so the interface is the same whether
+//! the app runs natively on Wayland or as an X11 client.
+//!
+//! - Wayland compositors draw no decorations and GPUI does not implement
+//!   client-side decorations, so windows would otherwise have no title bar and
+//!   could not be moved or resized.
+//! - X11 clients could take the window manager's title bar, but then the
+//!   slideshow and always-on-top buttons would disappear — and X11 is the one
+//!   session where always-on-top actually works (EWMH `_NET_WM_STATE_ABOVE`).
+//!   The window therefore asks for client-side decorations there too. GPUI
+//!   sets `_MOTIF_WM_HINTS` and falls back to server-side decorations when the
+//!   session has no compositor, in which case this bar simply stays hidden.
+//!
+//! The strip carries the title, the action buttons, the window controls and
+//! the drag area, plus the invisible edge handles used to resize the window.
+//! Windows keeps its native decorations.
 //!
 //! macOS: the main window draws its own bar as well, so it can carry action
 //! buttons (slideshow, always on top) at the trailing end like Picview. GPUI
@@ -23,7 +33,7 @@ use gpui_kit::{
 use crate::platform::TitlebarDoubleClick;
 use crate::theme::{Palette, icons, lucide};
 
-/// Height of the Wayland title bar strip.
+/// Height of the self-drawn title bar strip on Linux.
 pub const HEIGHT: f32 = 36.;
 /// macOS title bar height, matching the native traffic-light container.
 const MAC_HEIGHT: f32 = 28.;
@@ -78,21 +88,23 @@ pub struct MainActions {
     pub pin_active: bool,
 }
 
-/// Whether Wayland windows need a self-drawn title bar.
+/// Whether this platform draws its own title bar.
+///
+/// Linux: both Wayland and X11 sessions. The X11 session used to keep the
+/// window manager's title bar, which also removed the slideshow/always-on-top
+/// buttons — a net loss, since X11 is where always-on-top works.
+/// macOS and Windows: native title bars, so nothing is drawn here.
 pub fn enabled() -> bool {
-    needs_title_bar(
-        cfg!(target_os = "linux"),
-        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
-    )
+    needs_title_bar(cfg!(target_os = "linux"))
 }
 
-fn needs_title_bar(linux: bool, wayland_display: Option<&std::ffi::OsStr>) -> bool {
-    linux && wayland_display.is_some_and(|value| !value.is_empty())
+fn needs_title_bar(linux: bool) -> bool {
+    linux
 }
 
 /// Whether the main window draws its own bar: macOS always (the native
-/// titlebar is transparent), Wayland when the compositor draws none. Hidden
-/// while full screen or when the user hides the titlebar.
+/// titlebar is transparent), Linux whenever the session accepted client-side
+/// decorations. Hidden while full screen or when the user hides the titlebar.
 pub fn main_visible(window: &Window, hide_titlebar: bool) -> bool {
     !hide_titlebar && !window.is_fullscreen() && (cfg!(target_os = "macos") || visible(window))
 }
@@ -210,8 +222,8 @@ pub fn render(
 }
 
 /// Build the main window bar: title, the slideshow/pin action buttons at the
-/// trailing end, and (Wayland only) the window controls. macOS keeps the
-/// native traffic lights at the leading end instead.
+/// trailing end, and (everywhere but macOS) the window controls. macOS keeps
+/// the native traffic lights at the leading end instead.
 #[allow(clippy::too_many_arguments)]
 pub fn render_main(
     window: &Window,
@@ -686,11 +698,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn title_bar_only_for_linux_wayland_sessions() {
-        let wayland = std::ffi::OsStr::new("wayland-0");
-        assert!(needs_title_bar(true, Some(wayland)));
-        assert!(!needs_title_bar(false, Some(wayland)));
-        assert!(!needs_title_bar(true, Some(std::ffi::OsStr::new(""))));
-        assert!(!needs_title_bar(true, None));
+    fn title_bar_is_a_linux_choice() {
+        assert!(needs_title_bar(true));
+        assert!(!needs_title_bar(false));
     }
 }
