@@ -269,6 +269,77 @@ pub fn gpu_all(frames: Vec<Arc<dyn FrameImage>>) -> Vec<Arc<RenderImage>> {
     frames.iter().map(gpu).collect()
 }
 
+/// Print where the process's resident memory actually sits.
+///
+/// The cache snapshot can only account for the frames this crate owns; when
+/// RSS rises without any of those numbers moving, the pages belong to a
+/// mapping we never see through the allocator API — a driver buffer, a
+/// file-backed shader cache, or a large anonymous arena. Reading
+/// `/proc/self/smaps` is the only way to tell those apart, and it costs a few
+/// megabytes per call, so it runs on the install/debug path only.
+#[cfg(all(target_os = "linux", debug_assertions))]
+pub(crate) fn log_memory_map_summary() {
+    use std::collections::BTreeMap;
+
+    let Ok(text) = std::fs::read_to_string("/proc/self/smaps") else {
+        return;
+    };
+    let mut header = String::new();
+    let mut groups: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut anonymous: Vec<(u64, String)> = Vec::new();
+    for line in text.lines() {
+        // Header lines start at column zero with `start-end perms ...`.
+        if !line.starts_with(' ') && line.contains('-') {
+            header.clear();
+            header.push_str(line);
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("Rss:") else {
+            continue;
+        };
+        let Some(kb) = rest
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if kb == 0 {
+            continue;
+        }
+        let anonymous_mapping = !header.contains('/') && !header.contains('[');
+        let key = if header.contains("[heap]") {
+            "heap"
+        } else if header.contains("/dev/dri") {
+            "/dev/dri"
+        } else if header.contains('/') {
+            "file-backed"
+        } else {
+            "anon"
+        };
+        *groups.entry(key).or_default() += kb;
+        if anonymous_mapping {
+            anonymous.push((kb, header.clone()));
+        }
+    }
+    anonymous.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    let summary = groups
+        .iter()
+        .map(|(key, kb)| format!("{key} {:.0} MiB", *kb as f64 / 1024.0))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let largest = anonymous
+        .iter()
+        .take(3)
+        .map(|(kb, header)| {
+            let address = header.split_whitespace().next().unwrap_or("?");
+            format!("{:.1} MiB @{address}", *kb as f64 / 1024.0)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    crate::log_debug!("memory maps: {summary}; largest anon: {largest}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

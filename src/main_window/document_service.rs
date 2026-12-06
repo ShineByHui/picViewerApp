@@ -301,6 +301,8 @@ impl DocumentService {
             full_res_still_paints(),
             rss_mib,
         );
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        crate::frame_bridge::log_memory_map_summary();
     }
 
     /// Trim this window's share, then the process-wide LRU. The displayed and

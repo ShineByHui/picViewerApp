@@ -828,6 +828,7 @@ impl MainWindow {
 
 impl gpui_kit::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        flush_atlas_releases(window);
         // Only pay for the clock reads when the numbers will actually be printed.
         let started =
             crate::logging::enabled(crate::logging::Level::Debug).then(std::time::Instant::now);
@@ -906,14 +907,40 @@ pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<Mai
         images.len()
     );
     schedule_heap_release(cx);
-    cx.defer(move |cx| {
-        for image in images {
-            // Release the atlas entry first; if that also released the last
-            // other handle, the CPU pixels are dead and can go back now.
-            cx.drop_image(image.clone(), None);
-            crate::frame_bridge::discard_pages_if_last(&image);
-        }
-    });
+    // `App::drop_image(image, None)` only walks `App.windows`, and the window
+    // is leased out for the whole update that queues this release — the entry
+    // was never removed, so every navigated frame kept a full-resolution
+    // texture in the sprite atlas (152 MB per 45-megapixel photo, visible as a
+    // steadily growing anonymous mapping). The removal moves to `render`,
+    // where `&mut Window` is in hand.
+    queue_atlas_releases(images);
+    cx.notify();
+}
+
+thread_local! {
+    /// Images whose atlas entries the next `render` must remove. Main-thread
+    /// only; the queue exists because the release sites never hold a window.
+    static PENDING_ATLAS_RELEASES: std::cell::RefCell<Vec<Arc<RenderImage>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn queue_atlas_releases(images: Vec<Arc<RenderImage>>) {
+    PENDING_ATLAS_RELEASES.with(|pending| pending.borrow_mut().extend(images));
+}
+
+/// Remove queued atlas entries from `window` and hand their pages back.
+///
+/// Runs at the top of `render`, before this frame paints: any image still on
+/// screen is re-uploaded from its (much smaller) display texture instead of
+/// staying resident at full resolution.
+fn flush_atlas_releases(window: &mut Window) {
+    let images = PENDING_ATLAS_RELEASES.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
+    for image in images {
+        // Release the atlas entry first; if that also released the last other
+        // handle, the CPU pixels are dead and can go back now.
+        _ = window.drop_image(image.clone());
+        crate::frame_bridge::discard_pages_if_last(&image);
+    }
 }
 
 /// One heap release may already be queued; a burst of releases must not pile up
