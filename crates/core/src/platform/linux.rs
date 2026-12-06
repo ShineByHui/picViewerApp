@@ -129,10 +129,10 @@ impl FileManager for LinuxPlatform {
                 Err(_) => return false,
             }
         };
-        let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        let Some(mountinfo) = super::mountinfo::mount_table() else {
             return false;
         };
-        super::mountinfo::network_mount_for(&absolute, &mountinfo)
+        super::mountinfo::network_mount_for(&absolute, mountinfo.as_ref())
     }
 }
 

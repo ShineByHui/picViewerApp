@@ -15,7 +15,6 @@ use dialogs::*;
 
 pub use dialogs::open_about_window;
 pub use dialogs::open_alert;
-pub use dialogs::open_alert_with_link;
 pub use dialogs::open_crop_window;
 pub use dialogs::open_delete_confirmation;
 pub use dialogs::open_export_window;

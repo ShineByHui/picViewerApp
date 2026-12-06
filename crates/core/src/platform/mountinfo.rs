@@ -5,7 +5,13 @@
 //! table is the reliable source: match the longest mount-point prefix and
 //! inspect its filesystem type.
 
-use std::path::{Path, PathBuf};
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+use std::sync::{Mutex, OnceLock};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Filesystem types that live on the network. FUSE-based remote/cloud mounts
 /// are included because their first read is as slow as a share.
@@ -25,6 +31,55 @@ const NETWORK_FILESYSTEMS: &[&str] = &[
     "smb3",
     "smbfs",
 ];
+
+/// How long a parsed mount table is reused before `/proc/self/mountinfo` is
+/// read again. Mounts change rarely, and a stale answer only affects preload
+/// budgets and the thumbnail disk cache — never what is displayed.
+const REFRESH_AFTER: Duration = Duration::from_secs(10);
+
+/// Contents of `/proc/self/mountinfo`, reused across calls.
+///
+/// Slideshow ticks and folder scans ask for this once per file; each read is a
+/// syscall plus a full parse of the table. The short TTL still notices a share
+/// mounted while the viewer is running.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(crate) fn mount_table() -> Option<Arc<str>> {
+    static CACHE: OnceLock<Mutex<TableCache>> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(TableCache::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.get(Instant::now(), || {
+        std::fs::read_to_string("/proc/self/mountinfo").ok()
+    })
+}
+
+#[derive(Default)]
+struct TableCache {
+    text: Option<Arc<str>>,
+    read_at: Option<Instant>,
+}
+
+impl TableCache {
+    fn get(&mut self, now: Instant, read: impl FnOnce() -> Option<String>) -> Option<Arc<str>> {
+        if let (Some(text), Some(read_at)) = (&self.text, self.read_at)
+            && now.saturating_duration_since(read_at) < REFRESH_AFTER
+        {
+            return Some(Arc::clone(text));
+        }
+        match read() {
+            Some(text) => {
+                let text: Arc<str> = text.into();
+                self.text = Some(Arc::clone(&text));
+                self.read_at = Some(now);
+                Some(text)
+            }
+            // Keep the last good table: a transient read failure must not turn
+            // a network mount into a local one.
+            None => self.text.clone(),
+        }
+    }
+}
 
 /// Whether `path` sits on a network mount described by `/proc/self/mountinfo`
 /// contents. The longest matching mount point wins, so a local disk mounted
@@ -116,5 +171,38 @@ mod tests {
     fn component_boundaries_do_not_match_a_sibling_prefix() {
         let table = "40 35 0:40 / /mnt/nas rw - nfs4 s:/e rw\n";
         assert!(!network_mount_for(Path::new("/mnt/nas2/a.jpg"), table));
+    }
+
+    #[test]
+    fn the_mount_table_is_reused_until_the_refresh_window_expires() {
+        let mut cache = TableCache::default();
+        let start = Instant::now();
+        assert_eq!(
+            cache.get(start, || Some("first".to_string())).as_deref(),
+            Some("first")
+        );
+
+        // Inside the window the reader is not called at all.
+        let reused = cache.get(start + Duration::from_secs(1), || {
+            panic!("the mount table must not be re-read inside the window")
+        });
+        assert_eq!(reused.as_deref(), Some("first"));
+
+        let refreshed = cache.get(start + REFRESH_AFTER, || Some("second".to_string()));
+        assert_eq!(refreshed.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_previous_mount_table() {
+        let mut cache = TableCache::default();
+        let start = Instant::now();
+        assert_eq!(
+            cache.get(start, || Some("table".to_string())).as_deref(),
+            Some("table")
+        );
+        assert_eq!(
+            cache.get(start + REFRESH_AFTER, || None).as_deref(),
+            Some("table")
+        );
     }
 }

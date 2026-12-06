@@ -224,6 +224,22 @@ fn ratio_changes_keep_the_selection_centered_and_inside_the_image() {
 }
 
 #[test]
+fn screen_ratio_uses_the_display_size() {
+    let mut selection = CropSelection::default();
+    selection.start(1000, 500);
+    selection.set_ratio(CropRatio::Screen, 1000.0, 500.0, 800.0, 400.0);
+    assert!((selection.rect.w / selection.rect.h - 2.0).abs() < 0.01);
+}
+
+#[test]
+fn screen_ratio_without_a_display_falls_back_to_freeform() {
+    let mut selection = CropSelection::default();
+    selection.start(1000, 500);
+    selection.set_ratio(CropRatio::Screen, 1000.0, 500.0, 0.0, 0.0);
+    assert_eq!(selection.ratio, CropRatio::Freeform);
+}
+
+#[test]
 fn dragging_a_corner_resizes_and_clamps() {
     let mut selection = CropSelection::default();
     selection.start(1000, 500);

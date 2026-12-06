@@ -658,17 +658,11 @@ fn open_confirm(
 }
 
 /// Show a simple OK-only error dialog, reusing the alert window slot.
-pub fn open_alert(cx: &mut App, message: impl ToString) {
-    open_alert_with_link(cx, message, None);
-}
-
-/// Like [`open_alert`], with an optional "Download" button that opens `link`
-/// in the browser (used by the update check).
 ///
 /// Alerts own a slot separate from confirmations: an error must never replace a
 /// shown "Delete?"/"Overwrite?" prompt, because resetting that dialog drops the
 /// action the user is about to confirm.
-pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<String>) {
+pub fn open_alert(cx: &mut App, message: impl ToString) {
     let message = message.to_string();
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.alert) {
         let window_height = message_window_height(&message, 460.);
@@ -676,9 +670,9 @@ pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<S
             window.set_window_title(&crate::i18n::t("Error"));
             window.resize(size(px(460.), px(window_height)));
         });
-        dialog.view.update(cx, |this, cx| {
-            this.reset_alert_with_link(message.clone(), link.clone(), cx)
-        });
+        dialog
+            .view
+            .update(cx, |this, cx| this.reset_alert(message.clone(), cx));
         defer_show(dialog.window, cx);
         return;
     }
@@ -691,7 +685,7 @@ pub fn open_alert_with_link(cx: &mut App, message: impl ToString, link: Option<S
         "Error",
         false,
         false,
-        |_, cx| cx.new(move |cx| MessageDialog::new_alert_with_link(message, link, cx)),
+        |_, cx| cx.new(move |cx| MessageDialog::new_alert(message, cx)),
     );
 }
 

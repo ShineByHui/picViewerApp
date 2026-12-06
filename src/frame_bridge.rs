@@ -112,7 +112,7 @@ mod ledger {
         }
         snapshot
             .held
-            .sort_unstable_by(|left, right| right.1.cmp(&left.1));
+            .sort_unstable_by_key(|entry| std::cmp::Reverse(entry.1));
         snapshot
     }
 }

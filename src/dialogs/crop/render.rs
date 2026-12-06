@@ -258,8 +258,20 @@ impl Render for CropWindow {
                         .hover(|style| style.bg(gpui_kit::rgba((TEXT << 8) | HOVER_TINT)))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
+                            cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
+                                // The window may not have reported a display
+                                // when the frame was drawn, leaving the cached
+                                // size at (0, 0); ask again at click time so
+                                // "Screen" still works on the first frame.
+                                let (display_width, display_height) = window
+                                    .display(cx)
+                                    .map(|display| {
+                                        let bounds = display.bounds();
+                                        (bounds.size.width.as_f32(), bounds.size.height.as_f32())
+                                    })
+                                    .filter(|(width, height)| *width > 0.0 && *height > 0.0)
+                                    .unwrap_or((display_width, display_height));
                                 let before = this.selection.snapshot();
                                 this.selection.set_ratio(
                                     ratio,

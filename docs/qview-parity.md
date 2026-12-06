@@ -151,7 +151,8 @@
 对照上游 `main@b436dff`（2026-11-07 复核）：
 
 - 设置项：上游 `settingsmanager.cpp` 共 35 个 JSON key，`crates/core/src/settings.rs` 实现其中 34 个；
-  唯一缺失是 `updatenotifications`（更新检查功能已整体移除，不做）。本项目额外增加 macOS 专用的
+  `updatenotifications` **永久不做**（更新检查功能整体移除；2026-12-06 已清掉消息框里为更新提示
+  准备的 Download 链接通路与词表中的 14 条上游更新文案）。本项目额外增加 macOS 专用的
   `systemrecents`（是否写入 Dock / Apple 菜单的系统最近项目，默认关）、`slideshowtimerdefault`
   （幻灯片默认秒数，默认 1 秒；「恢复默认」把幻灯片计时器重置为该配置的值，该配置本身不被重置）
   和 `navigatorenabled`（放大导航缩略图开关，默认开）、`titlebartransparency`
@@ -212,7 +213,6 @@
 | 功能 | 上游位置 | 说明 |
 | --- | --- | --- |
 | 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
-| 系统级安装器 | Windows 有 Inno Setup 安装包（`bundle-windows-installer.ps1`），macOS 有 dmg（`bundle-dmg.sh`），Linux 有 deb（`bundle-deb.sh`）、仍缺 rpm | Linux 出 rpm |
 
 ### 行为不完全一致
 
@@ -258,7 +258,7 @@
   （`windows::export_pixels` 优先 `load_source_space`），区别是导出还要重放缩放百分比，
   且动画图统一回退工作色域以免逐帧重解码。
 - i18n：简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 共十种词表已与英文源文案全量同步
-  （各 477 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游
+  （各 463 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游
   qView 的 `.ts` 翻译，覆盖率随上游完成度（多数 37%–50%，vi 仅 3%），缺词条回退英文；
   上游 `qview_sl.ts` 的 279 条全部标记为未翻译，`sl` 已从语言列表移除，避免出现
   「可选中但整个界面是英文」的选项；已保存的配置若还写着 `sl`，加载时由 schema 迁移
@@ -274,7 +274,8 @@
 - 网络卷扫描：按文件名排序时不为隐藏标记逐条 `stat`（网络卷上隐藏判断退化为文件名），
   避免 SMB/NFS 冷缓存下每项数毫秒、大目录累计数秒的延迟；日期/大小排序仍读取元数据。
   网络卷判定：macOS 用 `NSURLVolumeIsLocalKey`、Windows 用 UNC 前缀与 `GetDriveTypeW`、
-  Linux 读 `/proc/self/mountinfo` 的最长挂载点文件系统类型（nfs/cifs/9p/fuse.sshfs 等）；
+  Linux 读 `/proc/self/mountinfo` 的最长挂载点文件系统类型（nfs/cifs/9p/fuse.sshfs 等），
+  表内容进程内缓存 10 秒（读取失败保留上一份），幻灯片与连续导航不再逐次读盘；
   另有运行时退避：侧边栏一次后台校验超过 2 秒即暂停定时校验，直到换目录、Reload 或窗口重新聚焦。
   扫描期间标题显示「Scanning...（已完成/总数）」，Esc 可取消；同目录再次打开且目录 mtime
   未变时复用现有列表；Reload 强制重扫；文件名定位在精确匹配失败时按大小写不敏感回退；
@@ -330,7 +331,7 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（477 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护），旧配置里的 `sl` 由 schema 迁移归一。扫描器同时识别跨行的 `t(\n"…")` 调用 |
+| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（463 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护），旧配置里的 `sl` 由 schema 迁移归一。扫描器同时识别跨行的 `t(\n"…")` 调用 |
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 解码邻图缓存由所有窗口共享（按预加载窗口的模式预算 + 32 条上限裁剪），另有 2 GiB 全局上限；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；缩略图（侧边栏、引导页最近文件）按磁贴预算解码，不再整图解码；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 的主图仍全图（后三者无缩放 API），受上限约束 |
@@ -339,11 +340,11 @@
 | 配置迁移 | `config_schema` 是迁移链索引：v0→v1 补齐快捷键表，v1→v2 把不在语言列表里的 `language`（典型是已移除的 `sl`）归一成 System Language；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域。2026-11 评估：8-bit 输出与固定目标色域是 GPUI 纹理模型的边界，不按显示器 profile 逐屏重解（缓存/任务跨窗口共享）；首次打标有 debug 诊断、打标失败 warning 一次 |
 | 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；7.2.46 的拖出平台开关（`crates/core/src/platform/windows.rs` 三行 trait 实现）只在 macOS 侧编译过，需在 Windows 上补一次 `cargo check`；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
-| 小项优化 | Linux 的 `is_network_path` 每次读 `/proc/self/mountinfo`、未缓存（仅切目录/导航时调用）；裁剪「屏幕」比例在窗口首帧前 `screen_size` 为 0，选中不生效（实际使用几乎不触发） |
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
 | 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；覆盖 Rust panic，原生崩溃需 minidump 类方案（未做） |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/decode` 覆盖各解码路径，`fuzz/README.md` 有长跑命令；因 CI 不排期，目前只能手动跑，建议发版前跑一轮 |
 | 自动发布 | 暂缓：签名/公证与自动发布流程尚未排期；安装包脚本（Inno Setup/dmg/deb）已落地，仅本机手动运行 |
+| Linux 打包 | 只提供 deb（`bundle-deb.sh`）；**rpm 不做**（没有真机验证条件，2026-12-06 定案） |
 
 当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
 
@@ -351,4 +352,4 @@
    JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），缩略图按磁贴预算解码，
    其余格式接受全图峰值。
 2. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
-3. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、rpm/msi、签名/公证与自动发布。
+3. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、msi、签名/公证与自动发布。

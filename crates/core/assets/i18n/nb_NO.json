@@ -82,7 +82,6 @@
 "file": "fil",
 "The file to open.": "Filen å åpne",
 "version %1": "versjon %1",
-"Checking for updates...": "Se etter nye versjoner …",
 "Supported Files": "Støttede filer",
 "Supported Images": "Støttede bilder",
 "All Files": "Alle filer",
@@ -172,6 +171,5 @@
 "Open URL": "Åpne nettadresse",
 "Rename": "Gi nytt navn",
 "Save Frame As": "Lagre ramme som",
-"Toggle Slideshow": "Veksle lysbildevisning",
-"Download": "Last ned"
+"Toggle Slideshow": "Veksle lysbildevisning"
 }

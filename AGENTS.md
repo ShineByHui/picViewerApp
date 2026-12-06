@@ -117,6 +117,11 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 8. **不做导出格式扩展**：WebP 输出已从「另存为」和裁剪覆盖保存中移除（提交 `4bf18f0`），
    WebP 源回退 PNG，由 `overwrite_formats_exclude_webp` 与 `preferred_format_index` 锁定。
    这是产品决策，不要当成缺口补回来。
+9. **不做更新检查**：不实现 `updatenotifications`，也不在启动或关于页查询版本。
+   2026-12-06 已清掉消息框的 Download 链接通路与词表里的 14 条上游更新文案。
+   这是产品决策，不要当成「唯一缺失的设置项」补回来。
+10. **不做 rpm 包**：Linux 只出 deb（`bundle-deb.sh`），不写 rpm 构建脚本——没有真机验证条件。
+    不要当成打包缺口补回来。
 
 ## 5. 平台差异里最容易踩的坑
 

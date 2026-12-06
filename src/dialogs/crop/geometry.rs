@@ -316,6 +316,11 @@ impl CropSelection {
         self.ratio = ratio;
         let Some(value) = ratio.value(image_width, image_height, display_width, display_height)
         else {
+            // "Screen" cannot be honoured without a display size; do not leave
+            // it selected as if it were active.
+            if ratio != CropRatio::Freeform {
+                self.ratio = CropRatio::Freeform;
+            }
             return;
         };
         let (cx, cy) = self.rect.center();

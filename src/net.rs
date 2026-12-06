@@ -1,8 +1,8 @@
 //! HTTP client: ureq behind GPUI's `HttpClient` trait.
 //!
 //! GPUI hands the application a `NullHttpClient` unless one is injected, so
-//! every `cx.http_client()` request fails by default. Open URL and the update
-//! check both go through that trait; this module is the actual network layer.
+//! every `cx.http_client()` request fails by default. Open URL goes through
+//! that trait; this module is the actual network layer.
 //!
 //! ureq is blocking, so a worker thread performs the transfer and hands the
 //! response body to the async side through a channel. Cancelling a download
