@@ -65,7 +65,7 @@ async fn finder_filters_by_name_and_jumps_to_the_match(cx: &mut TestAppContext) 
     write_png(&bravo, [0, 255, 0, 255]);
     write_png(&charlie, [0, 0, 255, 255]);
 
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, alpha.clone());
     draw(cx, handle);
@@ -109,7 +109,7 @@ async fn finder_reports_no_matches_and_escape_leaves_the_image_alone(cx: &mut Te
     write_png(&first, [255, 0, 0, 255]);
     write_png(&second, [0, 0, 255, 255]);
 
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, first.clone());
     draw(cx, handle);

@@ -395,6 +395,14 @@ impl AppPaths for LinuxPlatform {
         }
     }
 
+    fn cache_dir(&self) -> Option<PathBuf> {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+            Some(PathBuf::from(xdg))
+        } else {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"))
+        }
+    }
+
     fn downloads_dir(&self) -> Option<PathBuf> {
         xdg_download_dir().or_else(|| {
             std::env::var_os("HOME")

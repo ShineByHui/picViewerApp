@@ -209,6 +209,8 @@ mod tests {
 
     #[test]
     fn panic_hook_writes_a_report() {
+        // The hook writes under the process-wide config directory.
+        let _env = crate::settings::config_env_guard();
         let dir = std::env::temp_dir().join(format!(
             "picviewer-crash-hook-{}-{}",
             std::process::id(),
@@ -218,9 +220,7 @@ mod tests {
                 .as_nanos()
         ));
         let previous_dir = std::env::var_os("PICVIEWER_CONFIG_DIR");
-        // SAFETY: the crash tests are the only ones reading this variable in
-        // this test binary, and they run one at a time under the default
-        // harness only if explicitly filtered; the window is tiny anyway.
+        // SAFETY: the guard keeps every other env-touching test out.
         unsafe { std::env::set_var("PICVIEWER_CONFIG_DIR", &dir) };
 
         let previous_hook = std::panic::take_hook();

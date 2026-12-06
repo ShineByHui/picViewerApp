@@ -24,12 +24,12 @@
 
 | 层 | 路径 | 文件 | 行数 |
 | --- | --- | --- | --- |
-| 应用层（GPUI 界面与窗口编排） | `src/` | 86 | 29,932 |
+| 应用层（GPUI 界面与窗口编排） | `src/` | 87 | 30,260 |
 | 核心库（纯逻辑，不链接 GPUI） | `crates/core/src/` | 44 | 17,308 |
 | 集成测试 | `tests/` | 13 | 3,400 |
 
 应用层内部：`src/main_window/` 32 个文件、约 12.4k 行，是编排核心；`src/dialogs/`（含
-`crop/`、`options/` 子目录）、`src/ui/`、`src/windows/` 合计 37 个文件；其余 17 个顶层文件
+`crop/`、`options/` 子目录）、`src/ui/`、`src/windows/` 合计 37 个文件；其余 18 个顶层文件
 是服务与入口（见 §3）。
 
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows 真机走查已完成
@@ -78,7 +78,7 @@ cargo build --release --offline
 | 交互 | `main_window/` 下的 `actions`、`context_menu`、`menu_bar`、`tool_bar`、`navigation`、`sidebar`、`inspector`、`empty_state`、`view`、`viewport_controller`、`transform`、`find`、`drag_out`、`view_sync` | 键盘动作、菜单、快捷栏、缩略图、属性面板、查找浮层、拖出、跨窗口同步 |
 | 独立窗口 | `dialogs/`（`crop/`、`options/`）、`ui/window` | 裁剪、设置、导出、重命名等；`dialogs/` 里的窗口在非 macOS 上会被销毁，复用前必须探测 |
 | 自绘控件 | `ui/` | `widgets`、`menu`、`title_bar`、`numeric`、`text` 等，不依赖组件库 |
-| 服务 | `app_state`、`theme`、`i18n`、`thumbnail_cache`、`decode_jobs`、`document_cache`、`preload`、`crash`、`net`、`temp_file`、`shortcut_format`、`frame_bridge` | 全局状态、主题、翻译、缓存与任务队列、崩溃日志、临时文件、按键格式化 |
+| 服务 | `app_state`、`theme`、`i18n`、`thumbnail_cache`、`thumbnail_disk`、`decode_jobs`、`document_cache`、`preload`、`crash`、`net`、`temp_file`、`shortcut_format`、`frame_bridge` | 全局状态、主题、翻译、缓存与任务队列、崩溃日志、临时文件、按键格式化 |
 | 动作与原生菜单 | 顶层 `actions`（GPUI 动作定义）、`app_menu`（macOS 菜单栏） | 新增动作先在这里注册，再接到窗口的 `on_action` |
 
 ### 核心库 `crates/core/src/`

@@ -194,16 +194,39 @@ impl MainWindow {
         };
         let cache = thumbs.clone();
         let background_path = path.clone();
-        let task = cx.background_executor().spawn_with_priority(
-            Priority::Low,
-            decode_cover(
-                background_path,
-                request.mode,
-                request.thumb_pixels,
-                request.device,
-                request.device,
-            ),
-        );
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                // Network folders: a fresh disk tile skips the share round trip
+                // entirely. Local folders always return `None` here and decode
+                // from the file, which is cheaper than reading a cache file.
+                if let Some(image) = crate::thumbnail_disk::load(
+                    &background_path,
+                    modified,
+                    request.device,
+                    request.mode,
+                ) {
+                    return Some(image);
+                }
+                let image = decode_cover(
+                    background_path.clone(),
+                    request.mode,
+                    request.thumb_pixels,
+                    request.device,
+                    request.device,
+                )
+                .await;
+                if let Some(image) = &image {
+                    crate::thumbnail_disk::store(
+                        &background_path,
+                        modified,
+                        request.device,
+                        request.mode,
+                        image,
+                    );
+                }
+                image
+            });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             cx.update(|cx| {

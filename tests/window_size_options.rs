@@ -20,7 +20,7 @@ fn settings(cx: &mut TestAppContext) -> (i32, i32) {
 #[gpui::test]
 async fn chosen_window_sizes_are_applied_and_keep_min_below_max(cx: &mut TestAppContext) {
     let dir = temp_dir("apply");
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let view = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);

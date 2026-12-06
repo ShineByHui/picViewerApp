@@ -16,7 +16,7 @@ async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext)
         .save(&image_path)
         .unwrap();
 
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let document =
         picviewer::image_document::ImageDocument::load(&image_path).expect("load the source image");

@@ -634,6 +634,10 @@ impl AppPaths for MacPlatform {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
     }
 
+    fn cache_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Caches"))
+    }
+
     fn downloads_dir(&self) -> Option<PathBuf> {
         std::env::var_os("HOME")
             .map(|home| PathBuf::from(home).join("Downloads"))

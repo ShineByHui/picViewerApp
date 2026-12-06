@@ -635,6 +635,21 @@ pub fn config_path() -> Option<PathBuf> {
     Some(base.join(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME))
 }
 
+/// Serializes tests that point `PICVIEWER_CONFIG_DIR` at a scratch directory.
+///
+/// The variable is process-wide, so two tests in one binary would otherwise
+/// replace each other's directory mid-run. Integration-test binaries are
+/// separate processes, so one process-wide lock covers them too; every test
+/// that boots the app holds the guard for its whole body (see
+/// `tests/common::init_app`).
+///
+/// Not `#[cfg(test)]`: integration tests link the library built without it.
+#[doc(hidden)]
+pub fn config_env_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Language entries mirroring qView's bundled translations.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("system", "System Language"),
@@ -890,11 +905,12 @@ mod tests {
 
     #[test]
     fn save_is_flushed_to_disk() {
+        let _env = config_env_guard();
         let dir =
             std::env::temp_dir().join(format!("picviewer-settings-save-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let previous = std::env::var_os("PICVIEWER_CONFIG_DIR");
-        // SAFETY: no other test in this binary reads the config path.
+        // SAFETY: the guard keeps every other env-touching test out.
         unsafe {
             std::env::set_var("PICVIEWER_CONFIG_DIR", &dir);
         }

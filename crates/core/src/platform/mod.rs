@@ -451,6 +451,10 @@ pub trait AppPaths: Send + Sync {
     /// Platform config directory (before appending the app name).
     fn config_dir(&self) -> Option<PathBuf>;
 
+    /// Platform cache directory (before appending the app name), for data the
+    /// OS may delete at will. `None` when the platform cannot resolve one.
+    fn cache_dir(&self) -> Option<PathBuf>;
+
     /// The user's Downloads folder, when the platform can resolve it.
     fn downloads_dir(&self) -> Option<PathBuf>;
 }

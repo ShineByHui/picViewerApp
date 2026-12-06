@@ -35,7 +35,7 @@ async fn menu_bar_opens_under_the_clicked_label(cx: &mut TestAppContext) {
     write_png(&image, [10, 200, 30, 255]);
 
     // Keep the global preferences away from the real user config.
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
     cx.update(|cx| {
         // qView's default is off; turn it on like the Settings checkbox does.
         cx.global_mut::<AppState>().prefs.options.menu_bar_enabled = true;

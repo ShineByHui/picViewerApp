@@ -348,6 +348,12 @@ impl AppPaths for WindowsPlatform {
             .map(PathBuf::from)
     }
 
+    fn cache_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(PathBuf::from)
+    }
+
     fn downloads_dir(&self) -> Option<PathBuf> {
         let mut path: *mut u16 = std::ptr::null_mut();
         let result = unsafe {

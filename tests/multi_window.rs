@@ -103,7 +103,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     write_png(&a, [200, 20, 20, 255]);
     write_png(&b, [20, 20, 200, 255]);
 
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     // Two windows ask for the same file before either has finished decoding.
     let (first_handle, first) = open_window(cx, a.clone());
@@ -251,7 +251,7 @@ async fn sync_view_mirrors_zoom_across_windows(cx: &mut TestAppContext) {
     write_png_sized(&a, 400, 300, [255, 0, 0, 255]);
     write_png_sized(&b, 400, 300, [0, 0, 255, 255]);
 
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle_a, view_a) = open_window(cx, a);
     let (handle_b, view_b) = open_window(cx, b);
@@ -339,7 +339,7 @@ async fn sync_view_keeps_the_source_framing_when_the_partner_clamps(cx: &mut Tes
     write_png_sized(&wide, 2000, 400, [40, 80, 120, 255]);
     write_png_sized(&square, 400, 400, [120, 80, 40, 255]);
 
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     // Keep the windows at the size the test asks for. The default mode resizes
     // them to fit the image on launch, which would give the wide image a window

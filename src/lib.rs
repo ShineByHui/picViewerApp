@@ -16,6 +16,7 @@ pub mod snapshot;
 mod temp_file;
 pub mod theme;
 mod thumbnail_cache;
+mod thumbnail_disk;
 pub mod ui;
 pub mod windows;
 

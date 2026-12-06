@@ -24,7 +24,7 @@ fn dismiss(window: &mut Window) {
 async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) {
     let dir = temp_dir("settings");
     // Keep the global preferences away from the real user config.
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let first = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);

@@ -44,6 +44,8 @@ src/
   net.rs             ureq HTTP 客户端（Open URL 下载）
   i18n.rs            应用侧翻译包装：core 的 Arc<str> → GPUI SharedString
   frame_bridge.rs    GpuFrame 零拷贝桥：core 帧 → RenderImage（img()/drop_image），app_state::init 注入
+  thumbnail_cache.rs 进程级缩略图缓存（path + 色彩模式 + 尺寸，LRU 与失败记忆）
+  thumbnail_disk.rs  网络卷缩略图的落盘缓存（原始像素 + 短 TTL，仅后台读写）
   shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
   main_window/       编排（mod.rs）、元素树（view.rs）、根元素输入处理（input.rs）、动作注册（actions.rs）；
                      session/service/document_controller/folder_scan/proxy/transform/viewport/resample/playback/chrome 控制器；
@@ -305,7 +307,13 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   `src/thumbnail_cache.rs` 的 `ThumbnailCache`（按 path + 色彩模式 + 目标尺寸管理；mtime、
   失败记忆、后台解码与纹理释放一套实现），校验与请求流程统一在 `main_window/thumbnails.rs`：
   `spawn_thumb_stats` 在后台 executor 批量 `stat`（每表面同一时刻一批，新磁贴每批最多 4 条），
-  结果回到 UI 后才 `pump_thumbnail_at` 触发解码，**UI 线程不做任何 `stat`**（含新进入范围与首帧）。每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
+  结果回到 UI 后才 `pump_thumbnail_at` 触发解码，**UI 线程不做任何 `stat`**（含新进入范围与首帧）。
+  **网络卷的磁贴额外落盘一份**（`src/thumbnail_disk.rs`）：解码后把原始像素写到
+  `cache_dir()/picViewerApp/thumbs-v1`（12 字节头 + 像素，不做 PNG 也不重跑色彩管线——
+  像素已是工作色域），同 key 命中直接构造纹理、省掉一次共享盘往返；本地目录不入盘
+  （重解码比读缓存文件更便宜，也避免磨损 SSD）。文件名是 path+mtime+设备边长+色彩模式的
+  FNV 哈希；**12 小时未使用即过期**（命中会刷新 mtime），另设 48 MiB / 4096 条上限，
+  启动后首次写入时后台清理一次，之后每 128 次写入清理一次。每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
   两个窗口看同一目录可复用缩略图，侧边栏清目录只移除 sidebar 引用，不会清掉首页最近文件磁贴；
   全局有 512 条 / 64 MiB 的 LRU 上限（按 last_used 访问顺序淘汰，命中会刷新），
   失败记录按 owner 隔离（A 窗口解码失败不会阻塞 B 窗口重试同一磁贴，任一 owner 成功解码

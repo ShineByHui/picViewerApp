@@ -10,7 +10,7 @@ use picviewer::app_state::AppState;
 #[gpui::test]
 async fn typed_timer_value_is_committed_by_apply(cx: &mut TestAppContext) {
     let dir = temp_dir("timer");
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = cx.update(|cx| {
         picviewer::windows::open_options_window(cx);

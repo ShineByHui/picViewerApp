@@ -138,8 +138,9 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   （`sidebar_thumbnail_attempts` / `sidebar_thumbnail_failures` 观察器）、键盘导航和
   Reload 强制重扫（目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
   上无法打开目录句柄设置时间戳。测试用例会设置进程级环境变量（`PICVIEWER_CONFIG_DIR`），
-  因此 `.cargo/config.toml` 固定 `RUST_TEST_THREADS=1` 串行运行；命令行
-  `--test-threads` 仍可覆盖。
+  因此 `tests/common::init_app` 返回一把进程级互斥锁，调用方必须写成
+  `let _serial = init_app(cx, &dir);` 并持有到测试结束；其余单测（400+ 个）默认并行跑。
+  改动测试脚手架时不要丢掉这个守卫。
 - `tests/settings_edit.rs`、`tests/export_edit.rs`、`tests/window_size_options.rs` 是
   GPUI 接线测试：设置/导出的数值框输入与粘贴必须落到应用后的偏好和编码参数，
   窗口尺寸上下限下拉互相过滤。

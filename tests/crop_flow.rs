@@ -142,7 +142,7 @@ async fn crop_overwrite_rewrites_the_file_and_resets_rotation(cx: &mut TestAppCo
     ImageBuffer::from_pixel(800, 600, Rgba([30u8, 60, 90, 255]))
         .save(&path)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path.clone(), (900., 700.));
     draw(cx, handle);
@@ -314,7 +314,7 @@ async fn crop_overwrite_keeps_the_source_colour_space(cx: &mut TestAppContext) {
     )
     .expect("tagged PNG should encode");
     std::fs::write(&path, &bytes).unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path.clone(), (900., 700.));
     draw(cx, handle);
@@ -408,7 +408,7 @@ async fn crop_upgrades_a_tiny_proxy(cx: &mut TestAppContext) {
     image::RgbImage::from_pixel(6000, 4200, image::Rgb([20, 40, 60]))
         .save(&path)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path, (400., 300.));
     draw(cx, handle);
@@ -438,7 +438,7 @@ async fn crop_stops_retrying_a_failed_proxy_upgrade(cx: &mut TestAppContext) {
     image::RgbImage::from_pixel(6000, 4200, image::Rgb([20, 40, 60]))
         .save(&path)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path.clone(), (400., 300.));
     draw(cx, handle);
@@ -480,7 +480,7 @@ async fn crop_overwrite_refuses_a_read_only_file(cx: &mut TestAppContext) {
     ImageBuffer::from_pixel(800, 600, Rgba([30u8, 60, 90, 255]))
         .save(&path)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path.clone(), (900., 700.));
     draw(cx, handle);
@@ -539,7 +539,7 @@ async fn crop_keeps_the_session_of_another_window(cx: &mut TestAppContext) {
     ImageBuffer::from_pixel(400, 300, Rgba([10u8, 200, 10, 255]))
         .save(&b)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle_a, view_a) = open_window(cx, a, (900., 700.));
     draw(cx, handle_a);
@@ -582,7 +582,7 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
     ImageBuffer::from_pixel(800, 600, Rgba([30u8, 60, 90, 255]))
         .save(&path)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let out_dir = dir.join("out");
     std::fs::create_dir_all(&out_dir).unwrap();
@@ -666,7 +666,7 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
     ImageBuffer::from_pixel(800, 600, Rgba([30u8, 60, 90, 255]))
         .save(&path)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, path.clone(), (900., 700.));
     draw(cx, handle);
@@ -724,7 +724,7 @@ async fn export_keeps_the_source_colour_space(cx: &mut TestAppContext) {
     )
     .expect("tagged PNG should encode");
     std::fs::write(&path, &bytes).unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     // The viewer converts into the working space, where mid-gray reads ~187.
     let document = picviewer::image_document::ImageDocument::load_with(
@@ -785,7 +785,7 @@ async fn export_keeps_an_untagged_file_untagged(cx: &mut TestAppContext) {
     ImageBuffer::from_pixel(64, 48, Rgba([90u8, 120, 150, 255]))
         .save(&path)
         .unwrap();
-    init_app(cx, &dir);
+    let _serial = init_app(cx, &dir);
 
     let document = picviewer::image_document::ImageDocument::load_with(
         &path,
