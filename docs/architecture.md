@@ -294,11 +294,12 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   40 px」相比少了两个数量级的像素；GIF/WebP/APNG 只解第一帧，不进动画/懒解码机制；SVG 按预算
   边长栅格化（不是查看器的 4096 px）。其它格式仍整帧解码后缩到预算（上游缺缩放 API），
   但落地的文档只有磁贴大小。缓存采用「命中即信任」：本地目录只在窗口重新聚焦或 2 秒定时器
-  触发时批量校验 mtime，网络卷跳过定时校验（由 Reload 兜底），新进入可视范围的项在入队时
-  校验一次；稳定浏览/动画播放时每帧零系统调用。侧边栏与引导页共用进程级
+  触发时批量校验 mtime，网络卷跳过定时校验（由 Reload 兜底），新进入可视范围的项也要校验一次；
+  稳定浏览/动画播放时每帧零系统调用。侧边栏与引导页共用进程级
   `src/thumbnail_cache.rs` 的 `ThumbnailCache`（按 path + 色彩模式 + 目标尺寸管理；mtime、
-  失败记忆、后台解码与纹理释放一套实现），校验与请求流程统一在 `main_window/thumbnails.rs`
-  （聚焦或 2 秒 tick 才 `stat`，网络卷跳过定时校验）。每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
+  失败记忆、后台解码与纹理释放一套实现），校验与请求流程统一在 `main_window/thumbnails.rs`：
+  `spawn_thumb_stats` 在后台 executor 批量 `stat`（每表面同一时刻一批，新磁贴每批最多 4 条），
+  结果回到 UI 后才 `pump_thumbnail_at` 触发解码，**UI 线程不做任何 `stat`**（含新进入范围与首帧）。每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
   两个窗口看同一目录可复用缩略图，侧边栏清目录只移除 sidebar 引用，不会清掉首页最近文件磁贴；
   全局有 512 条 / 64 MiB 的 LRU 上限（按 last_used 访问顺序淘汰，命中会刷新），
   失败记录按 owner 隔离（A 窗口解码失败不会阻塞 B 窗口重试同一磁贴，任一 owner 成功解码

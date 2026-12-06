@@ -222,6 +222,34 @@ impl RenderSettings {
     }
 }
 
+/// The settings that input handlers consult, copied by value.
+///
+/// Mouse-move and scroll callbacks run at device rate; cloning `Settings` there
+/// allocated two strings per event just to read one or two numbers. Same rule
+/// as [`RenderSettings`], for the other half of the frame.
+#[derive(Clone, Copy)]
+struct InputSettings {
+    menu_bar_enabled: bool,
+    hide_titlebar: bool,
+    scroll_zoom: i32,
+    fractional_zoom: bool,
+    cursor_zoom: bool,
+    scale_factor: i32,
+}
+
+impl InputSettings {
+    fn from_settings(settings: &Settings) -> Self {
+        Self {
+            menu_bar_enabled: settings.menu_bar_enabled,
+            hide_titlebar: settings.hide_titlebar,
+            scroll_zoom: settings.scroll_zoom,
+            fractional_zoom: settings.fractional_zoom,
+            cursor_zoom: settings.cursor_zoom,
+            scale_factor: settings.scale_factor,
+        }
+    }
+}
+
 /// Inputs that affect the titlebar text. Compared every frame so the window
 /// title (an OS call, plus formatting for the verbose modes) is only rebuilt
 /// when something actually changed.
@@ -513,11 +541,11 @@ impl MainWindow {
         if self.session.document.is_none() || self.context_menu.is_some() {
             return;
         }
-        let settings = app_state::state(cx).settings().clone();
+        let input = InputSettings::from_settings(app_state::state(cx).settings());
         // qView: Zoom mode always zooms; Scroll mode always pans; Auto pans
         // for touchpads (pixel deltas) and zooms for mouse wheels. Ctrl/⌘
         // temporarily flips the behaviour.
-        let mut dont_zoom = match settings.scroll_zoom {
+        let mut dont_zoom = match input.scroll_zoom {
             2 => true,
             1 => matches!(event.delta, ScrollDelta::Pixels(_)),
             _ => false,
@@ -536,7 +564,7 @@ impl MainWindow {
             };
             let width = document.meta.width as f32;
             let height = document.meta.height as f32;
-            let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+            let viewport = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window);
             self.viewport.view.pan_by(
                 dx,
                 dy,
@@ -550,21 +578,20 @@ impl MainWindow {
             if dy.abs() < 0.01 {
                 return;
             }
-            let step = settings.scale_factor.max(1) as f32 / 100.0;
-            let factor =
-                if settings.fractional_zoom || matches!(event.delta, ScrollDelta::Pixels(_)) {
-                    let notches = match event.delta {
-                        ScrollDelta::Lines(delta) => delta.y,
-                        ScrollDelta::Pixels(delta) => delta.y.as_f32() / 40.0,
-                    };
-                    (1.0 + step).powf(notches)
-                } else if dy > 0.0 {
-                    1.0 + step
-                } else {
-                    1.0 / (1.0 + step)
+            let step = input.scale_factor.max(1) as f32 / 100.0;
+            let factor = if input.fractional_zoom || matches!(event.delta, ScrollDelta::Pixels(_)) {
+                let notches = match event.delta {
+                    ScrollDelta::Lines(delta) => delta.y,
+                    ScrollDelta::Pixels(delta) => delta.y.as_f32() / 40.0,
                 };
+                (1.0 + step).powf(notches)
+            } else if dy > 0.0 {
+                1.0 + step
+            } else {
+                1.0 / (1.0 + step)
+            };
             let target = self.viewport.view.scale * factor;
-            let anchor = settings
+            let anchor = input
                 .cursor_zoom
                 .then_some((event.position.x.as_f32(), event.position.y.as_f32()));
             self.zoom_to_scale(target, anchor, window, cx);

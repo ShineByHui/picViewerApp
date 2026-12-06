@@ -709,10 +709,23 @@ pub fn convert_ui_colors(colors: &mut [u32]) {
 }
 
 /// Convert one opaque `0xRRGGBB` UI color from sRGB into the working space.
+///
+/// Single colors are common on the render path (background, tints), so this
+/// keeps the four bytes on the stack instead of routing through the slice
+/// helper's buffer allocation.
 pub fn convert_ui_color(color: u32) -> u32 {
-    let mut colors = [color];
-    convert_ui_colors(&mut colors);
-    colors[0]
+    let mut bytes = [
+        (color & 0xFF) as u8,
+        ((color >> 8) & 0xFF) as u8,
+        ((color >> 16) & 0xFF) as u8,
+        0xFF,
+    ];
+    with_ui_transforms(|transforms| {
+        if let Some(transform) = &transforms.bgra {
+            transform.apply(&mut bytes);
+        }
+    });
+    ((bytes[2] as u32) << 16) | ((bytes[1] as u32) << 8) | bytes[0] as u32
 }
 
 /// Convert RGBA UI pixels (system file/app icons) into the working space.
@@ -722,4 +735,21 @@ pub fn convert_ui_rgba(rgba: &mut [u8]) {
             transform.apply(rgba);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The single-color fast path must agree with the slice helper in both
+    /// branches: identity (sRGB working space, the test default) and an actual
+    /// transform chain when the platform provides one.
+    #[test]
+    fn single_color_conversion_matches_the_slice_path() {
+        for color in [0x000000, 0xFFFFFF, 0x1C1C1E, 0xE8BC55, 0x29B3E7] {
+            let mut batch = [color];
+            convert_ui_colors(&mut batch);
+            assert_eq!(convert_ui_color(color), batch[0], "color {color:#08X}");
+        }
+    }
 }

@@ -200,7 +200,7 @@
   仅空态与换文件夹释放）；缩略图按磁贴尺寸解码（`ImageDocument::load_thumbnail`：JPEG DCT、
   非隔行 PNG 行流式，预算 = 4× 设备边长平方），不整图解码；动画只取第一帧；
   缓存命中不再逐帧 `stat`（本地目录只在窗口聚焦、2 秒定时或新进入可视范围时校验，
-  校验在后台批量执行、结果回到 UI 后再触发解码，慢速或被误判为本地卷的网络路径不会卡住界面；
+  校验一律在后台批量执行、结果回到 UI 后再触发解码，慢速或被误判为本地卷的网络路径不会卡住界面；
   网络卷跳过定时校验、由 Reload 兜底），解码失败按失败时的 mtime 记忆、mtime 变化或
   目录重读前不重试，`thumbs` 用 `Rc<RefCell>` 与渲染共享、不再每帧深拷贝；
   自绘细滚动条。开关三处同步：底部快捷栏 panel-left
@@ -338,7 +338,7 @@
 | 配置迁移 | `config_schema` 是迁移链索引：v0→v1 补齐快捷键表，v1→v2 把不在语言列表里的 `language`（典型是已移除的 `sl`）归一成 System Language；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域。2026-11 评估：8-bit 输出与固定目标色域是 GPUI 纹理模型的边界，不按显示器 profile 逐屏重解（缓存/任务跨窗口共享）；首次打标有 debug 诊断、打标失败 warning 一次 |
 | 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；7.2.46 的拖出平台开关（`crates/core/src/platform/windows.rs` 三行 trait 实现）只在 macOS 侧编译过，需在 Windows 上补一次 `cargo check`；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
-| 小项优化 | 空态页最近文件仍同步 `stat`（最多 10 个，路径少、风险低）；Linux 的 `is_network_path` 每次读 `/proc/self/mountinfo`、未缓存（仅切目录/导航时调用）；裁剪「屏幕」比例在窗口首帧前 `screen_size` 为 0，选中不生效（实际使用几乎不触发） |
+| 小项优化 | Linux 的 `is_network_path` 每次读 `/proc/self/mountinfo`、未缓存（仅切目录/导航时调用）；裁剪「屏幕」比例在窗口首帧前 `screen_size` 为 0，选中不生效（实际使用几乎不触发） |
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
 | 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；覆盖 Rust panic，原生崩溃需 minidump 类方案（未做） |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/decode` 覆盖各解码路径，`fuzz/README.md` 有长跑命令；因 CI 不排期，目前只能手动跑，建议发版前跑一轮 |

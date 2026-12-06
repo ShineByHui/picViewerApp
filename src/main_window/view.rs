@@ -153,9 +153,8 @@ impl MainWindow {
                 else {
                     return;
                 };
-                let settings = app_state::state(cx).settings().clone();
-                let viewport =
-                    viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+                let input = super::InputSettings::from_settings(app_state::state(cx).settings());
+                let viewport = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window);
                 this.viewport.view.pan_by(
                     dx,
                     dy,

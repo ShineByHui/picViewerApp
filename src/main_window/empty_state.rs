@@ -6,8 +6,8 @@ use super::sidebar::TILE_RADIUS;
 
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    StatefulInteractiveElement, Styled, StyledImage, color_mode, menu_bar, perceived_brightness,
-    release_images, revalidation_due,
+    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbSurface, color_mode,
+    menu_bar, perceived_brightness, release_images, revalidation_due,
 };
 use crate::actions::{ClearRecents, Open, Settings};
 use crate::app_state;
@@ -57,6 +57,8 @@ pub(super) struct EmptyStateController {
     was_active: bool,
     /// Color mode the cached tiles were decoded with; a change drops them.
     mode: Option<ColorSpaceMode>,
+    /// Background mtime checks for the strip; see `spawn_thumb_stats`.
+    pub(super) batch: ThumbBatch,
 }
 
 impl EmptyStateController {
@@ -171,6 +173,7 @@ impl MainWindow {
             self.empty_state.grouped.clear();
             self.empty_state.paths.clear();
             self.empty_state.invalidate_keys();
+            self.empty_state.batch.reset();
             return;
         }
         // Compare before cloning: this runs every frame while the guide page
@@ -194,7 +197,9 @@ impl MainWindow {
         // Same rule as the sidebar strip: decode at tile size, not full size.
         let thumb_pixels = crate::image_document::thumbnail_budget(device);
         // The page lists at most ten paths, but history can point at network
-        // shares; stat them on focus or the revalidation tick only.
+        // shares: check them on focus or the revalidation tick only, and always
+        // off the UI thread. A slow share then costs interface latency in the
+        // background instead of a frozen first frame.
         let active = window.is_window_active();
         let focus_gained = active && !self.empty_state.was_active;
         self.empty_state.was_active = active;
@@ -205,19 +210,37 @@ impl MainWindow {
         }
         let thumbs = self.empty_state.thumbs.clone();
         let keys = self.empty_state.keys.clone();
-        for index in 0..keys.len() {
-            self.pump_thumbnail(
-                &thumbs,
-                owner,
-                &keys[index],
-                mode,
-                thumb_pixels,
-                device,
-                revalidate,
-                MissingTile::Keep,
-                cx,
-            );
+        let mut paths = Vec::new();
+        for key in keys.iter() {
+            if revalidate || !thumbs.trust_without_stat(owner, key) {
+                paths.push(key.path.clone());
+            }
         }
+        self.spawn_thumb_stats(
+            ThumbSurface::Guide,
+            paths,
+            cx,
+            move |this, cx, stats, _elapsed| {
+                // The working color space changed while the batch ran.
+                if this.empty_state.mode != Some(mode) {
+                    return;
+                }
+                for (path, modified) in stats {
+                    let key = ThumbKey::new(path, mode, device, device);
+                    this.pump_thumbnail_at(
+                        &thumbs,
+                        owner,
+                        key,
+                        mode,
+                        thumb_pixels,
+                        device,
+                        modified,
+                        MissingTile::Keep,
+                        cx,
+                    );
+                }
+            },
+        );
     }
 
     /// The guide page filling the viewer while no image is open.

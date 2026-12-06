@@ -8,8 +8,8 @@
 //! keeps, and the full-resolution frame is never uploaded to the atlas for it.
 
 use super::{
-    DragState, InteractiveElement, IntoElement, MainWindow, OverlayInsets, ParentElement,
-    RenderSettings, Styled, StyledImage, TextureSlot, viewer_size,
+    DragState, InputSettings, InteractiveElement, IntoElement, MainWindow, OverlayInsets,
+    ParentElement, RenderSettings, Styled, StyledImage, TextureSlot, viewer_size,
 };
 use crate::app_state;
 use crate::frame_bridge::gpu;
@@ -398,8 +398,8 @@ impl MainWindow {
         }
         let rel_x = event.position.x.as_f32() - bounds.origin.x.as_f32();
         let rel_y = event.position.y.as_f32() - bounds.origin.y.as_f32();
-        let settings = app_state::state(cx).settings().clone();
-        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        let input = InputSettings::from_settings(app_state::state(cx).settings());
+        let viewport = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window);
         let (rect_x, rect_y, rect_w, rect_h) = self.viewport.view.visible_rect(
             viewport.width.as_f32(),
             viewport.height.as_f32(),
@@ -459,8 +459,8 @@ impl MainWindow {
         if thumb_scale <= 0.0 {
             return true;
         }
-        let settings = app_state::state(cx).settings().clone();
-        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        let input = InputSettings::from_settings(app_state::state(cx).settings());
+        let viewport = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window);
         // Moving the rectangle right means the image moves left.
         let factor = self.viewport.view.scale / thumb_scale;
         self.viewport.view.pan_by(

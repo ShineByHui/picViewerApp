@@ -7,16 +7,16 @@
 
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    StatefulInteractiveElement, Styled, StyledImage, color_mode, perceived_brightness,
-    release_images, revalidation_due,
+    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbSurface, color_mode,
+    perceived_brightness, release_images, revalidation_due,
 };
 use crate::app_state::AppState;
 use crate::folder::Folder;
 use crate::image_document::ColorSpaceMode;
 use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
 use gpui_kit::{
-    AnyElement, AppContext, Context, MouseButton, MouseDownEvent, ObjectFit, Priority, ScrollEvent,
-    SharedString, Task, Window, div, img, px, rgb,
+    AnyElement, AppContext, Context, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent,
+    SharedString, Window, div, img, px, rgb,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -82,11 +82,10 @@ pub(super) struct SidebarController {
     network: bool,
     /// Color mode the cached tiles were decoded with; a change drops them.
     mode: Option<ColorSpaceMode>,
-    /// Background revalidation of the visible tiles. The UI thread must not
-    /// `stat` the whole strip: a slow (or misdetected) network share used to
-    /// stall every 2 s tick.
-    revalidate_task: Option<Task<()>>,
-    revalidate_generation: u64,
+    /// Background mtime checks for the visible tiles. The UI thread must never
+    /// `stat` the strip: a slow (or misdetected) network share used to stall
+    /// both the 2 s tick and every scroll into a new range.
+    pub(super) batch: ThumbBatch,
     /// The last batch exceeded [`SLOW_REVALIDATION`]; skip periodic checks
     /// until the folder changes, a reload happens, or focus returns.
     slow_volume: bool,
@@ -161,8 +160,7 @@ impl SidebarController {
         self.mode = None;
         self.was_active = false;
         self.network = false;
-        self.revalidate_task = None;
-        self.revalidate_generation = self.revalidate_generation.wrapping_add(1);
+        self.batch.reset();
         self.slow_volume = false;
     }
 }
@@ -333,8 +331,7 @@ impl MainWindow {
 
         // A cache hit needs no filesystem check: revalidate only when the
         // window regains focus or the timer ticks, so a steady viewer (or an
-        // animation playing at 60 fps) does no `stat` at all. New tiles are
-        // always validated because they are not cached yet. Network shares skip
+        // animation at 60 fps) does no `stat` at all. Network shares skip
         // periodic revalidation entirely: a burst of stats there is slow enough
         // to freeze the window, and Reload re-reads the folder on demand.
         let active = window.is_window_active();
@@ -350,80 +347,45 @@ impl MainWindow {
             && revalidation_due(focus_gained, self.sidebar.last_validation, now);
         if revalidate {
             self.sidebar.last_validation = Some(now);
-            // Periodic mtime checks run on the background executor; the loop
-            // below only stats tiles that were never decoded.
-            self.spawn_sidebar_revalidation(top, bottom, mode, device, thumb_pixels, cx);
         }
+        // No `stat` runs on the UI thread: uncached tiles are validated by one
+        // background batch, and only the mtimes that come back start decodes.
+        // A revalidation batch covers the whole visible range (unchanged mtimes
+        // start no work); the new-tile batch stops at `MAX_INFLIGHT` so a slow
+        // volume cannot make the strip wait behind a long queue of lookups.
         let thumbs = self.sidebar.thumbs.clone();
         let keys = self.sidebar.keys.clone();
         let owner = self.sidebar.owner;
-        for index in top..bottom {
-            if thumbs.pending_len(owner) >= MAX_INFLIGHT {
-                break;
+        let mut paths = Vec::new();
+        if revalidate {
+            paths.extend(self.sidebar.entries[top..bottom].iter().cloned());
+        } else if thumbs.pending_len(owner) < MAX_INFLIGHT {
+            for index in top..bottom {
+                if paths.len() >= MAX_INFLIGHT {
+                    break;
+                }
+                if !thumbs.trust_without_stat(owner, &keys[index]) {
+                    paths.push(keys[index].path.clone());
+                }
             }
-            self.pump_thumbnail(
-                &thumbs,
-                owner,
-                &keys[index],
-                mode,
-                thumb_pixels,
-                device,
-                false,
-                MissingTile::Drop,
-                cx,
-            );
         }
-    }
-
-    /// Validate the visible tiles' mtimes off the UI thread, then hand each
-    /// result back to [`Self::pump_thumbnail_at`]. Only the tiles that changed
-    /// (or appeared) are decoded again.
-    fn spawn_sidebar_revalidation(
-        &mut self,
-        top: usize,
-        bottom: usize,
-        mode: ColorSpaceMode,
-        device: u32,
-        thumb_pixels: u64,
-        cx: &mut Context<Self>,
-    ) {
-        if self.sidebar.revalidate_task.is_some() || top >= bottom {
-            return;
-        }
-        let paths: Vec<PathBuf> = self.sidebar.entries[top..bottom].to_vec();
-        let started = Instant::now();
-        let task = cx
-            .background_executor()
-            .spawn_with_priority(Priority::Low, async move {
-                paths
-                    .into_iter()
-                    .map(|path| {
-                        let modified = std::fs::metadata(&path)
-                            .and_then(|meta| meta.modified())
-                            .ok();
-                        (path, modified)
-                    })
-                    .collect::<Vec<_>>()
-            });
-        self.sidebar.revalidate_generation = self.sidebar.revalidate_generation.wrapping_add(1);
-        let generation = self.sidebar.revalidate_generation;
-        let thumbs = self.sidebar.thumbs.clone();
-        let owner = self.sidebar.owner;
-        self.sidebar.revalidate_task = Some(cx.spawn(async move |this, cx| {
-            let stats = task.await;
-            let elapsed = started.elapsed();
-            let _ = this.update(cx, |this, cx| {
-                if this.sidebar.revalidate_generation != generation {
+        self.spawn_thumb_stats(
+            ThumbSurface::Sidebar,
+            paths,
+            cx,
+            move |this, cx, stats, elapsed| {
+                // The working color space changed while the batch ran: these
+                // tiles were decodable for the old one.
+                if this.sidebar.mode != Some(mode) {
                     return;
                 }
-                this.sidebar.revalidate_task = None;
                 if elapsed >= SLOW_REVALIDATION {
                     // The volume is slower than a local disk (or the platform
                     // misreported it): stop periodic checks and let Reload or a
                     // focus regain probe it again.
                     this.sidebar.slow_volume = true;
                     crate::log_debug!(
-                        "sidebar revalidation took {elapsed:?}; pausing periodic checks"
+                        "sidebar mtime checks took {elapsed:?}; pausing periodic checks"
                     );
                 }
                 for (path, modified) in stats {
@@ -439,6 +401,9 @@ impl MainWindow {
                     {
                         continue;
                     }
+                    if this.sidebar.thumbs.pending_len(owner) >= MAX_INFLIGHT {
+                        break;
+                    }
                     let key = ThumbKey::new(path, mode, device, device);
                     this.pump_thumbnail_at(
                         &thumbs,
@@ -452,9 +417,8 @@ impl MainWindow {
                         cx,
                     );
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
     /// Thumbnail decode attempts so far. Used by UI tests to assert that a

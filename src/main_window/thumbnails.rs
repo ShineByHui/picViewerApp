@@ -4,12 +4,19 @@
 //! and trust cached tiles between revalidation ticks. Only the selection policy
 //! differs: the sidebar mirrors a live directory listing and drops tiles whose
 //! file vanished, while the guide page shows history and keeps the last tile.
+//!
+//! No surface may `stat` on the UI thread: a burst of lookups on a slow (or
+//! misdetected) network share is what used to freeze scrolling into a new range
+//! and every revalidation tick. New or stale tiles are validated by one
+//! background batch ([`MainWindow::spawn_thumb_stats`]) and only then handed to
+//! [`MainWindow::pump_thumbnail_at`], which starts the decode.
 
 use super::{MainWindow, release_images};
 use crate::image_document::ColorSpaceMode;
 use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache, decode_cover};
-use gpui_kit::{Context, Priority};
-use std::time::{Duration, Instant};
+use gpui_kit::{Context, Priority, Task};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
 
 /// How often cached tiles are re-checked against the filesystem. Between ticks
 /// (and while the window is inactive) a cache hit needs no `stat`, so the
@@ -35,54 +42,102 @@ pub(super) enum MissingTile {
     Keep,
 }
 
+/// Which thumbnail surface owns an in-flight validation batch.
+///
+/// Each surface keeps its own [`ThumbBatch`] so the sidebar mirroring a live
+/// listing cannot discard the guide page's history checks (and vice versa).
+#[derive(Clone, Copy)]
+pub(super) enum ThumbSurface {
+    Sidebar,
+    Guide,
+}
+
+/// The background mtime checks for one surface: at most one batch in flight,
+/// and a completion that belongs to a newer batch is discarded.
+#[derive(Default)]
+pub(super) struct ThumbBatch {
+    task: Option<Task<()>>,
+    generation: u64,
+}
+
+impl ThumbBatch {
+    /// Drop the in-flight batch (cancelling it) so its results are ignored.
+    pub(super) fn reset(&mut self) {
+        self.task = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
 impl MainWindow {
-    /// Validate one tile and start its decode when one is needed.
-    ///
-    /// The protocol behind both thumbnail surfaces: trust cached/failed tiles
-    /// between revalidation ticks, stat the file, claim the key with a request
-    /// token, then hand the result back through the shared cache. A late
-    /// completion is ignored by the owner/token check inside the cache.
-    ///
-    /// `key` is borrowed: the steady-state path is a cache hit and must not
-    /// clone a `PathBuf` per tile per frame. Only an actual decode takes an
-    /// owned copy.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn pump_thumbnail(
-        &mut self,
-        thumbs: &ThumbnailCache,
-        owner: ThumbOwner,
-        key: &ThumbKey,
-        mode: ColorSpaceMode,
-        thumb_pixels: u64,
-        device: u32,
-        revalidate: bool,
-        missing: MissingTile,
-        cx: &mut Context<Self>,
-    ) {
-        if !revalidate && thumbs.trust_without_stat(owner, key) {
-            return;
+    fn thumb_batch(&mut self, surface: ThumbSurface) -> &mut ThumbBatch {
+        match surface {
+            ThumbSurface::Sidebar => &mut self.sidebar.batch,
+            ThumbSurface::Guide => &mut self.empty_state.batch,
         }
-        let key = key.clone();
-        let path = key.path.clone();
-        let modified = std::fs::metadata(&path)
-            .and_then(|meta| meta.modified())
-            .ok();
-        self.pump_thumbnail_at(
-            thumbs,
-            owner,
-            key,
-            mode,
-            thumb_pixels,
-            device,
-            modified,
-            missing,
-            cx,
-        );
     }
 
-    /// Same as [`Self::pump_thumbnail`] with the mtime already known. The
-    /// sidebar's background revalidation uses this so a slow `stat` never runs
-    /// on the UI thread.
+    /// `stat` `paths` on the background executor, then run `on_stats` on the app
+    /// thread with the results and the batch duration.
+    ///
+    /// One batch per surface: a request that arrives while one is running is
+    /// dropped and retried by the next frame, so scrolling cannot queue an
+    /// unbounded pile of lookups. `on_stats` decides which tiles are still
+    /// wanted and hands surviving mtimes to [`Self::pump_thumbnail_at`].
+    pub(super) fn spawn_thumb_stats(
+        &mut self,
+        surface: ThumbSurface,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+        on_stats: impl FnOnce(
+            &mut Self,
+            &mut Context<Self>,
+            Vec<(PathBuf, Option<SystemTime>)>,
+            Duration,
+        ) + 'static,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let batch = self.thumb_batch(surface);
+        if batch.task.is_some() {
+            return;
+        }
+        batch.generation = batch.generation.wrapping_add(1);
+        let generation = batch.generation;
+        let started = Instant::now();
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                let mut stats = Vec::with_capacity(paths.len());
+                for path in paths {
+                    let modified = std::fs::metadata(&path)
+                        .and_then(|meta| meta.modified())
+                        .ok();
+                    stats.push((path, modified));
+                }
+                stats
+            });
+        let spawned = cx.spawn(async move |this, cx| {
+            let stats = task.await;
+            let elapsed = started.elapsed();
+            let _ = this.update(cx, |this, cx| {
+                let batch = this.thumb_batch(surface);
+                if batch.generation != generation {
+                    return;
+                }
+                batch.task = None;
+                on_stats(this, cx, stats, elapsed);
+                cx.notify();
+            });
+        });
+        self.thumb_batch(surface).task = Some(spawned);
+    }
+
+    /// Start the decode for one tile whose mtime is already known.
+    ///
+    /// The cache deduplicates the request (in flight, unchanged, or already
+    /// failed at this mtime) and the completion checks the owner/token pair, so
+    /// a late batch result cannot overwrite a newer tile.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pump_thumbnail_at(
         &mut self,
@@ -92,7 +147,7 @@ impl MainWindow {
         mode: ColorSpaceMode,
         thumb_pixels: u64,
         device: u32,
-        modified: Option<std::time::SystemTime>,
+        modified: Option<SystemTime>,
         missing: MissingTile,
         cx: &mut Context<Self>,
     ) {
