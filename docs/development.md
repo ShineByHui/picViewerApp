@@ -56,6 +56,11 @@ cargo run --offline -- --about
 所以 RSS 明显高于 tracked 字节不一定是泄漏。放大后播放 GIF/APNG 时，`debug` 每秒还会输出
 一行 `navigator [...]`：key 变化数（即未节流时的 resize 频率，其中动画帧请求数单列）、实际
 启动的 resize 频率与被节流挡掉的次数，用来实测导航器缩略图的重建开销。
+无 `/dev/dri`、GPU 落到 llvmpipe 软件光栅的会话里，用 7728×5152 大图连翻 84 张实测：RSS 从
+0.8 GiB 涨到约 4.2 GiB 后封顶不再增长，同期缓存账恒定在 `1 live frame / 151.9 MiB`、
+`0 full-res still paint(s)`，`released-but-held` 也只有一两个且在换 ID —— 增长全在 Mesa 的
+纹理分配，应用侧该释放的都释放了（`frame discard` 里确实有成功的 `madvise`）。真 GPU 会话
+纹理落在显存，不进 RSS，所以这类数字不能当成泄漏证据。
 
 拖动、缩放或播放动画时每秒还会输出一行 `render [...]`：实际帧率、平均帧耗时与最差一帧。
 两次重绘间隔超过一秒的视为窗口闲置，该段样本丢弃，所以这个数字反映绘制成本而不是被空闲
