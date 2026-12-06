@@ -122,6 +122,9 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
    这是产品决策，不要当成「唯一缺失的设置项」补回来。
 10. **不做 rpm 包**：Linux 只出 deb（`bundle-deb.sh`），不写 rpm 构建脚本——没有真机验证条件。
     不要当成打包缺口补回来。
+11. **不做原生 Cocoa 右键菜单**：GPUI 没有 context menu API，自绘菜单（`ui/menu.rs` +
+    `main_window/context_menu.rs`）已是最终形态，带 AccessKit 角色。不要桥接 NSMenu，
+    也不要把这条列为缺口。
 
 ## 5. 平台差异里最容易踩的坑
 

@@ -208,11 +208,11 @@
   自绘细滚动条。开关三处同步：底部快捷栏 panel-left
   按钮（激活亮青蓝）、View 菜单可勾选 Sidebar、Settings → Window，`sidebarenabled` 持久化。
 
-### 仍未实现
+### 不补的上游实现
 
-| 功能 | 上游位置 | 说明 |
+| 功能 | 上游位置 | 本项目做法 |
 | --- | --- | --- |
-| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API，自绘 |
+| 原生 Cocoa 右键菜单 | `mainwindow.cpp::contextMenuEvent` | GPUI 无 context menu API；自绘菜单带 Material 图标、快捷键、子菜单与 AccessKit 角色，功能等效。2026-12-06 定案不补原生菜单 |
 
 ### 行为不完全一致
 
