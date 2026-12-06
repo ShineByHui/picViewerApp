@@ -55,6 +55,7 @@ gpui_kit::actions!(
         About,
         Welcome,
         OpenLogFolder,
+        OpenCrashReports,
         ClearRecents,
         OpenWithOther,
         FocusWindow0,

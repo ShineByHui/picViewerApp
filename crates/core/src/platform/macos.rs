@@ -143,6 +143,11 @@ impl FileManager for MacPlatform {
             "If this is a network or external volume, allow picViewerApp to access it in System Settings > Privacy & Security > Files and Folders.",
         )
     }
+    fn crash_reports_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Library/Logs/DiagnosticReports"))
+    }
+
     fn is_network_path(&self, path: &Path) -> bool {
         use objc2::rc::{Retained, autoreleasepool};
         use objc2::runtime::AnyObject;

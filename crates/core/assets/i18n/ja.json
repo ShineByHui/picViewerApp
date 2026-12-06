@@ -220,6 +220,8 @@
 "More": "その他",
 "Zoom Percentage": "ズーム率",
 "Open Log Folder": "ログフォルダーを開く",
+"Open Crash Reports": "クラッシュレポートを開く",
+"No crash reports found.": "クラッシュレポートが見つかりません。",
 "Show in File Manager": "ファイルマネージャーで表示",
 "Export Image": "画像を書き出す",
 "Export": "書き出す",

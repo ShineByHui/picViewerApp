@@ -52,6 +52,9 @@ pub fn install(cx: &App) {
         }
     };
     cx.set_menus(build(cx));
+    // The app owns the Window menu's list; AppKit's automatic one duplicates it
+    // and can list hidden dialogs.
+    crate::ui::window::detach_windows_menu();
     if !recents.is_empty() {
         platform::current().set_recent_menu_icons(&crate::i18n::t("Open Recent"), &recents);
     }
@@ -222,12 +225,14 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu("Help").items([
             menu_action("Welcome", Welcome),
             menu_action("Open Log Folder", OpenLogFolder),
+            menu_action("Open Crash Reports", OpenCrashReports),
         ])
     } else {
         menu("Help").items([
             menu_action("About", About),
             menu_action("Welcome", Welcome),
             menu_action("Open Log Folder", OpenLogFolder),
+            menu_action("Open Crash Reports", OpenCrashReports),
         ])
     };
 

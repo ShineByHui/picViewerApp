@@ -376,8 +376,10 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
 3. SVG 固定 4096px/32× 栅格化，极限放大仍会糊。
 4. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须 `suppress_window_resize()`。
 5. 窗口注册表会清理失效 entity；幻灯片状态属于各窗口的 `SlideshowController`。
-6. Window 菜单窗口列表由本项目生成（AppKit `setWindowsMenu:` 在翻译后失效），
-   对话框另设 `setExcludedFromWindowsMenu:` 双保险，但隐藏对话框仍可能出现在自动列表。
+6. Window 菜单窗口列表由本项目生成；GPUI 只在菜单标题字面为 "Window" 时把它注册成
+   `NSApp.windowsMenu`（翻译后失效），英文界面下 AppKit 会再追加一份自动列表，导致主窗口
+   重复、隐藏对话框也可能混入。因此每次 `set_menus` 之后都调用
+   `ui::window::detach_windows_menu()` 清掉该关联，菜单本身仍正常显示。
 7. `--settings` / `--welcome` / `--about` 是开发开关。
 8. 受限沙箱才会出现 `~/Library` 写入告警，正常 IDE/终端不会出现。
 9. 原生文件面板必须用 `beginWithCompletionHandler:` 异步打开；在 action 回调里 `runModal`

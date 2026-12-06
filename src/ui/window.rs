@@ -65,6 +65,22 @@ mod platform {
         }
     }
 
+    /// Stop AppKit from owning the Window menu's window list.
+    ///
+    /// The app builds that list itself (numbered, translated, one entry per
+    /// main window). When the menu title is literally "Window", GPUI registers
+    /// it as `NSApp.windowsMenu` and AppKit appends its own entries after ours:
+    /// the same windows show up twice, and hidden dialog windows can slip in.
+    /// Dropping the association leaves the visible menu untouched.
+    pub fn detach_windows_menu() {
+        unsafe {
+            let app: *mut objc2::runtime::AnyObject =
+                objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+            let nil = std::ptr::null::<objc2::runtime::AnyObject>();
+            let _: () = objc2::msg_send![app, setWindowsMenu: nil];
+        }
+    }
+
     pub fn show(window: &mut Window) {
         if let Some(ns_window) = ns_window(window) {
             unsafe {
@@ -250,6 +266,9 @@ mod platform {
 
     pub fn configure_dialog(_window: &Window) {}
 
+    /// No-op: only AppKit maintains an automatic window list.
+    pub fn detach_windows_menu() {}
+
     pub fn set_dark_appearance(_window: &Window, _dark: bool) {}
 
     #[cfg(target_os = "windows")]
@@ -323,9 +342,9 @@ mod platform {
 }
 
 pub use platform::{
-    configure_dialog as configure_dialog_window, ensure_working_color_space, hide as hide_window,
-    is_open as window_is_open, maximize as maximize_window, set_dark_appearance, set_resizable,
-    show as show_window, window_token,
+    configure_dialog as configure_dialog_window, detach_windows_menu, ensure_working_color_space,
+    hide as hide_window, is_open as window_is_open, maximize as maximize_window,
+    set_dark_appearance, set_resizable, show as show_window, window_token,
 };
 
 /// Make the native close button hide the window instead of destroying it.

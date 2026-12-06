@@ -4,13 +4,13 @@ use super::{ContextMenuState, MainWindow, menu_bar};
 use crate::actions::{
     About, ClearRecents, CloseWindow, Copy, CopyPath, Crop, DecreaseSpeed, DeletePermanently,
     FindFile, FirstFile, Flip, IncreaseSpeed, LastFile, Mirror, MoveToTrash, NewWindow, NextFile,
-    NextFrame, Open, OpenContainingFolder, OpenLogFolder, OpenUrl, OpenWith0, OpenWith1, OpenWith2,
-    OpenWith3, OpenWith4, OpenWith5, OpenWith6, OpenWith7, OpenWithOther, OriginalSize, Paste,
-    Pause, PreviousFile, Quit, RandomFile, Recent1, Recent2, Recent3, Recent4, Recent5, Recent6,
-    Recent7, Recent8, Recent9, Recent10, ReloadFile, Rename, ResetSpeed, ResetZoom,
-    RestoreFromTrash, RotateLeft, RotateRight, SaveFrameAs, SaveImageAs, Settings, ShowFileInfo,
-    ToggleAlwaysOnTop, ToggleFullScreen, ToggleSidebar, ToggleSlideshow, ToggleSyncView, Welcome,
-    ZoomIn, ZoomOut,
+    NextFrame, Open, OpenContainingFolder, OpenCrashReports, OpenLogFolder, OpenUrl, OpenWith0,
+    OpenWith1, OpenWith2, OpenWith3, OpenWith4, OpenWith5, OpenWith6, OpenWith7, OpenWithOther,
+    OriginalSize, Paste, Pause, PreviousFile, Quit, RandomFile, Recent1, Recent2, Recent3, Recent4,
+    Recent5, Recent6, Recent7, Recent8, Recent9, Recent10, ReloadFile, Rename, ResetSpeed,
+    ResetZoom, RestoreFromTrash, RotateLeft, RotateRight, SaveFrameAs, SaveImageAs, Settings,
+    ShowFileInfo, ToggleAlwaysOnTop, ToggleFullScreen, ToggleSidebar, ToggleSlideshow,
+    ToggleSyncView, Welcome, ZoomIn, ZoomOut,
 };
 use crate::app_state;
 use crate::frame_bridge::gpu;
@@ -729,6 +729,7 @@ impl MainWindow {
             MenuEntry::action("About", About).icon(icons::INFO),
             MenuEntry::action("Welcome", Welcome).icon(icons::HELP_OUTLINE),
             MenuEntry::action("Open Log Folder", OpenLogFolder).icon(icons::FOLDER_OPEN),
+            MenuEntry::action("Open Crash Reports", OpenCrashReports).icon(icons::FOLDER_OPEN),
         ]
     }
 

@@ -354,6 +354,8 @@
 "Only http:// and https:// URLs are supported.": "Sono supportati solo URL http:// e https://.",
 "Open Images": "Apri immagini",
 "Open Log Folder": "Apri cartella log",
+"Open Crash Reports": "Apri i rapporti di arresto anomalo",
+"No crash reports found.": "Nessun rapporto di arresto anomalo trovato.",
 "Open source under GPLv3": "Open source con GPLv3",
 "Other…": "Altro…",
 "Overwrite": "Sovrascrivi",

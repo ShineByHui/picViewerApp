@@ -212,6 +212,8 @@
 "More": "Más",
 "Zoom Percentage": "Porcentaje de zoom",
 "Open Log Folder": "Abrir carpeta de registros",
+"Open Crash Reports": "Abrir informes de fallos",
+"No crash reports found.": "No se encontraron informes de fallos.",
 "Show in File Manager": "Mostrar en el gestor de archivos",
 "Export Image": "Exportar imagen",
 "Export": "Exportar",

@@ -15,6 +15,8 @@
 "Open...": "打开...",
 "Open URL...": "打开 URL...",
 "Open Log Folder": "打开日志文件夹",
+"Open Crash Reports": "打开崩溃报告",
+"No crash reports found.": "没有找到崩溃报告。",
 "Reload File": "刷新文件及列表",
 "Close Window": "关闭窗口",
 "Close All": "关闭所有窗口",

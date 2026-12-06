@@ -132,6 +132,16 @@ pub trait FileManager: Send + Sync {
     /// Reveal/open the containing folder for a file.
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError>;
 
+    /// Directory where the operating system writes native crash reports for
+    /// this application.
+    ///
+    /// Rust panics are covered by `crash`, but a segfault or an abort inside
+    /// native code only leaves a system report. `None` means the platform
+    /// keeps them somewhere the app cannot name (or does not write them).
+    fn crash_reports_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// True for dotfiles and files marked hidden by the platform.
     fn is_hidden(&self, path: &Path) -> bool;
 

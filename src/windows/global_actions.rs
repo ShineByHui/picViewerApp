@@ -211,6 +211,18 @@ pub fn register_global_actions(cx: &mut App) {
             let _ = crate::platform::current().reveal_in_file_manager(&dir);
         }
     });
+    cx.on_action(|_: &actions::OpenCrashReports, cx| {
+        let platform = crate::platform::current();
+        match platform.crash_reports_dir() {
+            Some(dir) if dir.is_dir() => {
+                let _ = platform.reveal_in_file_manager(&dir);
+            }
+            // Linux keeps coredumps in a system directory the user usually
+            // cannot read, and Windows only writes dumps when LocalDumps is
+            // enabled; say so instead of opening a path that is not there.
+            _ => crate::windows::open_alert(cx, "No crash reports found."),
+        }
+    });
     cx.on_action(|_: &actions::HideApp, cx| {
         cx.hide();
     });

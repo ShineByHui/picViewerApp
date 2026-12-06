@@ -226,6 +226,8 @@
 "More": "Plus",
 "Zoom Percentage": "Pourcentage de zoom",
 "Open Log Folder": "Ouvrir le dossier des journaux",
+"Open Crash Reports": "Ouvrir les rapports de plantage",
+"No crash reports found.": "Aucun rapport de plantage trouvé.",
 "Show in File Manager": "Afficher dans le gestionnaire de fichiers",
 "Export Image": "Exporter l'image",
 "Export": "Exporter",

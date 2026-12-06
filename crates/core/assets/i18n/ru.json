@@ -228,6 +228,8 @@
 "More": "Ещё",
 "Zoom Percentage": "Масштаб в процентах",
 "Open Log Folder": "Открыть папку журналов",
+"Open Crash Reports": "Открыть отчёты о сбоях",
+"No crash reports found.": "Отчёты о сбоях не найдены.",
 "Show in File Manager": "Показать в файловом менеджере",
 "Export Image": "Экспортировать изображение",
 "Export": "Экспорт",

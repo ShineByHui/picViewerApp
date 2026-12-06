@@ -341,7 +341,7 @@
 | 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域。2026-11 评估：8-bit 输出与固定目标色域是 GPUI 纹理模型的边界，不按显示器 profile 逐屏重解（缓存/任务跨窗口共享）；首次打标有 debug 诊断、打标失败 warning 一次 |
 | 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；7.2.46 的拖出平台开关（`crates/core/src/platform/windows.rs` 三行 trait 实现）只在 macOS 侧编译过，需在 Windows 上补一次 `cargo check`；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
-| 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；覆盖 Rust panic，原生崩溃需 minidump 类方案（未做） |
+| 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；原生崩溃交给系统转储（macOS `~/Library/Logs/DiagnosticReports` 的 `.ips`、Windows `%LOCALAPPDATA%\CrashDumps` 的 `.dmp`），Help → Open Crash Reports 直接打开该目录，目录不存在时提示「没有找到崩溃报告」；不自研 minidump（离线依赖没有对应 crate，信号处理器内取回溯也不可靠） |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/decode` 覆盖各解码路径，`fuzz/README.md` 有长跑命令；因 CI 不排期，目前只能手动跑，建议发版前跑一轮 |
 | 自动发布 | 暂缓：签名/公证与自动发布流程尚未排期；安装包脚本（Inno Setup/dmg/deb）已落地，仅本机手动运行 |
 | Linux 打包 | 只提供 deb（`bundle-deb.sh`）；**rpm 不做**（没有真机验证条件，2026-12-06 定案） |

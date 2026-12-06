@@ -84,6 +84,10 @@ unsafe extern "system" {
 }
 
 impl FileManager for WindowsPlatform {
+    fn crash_reports_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("CrashDumps"))
+    }
+
     fn move_to_trash(&self, path: &Path) -> Result<PathBuf, FileOpError> {
         // The undo stack needs a handle on the recycled item. `trash` resolves
         // the item by matching the original path after the delete, which also
