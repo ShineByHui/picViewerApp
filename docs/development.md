@@ -41,6 +41,10 @@ cargo run --offline -- --about
     时 GPUI 自动回落服务端装饰，自绘栏随之隐藏，不会出现双标题栏。
   - 两者都没有（例如纯 ssh）：落到 headless——进程活着、没有窗口、也不报错。遇到「双击没
     反应」先看 `echo $XDG_SESSION_TYPE` 与 `WAYLAND_DISPLAY`/`DISPLAY`。
+- 平台代码的编译自检（不需要真机）：本机 rustup 已装 Linux 与 Windows target，
+  `cargo check --offline -p picviewer-core --target x86_64-unknown-linux-gnu` 与
+  `--target x86_64-pc-windows-msvc` 都能跑通，`platform/linux.rs`、`platform/windows.rs`
+  的改动不必等真机就能发现类型错误。应用层（`src/`）依赖 GPUI 平台后端，仍只能在目标平台编。
 - 同一个 `default-features = false` 还关掉了 `component` 与 `assets`：前者是通用组件库，
   与本项目在 `src/ui/widgets.rs` 里自绘的 macOS 风格控件路线冲突；后者与本项目已有的
   字体加载、SVG 渲染重复。改动这一行前先看这两条理由，不要把默认特性加回来。
