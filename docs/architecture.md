@@ -45,7 +45,7 @@ src/
   i18n.rs            应用侧翻译包装：core 的 Arc<str> → GPUI SharedString
   frame_bridge.rs    GpuFrame 零拷贝桥：core 帧 → RenderImage（img()/drop_image），app_state::init 注入
   shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
-  main_window/       编排（mod.rs）、元素树（view.rs）、动作注册（actions.rs）；
+  main_window/       编排（mod.rs）、元素树（view.rs）、根元素输入处理（input.rs）、动作注册（actions.rs）；
                      session/service/document_controller/folder_scan/proxy/transform/viewport/resample/playback/chrome 控制器；
                      navigator（Picview 式放大导航缩略图：后台缩略图缓存 + 白框拖拽/点击平移）；
                      tool_bar（Picview 式底部悬浮快捷操作栏）；
@@ -55,9 +55,11 @@ src/
                      find（⌘F 文件夹内查找浮层：文件名子串匹配、8 行结果 / 64 条预算、直接按键输入）；
                      drag_out（整图可见时把当前图拖出为系统文件拖拽：跟随指针的徽标 + 平台能力门控）；
                      view_sync（View → Sync View：跨窗口广播缩放与相对平移，接收方裁剪后不回写）；
-                     file_ops（删除/重命名）、clipboard（复制/粘贴）、export（另存为）
+                     file_ops（删除/恢复/重命名/Reload/Show in Finder/Open With/File Info）、
+                     clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Crop（Picview 式独立裁剪窗口：
-                     crop/mod 会话与预览、crop/geometry 选区几何、crop/save 覆盖保存、crop/render 元素树）/
+                     crop/mod 会话与预览、crop/geometry 选区几何、crop/save 覆盖保存、
+                     crop/render 覆盖层与工具栏、crop/tests 单元测试）/
                      Rename / Open URL / Open With / Export …
   ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
                      共享格式化（format）、自绘标题栏（title_bar：Wayland 全部窗口 + macOS 主窗口，
@@ -173,6 +175,10 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - 对话框统一走 `windows/dialogs.rs` 的 `reuse_dialog` / `open_dialog`：
   复用前探测句柄存活（macOS 隐藏、Windows/Linux 销毁），新开、缓存句柄、blocker 登记与
   `defer_show` 在一个入口完成；需要模态的对话框用 `block` 标志或 `LiveDialog::block`。
+  每个对话框的**首帧**统一走 `ui::window::install_dialog_close`（macOS 的关闭=隐藏 +
+  `setExcludedFromWindowsMenu:`，需要清理状态时传 `on_close`）与
+  `sync_dialog_title` / `sync_dialog_title_with`（标题只在语言或标题键变化时写入原生窗口，
+  不像标签那样每帧重查）；新增对话框不要再手抄这段 `cfg(target_os)` 样板。
 
 ### 进程级状态与初始化顺序
 

@@ -472,24 +472,12 @@ impl gpui_kit::Render for ExportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame {
             self.first_frame = false;
-            crate::ui::window::configure_dialog_window(window);
-            #[cfg(target_os = "macos")]
-            {
-                let this = cx.entity().downgrade();
-                window.on_window_should_close(cx, move |window, cx| {
-                    let _ = this.update(cx, |this, cx| this.close(window, cx));
-                    false
-                });
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = cx;
+            crate::ui::window::install_dialog_close(window, cx, |this, window, cx| {
+                this.close(window, cx);
+            });
             window.focus(&self.focus_handle, cx);
         }
-        let language = crate::i18n::language();
-        if self.applied_language != language {
-            self.applied_language = language;
-            window.set_window_title(&crate::i18n::t("Export Image"));
-        }
+        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Export Image");
 
         let palette = Palette::for_window(window);
         let weak = cx.entity().downgrade();

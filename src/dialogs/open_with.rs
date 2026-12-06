@@ -74,11 +74,7 @@ impl OpenWithDialog {
 
 impl gpui_kit::Render for OpenWithDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = crate::i18n::language();
-        if self.applied_language != language {
-            self.applied_language = language;
-            window.set_window_title(&crate::i18n::t("Open With"));
-        }
+        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Open With");
         if self.first_frame {
             self.first_frame = false;
             crate::ui::window::install_hide_on_close(window, cx);

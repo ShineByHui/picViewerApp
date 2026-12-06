@@ -52,6 +52,39 @@ pub(super) enum ThumbSurface {
     Guide,
 }
 
+/// What a surface wants from every tile it feeds the cache, independent of the
+/// tile's key and mtime.
+///
+/// Grouping them keeps the pump entry point readable: threading six positional
+/// values through every caller is how the wrong `device`/`thumb_pixels` pair
+/// silently ends up in a decode budget.
+#[derive(Clone, Copy)]
+pub(super) struct ThumbRequest {
+    pub(super) owner: ThumbOwner,
+    pub(super) mode: ColorSpaceMode,
+    pub(super) thumb_pixels: u64,
+    pub(super) device: u32,
+    pub(super) missing: MissingTile,
+}
+
+impl ThumbRequest {
+    pub(super) fn new(
+        owner: ThumbOwner,
+        mode: ColorSpaceMode,
+        thumb_pixels: u64,
+        device: u32,
+        missing: MissingTile,
+    ) -> Self {
+        Self {
+            owner,
+            mode,
+            thumb_pixels,
+            device,
+            missing,
+        }
+    }
+}
+
 /// The background mtime checks for one surface: at most one batch in flight,
 /// and a completion that belongs to a newer batch is discarded.
 #[derive(Default)]
@@ -138,45 +171,46 @@ impl MainWindow {
     /// The cache deduplicates the request (in flight, unchanged, or already
     /// failed at this mtime) and the completion checks the owner/token pair, so
     /// a late batch result cannot overwrite a newer tile.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn pump_thumbnail_at(
         &mut self,
         thumbs: &ThumbnailCache,
-        owner: ThumbOwner,
         key: ThumbKey,
-        mode: ColorSpaceMode,
-        thumb_pixels: u64,
-        device: u32,
+        request: ThumbRequest,
         modified: Option<SystemTime>,
-        missing: MissingTile,
         cx: &mut Context<Self>,
     ) {
         let path = key.path.clone();
         let Some(modified) = modified else {
-            if matches!(missing, MissingTile::Drop) {
+            if matches!(request.missing, MissingTile::Drop) {
                 if let Some(previous) = thumbs.remove(&key) {
                     release_images(vec![previous], cx);
                 }
-                thumbs.mark_failed(owner, key, None);
+                thumbs.mark_failed(request.owner, key, None);
             }
             return;
         };
-        let Some(request) = thumbs.request(owner, &key, modified) else {
+        let Some(token) = thumbs.request(request.owner, &key, modified) else {
             return;
         };
         let cache = thumbs.clone();
         let background_path = path.clone();
         let task = cx.background_executor().spawn_with_priority(
             Priority::Low,
-            decode_cover(background_path, mode, thumb_pixels, device, device),
+            decode_cover(
+                background_path,
+                request.mode,
+                request.thumb_pixels,
+                request.device,
+                request.device,
+            ),
         );
         cx.spawn(async move |this, cx| {
             let result = task.await;
             cx.update(|cx| {
                 let released = match result {
-                    Some(image) => cache.complete(owner, request, key, modified, image),
+                    Some(image) => cache.complete(request.owner, token, key, modified, image),
                     None => {
-                        cache.fail(owner, request, key, Some(modified));
+                        cache.fail(request.owner, token, key, Some(modified));
                         None
                     }
                 };

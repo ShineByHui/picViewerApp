@@ -8,18 +8,17 @@
 use super::drag_out::can_drag_out;
 
 use super::{
-    DragState, InteractiveElement, IntoElement, MainWindow, OverlayInsets, ParentElement,
-    RenderSettings, Styled, StyledImage, menu_bar, perceived_brightness, self_focus, viewer_size,
+    InteractiveElement, IntoElement, MainWindow, OverlayInsets, ParentElement, RenderSettings,
+    Styled, StyledImage, menu_bar, perceived_brightness, viewer_size,
 };
 use crate::actions::{ToggleAlwaysOnTop, ToggleFullScreen, ToggleSlideshow};
-use crate::app_state;
 use crate::errors::ImageErrorKind;
 use crate::theme::Palette;
 use crate::ui::menu;
 use crate::ui::menu::{MenuClose, MenuHover, MenuSelect};
 use gpui_kit::{
-    AnyElement, Context, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PinchEvent, ScrollEvent, Window, div, img, px, rgb,
+    AnyElement, Context, ExternalPaths, MouseButton, MouseDownEvent, ObjectFit, Window, div, img,
+    px, rgb,
 };
 use std::rc::Rc;
 
@@ -74,167 +73,29 @@ impl MainWindow {
             .bg(rgb(painted_background))
             .text_color(rgb(foreground))
             .track_focus(&self.focus_handle)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    self_focus(window, this, cx);
-                    if event.click_count == 2 {
-                        this.viewport.drag = None;
-                        this.toggle_full_screen(window, cx);
-                        return;
-                    }
-                    // qView's "Ctrl + drag to move window": the platform
-                    // modifier (⌘ on macOS, Ctrl elsewhere) drags the whole
-                    // window instead of panning the image.
-                    let ctrl_drag = app_state::state(cx).settings().ctrl_drag_window
-                        && (event.modifiers.platform || event.modifiers.control);
-                    if ctrl_drag && !window.is_fullscreen() {
-                        this.viewport.drag = None;
-                        window.start_window_move();
-                        return;
-                    }
-                    if this.session.document.is_some() {
-                        this.viewport.drag = Some(DragState {
-                            last: event.position,
-                        });
-                    }
-                }),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_viewer_left_down))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.reset_zoom(window, cx);
-                }),
+                cx.listener(Self::on_viewer_middle_down),
             )
             .on_mouse_down(
                 MouseButton::Navigate(gpui_kit::NavigationDirection::Back),
-                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                    this.step_file(-1, cx);
-                }),
+                cx.listener(Self::on_viewer_step_back),
             )
             .on_mouse_down(
                 MouseButton::Navigate(gpui_kit::NavigationDirection::Forward),
-                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                    this.step_file(1, cx);
-                }),
+                cx.listener(Self::on_viewer_step_forward),
             )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    self_focus(window, this, cx);
-                    this.viewport.drag = None;
-                    this.open_context_menu_at(event.position, cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                if this.navigator_drag_move(event, window, cx) {
-                    return;
-                }
-                let Some(drag) = this.viewport.drag else {
-                    return;
-                };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.viewport.drag = None;
-                    return;
-                }
-                let dx = event.position.x.as_f32() - drag.last.x.as_f32();
-                let dy = event.position.y.as_f32() - drag.last.y.as_f32();
-                if dx == 0.0 && dy == 0.0 {
-                    return;
-                }
-                this.viewport.drag = Some(DragState {
-                    last: event.position,
-                });
-                let Some((image_width, image_height)) = this
-                    .session
-                    .document
-                    .as_ref()
-                    .map(|document| (document.meta.width as f32, document.meta.height as f32))
-                else {
-                    return;
-                };
-                let input = super::InputSettings::from_settings(app_state::state(cx).settings());
-                let viewport = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window);
-                this.viewport.view.pan_by(
-                    dx,
-                    dy,
-                    viewport.width.as_f32(),
-                    viewport.height.as_f32(),
-                    image_width,
-                    image_height,
-                );
-                cx.notify();
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
-                    this.viewport.drag = None;
-                    this.navigator.drag = None;
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
-                    this.viewport.drag = None;
-                    this.navigator.drag = None;
-                }),
-            )
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                this.handle_scroll(event, window, cx);
-                cx.stop_propagation();
-            }))
-            .on_pinch(cx.listener(|this, event: &PinchEvent, window, cx| {
-                let factor = (1.0 + event.delta).max(0.05);
-                let cursor_zoom = app_state::state(cx).settings().cursor_zoom;
-                let anchor =
-                    cursor_zoom.then_some((event.position.x.as_f32(), event.position.y.as_f32()));
-                let target = this.viewport.view.scale * factor;
-                this.zoom_to_scale(target, anchor, window, cx);
-                cx.stop_propagation();
-            }))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
-                this.chrome.file_drag_active = false;
-                this.open_dropped_files(paths.paths().to_vec(), cx);
-            }))
-            // External file drags are translated into `active_drag =
-            // ExternalPaths` by the platform layer, so a typed drag-move
-            // listener is the only way to see the hover before the drop.
-            .on_drag_move::<ExternalPaths>(cx.listener(
-                |this, _: &gpui_kit::DragMoveEvent<ExternalPaths>, _window, cx| {
-                    if !this.chrome.file_drag_active {
-                        this.chrome.file_drag_active = true;
-                        cx.notify();
-                    }
-                },
-            ))
-            .on_file_drop_exit(
-                cx.listener(|this, _: &gpui_kit::FileDropEvent, _window, cx| {
-                    if this.chrome.file_drag_active {
-                        this.chrome.file_drag_active = false;
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_key_down(
-                cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    if event.keystroke.key != "escape" {
-                        return;
-                    }
-                    if this.context_menu.is_some() {
-                        cx.stop_propagation();
-                        this.close_context_menu(cx);
-                    } else if this.chrome.menu_bar.is_some() {
-                        cx.stop_propagation();
-                        this.close_menu_bar_menu(cx);
-                    } else if window.is_fullscreen() {
-                        cx.stop_propagation();
-                        this.toggle_full_screen(window, cx);
-                    } else if this.session.folder_scan.is_scanning() {
-                        cx.stop_propagation();
-                        this.cancel_folder_scan(cx);
-                    }
-                }),
-            )
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_viewer_right_down))
+            .on_mouse_move(cx.listener(Self::on_viewer_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_viewer_drag_end))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_viewer_drag_end))
+            .on_scroll(cx.listener(Self::on_viewer_scroll))
+            .on_pinch(cx.listener(Self::on_viewer_pinch))
+            .on_drop(cx.listener(Self::on_viewer_drop))
+            .on_drag_move::<ExternalPaths>(cx.listener(Self::on_external_drag_move))
+            .on_file_drop_exit(cx.listener(Self::on_external_drag_exit))
+            .on_key_down(cx.listener(Self::on_viewer_key_down))
             .on_action(cx.listener(|this, _: &ToggleFullScreen, window, cx| {
                 this.toggle_full_screen(window, cx);
             }));

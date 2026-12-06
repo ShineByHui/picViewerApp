@@ -18,6 +18,7 @@ use crate::actions::{
     ToggleSidebar, ZoomIn, ZoomOut,
 };
 use crate::theme::lucide;
+use crate::theme::overlay::{ACCENT, BAR_BG, DISABLED_COLOR, HOVER_TINT, LABEL_COLOR, SEPARATOR};
 use crate::ui::numeric::{NumericKey, clipboard_number};
 use crate::{app_state, viewport};
 
@@ -25,14 +26,6 @@ pub(super) const BAR_HEIGHT: f32 = 40.;
 pub(super) const BAR_MARGIN: f32 = 12.;
 const BUTTON_SIZE: f32 = 30.;
 const ICON_SIZE: f32 = 16.;
-/// Charcoal float, close to Picview's bar over the image.
-const BAR_BG: u32 = 0x1C1C1EE6;
-const HOVER_TINT: u32 = 0x24;
-const SEPARATOR: u32 = 0xFFFFFF33;
-const LABEL_COLOR: u32 = 0xFFFFFF;
-const DISABLED_COLOR: u32 = 0x8A8A8F;
-/// Picview lights the sidebar toggle cyan-blue while the strip is visible.
-const SIDEBAR_ACTIVE: u32 = 0x29B3E7;
 
 impl MainWindow {
     /// The bottom quick action bar, or None without an image / when disabled.
@@ -285,7 +278,7 @@ impl MainWindow {
                     .child(
                         div()
                             .rounded(px(2.))
-                            .bg(gpui_kit::rgba((SIDEBAR_ACTIVE << 8) | 0xFF))
+                            .bg(gpui_kit::rgba((ACCENT << 8) | 0xFF))
                             .text_color(rgb(0xFFFFFF))
                             .child(text),
                     )
@@ -443,7 +436,7 @@ fn sidebar_toggle_button(active: bool) -> AnyElement {
             gpui_kit::svg()
                 .data(lucide::PANEL_LEFT.as_bytes())
                 .size(px(ICON_SIZE))
-                .text_color(rgb(if active { SIDEBAR_ACTIVE } else { LABEL_COLOR })),
+                .text_color(rgb(if active { ACCENT } else { LABEL_COLOR })),
         )
         .into_any_element()
 }
@@ -478,7 +471,7 @@ fn info_toggle_button(active: bool) -> AnyElement {
             gpui_kit::svg()
                 .data(lucide::INFO.as_bytes())
                 .size(px(ICON_SIZE))
-                .text_color(rgb(if active { SIDEBAR_ACTIVE } else { LABEL_COLOR })),
+                .text_color(rgb(if active { ACCENT } else { LABEL_COLOR })),
         )
         .into_any_element()
 }

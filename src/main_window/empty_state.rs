@@ -6,8 +6,8 @@ use super::sidebar::TILE_RADIUS;
 
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbSurface, color_mode,
-    menu_bar, perceived_brightness, release_images, revalidation_due,
+    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbSurface,
+    color_mode, menu_bar, perceived_brightness, release_images, revalidation_due,
 };
 use crate::actions::{ClearRecents, Open, Settings};
 use crate::app_state;
@@ -216,28 +216,19 @@ impl MainWindow {
                 paths.push(key.path.clone());
             }
         }
+        let request = ThumbRequest::new(owner, mode, thumb_pixels, device, MissingTile::Keep);
         self.spawn_thumb_stats(
             ThumbSurface::Guide,
             paths,
             cx,
             move |this, cx, stats, _elapsed| {
                 // The working color space changed while the batch ran.
-                if this.empty_state.mode != Some(mode) {
+                if this.empty_state.mode != Some(request.mode) {
                     return;
                 }
                 for (path, modified) in stats {
-                    let key = ThumbKey::new(path, mode, device, device);
-                    this.pump_thumbnail_at(
-                        &thumbs,
-                        owner,
-                        key,
-                        mode,
-                        thumb_pixels,
-                        device,
-                        modified,
-                        MissingTile::Keep,
-                        cx,
-                    );
+                    let key = ThumbKey::new(path, request.mode, request.device, request.device);
+                    this.pump_thumbnail_at(&thumbs, key, request, modified, cx);
                 }
             },
         );

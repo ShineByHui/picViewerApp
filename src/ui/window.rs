@@ -340,6 +340,58 @@ pub fn install_hide_on_close(window: &mut Window, cx: &App) {
     let _ = (window, cx);
 }
 
+/// First-frame setup for a dialog that has state to tear down when the native
+/// close button is used: keep the window alive (macOS AppKit crash, see the
+/// module docs), apply the dialog-specific AppKit settings, and route the
+/// close button through `on_close` instead of the default hide.
+pub fn install_dialog_close<T: 'static>(
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<T>,
+    on_close: impl Fn(&mut T, &mut Window, &mut gpui_kit::Context<T>) + 'static,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = this.update(cx, |this, cx| on_close(this, window, cx));
+            false
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (cx, on_close);
+    configure_dialog_window(window);
+}
+
+/// Keep a dialog's native title in step with the UI language.
+///
+/// Dialog titles are set once when the window is created (unlike labels, which
+/// are translated on every frame), so each dialog remembers the language it
+/// last applied and only calls into the window system when it changed.
+pub fn sync_dialog_title(window: &mut Window, applied_language: &mut String, key: &'static str) {
+    let language = crate::i18n::language();
+    if *applied_language != language {
+        *applied_language = language;
+        window.set_window_title(&crate::i18n::t(key));
+    }
+}
+
+/// [`sync_dialog_title`] for dialogs whose title key itself can change (the
+/// delete confirmation, the rename/URL prompt): both the language and the key
+/// are compared before touching the native window.
+pub fn sync_dialog_title_with(
+    window: &mut Window,
+    applied_language: &mut String,
+    applied_title: &mut &'static str,
+    key: &'static str,
+) {
+    let language = crate::i18n::language();
+    if *applied_language != language || *applied_title != key {
+        *applied_language = language;
+        *applied_title = key;
+        window.set_window_title(&crate::i18n::t(key));
+    }
+}
+
 /// Close a main window: stop its work, then quit or hide according to
 /// "Quit on last window closed". Windows must not be destroyed (see the
 /// module docs), so a close that does not end the app hides the window.

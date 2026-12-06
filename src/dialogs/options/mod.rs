@@ -571,11 +571,7 @@ impl gpui_kit::Render for OptionsDialog {
         }
         // Retitle after a live language switch (the title is set once when the
         // window is created, unlike the labels which are translated per frame).
-        let language = crate::i18n::language();
-        if self.applied_language != language {
-            self.applied_language = language;
-            window.set_window_title(&crate::i18n::t("Settings"));
-        }
+        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Settings");
         let palette = Palette::for_window(window);
         // Dropdowns are capped against the content area, not the whole window.
         self.viewport_height =

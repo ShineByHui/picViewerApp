@@ -164,30 +164,22 @@ impl MessageDialog {
 
 impl gpui_kit::Render for MessageDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = crate::i18n::language();
         let title = if self.delete_action.is_some() {
             "Delete"
         } else {
             self.title_key
         };
-        if self.applied_language != language || self.applied_title != title {
-            self.applied_language = language;
-            self.applied_title = title;
-            window.set_window_title(&crate::i18n::t(title));
-        }
+        crate::ui::window::sync_dialog_title_with(
+            window,
+            &mut self.applied_language,
+            &mut self.applied_title,
+            title,
+        );
         if self.first_frame {
             self.first_frame = false;
-            #[cfg(target_os = "macos")]
-            {
-                let this = cx.entity().downgrade();
-                window.on_window_should_close(cx, move |window, cx| {
-                    let _ = this.update(cx, |this, cx| this.close(window, cx));
-                    false
-                });
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = cx;
-            crate::ui::window::configure_dialog_window(window);
+            crate::ui::window::install_dialog_close(window, cx, |this, window, cx| {
+                this.close(window, cx);
+            });
         }
         if self.focus_requested {
             self.focus_requested = false;

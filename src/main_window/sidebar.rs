@@ -7,8 +7,8 @@
 
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbSurface, color_mode,
-    perceived_brightness, release_images, revalidation_due,
+    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbSurface,
+    color_mode, perceived_brightness, release_images, revalidation_due,
 };
 use crate::app_state::AppState;
 use crate::folder::Folder;
@@ -369,6 +369,7 @@ impl MainWindow {
                 }
             }
         }
+        let request = ThumbRequest::new(owner, mode, thumb_pixels, device, MissingTile::Drop);
         self.spawn_thumb_stats(
             ThumbSurface::Sidebar,
             paths,
@@ -376,7 +377,7 @@ impl MainWindow {
             move |this, cx, stats, elapsed| {
                 // The working color space changed while the batch ran: these
                 // tiles were decodable for the old one.
-                if this.sidebar.mode != Some(mode) {
+                if this.sidebar.mode != Some(request.mode) {
                     return;
                 }
                 if elapsed >= SLOW_REVALIDATION {
@@ -401,21 +402,11 @@ impl MainWindow {
                     {
                         continue;
                     }
-                    if this.sidebar.thumbs.pending_len(owner) >= MAX_INFLIGHT {
+                    if this.sidebar.thumbs.pending_len(request.owner) >= MAX_INFLIGHT {
                         break;
                     }
-                    let key = ThumbKey::new(path, mode, device, device);
-                    this.pump_thumbnail_at(
-                        &thumbs,
-                        owner,
-                        key,
-                        mode,
-                        thumb_pixels,
-                        device,
-                        modified,
-                        MissingTile::Drop,
-                        cx,
-                    );
+                    let key = ThumbKey::new(path, request.mode, request.device, request.device);
+                    this.pump_thumbnail_at(&thumbs, key, request, modified, cx);
                 }
             },
         );

@@ -32,6 +32,7 @@ mod export;
 mod file_ops;
 mod find;
 mod folder_scan;
+mod input;
 mod inspector;
 mod menu_bar;
 mod navigation;
@@ -70,9 +71,8 @@ use crate::thumbnail_cache::ThumbOwner;
 
 use crate::{
     app_state::{self, AppState, CommandState},
-    errors::FileOpErrorKind,
     folder::Folder,
-    image_document::{ColorSpaceMode, ImageDocument, ImageMeta},
+    image_document::{ColorSpaceMode, ImageDocument},
     settings::Settings,
     ui::{menu::MenuEntry, numeric::NumericEdit},
     viewport,
@@ -517,26 +517,6 @@ impl MainWindow {
         );
     }
 
-    fn reload_file(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
-            return;
-        };
-        self.service.remove_cached(&path);
-        // Reload is the user's "refresh from disk" action: ignore the
-        // directory-mtime reuse fast path.
-        self.session.folder_scan.force = true;
-        self.open_path(path, true, cx);
-    }
-
-    fn reveal_in_finder(&self) {
-        let Some(path) = self.session.file_path() else {
-            return;
-        };
-        if let Err(error) = crate::platform::current().reveal_in_file_manager(path) {
-            crate::log_warn!("{error}");
-        }
-    }
-
     fn handle_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.document.is_none() || self.context_menu.is_some() {
             return;
@@ -601,91 +581,6 @@ impl MainWindow {
 
     fn file_name(&self) -> String {
         self.session.display_name().unwrap_or("").to_string()
-    }
-
-    fn show_file_info(&mut self, cx: &mut Context<Self>) {
-        if self.inspector.open {
-            self.inspector.open = false;
-        } else if self.session.file_path().is_some() || self.session.document.is_some() {
-            // Paint the panel immediately from the decoded document; the
-            // filesystem snapshot arrives from `refresh_file_info`, so opening
-            // the panel never blocks on a slow volume.
-            self.inspector.set_info(self.file_info_without_stat());
-            self.inspector.open = true;
-            self.refresh_file_info(cx);
-        }
-        cx.notify();
-    }
-
-    /// Metadata known without touching the filesystem.
-    fn file_info_without_stat(&self) -> FileInfo {
-        match self.session.document.as_ref() {
-            Some(document) => FileInfo::from_document(document),
-            None => self
-                .session
-                .file_path()
-                .map(FileInfo::from_path_name)
-                .unwrap_or_default(),
-        }
-    }
-
-    fn current_file_info(&self) -> FileInfo {
-        let mut info = match self.session.file_path() {
-            Some(path) => FileInfo::from_path(path),
-            None => self
-                .session
-                .document
-                .as_ref()
-                .map(FileInfo::from_document)
-                .unwrap_or_else(|| FileInfo {
-                    name: self.session.display_name().unwrap_or("").to_string(),
-                    ..Default::default()
-                }),
-        };
-        if self.session.file_path().is_some()
-            && let Some(document) = &self.session.document
-        {
-            info.apply_document(document);
-        }
-        if self.session.document.is_none()
-            && let Some(path) = self.session.file_path()
-            && let Ok(meta) = crate::image_document::ImageMeta::read(path)
-        {
-            // Decode failed, but the header still tells us the dimensions. This
-            // only runs while the inspector is open, never while browsing.
-            info.apply_meta(&meta);
-        }
-        info
-    }
-
-    fn rename_file(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
-            return;
-        };
-        crate::windows::open_rename_window(cx, path, self.file_name());
-    }
-
-    fn open_with(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
-            return;
-        };
-        crate::windows::open_open_with_window(cx, path);
-    }
-
-    fn open_with_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
-            return;
-        };
-        let apps = crate::platform::current().list_open_with_apps(&path, None);
-        let Some(app) = apps.get(index) else {
-            self.open_with(cx);
-            return;
-        };
-        if let Err(error) = crate::platform::current().open_with(&path, &app.path) {
-            let error = error.or_kind(FileOpErrorKind::OpenWith);
-            crate::log_warn!("could not open with app ({:?}): {error}", error.kind());
-            crate::windows::open_alert(cx, crate::ui::error_text::file_op_message(&error));
-        }
     }
 
     fn command_state(&self, cx: &gpui_kit::App) -> CommandState {
@@ -769,62 +664,6 @@ impl MainWindow {
             return;
         }
         crate::app_menu::install(cx);
-    }
-
-    fn refresh_file_info(&mut self, cx: &mut Context<Self>) {
-        if !self.inspector.open {
-            return;
-        }
-        // The chart follows the decoded pixels, so a switch, rotation or reload
-        // refreshes it together with the metadata rows.
-        self.inspector
-            .sync_histogram(self.session.document.as_ref());
-        let Some(path) = self.session.file_path_owned() else {
-            // Memory-backed images have no filesystem snapshot to read.
-            self.inspector.set_info(self.current_file_info());
-            cx.notify();
-            return;
-        };
-        self.inspector.generation = self.inspector.generation.wrapping_add(1);
-        let generation = self.inspector.generation;
-        // Decoded pixels already carry the dimensions and photo metadata; a
-        // header read is only needed when the load failed.
-        let need_header = self.session.document.is_none();
-        let background_path = path.clone();
-        let task = cx
-            .background_executor()
-            .spawn_with_priority(Priority::Low, async move {
-                let metadata = std::fs::metadata(&background_path).ok();
-                let header = need_header
-                    .then(|| ImageMeta::read(&background_path).ok())
-                    .flatten();
-                (metadata, header)
-            });
-        cx.spawn(async move |this, cx| {
-            let (metadata, header) = task.await;
-            this.update(cx, |this, cx| {
-                if !this.inspector.open
-                    || this.inspector.generation != generation
-                    || this.session.file_path() != Some(path.as_path())
-                {
-                    return;
-                }
-                let mut info = match this.session.document.as_ref() {
-                    Some(document) => FileInfo::from_document(document),
-                    None => FileInfo::from_path_name(&path),
-                };
-                if let Some(metadata) = &metadata {
-                    info.apply_stat(metadata);
-                }
-                if let Some(header) = header {
-                    info.apply_meta(&header);
-                }
-                this.inspector.set_info(info);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn record_current_recent(&mut self, cx: &mut Context<Self>) {

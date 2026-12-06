@@ -321,6 +321,24 @@ pub mod lucide {
     pub const PANEL_LEFT: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/><path d=\"M6 8h.01\"/><path d=\"M6 12h.01\"/></svg>";
 }
 
+/// Colors shared by the floating overlays: the bottom quick bar, the crop
+/// window's toolbar and its review bar. One definition each so the bars cannot
+/// drift apart (they are supposed to look like the same control).
+pub mod overlay {
+    /// Charcoal float behind the quick bar and the crop toolbars.
+    pub const BAR_BG: u32 = 0x1C1C1EE6;
+    /// Hover tint laid over `LABEL_COLOR`'s RGB with its own alpha.
+    pub const HOVER_TINT: u32 = 0x24;
+    /// Hairline between button groups.
+    pub const SEPARATOR: u32 = 0xFFFFFF33;
+    /// Icon and label color on the dark float.
+    pub const LABEL_COLOR: u32 = 0xFFFFFF;
+    /// Icon and label color for a disabled button.
+    pub const DISABLED_COLOR: u32 = 0x8A8A8F;
+    /// Picview's cyan-blue accent for active toggles and selections.
+    pub const ACCENT: u32 = 0x29B3E7;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

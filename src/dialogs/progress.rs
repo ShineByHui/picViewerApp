@@ -111,24 +111,15 @@ impl ProgressDialog {
 
 impl gpui_kit::Render for ProgressDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = crate::i18n::language();
-        if self.applied_language != language {
-            self.applied_language = language;
-            window.set_window_title(&crate::i18n::t("Open URL..."));
-        }
+        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Open URL...");
         if self.first_frame {
             self.first_frame = false;
-            window_util::configure_dialog_window(window);
             // Closing the window must abort the transfer as well.
-            #[cfg(target_os = "macos")]
-            {
-                let cancelled = self.cancelled.clone();
-                window.on_window_should_close(cx, move |window, _cx| {
-                    cancelled.store(true, Ordering::SeqCst);
-                    window_util::hide_window(window);
-                    false
-                });
-            }
+            let cancelled = self.cancelled.clone();
+            window_util::install_dialog_close(window, cx, move |_this, window, _cx| {
+                cancelled.store(true, Ordering::SeqCst);
+                window_util::hide_window(window);
+            });
             window.focus(&self.focus_handle, cx);
         }
         let palette = Palette::for_window(window);

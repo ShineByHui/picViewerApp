@@ -26,6 +26,10 @@ pub struct PromptDialog {
     focus_handle: FocusHandle,
     first_frame: bool,
     focus_requested: bool,
+    /// Language and title key last written to the native window; empty on the
+    /// first frame so the title is always applied once.
+    applied_language: String,
+    applied_title: &'static str,
 }
 
 impl PromptDialog {
@@ -46,6 +50,8 @@ impl PromptDialog {
             focus_handle: cx.focus_handle(),
             first_frame: true,
             focus_requested: true,
+            applied_language: String::new(),
+            applied_title: "",
         }
     }
 
@@ -287,7 +293,13 @@ impl gpui_kit::Render for PromptDialog {
             self.focus_requested = false;
             window.focus(&self.focus_handle, cx);
         }
-        window.set_window_title(&i18n::t(self.title()));
+        let title = self.title();
+        crate::ui::window::sync_dialog_title_with(
+            window,
+            &mut self.applied_language,
+            &mut self.applied_title,
+            title,
+        );
         let palette = Palette::for_window(window);
         let caret = self
             .focus_handle
