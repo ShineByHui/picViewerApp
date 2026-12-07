@@ -56,15 +56,50 @@ cargo run --offline -- --about
 所以 RSS 明显高于 tracked 字节不一定是泄漏。放大后播放 GIF/APNG 时，`debug` 每秒还会输出
 一行 `navigator [...]`：key 变化数（即未节流时的 resize 频率，其中动画帧请求数单列）、实际
 启动的 resize 频率与被节流挡掉的次数，用来实测导航器缩略图的重建开销。
-无 `/dev/dri`、GPU 落到 llvmpipe 软件光栅的会话里，用 7728×5152 大图连翻 84 张实测：RSS 从
-0.8 GiB 涨到约 4.2 GiB 后封顶不再增长，同期缓存账恒定在 `1 live frame / 151.9 MiB`、
-`0 full-res still paint(s)`，`released-but-held` 也只有一两个且在换 ID —— 增长全在 Mesa 的
-纹理分配，应用侧该释放的都释放了（`frame discard` 里确实有成功的 `madvise`）。真 GPU 会话
-纹理落在显存，不进 RSS，所以这类数字不能当成泄漏证据。
+软件光栅会话（无 `/dev/dri`）下的判读基线：7728×5152 大图连翻 84 张，RSS 稳定在
+0.9~1.0 GiB，不再随时间增长。真 GPU 会话纹理落在显存、不进 RSS，所以 RSS 不涨同样不能
+当作「没有泄漏」的证据。根因与排查手法见下一节。
 
 拖动、缩放或播放动画时每秒还会输出一行 `render [...]`：实际帧率、平均帧耗时与最差一帧。
 两次重绘间隔超过一秒的视为窗口闲置，该段样本丢弃，所以这个数字反映绘制成本而不是被空闲
 稀释的平均值。解码、probe、重采样各自有耗时日志，这一行只补帧级别的开销。
+
+## 内存问题：根因与排查
+
+连翻大图时 RSS 能涨到数 GB。真正的原因有两处，都是应用侧的普通 bug，与平台无关：
+
+1. **图集条目没删。** `img()` 把每张 `RenderImage` 传进窗口的 sprite atlas 并一直留着，
+   只有 `drop_image` 才移除；而释放路径都在 entity update / defer / spawn 里，那时当前
+   窗口已被 `App::windows` 借出，`App::drop_image(image, None)` 遍历不到，条目从未删除。
+   每换一张图就留下一条原尺寸纹理（7728×5152 ≈ 152 MB）。修复：待释放纹理入队，在
+   `MainWindow::render` 开头用 `&mut Window` 执行，并补一次 `App::drop_image` 覆盖其它
+   窗口（队列是进程级的，条目可能属于另一个窗口）。
+2. **thread_local 的 Resizer 常驻 scratch。** `fast_image_resize` 把卷积/alpha/超采样
+   临时缓冲存在 `Resizer` 自己的字段里，为省重复分配被放进了 `thread_local`，生命周期到
+   进程退出。缩放一张 45 MP 图会让每个碰过它的工作线程常驻 152 MB。修复：每次缩放后检查
+   `size_of_internal_buffers()`，超过 8 MiB 就 `reset_internal_buffers()`；缩略图与动画帧
+   的缓冲远小于阈值，复用照旧。
+
+两者的现场特征都是匿名映射按 151.9 MiB 的整数倍增长。
+
+排查由轻到重：
+
+- `PICVIEWER_LOG=debug`，先看三条现成台账：`cache [...]`（缓存/当前/备份字节 + RSS）、
+  `frame ledger`（每秒一行：存活帧数、字节数、已释放但仍被持有的帧 ID 与字节）、
+  `memory maps`（Linux，每次装图打印 smaps 的 anon / heap / file-backed 汇总与最大的三个
+  匿名映射）。`released-but-held` 里挂着大字节，说明查看器放手了、别处还持有；三者都干净
+  而 RSS 仍涨，增长就在分配器或驱动侧。
+- 对照 `/proc/self/statm` 的 resident 与 smaps，分清匿名页还是文件映射。
+- 仍不收敛就上 `heaptrack`：`heaptrack ./target/debug/picViewerApp 图片`，翻完图正常退出
+  （数据要等进程退出才落盘），再 `heaptrack_print -f x.zst -p 0 -a 0 -T 0 -l 1` 只看泄漏
+  段。`-l 1` 的调用栈是权威答案：这次就是靠它把 753 MB 定位到
+  `resize_bytes -> get_temp_image_from_buffer`。
+- 判读平台差异：软件光栅下纹理就是匿名页、计入 RSS，真 GPU 会话纹理在显存。macOS 泄漏的
+  是 `MTLTexture`、Windows 是 D3D12 纹理，分别计在显存和「GPU 专用内存」；它们的分配器
+  （`MADV_FREE_REUSABLE` / `VirtualFree`）还会主动把死页还给系统。glibc 只在 top chunk 上
+  按 `trim_threshold` 归还，多 arena 的空闲页要显式 `malloc_trim`，内核也不替进程收缩
+  RSS——`discard_buffer_pages`（madvise）与 `release_free_heap`（malloc_trim）就是为此补
+  的两个钩子，也解释了为什么同一处泄漏主要在 Linux 上表现为 RSS 增长。
 
 ## 性能冒烟
 
