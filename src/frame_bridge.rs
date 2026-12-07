@@ -322,7 +322,7 @@ pub(crate) fn log_memory_map_summary() {
             anonymous.push((kb, header.clone()));
         }
     }
-    anonymous.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    anonymous.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
     let summary = groups
         .iter()
         .map(|(key, kb)| format!("{key} {:.0} MiB", *kb as f64 / 1024.0))

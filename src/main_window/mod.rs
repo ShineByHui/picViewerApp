@@ -13,7 +13,7 @@ use std::{
 };
 
 use gpui_kit::{
-    Context, FocusHandle, Pixels, Point, Priority, RenderImage, ScrollDelta, ScrollEvent,
+    App, Context, FocusHandle, Pixels, Point, Priority, RenderImage, ScrollDelta, ScrollEvent,
     SharedString, Size, Window, prelude::*, px, size,
 };
 
@@ -828,7 +828,7 @@ impl MainWindow {
 
 impl gpui_kit::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        flush_atlas_releases(window);
+        flush_atlas_releases(window, cx);
         // Only pay for the clock reads when the numbers will actually be printed.
         let started =
             crate::logging::enabled(crate::logging::Level::Debug).then(std::time::Instant::now);
@@ -882,6 +882,11 @@ fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
     }
 }
 
+/// Return a document's installed textures to the sprite atlas.
+pub(super) fn release_document_images(document: &ImageDocument, cx: &mut Context<MainWindow>) {
+    release_images(gpu_all(document.render_images()), cx);
+}
+
 /// Release GPUI sprite-atlas entries for textures this window no longer draws.
 ///
 /// `img()` uploads every `RenderImage` into the window's sprite atlas and
@@ -889,15 +894,6 @@ fn scroll_pixels(delta: ScrollDelta) -> (f32, f32) {
 /// the CPU buffer. Without this, the GPU footprint grew by roughly one full
 /// image for every file the user navigated away from, and by one display-sized
 /// texture for every zoom step or animation frame.
-///
-/// The drop is deferred: callers run during render or an entity update, when
-/// the current window is leased out of `App::windows`, and the deferred effect
-/// runs after that with every window back in place.
-/// Return a document's installed textures to the sprite atlas.
-pub(super) fn release_document_images(document: &ImageDocument, cx: &mut Context<MainWindow>) {
-    release_images(gpu_all(document.render_images()), cx);
-}
-
 pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<MainWindow>) {
     if images.is_empty() {
         return;
@@ -918,7 +914,7 @@ pub(super) fn release_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<Mai
 }
 
 thread_local! {
-    /// Images whose atlas entries the next `render` must remove. Main-thread
+    /// Images whose atlas entries a `render` must still remove. Main-thread
     /// only; the queue exists because the release sites never hold a window.
     static PENDING_ATLAS_RELEASES: std::cell::RefCell<Vec<Arc<RenderImage>>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -928,17 +924,28 @@ fn queue_atlas_releases(images: Vec<Arc<RenderImage>>) {
     PENDING_ATLAS_RELEASES.with(|pending| pending.borrow_mut().extend(images));
 }
 
-/// Remove queued atlas entries from `window` and hand their pages back.
+/// Remove queued atlas entries from every window and hand their pages back.
 ///
 /// Runs at the top of `render`, before this frame paints: any image still on
 /// screen is re-uploaded from its (much smaller) display texture instead of
 /// staying resident at full resolution.
-fn flush_atlas_releases(window: &mut Window) {
+///
+/// The queue is process-wide but the release sites cannot name a window, so
+/// an entry may belong to another window than the one rendering now. `App::
+/// drop_image` sweeps the rest; the current window has to be handled through
+/// the `&mut Window` in hand because it is leased out of `App::windows` for
+/// the whole update.
+fn flush_atlas_releases(window: &mut Window, cx: &mut App) {
     let images = PENDING_ATLAS_RELEASES.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
     for image in images {
-        // Release the atlas entry first; if that also released the last other
-        // handle, the CPU pixels are dead and can go back now.
+        // Current window first; removing an absent key is a no-op.
         _ = window.drop_image(image.clone());
+        // Every other window. Without this the entry of a window that is not
+        // rendering right now would never be removed and its texture would
+        // stay in that atlas for the life of the process.
+        cx.drop_image(image.clone(), None);
+        // Only now that every atlas handle is gone can the last one be
+        // detected and the CPU pixels handed back.
         crate::frame_bridge::discard_pages_if_last(&image);
     }
 }
@@ -963,9 +970,13 @@ fn schedule_heap_release(cx: &mut Context<MainWindow>) {
             .await;
         HEAP_RELEASE_PENDING.store(false, Ordering::Release);
         let platform = crate::platform::current();
-        let before = platform.process_resident_bytes();
+        // RSS is a syscall on macOS and a kernel query on Windows; only pay for
+        // it when the numbers will be printed, matching the render timing hook.
+        let trace = crate::logging::enabled(crate::logging::Level::Debug);
+        let before = trace.then(|| platform.process_resident_bytes()).flatten();
         platform.release_free_heap();
-        if let (Some(before), Some(after)) = (before, platform.process_resident_bytes()) {
+        let after = trace.then(|| platform.process_resident_bytes()).flatten();
+        if let (Some(before), Some(after)) = (before, after) {
             crate::log_debug!(
                 "heap release: RSS {:.1} -> {:.1} MiB",
                 before as f64 / 1_048_576.0,
@@ -987,7 +998,11 @@ fn spawn_frame_report(cx: &mut Context<MainWindow>) {
     /// One main window per process in practice; the guard keeps a reopened
     /// window from starting a second ticker.
     static RUNNING: AtomicBool = AtomicBool::new(false);
-    if RUNNING.swap(true, Ordering::AcqRel) {
+    // The ledger is a diagnostic, not default output: a debug build left at the
+    // default `warn` level must stay quiet.
+    if !crate::logging::enabled(crate::logging::Level::Debug)
+        || RUNNING.swap(true, Ordering::AcqRel)
+    {
         return;
     }
     cx.spawn(async move |_, cx| {

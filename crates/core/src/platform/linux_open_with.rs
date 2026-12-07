@@ -49,7 +49,7 @@ pub(crate) fn list_open_with_apps(path: &Path, limit: Option<usize>) -> Vec<Open
             subtitle: String::new(),
         })
         .collect();
-    matches.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    matches.sort_by_cached_key(|app| app.name.to_lowercase());
     // The same desktop entry can surface under several names; after sorting by
     // name those duplicates are not adjacent, so keep the first occurrence of
     // each path instead of `dedup_by`.
