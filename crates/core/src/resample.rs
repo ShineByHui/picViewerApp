@@ -21,11 +21,25 @@ use image::{Frame, Rgba, RgbaImage};
 // animation frame or zoom step. The resampler grows them as needed and keeps
 // the capacity; GPUI's background executor is a thread pool, so each worker
 // thread reuses its own instance.
+//
+// Those buffers are exactly as large as the source image, though: resampling a
+// 45-megapixel photo makes the resizer hold 152 MB of scratch per worker thread,
+// and because the resizer lives in a thread-local it never gives them back —
+// `heaptrack` measured 753 MB still reachable at exit after four photos, one
+// buffer per worker that touched a big frame. Cache the capacity only while it
+// is cheap (see `MAX_CACHED_SCRATCH`), so thumbnails and animation frames keep
+// their reuse but a full-resolution still does not pin a frame forever.
 #[cfg(feature = "fast-resize")]
 thread_local! {
     static RESIZER: std::cell::RefCell<fast_image_resize::Resizer> =
         std::cell::RefCell::new(fast_image_resize::Resizer::new());
 }
+
+/// Scratch above this size is released after the resize instead of being kept
+/// for reuse. Small enough to cover every thumbnail and animation resample,
+/// far below a display-sized still.
+#[cfg(feature = "fast-resize")]
+const MAX_CACHED_SCRATCH: usize = 8 << 20;
 
 /// Which kernel to use. Mirrors qView's `filteringenabled`: smooth vs nearest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,9 +182,15 @@ pub(crate) fn resize_bytes(
         let options = ResizeOptions::new().resize_alg(algorithm);
         RESIZER
             .with(|resizer| {
-                resizer
-                    .borrow_mut()
-                    .resize(&source_view, &mut destination, &options)
+                let mut resizer = resizer.borrow_mut();
+                let result = resizer.resize(&source_view, &mut destination, &options);
+                // Hand back scratch that is bigger than the reuse is worth: one
+                // full-resolution resize leaves a frame-sized buffer behind, and
+                // the thread-local keeps it alive until the process exits.
+                if resizer.size_of_internal_buffers() > MAX_CACHED_SCRATCH {
+                    resizer.reset_internal_buffers();
+                }
+                result
             })
             .ok()?;
         RgbaImage::from_raw(width, height, destination.into_vec())
