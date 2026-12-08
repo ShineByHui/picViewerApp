@@ -401,6 +401,16 @@ pub fn save_active_window_geometry(cx: &mut App) {
     let Some(handle) = handle else {
         return;
     };
+    // The guide window is a temporary size: keep the frame the user had
+    // before it so reopening the app does not start with a small window.
+    let guide_active = window_entity_id(handle, cx).is_some_and(|id| {
+        cx.global::<AppState>()
+            .windows
+            .main_windows
+            .iter()
+            .find(|view| view.entity_id() == id)
+            .is_some_and(|view| view.read_with(cx, |main, _| main.is_guide_active()))
+    });
     let Ok((bounds, fullscreen)) =
         handle.update(cx, |_, window, _| (window.bounds(), window.is_fullscreen()))
     else {
@@ -409,6 +419,9 @@ pub fn save_active_window_geometry(cx: &mut App) {
     // Quitting while full screen must not replace the windowed geometry saved
     // before the transition with the screen-sized full-screen frame.
     if fullscreen {
+        return;
+    }
+    if guide_active {
         return;
     }
     let state = cx.global_mut::<AppState>();
@@ -481,20 +494,37 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
             bounds.size.height.as_f32(),
         )
     });
-    let bounds = geometry
-        .map(|geometry| {
-            let saved = (geometry.x, geometry.y, geometry.width, geometry.height);
-            let (x, y, width, height) = primary.map_or(saved, |primary| {
-                reachable_window_bounds(saved, &displays, primary)
-            });
-            WindowBounds::Windowed(Bounds::new(
-                point(px(x), px(y)),
-                size(px(width), px(height)),
-            ))
-        })
-        .unwrap_or_else(|| {
-            WindowBounds::Windowed(Bounds::centered(None, size(px(640.), px(480.)), cx))
-        });
+    // A fixed-size guide window is created at its target size. Creating it
+    // with the saved frame and resizing on the first frame looks the same on
+    // X11, but Wayland acknowledges the later resize with a configure for the
+    // saved frame, so the window stays large and the setting appears to do
+    // nothing.
+    let guide_fixed = file.is_none() && cx.global::<AppState>().settings().guide_fixed_size_enabled;
+    let bounds = if guide_fixed {
+        let (available_width, available_height) = primary
+            .map(|(_, _, width, height)| (width, height))
+            .unwrap_or((0., 0.));
+        WindowBounds::Windowed(Bounds::centered(
+            None,
+            crate::main_window::guide_window_size(available_width, available_height),
+            cx,
+        ))
+    } else {
+        geometry
+            .map(|geometry| {
+                let saved = (geometry.x, geometry.y, geometry.width, geometry.height);
+                let (x, y, width, height) = primary.map_or(saved, |primary| {
+                    reachable_window_bounds(saved, &displays, primary)
+                });
+                WindowBounds::Windowed(Bounds::new(
+                    point(px(x), px(y)),
+                    size(px(width), px(height)),
+                ))
+            })
+            .unwrap_or_else(|| {
+                WindowBounds::Windowed(Bounds::centered(None, size(px(640.), px(480.)), cx))
+            })
+    };
     let has_file = file.is_some();
     let recent_path = file.as_ref().map(|path| path.display().to_string());
     let (_handle, view) = gpui_kit::open_window(

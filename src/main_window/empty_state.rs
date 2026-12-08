@@ -26,8 +26,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-const ICON_SIZE: f32 = 128.;
-const THUMB_SIZE: f32 = 64.;
+// Sized against the guide window: the icon takes about a quarter of the width
+// (Picview's 128 in a 544-wide window is the same share), the tiles stay small
+// enough for ten of them to read as a strip rather than thumbnails. The guide
+// window is 40% of the display on each axis, so on a short screen these shrink
+// with the content area instead of pushing the recent strip out of the frame.
+const ICON_SIZE: f32 = 96.;
+const ICON_MIN_SIZE: f32 = 56.;
+const THUMB_SIZE: f32 = 52.;
+const THUMB_MIN_SIZE: f32 = 32.;
 const RECENT_LIMIT: usize = 10;
 
 /// Recent-file thumbnail cache for the empty state.
@@ -247,8 +254,15 @@ impl MainWindow {
         let bright = perceived_brightness(settings.background) > 0.5;
         let ink = if bright { 0x000000 } else { 0xFFFFFF };
         let muted = if bright { 0x5A5A5F } else { 0xA8A8AD };
+        // The guide window is a share of the display, so a short screen leaves
+        // less room for the page. Scale the two fixed-size pieces with what is
+        // actually available; otherwise the recent strip is cut off.
         let top_inset = crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
             + menu_bar::inset(settings.menu_bar_enabled);
+        let content_height =
+            (window.bounds().size.height.as_f32() - top_inset).clamp(120., f32::MAX);
+        let icon_size = (content_height * 0.30).clamp(ICON_MIN_SIZE, ICON_SIZE);
+        let thumb_size = (content_height * 0.12).clamp(THUMB_MIN_SIZE, THUMB_SIZE);
 
         let mut center = div()
             .flex_1()
@@ -256,15 +270,15 @@ impl MainWindow {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(10.))
+            .gap(px(7.))
             .px(px(24.));
         if let Some(icon) = app_icon(color_mode(cx)) {
-            center = center.child(img(icon).size(px(ICON_SIZE)).object_fit(ObjectFit::Contain));
+            center = center.child(img(icon).size(px(icon_size)).object_fit(ObjectFit::Contain));
         }
         center = center
             .child(
                 div()
-                    .text_size(px(22.))
+                    .text_size(px(19.))
                     .font_weight(gpui_kit::FontWeight::BOLD)
                     .text_color(rgb(ink))
                     .child(crate::i18n::t("Drop files here")),
@@ -297,29 +311,35 @@ impl MainWindow {
                     )),
             );
 
+        // The page already starts below the self-drawn title bar and the
+        // in-window menu bar, so this offset is measured from the content
+        // area's top edge. It used to subtract the title/menu inset again,
+        // which pushed the button down into the page and left it floating
+        // beside the app icon instead of sitting in the corner.
+        let settings_slot =
+            div()
+                .absolute()
+                .top(px(8.))
+                .right(px(12.))
+                .child(crate::ui::widgets::button(
+                    cx,
+                    "empty-preferences",
+                    crate::i18n::t("Settings"),
+                    false,
+                    true,
+                    palette,
+                    |_, window, cx| {
+                        window.dispatch_action(Box::new(Settings), cx);
+                    },
+                ));
+
         let mut page = div()
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(top_inset + 8.))
-                    .right(px(12.))
-                    .child(crate::ui::widgets::button(
-                        cx,
-                        "empty-preferences",
-                        crate::i18n::t("Settings"),
-                        false,
-                        true,
-                        palette,
-                        |_, window, cx| {
-                            window.dispatch_action(Box::new(Settings), cx);
-                        },
-                    )),
-            )
-            .child(center);
+            .child(center)
+            .child(settings_slot);
 
         if !self.empty_state.grouped.is_empty() {
             // Reference: the clear pill sits on the plain page background
@@ -330,7 +350,7 @@ impl MainWindow {
                     .flex()
                     .flex_row()
                     .px(px(10.))
-                    .pb(px(6.))
+                    .pb(px(3.))
                     .child(
                         div()
                             .id("empty-clear-recents")
@@ -356,7 +376,7 @@ impl MainWindow {
             let mut strip = div()
                 .flex_none()
                 .px(px(10.))
-                .py(px(6.))
+                .py(px(3.))
                 .bg(gpui_kit::rgba(if bright { 0x00000008 } else { 0xFFFFFF0A }));
             let mut row = div()
                 .id("empty-recents-row")
@@ -368,7 +388,7 @@ impl MainWindow {
                 let open_paths = open_paths.clone();
                 let mut tile = div()
                     .id(("empty-recent", index as u64))
-                    .size(px(THUMB_SIZE))
+                    .size(px(thumb_size))
                     .flex_none()
                     .rounded(px(TILE_RADIUS))
                     .cursor_pointer()
@@ -389,7 +409,7 @@ impl MainWindow {
                     // bounds and the corner radii apply to the visible sprite.
                     tile = tile.child(
                         img(image)
-                            .size(px(THUMB_SIZE))
+                            .size(px(thumb_size))
                             .object_fit(ObjectFit::Cover)
                             .rounded(px(TILE_RADIUS)),
                     );

@@ -22,6 +22,7 @@ use crate::frame_bridge::gpu_all;
 mod actions;
 mod animation;
 mod chrome;
+pub(crate) use chrome::guide_window_size;
 mod clipboard;
 mod context_menu;
 mod document_controller;
@@ -810,6 +811,12 @@ impl MainWindow {
 
     pub fn has_image(&self) -> bool {
         self.session.origin.is_some()
+    }
+
+    /// Whether the window is currently in the fixed-size guide state. The
+    /// guide frame must not be written to the saved geometry.
+    pub fn is_guide_active(&self) -> bool {
+        self.chrome.guide_active
     }
 
     /// Whether the current image is backed by a real file (path actions work).

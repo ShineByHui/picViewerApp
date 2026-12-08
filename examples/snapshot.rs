@@ -88,10 +88,11 @@ fn main() {
     };
 
     // Main window, context menu and submenu. The idle main window sits in the
-    // fixed-size guide mode, so open it at the guide size directly.
+    // fixed-size guide mode, so open it at the guide size directly (the cap
+    // for a normal display: 512 wide, 320 high).
     let (main_handle, main_view) =
-        snapshot::open(&mut cx, 544., 500., |_, cx| cx.new(MainWindow::new));
-    save(&mut cx, main_handle, "main-empty.png", (544., 500.));
+        snapshot::open(&mut cx, 512., 320., |_, cx| cx.new(MainWindow::new));
+    save(&mut cx, main_handle, "main-empty.png", (512., 320.));
     snapshot::update(
         &mut cx,
         main_handle,
