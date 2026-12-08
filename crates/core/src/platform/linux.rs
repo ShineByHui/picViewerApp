@@ -136,8 +136,10 @@ impl FileManager for LinuxPlatform {
     }
 }
 
-// Remaining services use the trait defaults: no native picker (GPUI's prompt is
-// used instead), no desktop-shell integration, generic labels.
+// Open With scans the XDG `.desktop` entries; the file pickers live in
+// `FileDialogs` below (zenity/kdialog, GPUI's prompt when neither is
+// installed). The other desktop-shell hooks keep the trait defaults: no system
+// recents list, no represented-file, no window icons.
 impl OpenWithService for LinuxPlatform {
     fn list_open_with_apps(&self, path: &Path, limit: Option<usize>) -> Vec<super::OpenWithApp> {
         super::linux_open_with::list_open_with_apps(path, limit)

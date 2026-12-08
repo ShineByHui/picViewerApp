@@ -1,14 +1,55 @@
 use super::{MainWindow, RenderSettings, WindowTitleKey, menu_bar, viewer_size};
 use crate::app_state::AppState;
 use crate::{app_state, viewport};
-use gpui_kit::{Bounds, Context, Pixels, SharedString, Window, px, size};
+use gpui_kit::{Bounds, Context, Pixels, SharedString, Size, Window, px, size};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Picview's guide window size; the idle empty state fixes the window to it.
-const GUIDE_WIDTH: f32 = 544.;
-const GUIDE_HEIGHT: f32 = 500.;
+/// Guide window size while the empty state is idle.
+///
+/// Picview's guide window measures 544×500, but this port draws the title bar
+/// (and, on Windows/Linux, the menu bar) inside the same box, so it caps a
+/// little lower. The size then follows the display: a laptop panel or a
+/// high-density screen gets a smaller window instead of one that covers nearly
+/// half of it, and the floor keeps the page's content from being clipped.
+const GUIDE_MAX_WIDTH: f32 = 480.;
+const GUIDE_MAX_HEIGHT: f32 = 440.;
+const GUIDE_SCREEN_WIDTH_RATIO: f32 = 0.40;
+const GUIDE_SCREEN_HEIGHT_RATIO: f32 = 0.45;
+const GUIDE_MIN_WIDTH: f32 = 360.;
+const GUIDE_MIN_HEIGHT: f32 = 320.;
+
+/// Window size for the fixed-size guide page, in logical pixels.
+///
+/// `available_*` is the display's usable area. Each axis takes the display
+/// share, then the cap, then the floor — but never more than the display
+/// itself, so a display smaller than the floor still gets a window that fits.
+fn guide_window_size(available_width: f32, available_height: f32) -> Size<Pixels> {
+    fn axis(available: f32, ratio: f32, cap: f32, floor: f32) -> f32 {
+        if !available.is_finite() || available <= 0. {
+            return cap;
+        }
+        (available * ratio)
+            .min(cap)
+            .max(floor.min(available))
+            .round()
+    }
+    size(
+        px(axis(
+            available_width,
+            GUIDE_SCREEN_WIDTH_RATIO,
+            GUIDE_MAX_WIDTH,
+            GUIDE_MIN_WIDTH,
+        )),
+        px(axis(
+            available_height,
+            GUIDE_SCREEN_HEIGHT_RATIO,
+            GUIDE_MAX_HEIGHT,
+            GUIDE_MIN_HEIGHT,
+        )),
+    )
+}
 
 /// Native window chrome: titlebar, represented file, geometry and menu bar.
 pub(super) struct WindowChrome {
@@ -261,7 +302,22 @@ impl MainWindow {
             self.chrome.guide_active = true;
             self.chrome.guide_saved_bounds = Some(window.bounds());
             crate::ui::window::set_resizable(window, false);
-            window.resize(size(px(GUIDE_WIDTH), px(GUIDE_HEIGHT)));
+            let available = window
+                .display(cx)
+                .map(|display| display.visible_bounds().size)
+                .unwrap_or_else(|| window.viewport_size());
+            let target = guide_window_size(available.width.as_f32(), available.height.as_f32());
+            // A stale instance keeps the window it was created with, so this
+            // line is the quick way to tell an applied resize from a second
+            // process that only forwarded its arguments.
+            crate::log_debug!(
+                "guide window: {:.0}x{:.0} on a {:.0}x{:.0} display",
+                target.width.as_f32(),
+                target.height.as_f32(),
+                available.width.as_f32(),
+                available.height.as_f32(),
+            );
+            window.resize(target);
         } else if !guide_fixed && self.chrome.guide_active {
             self.chrome.guide_active = false;
             crate::ui::window::set_resizable(window, true);
@@ -367,5 +423,31 @@ mod tests {
         assert!(chrome.first_frame);
         assert!(!chrome.launched_with_image);
         assert!(chrome.menu_bar_bounds.borrow().is_empty());
+    }
+
+    #[test]
+    fn guide_window_follows_the_display_within_cap_and_floor() {
+        // A roomy display gets the port's cap, never Picview's 544×500.
+        let big = guide_window_size(1920., 1200.);
+        assert_eq!(big.width.as_f32(), 480.);
+        assert_eq!(big.height.as_f32(), 440.);
+
+        // A short display scales the height down but stays above the floor,
+        // which is what keeps the icon, the drop hint and the recent strip on
+        // one page.
+        let short = guide_window_size(1920., 700.);
+        assert_eq!(short.width.as_f32(), 480.);
+        assert_eq!(short.height.as_f32(), 320.);
+
+        // A display smaller than the floor uses the display instead of
+        // overflowing it.
+        let tiny = guide_window_size(300., 200.);
+        assert_eq!(tiny.width.as_f32(), 300.);
+        assert_eq!(tiny.height.as_f32(), 200.);
+
+        // A missing display size falls back to the cap.
+        let unknown = guide_window_size(f32::NAN, 0.);
+        assert_eq!(unknown.width.as_f32(), 480.);
+        assert_eq!(unknown.height.as_f32(), 440.);
     }
 }
