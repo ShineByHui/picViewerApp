@@ -415,6 +415,7 @@ impl MainWindow {
                     .id(("empty-recent", index as u64))
                     .size(px(tile_size))
                     .flex_none()
+                    .overflow_hidden()
                     .rounded(px(TILE_RADIUS))
                     .cursor_pointer()
                     .bg(rgb(palette.control_bg))
@@ -432,9 +433,13 @@ impl MainWindow {
                 {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.
+                    // Set both axes explicitly: an image whose height stays
+                    // auto keeps the source's portrait/landscape ratio and
+                    // overflows the square tile (covering the text below it).
                     tile = tile.child(
                         img(image)
-                            .size(px(tile_size))
+                            .w(px(tile_size))
+                            .h(px(tile_size))
                             .object_fit(ObjectFit::Cover)
                             .rounded(px(TILE_RADIUS)),
                     );
