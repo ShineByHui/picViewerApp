@@ -46,6 +46,7 @@ pub use main_windows::mark_dialog_blocker;
 pub use main_windows::open_main_window;
 pub use main_windows::open_recent;
 pub use main_windows::prune_main_windows;
+pub(crate) use main_windows::reachable_window_bounds;
 pub use main_windows::refresh_menus;
 pub use main_windows::remember_dialog_directory;
 pub use main_windows::reopen_main_window;

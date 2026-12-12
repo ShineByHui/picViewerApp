@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "7.2.103"
+version = "7.2.104"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
@@ -52,6 +52,9 @@ rayon = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+# NSPoint/NSRect for moving the window back to its saved frame after the
+# fixed-size guide. Already in the graph through picviewer-core.
+objc2-foundation = { version = "0.3", default-features = false, features = ["alloc", "NSGeometry", "objc2-core-foundation"] }
 
 [lib]
 name = "picviewer"

@@ -348,6 +348,10 @@ pub struct WindowGeometry {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    /// x/y/width/height are the frame to restore to; the window opens
+    /// maximized when this is set. Older configs lack the key.
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -715,6 +719,16 @@ mod tests {
     #[test]
     fn defaults_to_simplified_chinese() {
         assert_eq!(Settings::default().language, "zh_Hans");
+    }
+
+    #[test]
+    fn window_geometry_without_maximized_reads_as_windowed() {
+        // Configs written before the maximized flag existed must still load.
+        let geometry: WindowGeometry =
+            serde_json::from_str(r#"{"x":400.0,"y":200.0,"width":900.0,"height":700.0}"#).unwrap();
+        assert!(!geometry.maximized);
+        let json = serde_json::to_string(&geometry).unwrap();
+        assert!(json.contains(r#""maximized":false"#));
     }
 
     #[test]

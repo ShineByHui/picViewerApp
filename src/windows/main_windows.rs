@@ -403,33 +403,46 @@ pub fn save_active_window_geometry(cx: &mut App) {
     };
     // The guide window is a temporary size: keep the frame the user had
     // before it so reopening the app does not start with a small window.
-    let guide_active = window_entity_id(handle, cx).is_some_and(|id| {
-        cx.global::<AppState>()
-            .windows
-            .main_windows
-            .iter()
-            .find(|view| view.entity_id() == id)
-            .is_some_and(|view| view.read_with(cx, |main, _| main.is_guide_active()))
-    });
-    let Ok((bounds, fullscreen)) =
-        handle.update(cx, |_, window, _| (window.bounds(), window.is_fullscreen()))
-    else {
+    let (guide_active, normal_bounds) = window_entity_id(handle, cx)
+        .and_then(|id| {
+            cx.global::<AppState>()
+                .windows
+                .main_windows
+                .iter()
+                .find(|view| view.entity_id() == id)
+                .map(|view| {
+                    view.read_with(cx, |main, _| {
+                        (main.is_guide_active(), main.normal_window_bounds())
+                    })
+                })
+        })
+        .unwrap_or((false, None));
+    let Ok((fullscreen, maximized, current)) = handle.update(cx, |_, window, _| {
+        (
+            window.is_fullscreen(),
+            window.is_maximized(),
+            window.bounds(),
+        )
+    }) else {
         return;
     };
     // Quitting while full screen must not replace the windowed geometry saved
     // before the transition with the screen-sized full-screen frame.
-    if fullscreen {
+    if fullscreen || guide_active {
         return;
     }
-    if guide_active {
-        return;
-    }
+    let bounds = if maximized {
+        normal_bounds.unwrap_or(current)
+    } else {
+        current
+    };
     let state = cx.global_mut::<AppState>();
     state.prefs.window_geometry = Some(crate::settings::WindowGeometry {
         x: bounds.origin.x.as_f32(),
         y: bounds.origin.y.as_f32(),
         width: bounds.size.width.as_f32(),
         height: bounds.size.height.as_f32(),
+        maximized,
     });
     state.save();
 }
@@ -606,7 +619,7 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) {
 /// is no longer attached (or a resolution that no longer exists), leaving the
 /// window off-screen. When no visible frame still overlaps it, centre a
 /// size-capped copy on the primary display.
-fn reachable_window_bounds(
+pub(crate) fn reachable_window_bounds(
     saved: (f32, f32, f32, f32),
     displays: &[(f32, f32, f32, f32)],
     primary: (f32, f32, f32, f32),

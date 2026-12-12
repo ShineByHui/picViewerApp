@@ -371,6 +371,22 @@ impl MainWindow {
         let guide_owner = ThumbOwner::guide(owner);
         #[cfg(debug_assertions)]
         spawn_frame_report(cx);
+        let mut chrome = WindowChrome::default();
+        {
+            let state = app_state::state(cx);
+            if let Some(geometry) = state.prefs.window_geometry.as_ref() {
+                chrome.last_normal_bounds = Some(gpui_kit::Bounds::new(
+                    gpui_kit::point(gpui_kit::px(geometry.x), gpui_kit::px(geometry.y)),
+                    gpui_kit::size(gpui_kit::px(geometry.width), gpui_kit::px(geometry.height)),
+                ));
+                chrome.launch_maximize_attempts =
+                    if geometry.maximized && !state.settings().guide_fixed_size_enabled {
+                        8
+                    } else {
+                        0
+                    };
+            }
+        }
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
@@ -389,7 +405,7 @@ impl MainWindow {
             inspector: Inspector::default(),
             playback: SlideshowController::default(),
             always_on_top: false,
-            chrome: WindowChrome::default(),
+            chrome,
             frame_timings: FrameTimings::default(),
         }
     }
@@ -397,6 +413,16 @@ impl MainWindow {
     pub fn with_image(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut window = Self::new(cx);
         window.chrome.launched_with_image = true;
+        // A file is open, so the fixed-size guide does not apply: a maximized
+        // saved window launches maximized.
+        if app_state::state(cx)
+            .prefs
+            .window_geometry
+            .as_ref()
+            .is_some_and(|geometry| geometry.maximized)
+        {
+            window.chrome.launch_maximize_attempts = 8;
+        }
         if path.is_dir() {
             // A directory argument means "open its first image". Scan off the
             // UI thread: large and network folders would otherwise freeze
@@ -734,34 +760,23 @@ impl MainWindow {
 
     fn schedule_geometry_save(
         &mut self,
-        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        geometry: crate::settings::WindowGeometry,
         cx: &mut Context<Self>,
     ) {
-        self.chrome.pending_geometry = Some(Self::geometry_from(bounds));
+        self.chrome.pending_geometry = Some(geometry);
         self.schedule_persist_save(cx);
     }
 
     fn geometry_from(
         bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        maximized: bool,
     ) -> crate::settings::WindowGeometry {
         crate::settings::WindowGeometry {
             x: bounds.origin.x.as_f32(),
             y: bounds.origin.y.as_f32(),
             width: bounds.size.width.as_f32(),
             height: bounds.size.height.as_f32(),
-        }
-    }
-
-    pub fn save_window_geometry(
-        &mut self,
-        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let geometry = Self::geometry_from(bounds);
-        let state = cx.global_mut::<AppState>();
-        if state.prefs.window_geometry.as_ref() != Some(&geometry) {
-            state.prefs.window_geometry = Some(geometry);
-            state.save();
+            maximized,
         }
     }
 
@@ -817,6 +832,12 @@ impl MainWindow {
     /// guide frame must not be written to the saved geometry.
     pub fn is_guide_active(&self) -> bool {
         self.chrome.guide_active
+    }
+
+    /// The last ordinary (non-maximized) frame, used when quitting from a
+    /// maximized window to keep the restore frame.
+    pub(crate) fn normal_window_bounds(&self) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        self.chrome.last_normal_bounds
     }
 
     /// Whether the current image is backed by a real file (path actions work).

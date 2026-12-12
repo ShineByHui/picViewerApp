@@ -45,19 +45,22 @@ pub(crate) fn guide_window_size(available_width: f32, available_height: f32) -> 
         px((GUIDE_BASE_HEIGHT * scale).round()),
     )
 }
-/// The frame to restore when an image is opened out of the fixed-size guide:
-/// the last ordinary window frame from the settings, not the guide window.
+/// The frame to restore when an image is opened out of the fixed-size guide,
+/// and whether the window should come back maximized.
 ///
-/// Older builds could persist the guide frame as the saved geometry, so a
-/// geometry that matches this display's guide box is treated as unusable and
-/// replaced with the default frame. Comparing against the guide target (not
-/// the window's current bounds) also covers turning the setting on while an
-/// ordinary window is already open.
+/// Older builds could persist the guide frame or the maximized frame as the
+/// saved geometry, so a geometry matching this display's guide box is replaced
+/// with the default frame, and one matching a display's work area is restored
+/// as maximized (its ordinary frame is lost, so the default frame is used).
+/// Comparing against those targets (not the window's current bounds) also
+/// covers turning the setting on while an ordinary window is already open. The
+/// saved frame passes through the same reachability check used when a window
+/// is created from it.
 fn guide_restore_bounds(
     cx: &gpui_kit::App,
     window: &Window,
     guide_target: Size<Pixels>,
-) -> Bounds<Pixels> {
+) -> (Bounds<Pixels>, bool) {
     let saved = app_state::state(cx)
         .prefs
         .window_geometry
@@ -67,19 +70,73 @@ fn guide_restore_bounds(
             let width_diff = (geometry.width - guide_target.width.as_f32()).abs();
             let height_diff = (geometry.height - guide_target.height.as_f32()).abs();
             width_diff > 1. || height_diff > 1.
-        })
-        .map(|geometry| {
-            Bounds::new(
-                point(px(geometry.x), px(geometry.y)),
-                size(px(geometry.width), px(geometry.height)),
-            )
         });
-    saved.unwrap_or_else(|| {
-        Bounds::new(
-            window.bounds().origin,
-            size(px(DEFAULT_WINDOW_WIDTH), px(DEFAULT_WINDOW_HEIGHT)),
+    let origin = window.bounds().origin;
+    let default_frame = || {
+        (
+            origin.x.as_f32(),
+            origin.y.as_f32(),
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
         )
+    };
+    let Some(saved) = saved else {
+        let (x, y, width, height) = default_frame();
+        return (
+            Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
+            false,
+        );
+    };
+    let frame = (saved.x, saved.y, saved.width, saved.height);
+    let primary = cx.primary_display();
+    let displays: Vec<(f32, f32, f32, f32)> = cx
+        .displays()
+        .iter()
+        .map(|display| visible_frame(display.as_ref()))
+        .collect();
+    let reachable = |frame| match primary.as_ref() {
+        Some(primary) => crate::windows::reachable_window_bounds(
+            frame,
+            &displays,
+            visible_frame(primary.as_ref()),
+        ),
+        None => frame,
+    };
+    let (frame, maximized) = if saved.maximized {
+        // The frame stored next to the flag is the restore frame.
+        (reachable(frame), true)
+    } else if looks_maximized(&frame, &displays) {
+        // Written by a build that saved the maximized frame itself; there is no
+        // ordinary frame to return to, so maximize with the default one.
+        (default_frame(), true)
+    } else {
+        (reachable(frame), false)
+    };
+    let (x, y, width, height) = frame;
+    (
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
+        maximized,
+    )
+}
+
+/// Heuristic for a geometry saved while maximized: it spans a display's work
+/// area width from its left edge and is nearly as tall (the title bar and
+/// borders account for the difference).
+fn looks_maximized(frame: &(f32, f32, f32, f32), displays: &[(f32, f32, f32, f32)]) -> bool {
+    let (x, _y, width, height) = *frame;
+    displays.iter().any(|&(vx, _vy, vw, vh)| {
+        (x - vx).abs() <= 2. && (width - vw).abs() <= 2. && height >= vh - 100.
     })
+}
+
+fn visible_frame(display: &dyn gpui_kit::PlatformDisplay) -> (f32, f32, f32, f32) {
+    let bounds = display.visible_bounds();
+    (
+        bounds.origin.x.as_f32(),
+        bounds.origin.y.as_f32(),
+        bounds.size.width.as_f32(),
+        bounds.size.height.as_f32(),
+    )
 }
 
 /// Native window chrome: titlebar, represented file, geometry and menu bar.
@@ -90,7 +147,14 @@ pub(super) struct WindowChrome {
     pub(super) menu_bar_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) applied_represented: Option<Option<PathBuf>>,
     pub(super) pending_geometry: Option<crate::settings::WindowGeometry>,
-    pub(super) last_window_bounds: Option<(f32, f32, f32, f32)>,
+    pub(super) last_window_bounds: Option<(f32, f32, f32, f32, bool)>,
+    /// The last ordinary (non-maximized) frame. Kept because GPUI's maximized
+    /// `WindowBounds` converts the restore rect with the maximized border
+    /// offsets on Windows, which is off by the frame thickness.
+    pub(super) last_normal_bounds: Option<Bounds<Pixels>>,
+    /// Frames left to apply a maximized launch. GPUI shows the window after
+    /// creation and can discard a maximize sent too early, so retry briefly.
+    pub(super) launch_maximize_attempts: u8,
     /// Content area of the last rendered frame (logical pixels) and its scale
     /// factor. A load uses these to build its display-sized texture before the
     /// document is swapped in, so the previous image stays on screen until the
@@ -105,6 +169,8 @@ pub(super) struct WindowChrome {
     /// (only when the "Fixed-size guide page" setting is on).
     pub(super) guide_active: bool,
     pub(super) guide_saved_bounds: Option<Bounds<Pixels>>,
+    /// Whether the frame in `guide_saved_bounds` was maximized.
+    pub(super) guide_saved_maximized: bool,
     pub(super) first_frame: bool,
     /// Re-publishes menu state when this window gains or loses focus, so the
     /// native menu follows the active main window without doing that work on
@@ -127,6 +193,8 @@ impl Default for WindowChrome {
             applied_represented: None,
             pending_geometry: None,
             last_window_bounds: None,
+            last_normal_bounds: None,
+            launch_maximize_attempts: 0,
             last_viewport_size: None,
             last_scale_factor: 1.0,
             pending_window_resize: false,
@@ -135,6 +203,7 @@ impl Default for WindowChrome {
             resize_suppressed: false,
             guide_active: false,
             guide_saved_bounds: None,
+            guide_saved_maximized: false,
             first_frame: true,
             activation_subscription: None,
             visibility_subscription: None,
@@ -202,6 +271,29 @@ impl MainWindow {
             && !self.session.is_loading()
             && self.session.image_error.is_none();
         let guide_fixed = settings.guide_fixed_size_enabled && idle_empty;
+        // Restore a maximized launch before anything reads the window's frame:
+        // GPUI creates the window at the saved bounds but its Windows frame
+        // conversion is off by the title-bar share, so this also re-applies the
+        // exact saved frame. Retry for a few frames because an early maximize
+        // can be discarded when GPUI shows the window.
+        if self.chrome.launch_maximize_attempts > 0 {
+            if window.is_maximized() {
+                self.chrome.launch_maximize_attempts = 0;
+            } else if guide_fixed {
+                self.chrome.launch_maximize_attempts = 0;
+            } else {
+                if let Some(frame) = self.chrome.last_normal_bounds {
+                    crate::ui::window::apply_window_frame(window, frame, true);
+                } else {
+                    crate::ui::window::set_maximized(window, true);
+                }
+                // Refresh the frame snapshot the fit below reads, for the same
+                // reason as the guide restore: the platform resize callback
+                // cannot re-enter this frame.
+                window.bounds_changed(cx);
+                self.chrome.launch_maximize_attempts -= 1;
+            }
+        }
         // Compare by borrow: this runs every frame. Clone the path only when
         // the represented file actually changes.
         let current_file = self.session.file_path();
@@ -215,24 +307,44 @@ impl MainWindow {
             self.chrome.applied_represented = Some(current_file.map(Path::to_path_buf));
         }
         let bounds = window.bounds();
-        let key = (
-            bounds.origin.x.as_f32(),
-            bounds.origin.y.as_f32(),
-            bounds.size.width.as_f32(),
-            bounds.size.height.as_f32(),
-        );
-        if !window.is_fullscreen()
-            && self.chrome.last_window_bounds != Some(key)
-            && !self.chrome.guide_active
-            && !guide_fixed
-        {
-            self.chrome.last_window_bounds = Some(key);
-            self.schedule_geometry_save(bounds, cx);
+        // Persist the last ordinary frame plus the maximized flag. GPUI's
+        // `WindowBounds::Maximized` on Windows derives the restore rect from
+        // the maximized window, whose border offsets differ from the ordinary
+        // frame, so the cached normal frame is the reliable source.
+        if !window.is_fullscreen() && self.chrome.launch_maximize_attempts == 0 {
+            let maximized = window.is_maximized();
+            let frame = if maximized {
+                self.chrome.last_normal_bounds.unwrap_or(bounds)
+            } else {
+                bounds
+            };
+            let key = (
+                frame.origin.x.as_f32(),
+                frame.origin.y.as_f32(),
+                frame.size.width.as_f32(),
+                frame.size.height.as_f32(),
+                maximized,
+            );
+            if self.chrome.last_window_bounds != Some(key)
+                && !self.chrome.guide_active
+                && !guide_fixed
+            {
+                self.chrome.last_window_bounds = Some(key);
+                if !maximized {
+                    self.chrome.last_normal_bounds = Some(frame);
+                }
+                self.schedule_geometry_save(Self::geometry_from(frame, maximized), cx);
+            }
         }
 
         if self.chrome.pending_window_resize {
             self.chrome.pending_window_resize = false;
-            if !window.is_fullscreen() {
+            // Resizing a maximized window fights its maximized state: the
+            // resize can drop it or shrink the maximized frame.
+            if !window.is_fullscreen()
+                && !window.is_maximized()
+                && self.chrome.launch_maximize_attempts == 0
+            {
                 let content_size = window.viewport_size();
                 let (screen_size, available_size) = window
                     .display(cx)
@@ -258,6 +370,58 @@ impl MainWindow {
                 ) {
                     window.resize(window_size);
                 }
+            }
+        }
+
+        // Apply the guide/restore frame before the viewport fit below: the
+        // image's auto-fit must see the window size it will actually open in.
+        // Restoring afterwards left the first frame fitted to the guide window.
+        // Optional Picview-style guide window: fixed-size and not resizable
+        // while idle empty; opening an image restores the size the user had
+        // before. Its size is never written to the saved geometry. With the
+        // setting off the guide page simply fills the current window.
+        if guide_fixed && !self.chrome.guide_active {
+            self.chrome.guide_active = true;
+            let available = window
+                .display(cx)
+                .map(|display| display.visible_bounds().size)
+                .unwrap_or_else(|| window.viewport_size());
+            let target = guide_window_size(available.width.as_f32(), available.height.as_f32());
+            // Restore the frame the user had before the guide took over. The
+            // window may already be created at the guide size, in which case
+            // its current bounds are the guide window and the saved frame is
+            // the only useful value left.
+            let (saved_bounds, saved_maximized) = guide_restore_bounds(cx, window, target);
+            self.chrome.guide_saved_bounds = Some(saved_bounds);
+            self.chrome.guide_saved_maximized = saved_maximized;
+            // Keep the geometry cache in sync with the healed frame: a config
+            // written by an older build may hold the guide or maximized frame.
+            self.chrome.last_normal_bounds = Some(saved_bounds);
+            crate::ui::window::set_resizable(window, false);
+            // A maximized window ignores the resize that pins the guide frame,
+            // so leave the maximized state first; it is restored on open.
+            crate::ui::window::set_maximized(window, false);
+            // A stale instance keeps the window it was created with, so this
+            // line is the quick way to tell an applied resize from a second
+            // process that only forwarded its arguments.
+            crate::log_debug!(
+                "guide window: {:.0}x{:.0} on a {:.0}x{:.0} display",
+                target.width.as_f32(),
+                target.height.as_f32(),
+                available.width.as_f32(),
+                available.height.as_f32(),
+            );
+            window.resize(target);
+        } else if !guide_fixed && self.chrome.guide_active {
+            self.chrome.guide_active = false;
+            crate::ui::window::set_resizable(window, true);
+            if let Some(bounds) = self.chrome.guide_saved_bounds.take() {
+                let maximized = std::mem::take(&mut self.chrome.guide_saved_maximized);
+                crate::ui::window::apply_window_frame(window, bounds, maximized);
+                // The platform resize callback cannot re-enter the window while
+                // this frame is being built, so pull the new viewport size in
+                // here; the fit below must use the restored frame.
+                window.bounds_changed(cx);
             }
         }
 
@@ -330,41 +494,6 @@ impl MainWindow {
         self.sync_navigator(&settings, window, cx);
         self.sync_empty_state(window, cx);
         self.sync_sidebar(&settings, window, cx);
-        // Optional Picview-style guide window: fixed-size and not resizable
-        // while idle empty; opening an image restores the size the user had
-        // before. Its size is never written to the saved geometry. With the
-        // setting off the guide page simply fills the current window.
-        if guide_fixed && !self.chrome.guide_active {
-            self.chrome.guide_active = true;
-            let available = window
-                .display(cx)
-                .map(|display| display.visible_bounds().size)
-                .unwrap_or_else(|| window.viewport_size());
-            let target = guide_window_size(available.width.as_f32(), available.height.as_f32());
-            // Restore the frame the user had before the guide took over. The
-            // window may already be created at the guide size, in which case
-            // its current bounds are the guide window and the saved frame is
-            // the only useful value left.
-            self.chrome.guide_saved_bounds = Some(guide_restore_bounds(cx, window, target));
-            crate::ui::window::set_resizable(window, false);
-            // A stale instance keeps the window it was created with, so this
-            // line is the quick way to tell an applied resize from a second
-            // process that only forwarded its arguments.
-            crate::log_debug!(
-                "guide window: {:.0}x{:.0} on a {:.0}x{:.0} display",
-                target.width.as_f32(),
-                target.height.as_f32(),
-                available.width.as_f32(),
-                available.height.as_f32(),
-            );
-            window.resize(target);
-        } else if !guide_fixed && self.chrome.guide_active {
-            self.chrome.guide_active = false;
-            crate::ui::window::set_resizable(window, true);
-            if let Some(bounds) = self.chrome.guide_saved_bounds.take() {
-                window.resize(bounds.size);
-            }
-        }
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {
             self.chrome.applied_dark_mode = Some(settings.force_dark_mode);
             crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);
@@ -494,5 +623,16 @@ mod tests {
         let unknown = guide_window_size(f32::NAN, 0.);
         assert_eq!(unknown.width.as_f32(), 544.);
         assert_eq!(unknown.height.as_f32(), 460.);
+    }
+
+    #[test]
+    fn maximized_saved_frames_are_recognized() {
+        let displays = [(0., 0., 1706.67, 1018.67)];
+        // Saved maximized client frame from an older build.
+        assert!(looks_maximized(&(0., 22.67, 1706.67, 996.), &displays));
+        // An ordinary window that merely sits on the same display.
+        assert!(!looks_maximized(&(400., 200., 900., 700.), &displays));
+        // Full width but short (not maximized height).
+        assert!(!looks_maximized(&(0., 200., 1706.67, 600.), &displays));
     }
 }

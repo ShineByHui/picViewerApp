@@ -104,6 +104,40 @@ mod platform {
         }
     }
 
+    /// Set the zoomed state (maximize or restore). `zoom:` toggles, so only
+    /// send it when the state actually differs.
+    pub fn set_maximized(window: &Window, maximized: bool) {
+        if let Some(ns_window) = ns_window(window) {
+            unsafe {
+                let zoomed: bool = objc2::msg_send![ns_window, isZoomed];
+                if zoomed != maximized {
+                    let nil = std::ptr::null::<objc2::runtime::AnyObject>();
+                    let _: () = objc2::msg_send![ns_window, zoom: nil];
+                }
+            }
+        }
+    }
+
+    /// Apply an ordinary content frame plus the maximized state. AppKit applies
+    /// size and origin synchronously, so the shared sequence is enough here.
+    pub fn apply_window_frame(
+        window: &mut Window,
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        maximized: bool,
+    ) {
+        if window.is_maximized() {
+            set_maximized(window, false);
+        }
+        let current = window.bounds().origin;
+        let dx = (bounds.origin.x - current.x).as_f32();
+        let dy = (bounds.origin.y - current.y).as_f32();
+        window.resize(bounds.size);
+        move_window_by(window, dx, dy);
+        if maximized {
+            set_maximized(window, true);
+        }
+    }
+
     /// NSWindowStyleMaskResizable; the guide page fixes the window size like
     /// Picview's guide window, GPUI has no runtime resizable setter.
     pub fn set_resizable(window: &Window, resizable: bool) {
@@ -118,6 +152,24 @@ mod platform {
                 };
                 let _: () = objc2::msg_send![ns_window, setStyleMask: mask];
             }
+        }
+    }
+
+    /// Move the window by a logical offset. GPUI only exposes `resize`, so the
+    /// frame origin goes through AppKit. The frame origin is measured from the
+    /// bottom of the screen, hence the negated vertical delta.
+    pub fn move_window_by(window: &Window, dx: f32, dy: f32) {
+        use objc2_foundation::{NSPoint, NSRect};
+        let Some(ns_window) = ns_window(window) else {
+            return;
+        };
+        unsafe {
+            let frame: NSRect = objc2::msg_send![ns_window, frame];
+            let origin = NSPoint::new(
+                frame.origin.x + f64::from(dx),
+                frame.origin.y - f64::from(dy),
+            );
+            let _: () = objc2::msg_send![ns_window, setFrameOrigin: origin];
         }
     }
 
@@ -264,6 +316,147 @@ mod platform {
         }
     }
 
+    /// Set the maximized state without toggling.
+    #[cfg(target_os = "windows")]
+    pub fn set_maximized(window: &Window, maximized: bool) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        unsafe extern "system" {
+            fn IsZoomed(hwnd: isize) -> i32;
+            fn ShowWindow(hwnd: isize, command: i32) -> i32;
+        }
+        const SW_MAXIMIZE: i32 = 3;
+        const SW_RESTORE: i32 = 9;
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = win32.hwnd.get();
+        unsafe {
+            if (IsZoomed(hwnd) != 0) != maximized {
+                ShowWindow(hwnd, if maximized { SW_MAXIMIZE } else { SW_RESTORE });
+            }
+        }
+    }
+
+    /// Wayland/X11 have no portable programmatic maximize request here.
+    #[cfg(not(target_os = "windows"))]
+    pub fn set_maximized(_window: &Window, _maximized: bool) {}
+
+    /// Apply an ordinary content frame plus the maximized state in one
+    /// synchronous step. GPUI's own resize is queued, so maximizing right after
+    /// it would let the resize shrink the maximized frame; measuring the live
+    /// frame and placing the outer window avoids that race.
+    #[cfg(target_os = "windows")]
+    pub fn apply_window_frame(
+        window: &mut Window,
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        maximized: bool,
+    ) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[repr(C)]
+        #[derive(Default)]
+        struct Rect {
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct Point {
+            x: i32,
+            y: i32,
+        }
+        unsafe extern "system" {
+            fn IsZoomed(hwnd: isize) -> i32;
+            fn ShowWindow(hwnd: isize, command: i32) -> i32;
+            fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+            fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
+            fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
+            fn SetWindowPos(
+                hwnd: isize,
+                after: isize,
+                x: i32,
+                y: i32,
+                cx: i32,
+                cy: i32,
+                flags: u32,
+            ) -> i32;
+        }
+        const SW_MAXIMIZE: i32 = 3;
+        const SW_RESTORE: i32 = 9;
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = win32.hwnd.get();
+        let scale = window.scale_factor();
+        let target = (
+            (bounds.origin.x.as_f32() * scale).round() as i32,
+            (bounds.origin.y.as_f32() * scale).round() as i32,
+            (bounds.size.width.as_f32() * scale).round() as i32,
+            (bounds.size.height.as_f32() * scale).round() as i32,
+        );
+        unsafe {
+            if IsZoomed(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let mut outer = Rect::default();
+            let mut client = Rect::default();
+            if GetWindowRect(hwnd, &mut outer) == 0 || GetClientRect(hwnd, &mut client) == 0 {
+                return;
+            }
+            let mut client_origin = Point::default();
+            if ClientToScreen(hwnd, &mut client_origin) == 0 {
+                return;
+            }
+            let left = client_origin.x - outer.left;
+            let top = client_origin.y - outer.top;
+            let frame_width = (outer.right - outer.left) - (client.right - client.left);
+            let frame_height = (outer.bottom - outer.top) - (client.bottom - client.top);
+            let (x, y, width, height) = target;
+            SetWindowPos(
+                hwnd,
+                0,
+                x - left,
+                y - top,
+                width + frame_width,
+                height + frame_height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            if maximized {
+                ShowWindow(hwnd, SW_MAXIMIZE);
+            }
+        }
+    }
+
+    /// Linux has no portable programmatic maximize here; the frame is applied
+    /// with the same resize/move sequence GPUI uses elsewhere.
+    #[cfg(not(target_os = "windows"))]
+    pub fn apply_window_frame(
+        window: &mut Window,
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        maximized: bool,
+    ) {
+        if window.is_maximized() {
+            set_maximized(window, false);
+        }
+        let current = window.bounds().origin;
+        let dx = (bounds.origin.x - current.x).as_f32();
+        let dy = (bounds.origin.y - current.y).as_f32();
+        window.resize(bounds.size);
+        move_window_by(window, dx, dy);
+        if maximized {
+            set_maximized(window, true);
+        }
+    }
+
     pub fn configure_dialog(_window: &Window) {}
 
     /// No-op: only AppKit maintains an automatic window list.
@@ -325,6 +518,73 @@ mod platform {
     #[cfg(not(target_os = "windows"))]
     pub fn set_resizable(_window: &Window, _resizable: bool) {}
 
+    /// Move the window by a logical offset. Windows' own `resize` keeps the
+    /// origin (`SWP_NOMOVE`), so the frame has to be shifted explicitly.
+    #[cfg(target_os = "windows")]
+    pub fn move_window_by(window: &Window, dx: f32, dy: f32) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[repr(C)]
+        struct Rect {
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+        }
+        unsafe extern "system" {
+            fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+            fn SetWindowPos(
+                hwnd: isize,
+                after: isize,
+                x: i32,
+                y: i32,
+                cx: i32,
+                cy: i32,
+                flags: u32,
+            ) -> i32;
+        }
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        let scale = window.scale_factor();
+        let dx = (dx * scale).round() as i32;
+        let dy = (dy * scale).round() as i32;
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = win32.hwnd.get();
+        unsafe {
+            let mut rect = Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return;
+            }
+            SetWindowPos(
+                hwnd,
+                0,
+                rect.left + dx,
+                rect.top + dy,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// Wayland refuses client-side positioning; X11 would need its own
+    /// connection, so the guide restores the saved size but not the origin.
+    #[cfg(not(target_os = "windows"))]
+    pub fn move_window_by(_window: &Window, _dx: f32, _dy: f32) {}
+
     /// GPUI's non-macOS surfaces are untagged sRGB, so there is nothing to tag.
     pub fn ensure_working_color_space(_window: &Window) -> bool {
         false
@@ -342,9 +602,10 @@ mod platform {
 }
 
 pub use platform::{
-    configure_dialog as configure_dialog_window, detach_windows_menu, ensure_working_color_space,
-    hide as hide_window, is_open as window_is_open, maximize as maximize_window,
-    set_dark_appearance, set_resizable, show as show_window, window_token,
+    apply_window_frame, configure_dialog as configure_dialog_window, detach_windows_menu,
+    ensure_working_color_space, hide as hide_window, is_open as window_is_open,
+    maximize as maximize_window, move_window_by, set_dark_appearance, set_maximized, set_resizable,
+    show as show_window, window_token,
 };
 
 /// Make the native close button hide the window instead of destroying it.
