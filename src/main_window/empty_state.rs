@@ -355,10 +355,6 @@ impl MainWindow {
             .size_full()
             .flex()
             .flex_col()
-            // The window's bottom corners are rounded; a strip painted to the
-            // very edge gets its corners clipped. Keep a safe inset so the
-            // thumbnails stay whole.
-            .pb(px(12.))
             .child(center)
             .child(settings_slot);
 
@@ -405,7 +401,11 @@ impl MainWindow {
             let mut strip = div()
                 .flex_none()
                 .px(px(STRIP_PADDING / 2.))
-                .py(px(3.))
+                // The tint covers the old 12px page margin so the band reaches
+                // the window bottom without moving its top edge. Padding is
+                // symmetric (3 before + half of the 12) so the thumbnails stay
+                // vertically centred and clear the rounded bottom corners.
+                .py(px(9.))
                 .bg(gpui_kit::rgba(if bright { 0x00000008 } else { 0xFFFFFF0A }));
             let mut row = div().id("empty-recents-row").flex().gap(px(STRIP_GAP));
             let open_paths = self.empty_state.open_paths.clone();
@@ -415,7 +415,13 @@ impl MainWindow {
                     .id(("empty-recent", index as u64))
                     .size(px(tile_size))
                     .flex_none()
-                    .overflow_hidden()
+                    // The tile must be a flex container: in block layout Taffy
+                    // stretches an image to its intrinsic aspect ratio even when
+                    // the height is set, so a portrait thumbnail grew past the
+                    // square tile and its bottom corners were clipped flat.
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded(px(TILE_RADIUS))
                     .cursor_pointer()
                     .bg(rgb(palette.control_bg))
@@ -433,13 +439,9 @@ impl MainWindow {
                 {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.
-                    // Set both axes explicitly: an image whose height stays
-                    // auto keeps the source's portrait/landscape ratio and
-                    // overflows the square tile (covering the text below it).
                     tile = tile.child(
                         img(image)
-                            .w(px(tile_size))
-                            .h(px(tile_size))
+                            .size(px(tile_size))
                             .object_fit(ObjectFit::Cover)
                             .rounded(px(TILE_RADIUS)),
                     );
