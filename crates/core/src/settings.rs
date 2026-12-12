@@ -963,9 +963,14 @@ mod tests {
         // "sl" was dropped when its catalogue turned out to be empty. A config
         // that still names it must not keep the dropdown and the UI saying
         // different things.
-        let mut prefs = Preferences::default();
-        prefs.config_schema = 1;
-        prefs.options.language = "sl".to_string();
+        let mut prefs = Preferences {
+            config_schema: 1,
+            options: Settings {
+                language: "sl".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
 
         prefs.migrate();
 
@@ -976,9 +981,14 @@ mod tests {
     #[test]
     fn a_supported_language_survives_the_migration() {
         for code in ["system", "en", "zh_Hant", "pt_BR"] {
-            let mut prefs = Preferences::default();
-            prefs.config_schema = 1;
-            prefs.options.language = code.to_string();
+            let mut prefs = Preferences {
+                config_schema: 1,
+                options: Settings {
+                    language: code.to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
 
             prefs.migrate();
 
