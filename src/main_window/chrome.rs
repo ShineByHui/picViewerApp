@@ -18,6 +18,12 @@ use std::rc::Rc;
 const GUIDE_BASE_WIDTH: f32 = 544.;
 const GUIDE_BASE_HEIGHT: f32 = 460.;
 
+/// Frame used when an image is opened from the guide but no ordinary window
+/// geometry survived (fresh config, or the guide frame was saved by an older
+/// build). Matches the default used when the app opens without a frame.
+const DEFAULT_WINDOW_WIDTH: f32 = 640.;
+const DEFAULT_WINDOW_HEIGHT: f32 = 480.;
+
 /// Window size for the fixed-size guide page, in logical pixels.
 ///
 /// The designed 544×500 box is scaled as a whole to fit the display's usable
@@ -42,22 +48,38 @@ pub(crate) fn guide_window_size(available_width: f32, available_height: f32) -> 
 /// The frame to restore when an image is opened out of the fixed-size guide:
 /// the last ordinary window frame from the settings, not the guide window.
 ///
-/// The window is created at the guide size when the setting is on, so its
-/// current bounds are the guide window itself; resizing to those would leave
-/// the image cramped in the guide frame.
-fn guide_restore_bounds(cx: &gpui_kit::App, window: &Window) -> Bounds<Pixels> {
-    app_state::state(cx)
+/// Older builds could persist the guide frame as the saved geometry, so a
+/// geometry that matches this display's guide box is treated as unusable and
+/// replaced with the default frame. Comparing against the guide target (not
+/// the window's current bounds) also covers turning the setting on while an
+/// ordinary window is already open.
+fn guide_restore_bounds(
+    cx: &gpui_kit::App,
+    window: &Window,
+    guide_target: Size<Pixels>,
+) -> Bounds<Pixels> {
+    let saved = app_state::state(cx)
         .prefs
         .window_geometry
         .as_ref()
         .filter(|geometry| geometry.width >= 160. && geometry.height >= 120.)
+        .filter(|geometry| {
+            let width_diff = (geometry.width - guide_target.width.as_f32()).abs();
+            let height_diff = (geometry.height - guide_target.height.as_f32()).abs();
+            width_diff > 1. || height_diff > 1.
+        })
         .map(|geometry| {
             Bounds::new(
                 point(px(geometry.x), px(geometry.y)),
                 size(px(geometry.width), px(geometry.height)),
             )
-        })
-        .unwrap_or_else(|| window.bounds())
+        });
+    saved.unwrap_or_else(|| {
+        Bounds::new(
+            window.bounds().origin,
+            size(px(DEFAULT_WINDOW_WIDTH), px(DEFAULT_WINDOW_HEIGHT)),
+        )
+    })
 }
 
 /// Native window chrome: titlebar, represented file, geometry and menu bar.
@@ -172,6 +194,14 @@ impl MainWindow {
         }
 
         let settings = RenderSettings::from_settings(app_state::state(cx).settings());
+        // The idle guide is a temporary frame: it must never be persisted as
+        // the window geometry, and opening an image restores the previous
+        // frame. Computed before the geometry block because that block runs
+        // while `guide_active` is still false on the guide's first frame.
+        let idle_empty = self.session.document.is_none()
+            && !self.session.is_loading()
+            && self.session.image_error.is_none();
+        let guide_fixed = settings.guide_fixed_size_enabled && idle_empty;
         // Compare by borrow: this runs every frame. Clone the path only when
         // the represented file actually changes.
         let current_file = self.session.file_path();
@@ -194,6 +224,7 @@ impl MainWindow {
         if !window.is_fullscreen()
             && self.chrome.last_window_bounds != Some(key)
             && !self.chrome.guide_active
+            && !guide_fixed
         {
             self.chrome.last_window_bounds = Some(key);
             self.schedule_geometry_save(bounds, cx);
@@ -303,23 +334,19 @@ impl MainWindow {
         // while idle empty; opening an image restores the size the user had
         // before. Its size is never written to the saved geometry. With the
         // setting off the guide page simply fills the current window.
-        let idle_empty = self.session.document.is_none()
-            && !self.session.is_loading()
-            && self.session.image_error.is_none();
-        let guide_fixed = settings.guide_fixed_size_enabled && idle_empty;
         if guide_fixed && !self.chrome.guide_active {
             self.chrome.guide_active = true;
-            // Restore the frame the user had before the guide took over. The
-            // window may already be created at the guide size, in which case
-            // its current bounds are the guide window and the saved frame is
-            // the only useful value left.
-            self.chrome.guide_saved_bounds = Some(guide_restore_bounds(cx, window));
-            crate::ui::window::set_resizable(window, false);
             let available = window
                 .display(cx)
                 .map(|display| display.visible_bounds().size)
                 .unwrap_or_else(|| window.viewport_size());
             let target = guide_window_size(available.width.as_f32(), available.height.as_f32());
+            // Restore the frame the user had before the guide took over. The
+            // window may already be created at the guide size, in which case
+            // its current bounds are the guide window and the saved frame is
+            // the only useful value left.
+            self.chrome.guide_saved_bounds = Some(guide_restore_bounds(cx, window, target));
+            crate::ui::window::set_resizable(window, false);
             // A stale instance keeps the window it was created with, so this
             // line is the quick way to tell an applied resize from a second
             // process that only forwarded its arguments.
