@@ -1,5 +1,9 @@
 //! Typing into the export dialog must reach the value used for encoding.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -20,7 +24,7 @@ async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext)
 
     let document =
         picviewer::image_document::ImageDocument::load(&image_path).expect("load the source image");
-    let (handle, view) = cx.update(|cx| {
+    cx.update(|cx| {
         picviewer::windows::open_export_window(
             cx,
             document,
@@ -30,6 +34,10 @@ async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext)
             None,
             None,
         );
+    });
+    // Window creation is a task since gpui-kit 0.13: let it register the slot.
+    cx.run_until_parked();
+    let (handle, view) = cx.update(|cx| {
         let state = cx.global::<AppState>();
         (
             state

@@ -12,6 +12,7 @@ use crate::dialogs::progress::ProgressDialog;
 use crate::dialogs::prompt::PromptDialog;
 use crate::dialogs::welcome::WelcomeDialog;
 use crate::main_window::MainWindow;
+use gpui_kit::TaskExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, TitlebarOptions, WindowBounds, WindowKind,
     WindowOptions, px, size,
@@ -91,16 +92,22 @@ fn reuse_dialog<T: 'static>(
 /// [`reuse_dialog`] because the window is only hidden.
 fn open_dialog<T: 'static + gpui_kit::Render>(
     cx: &mut App,
-    slot: impl Fn(&mut AppState) -> &mut DialogSlot<T>,
+    slot: fn(&mut AppState) -> &mut DialogSlot<T>,
     options: WindowOptions,
     label: &'static str,
     block: bool,
     maximize: bool,
-    build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<T>,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<T> + 'static,
 ) {
-    match gpui_kit::open_window(options, cx, build) {
-        Ok((handle, view)) => {
-            remember_dialog(cx, slot, handle, Some(view));
+    // `open_window` is a task since gpui-kit 0.13: create it here (it needs the
+    // app) and finish the bookkeeping once the window exists.
+    let opened = gpui_kit::open_window(options, cx, build);
+    let task = cx.spawn(async move |cx| -> anyhow::Result<()> {
+        let (handle, view) = opened
+            .await
+            .map_err(|error| anyhow::anyhow!("could not open {label} window: {error:?}"))?;
+        cx.update(|cx| {
+            remember_dialog(cx, slot, handle, Some(view.clone()));
             if block {
                 crate::windows::mark_dialog_blocker(cx, handle.window_id(), true);
             }
@@ -109,9 +116,10 @@ fn open_dialog<T: 'static + gpui_kit::Render>(
             } else {
                 defer_show(handle, cx);
             }
-        }
-        Err(error) => crate::log_error!("could not open {label} window: {error:?}"),
-    }
+        });
+        Ok(())
+    });
+    task.detach_and_log_err(cx);
 }
 
 pub fn open_options_window(cx: &mut App) {
@@ -178,7 +186,7 @@ pub fn open_export_window(
         "Export Image",
         true,
         false,
-        |_, cx| {
+        move |_, cx| {
             cx.new(move |cx| {
                 let mut dialog = ExportDialog::new(cx);
                 dialog.reset(
@@ -521,7 +529,7 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
         "Delete",
         false,
         false,
-        |_, cx| {
+        move |_, cx| {
             cx.new(move |cx| {
                 let mut dialog = MessageDialog::new(message, checkbox, confirm, cx);
                 dialog.set_delete_action(path, permanent);
@@ -646,7 +654,7 @@ fn open_confirm(
         title,
         true,
         false,
-        |_, cx| {
+        move |_, cx| {
             cx.new(move |cx| {
                 let mut dialog = MessageDialog::new(message, None, confirm, cx);
                 dialog.set_confirm_action(action);

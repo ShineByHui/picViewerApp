@@ -24,13 +24,15 @@ pub fn context() -> HeadlessAppContext {
     cx
 }
 
-pub fn open<V: Render>(
+pub fn open<V: Render + 'static>(
     cx: &mut HeadlessAppContext,
     width: f32,
     height: f32,
-    build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<V>,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<V> + 'static,
 ) -> (AnyWindowHandle, Entity<V>) {
-    cx.update(|cx| {
+    // `open_window` is a task since gpui-kit 0.13. The headless dispatcher owns
+    // the executor, so park it once and then poll the finished task.
+    let opened = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -44,8 +46,9 @@ pub fn open<V: Render>(
             cx,
             build,
         )
-    })
-    .expect("headless window")
+    });
+    cx.run_until_parked();
+    futures::executor::block_on(opened).expect("headless window")
 }
 
 pub fn render(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) {

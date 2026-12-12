@@ -248,8 +248,8 @@ fn main() {
 
     // Download progress window (Open URL).
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (progress_handle, progress_view) = snapshot::open(&mut cx, 440., 168., |_, cx| {
-        cx.new(|cx| ProgressDialog::new("Downloading image...", cancelled.clone(), 0, cx))
+    let (progress_handle, progress_view) = snapshot::open(&mut cx, 440., 168., move |_, cx| {
+        cx.new(move |cx| ProgressDialog::new("Downloading image...", cancelled.clone(), 0, cx))
     });
     snapshot::update(
         &mut cx,
@@ -303,8 +303,8 @@ fn main() {
             subtitle: "/System/Applications".into(),
         },
     ];
-    let (open_with_handle, _) = snapshot::open(&mut cx, 460., 380., |_, cx| {
-        cx.new(|cx| OpenWithDialog::new(apps.clone(), PathBuf::from("/tmp/sunset.jpg"), cx))
+    let (open_with_handle, _) = snapshot::open(&mut cx, 460., 380., move |_, cx| {
+        cx.new(move |cx| OpenWithDialog::new(apps.clone(), PathBuf::from("/tmp/sunset.jpg"), cx))
     });
     save(&mut cx, open_with_handle, "open-with.png", (460., 380.));
 }

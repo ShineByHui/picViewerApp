@@ -1,5 +1,9 @@
 //! Crop window flows: overwriting the source file and proxy upgrades.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -49,12 +53,12 @@ fn app_menu_disabled(cx: &mut TestAppContext, action_name: &str) -> Option<bool>
     menus.iter().find_map(|menu| find(&menu.items, action_name))
 }
 
-fn open_window(
+async fn open_window(
     cx: &mut TestAppContext,
     path: PathBuf,
     window_size: (f32, f32),
 ) -> (WindowHandle<Root>, Entity<MainWindow>) {
-    let (handle, view) = cx.update(|cx| {
+    let opened = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -64,10 +68,10 @@ fn open_window(
                 ..Default::default()
             },
             cx,
-            |_window, cx| cx.new(|cx| MainWindow::with_image(path, cx)),
+            move |_window, cx| cx.new(move |cx| MainWindow::with_image(path, cx)),
         )
-        .expect("open test window")
     });
+    let (handle, view) = opened.await.expect("open test window");
     (handle.downcast::<Root>().expect("Root window"), view)
 }
 
@@ -144,7 +148,7 @@ async fn crop_overwrite_rewrites_the_file_and_resets_rotation(cx: &mut TestAppCo
         .unwrap();
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path.clone(), (900., 700.));
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.)).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 
@@ -316,7 +320,7 @@ async fn crop_overwrite_keeps_the_source_colour_space(cx: &mut TestAppContext) {
     std::fs::write(&path, &bytes).unwrap();
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path.clone(), (900., 700.));
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.)).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 
@@ -410,7 +414,7 @@ async fn crop_upgrades_a_tiny_proxy(cx: &mut TestAppContext) {
         .unwrap();
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path, (400., 300.));
+    let (handle, view) = open_window(cx, path, (400., 300.)).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
     assert!(
@@ -440,7 +444,7 @@ async fn crop_stops_retrying_a_failed_proxy_upgrade(cx: &mut TestAppContext) {
         .unwrap();
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path.clone(), (400., 300.));
+    let (handle, view) = open_window(cx, path.clone(), (400., 300.)).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
     assert!(
@@ -482,7 +486,7 @@ async fn crop_overwrite_refuses_a_read_only_file(cx: &mut TestAppContext) {
         .unwrap();
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path.clone(), (900., 700.));
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.)).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 
@@ -541,7 +545,7 @@ async fn crop_keeps_the_session_of_another_window(cx: &mut TestAppContext) {
         .unwrap();
     let _serial = init_app(cx, &dir);
 
-    let (handle_a, view_a) = open_window(cx, a, (900., 700.));
+    let (handle_a, view_a) = open_window(cx, a, (900., 700.)).await;
     draw(cx, handle_a);
     wait_until(cx, |cx| cx.update(|cx| view_a.read(cx).image_ready()));
 
@@ -551,7 +555,7 @@ async fn crop_keeps_the_session_of_another_window(cx: &mut TestAppContext) {
         .update(|cx| crop_view.read(cx).selection_for_test())
         .expect("the first window's selection should be valid");
 
-    let (handle_b, view_b) = open_window(cx, b, (900., 700.));
+    let (handle_b, view_b) = open_window(cx, b, (900., 700.)).await;
     draw(cx, handle_b);
     wait_until(cx, |cx| cx.update(|cx| view_b.read(cx).image_ready()));
 
@@ -594,7 +598,7 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
     permissions.set_readonly(true);
     std::fs::set_permissions(&target, permissions).unwrap();
 
-    let (handle, view) = open_window(cx, path, (900., 700.));
+    let (handle, view) = open_window(cx, path, (900., 700.)).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 
@@ -668,7 +672,7 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
         .unwrap();
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path.clone(), (900., 700.));
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.)).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 

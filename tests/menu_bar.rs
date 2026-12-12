@@ -6,6 +6,10 @@
 //! window: the bar must lay out its labels, and clicking a label must open its
 //! dropdown, switch between labels and close again.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 // macOS uses the native menu bar and never draws this one, so `visible()` is
 // always false there; the whole file would only produce a guaranteed failure.
 #![cfg(not(target_os = "macos"))]
@@ -41,7 +45,8 @@ async fn menu_bar_opens_under_the_clicked_label(cx: &mut TestAppContext) {
         cx.global_mut::<AppState>().prefs.options.menu_bar_enabled = true;
     });
 
-    let (handle, view) = cx.update(|cx| {
+    let image_for_window = image.clone();
+    let opened = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -51,10 +56,10 @@ async fn menu_bar_opens_under_the_clicked_label(cx: &mut TestAppContext) {
                 ..Default::default()
             },
             cx,
-            |_window, cx| cx.new(|cx| MainWindow::with_image(image.clone(), cx)),
+            move |_window, cx| cx.new(move |cx| MainWindow::with_image(image_for_window, cx)),
         )
-        .expect("open test window")
     });
+    let (handle, view) = opened.await.expect("open test window");
     let window: WindowHandle<Root> = handle.downcast::<Root>().expect("Root window");
 
     draw(cx, window);

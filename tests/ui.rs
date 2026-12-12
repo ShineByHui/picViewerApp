@@ -1,6 +1,10 @@
 //! End-to-end window interaction: real key bindings, folder navigation and
 //! asynchronous image loading through GPUI's test harness.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -154,8 +158,11 @@ impl Drop for ProxyBudgetOverride {
     }
 }
 
-fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, Entity<MainWindow>) {
-    let (handle, view) = cx.update(|cx| {
+async fn open_window(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+) -> (WindowHandle<Root>, Entity<MainWindow>) {
+    let opened = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -165,10 +172,10 @@ fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, E
                 ..Default::default()
             },
             cx,
-            |_window, cx| cx.new(|cx| MainWindow::with_image(path, cx)),
+            move |_window, cx| cx.new(move |cx| MainWindow::with_image(path, cx)),
         )
-        .expect("open test window")
     });
+    let (handle, view) = opened.await.expect("open test window");
     (handle.downcast::<Root>().expect("Root window"), view)
 }
 
@@ -182,7 +189,7 @@ async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path);
+    let (handle, view) = open_window(cx, path).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -273,7 +280,7 @@ async fn corrupt_thumbnail_is_not_retried_every_frame(cx: &mut TestAppContext) {
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, good.clone());
+    let (handle, view) = open_window(cx, good.clone()).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -323,7 +330,7 @@ async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     // Keep the global preferences away from the real user config.
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, a.clone());
+    let (handle, view) = open_window(cx, a.clone()).await;
     // Render once so `attach_actions` binds the window keymap.
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
@@ -410,7 +417,7 @@ async fn reload_forces_a_folder_rescan(cx: &mut TestAppContext) {
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, a.clone());
+    let (handle, view) = open_window(cx, a.clone()).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -459,7 +466,7 @@ async fn rotation_updates_size_and_is_inherited_by_the_next_image(cx: &mut TestA
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, a.clone());
+    let (handle, view) = open_window(cx, a.clone()).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -516,7 +523,7 @@ async fn context_menu_keyboard_navigation(cx: &mut TestAppContext) {
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, a.clone());
+    let (handle, view) = open_window(cx, a.clone()).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -585,7 +592,7 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path);
+    let (handle, view) = open_window(cx, path).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -596,6 +603,8 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         view.update(cx, |main, cx| main.crop_for_test(window, cx));
     })
     .unwrap();
+    // The crop window is created by a task since gpui-kit 0.13.
+    cx.run_until_parked();
 
     let (crop_handle, crop_view) = cx.update(|cx| {
         let state = cx.global::<picviewer::app_state::AppState>();
@@ -686,6 +695,7 @@ async fn crop_window_arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         view.update(cx, |main, cx| main.crop_for_test(window, cx));
     })
     .unwrap();
+    cx.run_until_parked();
     // Closing the dialog destroys the window on Windows/Linux (macOS only
     // hides it), so reopening yields a fresh handle. Read it back from the
     // registry instead of reusing the stale one.
@@ -766,7 +776,7 @@ async fn save_image_as_from_the_main_window_opens_the_export_dialog(cx: &mut Tes
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path.clone());
+    let (handle, view) = open_window(cx, path.clone()).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -808,7 +818,7 @@ async fn title_path_menu_offers_finder_and_copy_path(cx: &mut TestAppContext) {
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, a);
+    let (handle, view) = open_window(cx, a).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -845,7 +855,7 @@ async fn crop_window_undo_and_redo_step_through_the_selection(cx: &mut TestAppCo
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path);
+    let (handle, view) = open_window(cx, path).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -856,6 +866,8 @@ async fn crop_window_undo_and_redo_step_through_the_selection(cx: &mut TestAppCo
         view.update(cx, |main, cx| main.crop_for_test(window, cx));
     })
     .unwrap();
+    // The crop window is created by a task since gpui-kit 0.13.
+    cx.run_until_parked();
 
     let (crop_handle, crop_view) = cx.update(|cx| {
         let state = cx.global::<picviewer::app_state::AppState>();
@@ -927,7 +939,7 @@ async fn a_nudge_after_undo_starts_a_new_step_and_drops_redo(cx: &mut TestAppCon
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, path);
+    let (handle, view) = open_window(cx, path).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })
@@ -938,6 +950,8 @@ async fn a_nudge_after_undo_starts_a_new_step_and_drops_redo(cx: &mut TestAppCon
         view.update(cx, |main, cx| main.crop_for_test(window, cx));
     })
     .unwrap();
+    // The crop window is created by a task since gpui-kit 0.13.
+    cx.run_until_parked();
 
     let (crop_handle, crop_view) = cx.update(|cx| {
         let state = cx.global::<picviewer::app_state::AppState>();
@@ -1021,7 +1035,7 @@ async fn native_and_context_menus_agree_on_shared_commands(cx: &mut TestAppConte
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, first);
+    let (handle, view) = open_window(cx, first).await;
     cx.update_window(handle.into(), |_, window, cx| {
         let _ = window.draw(cx);
     })

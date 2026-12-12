@@ -1,6 +1,10 @@
 //! Choosing window-size percentages must reach the applied preferences and
 //! respect the min/max bound.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -22,8 +26,10 @@ async fn chosen_window_sizes_are_applied_and_keep_min_below_max(cx: &mut TestApp
     let dir = temp_dir("apply");
     let _serial = init_app(cx, &dir);
 
+    cx.update(picviewer::windows::open_options_window);
+    // Window creation is a task since gpui-kit 0.13: let it register the slot.
+    cx.run_until_parked();
     let view = cx.update(|cx| {
-        picviewer::windows::open_options_window(cx);
         cx.global::<AppState>()
             .ui
             .dialogs

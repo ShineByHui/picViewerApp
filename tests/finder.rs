@@ -1,5 +1,9 @@
 //! The in-window file finder: ⌘F, type a fragment, Enter to jump.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -30,8 +34,11 @@ fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppCon
     assert!(predicate(cx), "timed out waiting for the UI state");
 }
 
-fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, Entity<MainWindow>) {
-    let (handle, view) = cx.update(|cx| {
+async fn open_window(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+) -> (WindowHandle<Root>, Entity<MainWindow>) {
+    let opened = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -41,10 +48,10 @@ fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, E
                 ..Default::default()
             },
             cx,
-            |_window, cx| cx.new(|cx| MainWindow::with_image(path, cx)),
+            move |_window, cx| cx.new(move |cx| MainWindow::with_image(path, cx)),
         )
-        .expect("open test window")
     });
+    let (handle, view) = opened.await.expect("open test window");
     (handle.downcast::<Root>().expect("Root window"), view)
 }
 
@@ -67,7 +74,7 @@ async fn finder_filters_by_name_and_jumps_to_the_match(cx: &mut TestAppContext) 
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, alpha.clone());
+    let (handle, view) = open_window(cx, alpha.clone()).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
     assert_eq!(cx.update(|cx| view.read(cx).folder_len_for_test()), Some(3));
@@ -111,7 +118,7 @@ async fn finder_reports_no_matches_and_escape_leaves_the_image_alone(cx: &mut Te
 
     let _serial = init_app(cx, &dir);
 
-    let (handle, view) = open_window(cx, first.clone());
+    let (handle, view) = open_window(cx, first.clone()).await;
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 

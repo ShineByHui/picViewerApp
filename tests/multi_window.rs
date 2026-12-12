@@ -1,5 +1,9 @@
 //! Multi-window behavior: shared decode jobs/caches and dialog rebuilds.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -23,8 +27,11 @@ fn write_png_sized(path: &PathBuf, width: u32, height: u32, color: [u8; 4]) {
         .unwrap();
 }
 
-fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, Entity<MainWindow>) {
-    let (handle, view) = cx.update(|cx| {
+async fn open_window(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+) -> (WindowHandle<Root>, Entity<MainWindow>) {
+    let opened = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -34,10 +41,10 @@ fn open_window(cx: &mut TestAppContext, path: PathBuf) -> (WindowHandle<Root>, E
                 ..Default::default()
             },
             cx,
-            |_window, cx| cx.new(|cx| MainWindow::with_image(path, cx)),
+            move |_window, cx| cx.new(move |cx| MainWindow::with_image(path, cx)),
         )
-        .expect("open test window")
     });
+    let (handle, view) = opened.await.expect("open test window");
     (handle.downcast::<Root>().expect("Root window"), view)
 }
 
@@ -106,9 +113,9 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     let _serial = init_app(cx, &dir);
 
     // Two windows ask for the same file before either has finished decoding.
-    let (first_handle, first) = open_window(cx, a.clone());
+    let (first_handle, first) = open_window(cx, a.clone()).await;
     register(cx, &first);
-    let (second_handle, second) = open_window(cx, a.clone());
+    let (second_handle, second) = open_window(cx, a.clone()).await;
     register(cx, &second);
     draw(cx, first_handle);
     draw(cx, second_handle);
@@ -123,7 +130,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     );
 
     // A later window reuses the pinned cache entry instead of decoding again.
-    let (fourth_handle, fourth) = open_window(cx, a.clone());
+    let (fourth_handle, fourth) = open_window(cx, a.clone()).await;
     register(cx, &fourth);
     draw(cx, fourth_handle);
     wait_until(cx, |cx| cx.update(|cx| fourth.read(cx).image_ready()));
@@ -140,7 +147,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
             first.read(cx).folder_ready() && first.read(cx).sidebar_thumbnail_cache_len() > 0
         })
     });
-    let (fifth_handle, fifth) = open_window(cx, a.clone());
+    let (fifth_handle, fifth) = open_window(cx, a.clone()).await;
     register(cx, &fifth);
     draw(cx, fifth_handle);
     wait_until(cx, |cx| cx.update(|cx| fifth.read(cx).image_ready()));
@@ -159,7 +166,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
         .expect("dismiss the first window");
     cx.run_until_parked();
 
-    let (third_handle, third) = open_window(cx, b.clone());
+    let (third_handle, third) = open_window(cx, b.clone()).await;
     register(cx, &third);
     draw(cx, third_handle);
     wait_until(cx, |cx| cx.update(|cx| third.read(cx).image_ready()));
@@ -173,7 +180,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     // window must see the new pixels without decoding a third time.
     let changed = dir.join("changed.png");
     write_png_sized(&changed, 8, 6, [10, 80, 30, 255]);
-    let (changed_handle, changed_view) = open_window(cx, changed.clone());
+    let (changed_handle, changed_view) = open_window(cx, changed.clone()).await;
     register(cx, &changed_view);
     draw(cx, changed_handle);
     wait_until(cx, |cx| cx.update(|cx| changed_view.read(cx).image_ready()));
@@ -185,7 +192,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     );
 
     write_png_sized(&changed, 10, 4, [80, 10, 30, 255]);
-    let (changed_two_handle, changed_two) = open_window(cx, changed.clone());
+    let (changed_two_handle, changed_two) = open_window(cx, changed.clone()).await;
     register(cx, &changed_two);
     draw(cx, changed_two_handle);
     wait_until(cx, |cx| cx.update(|cx| changed_two.read(cx).image_ready()));
@@ -201,7 +208,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
         "the changed file should be decoded once"
     );
 
-    let (changed_three_handle, changed_three) = open_window(cx, changed.clone());
+    let (changed_three_handle, changed_three) = open_window(cx, changed.clone()).await;
     register(cx, &changed_three);
     draw(cx, changed_three_handle);
     wait_until(cx, |cx| {
@@ -220,21 +227,19 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     );
 
     // Dialogs are rebuilt after the headless platform destroys their window.
-    let first_dialog = cx.update(|cx| {
-        picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().ui.dialogs.options.window
-    });
+    cx.update(picviewer::windows::open_options_window);
     cx.run_until_parked();
-    let first_dialog = first_dialog.expect("Settings opens");
+    let first_dialog = cx
+        .update(|cx| cx.global::<AppState>().ui.dialogs.options.window)
+        .expect("Settings opens");
     first_dialog
         .update(cx, |_, window, _| dismiss(window))
         .expect("dismiss Settings");
-    let second_dialog = cx.update(|cx| {
-        picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().ui.dialogs.options.window
-    });
+    cx.update(picviewer::windows::open_options_window);
     cx.run_until_parked();
-    let second_dialog = second_dialog.expect("Settings reopens after dismissal");
+    let second_dialog = cx
+        .update(|cx| cx.global::<AppState>().ui.dialogs.options.window)
+        .expect("Settings reopens after dismissal");
     assert!(
         second_dialog.update(cx, |_, _, _| ()).is_ok(),
         "the reopened Settings must not be a dead cached handle"
@@ -253,8 +258,8 @@ async fn sync_view_mirrors_zoom_across_windows(cx: &mut TestAppContext) {
 
     let _serial = init_app(cx, &dir);
 
-    let (handle_a, view_a) = open_window(cx, a);
-    let (handle_b, view_b) = open_window(cx, b);
+    let (handle_a, view_a) = open_window(cx, a).await;
+    let (handle_b, view_b) = open_window(cx, b).await;
     register(cx, &view_a);
     register(cx, &view_b);
     draw(cx, handle_a);
@@ -350,8 +355,8 @@ async fn sync_view_keeps_the_source_framing_when_the_partner_clamps(cx: &mut Tes
             .window_resize_mode = 0;
     });
 
-    let (source_handle, source) = open_window(cx, wide);
-    let (partner_handle, partner) = open_window(cx, square);
+    let (source_handle, source) = open_window(cx, wide).await;
+    let (partner_handle, partner) = open_window(cx, square).await;
     register(cx, &source);
     register(cx, &partner);
     draw(cx, source_handle);

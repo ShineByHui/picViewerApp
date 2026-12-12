@@ -1,5 +1,9 @@
 //! Typing into a Settings numeric field must reach the applied preferences.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -12,8 +16,10 @@ async fn typed_timer_value_is_committed_by_apply(cx: &mut TestAppContext) {
     let dir = temp_dir("timer");
     let _serial = init_app(cx, &dir);
 
+    cx.update(picviewer::windows::open_options_window);
+    // Window creation is a task since gpui-kit 0.13: let it register the slot.
+    cx.run_until_parked();
     let (handle, view) = cx.update(|cx| {
-        picviewer::windows::open_options_window(cx);
         let state = cx.global::<AppState>();
         (
             state

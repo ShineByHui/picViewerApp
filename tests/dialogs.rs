@@ -6,6 +6,10 @@
 //! to re-show a dead cached handle on the other platforms — the latter is what
 //! used to make Settings disappear for good after OK.
 
+// The serial guard from `init_app` deliberately spans the awaits below: it
+// serialises GPUI's global app state between tests, and this file's tests are
+// async because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
 mod common;
 use common::{init_app, temp_dir};
 
@@ -26,12 +30,13 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
     // Keep the global preferences away from the real user config.
     let _serial = init_app(cx, &dir);
 
-    let first = cx.update(|cx| {
-        picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().ui.dialogs.options.window
-    });
+    cx.update(picviewer::windows::open_options_window);
+    // Window creation is a task since gpui-kit 0.13: register the slot before
+    // reading it.
     cx.run_until_parked();
-    let first = first.expect("the first Settings window should be created");
+    let first = cx
+        .update(|cx| cx.global::<AppState>().ui.dialogs.options.window)
+        .expect("the first Settings window should be created");
     assert!(
         first.update(cx, |_, _, _| ()).is_ok(),
         "the first Settings window should be alive"
@@ -41,12 +46,11 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
         .update(cx, |_, window, _| dismiss(window))
         .expect("dismissing the window");
 
-    let second = cx.update(|cx| {
-        picviewer::windows::open_options_window(cx);
-        cx.global::<AppState>().ui.dialogs.options.window
-    });
+    cx.update(picviewer::windows::open_options_window);
     cx.run_until_parked();
-    let second = second.expect("Settings should open again after being dismissed");
+    let second = cx
+        .update(|cx| cx.global::<AppState>().ui.dialogs.options.window)
+        .expect("Settings should open again after being dismissed");
     assert!(
         second.update(cx, |_, _, _| ()).is_ok(),
         "the reopened Settings window must not be the dead cached handle"

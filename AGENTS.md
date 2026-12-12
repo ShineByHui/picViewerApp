@@ -17,7 +17,7 @@
 
 - **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView)（Qt 图片查看器）的
   界面与交互，基线是上游 `main` 分支而不是某个旧版本。
-- **技术栈**：Rust 2024；`gpui-kit` 0.11.0（底层 `gpui-pre =0.3.14`，**精确锁定**）；
+- **技术栈**：Rust 2024；`gpui-kit` 0.13.0（底层 `gpui-pre =0.3.16`，**精确锁定**；需要 stable ≥ 1.100）；
   `image` 0.25 + `moxcms` + `usvg` + JXL/HEIF/AVIF 解码。
 
 **规模**（2026-12-06 实测）：
@@ -33,8 +33,10 @@
 是服务与入口（见 §3）。
 
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows 真机走查已完成
-  （2026-11-10）；Linux **Wayland 与 X11 两种会话都支持**——X11 后端由本项目自己的 `x11`
-  feature 打开（不是 `gpui-kit/x11`，那个会拉镜像上没有的 `gpui-fast-platform`）。两种会话
+  （2026-11-10）；Linux **Wayland 与 X11 两种会话都支持**——后端由本项目自己的 `x11`
+  feature 打开（同时转发 `gpui-pre-platform/x11` 与 `/wayland`，0.3.16 起两者是独立 feature，
+  漏掉 wayland 会丢原生 Wayland；不是 `gpui-kit/x11`，那个会拉镜像上没有的
+  `gpui-fast-platform`）。两种会话
   都自绘标题栏（X11 也请求客户端装饰，否则 pin/幻灯片按钮会被系统标题栏吞掉）。两者都
   没有（纯 ssh）时落 headless：进程活着、没窗口、不报错。
 - **界面语言**：源码写英文，运行时经 `crate::i18n::t()` 查表；默认简体中文。
@@ -109,7 +111,7 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
    在 UI 层分平台；新能力扩展 `Platform` trait 并补三平台实现。
 4. **macOS 不得销毁 NSWindow**：macOS 27 + AppKit 有 `_NSTouchBarFinderObservation` KVO 崩溃，
    关闭窗口一律走 `src/ui/window.rs` 的 hide/show，不要改成 `remove_window()`/`drop`。
-5. **依赖版本慎动**：`gpui-pre` 系列 `=0.3.14` 精确锁定（无头渲染与测试 harness 依赖它）；
+5. **依赖版本慎动**：`gpui-pre` 系列 `=0.3.16` 精确锁定（无头渲染与测试 harness 依赖它）；
    升级或新增依赖前先问用户，并跑完整 check/test。
 6. **保持 GPLv3 与上游致谢**：LICENSE、`THIRD_PARTY_NOTICES.md`、README 的 qView 归属不要删。
    About 页按既定决定只做产品介绍，不放 qView 文案与链接。
@@ -128,6 +130,9 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 12. **色彩故障不得升级为加载失败**：ICC 解析失败、或能解析但建不出变换时，一律按「未标记」
     显示并记 warning，`ColorPipeline::new_lenient` 是唯一入口；不要改回 `new()?` 的严格路径。
     降级结果要写入 `ImageMeta::color_profile_unapplied`，属性面板据此标注「未应用」。
+13. **窗口创建是异步任务**：gpui-kit 0.13 起 `open_window` 返回 `Task`，窗口登记/显示必须在
+    `cx.spawn` 的任务里完成；不要在同步路径上 `expect` 或阻塞等待。测试里用 `run_until_parked`
+    （或 `#[gpui::test]` 里 `.await`）再读 `AppState` 的对话框槽位。
 
 ## 5. 平台差异里最容易踩的坑
 

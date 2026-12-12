@@ -464,7 +464,14 @@ fn spawn_recents_audit(cx: &mut App, paths: Vec<String>) {
     })
     .detach();
 }
-pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity<MainWindow> {
+/// Open the main window and register it once the platform created it.
+///
+/// `open_window` is a task since gpui-kit 0.13, so the return value arrives on
+/// a later turn; callers that need the view await [`open_main_window_task`].
+pub fn open_main_window_task(
+    cx: &mut App,
+    file: Option<PathBuf>,
+) -> gpui_kit::Task<Option<gpui_kit::Entity<MainWindow>>> {
     prune_main_windows(cx);
     let geometry = cx
         .global::<AppState>()
@@ -527,7 +534,7 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
     };
     let has_file = file.is_some();
     let recent_path = file.as_ref().map(|path| path.display().to_string());
-    let (_handle, view) = gpui_kit::open_window(
+    let opened = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(crate::ui::title_bar::main_titlebar_options()),
@@ -541,34 +548,46 @@ pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) -> gpui_kit::Entity
             ..Default::default()
         },
         cx,
-        |_, cx| match file {
+        move |_, cx| match file {
             Some(path) => cx.new(|cx| MainWindow::with_image(path, cx)),
             None => cx.new(MainWindow::new),
         },
-    )
-    .expect("could not open picViewerApp window");
+    );
+    cx.spawn(async move |cx| match opened.await {
+        Ok((_handle, view)) => {
+            cx.update(|cx| {
+                {
+                    let state = cx.global_mut::<AppState>();
+                    state.windows.active_main = Some(view.clone());
+                    if !state
+                        .windows
+                        .main_windows
+                        .iter()
+                        .any(|existing| existing.entity_id() == view.entity_id())
+                    {
+                        state.windows.main_windows.push(view.clone());
+                    }
+                }
+                if has_file {
+                    if let Some(path) = recent_path {
+                        let state = cx.global_mut::<AppState>();
+                        state.prefs.add_recent(&path);
+                        state.save();
+                    }
+                    refresh_menus(cx);
+                }
+            });
+            Some(view)
+        }
+        Err(error) => {
+            crate::log_error!("could not open picViewerApp window: {error:?}");
+            None
+        }
+    })
+}
 
-    {
-        let state = cx.global_mut::<AppState>();
-        state.windows.active_main = Some(view.clone());
-        if !state
-            .windows
-            .main_windows
-            .iter()
-            .any(|existing| existing.entity_id() == view.entity_id())
-        {
-            state.windows.main_windows.push(view.clone());
-        }
-    }
-    if has_file {
-        if let Some(path) = recent_path {
-            let state = cx.global_mut::<AppState>();
-            state.prefs.add_recent(&path);
-            state.save();
-        }
-        refresh_menus(cx);
-    }
-    view
+pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) {
+    open_main_window_task(cx, file).detach();
 }
 
 /// Keep a restored window reachable. Saved frames can point at a display that

@@ -2,7 +2,7 @@
 
 use super::dialogs::{open_alert, take_live_dialog};
 
-use super::main_windows::{aim_main_view, open_main_window, reveal_main_window_if_needed};
+use super::main_windows::{aim_main_view, open_main_window_task, reveal_main_window_if_needed};
 use super::{dialog_options, show_progress_when_ready};
 use crate::app_state::AppState;
 use crate::dialogs::progress::ProgressDialog;
@@ -28,10 +28,12 @@ pub fn open_url(cx: &mut App, url: String) {
         return;
     }
 
-    let (progress_window, progress_view, cancelled, generation) = open_download_progress(cx);
     let request = cx.http_client().get(&url, AsyncBody::empty(), true);
     cx.spawn(async move |cx| {
         use futures::AsyncReadExt;
+
+        let (progress_window, progress_view, cancelled, generation) =
+            open_download_progress(cx).await;
 
         let outcome: Result<Option<(String, Vec<u8>)>, PlatformError> = async {
             let mut response = request.await.map_err(|error| {
@@ -129,21 +131,23 @@ pub fn open_url(cx: &mut App, url: String) {
         }
         match outcome {
             Ok(Some((name, bytes))) => {
-                cx.update(move |cx| {
-                    reveal_main_window_if_needed(cx);
-                    let target = match aim_main_view(cx) {
-                        Some(view) => view,
-                        None => open_main_window(cx, None),
-                    };
-                    target.update(cx, |main, cx| {
-                        main.open_memory(
-                            name,
-                            bytes,
-                            crate::image_document::MemorySource::Download,
-                            cx,
-                        )
+                cx.update(reveal_main_window_if_needed);
+                let target = match cx.update(|cx| aim_main_view(cx)) {
+                    Some(view) => Some(view),
+                    None => cx.update(|cx| open_main_window_task(cx, None)).await,
+                };
+                if let Some(target) = target {
+                    cx.update(move |cx| {
+                        target.update(cx, |main, cx| {
+                            main.open_memory(
+                                name,
+                                bytes,
+                                crate::image_document::MemorySource::Download,
+                                cx,
+                            )
+                        });
                     });
-                });
+                }
             }
             Ok(None) => {}
             Err(error) => {
@@ -155,8 +159,8 @@ pub fn open_url(cx: &mut App, url: String) {
     .detach();
 }
 /// Show (or reuse) the download progress window and return its cancel flag.
-fn open_download_progress(
-    cx: &mut App,
+async fn open_download_progress(
+    cx: &mut gpui_kit::AsyncApp,
 ) -> (
     Option<AnyWindowHandle>,
     Option<Entity<ProgressDialog>>,
@@ -164,20 +168,22 @@ fn open_download_progress(
     u64,
 ) {
     let cancelled = Arc::new(AtomicBool::new(false));
-    let generation = {
+    let generation = cx.update(|cx| {
         let state = cx.global_mut::<AppState>();
         state.ui.dialogs.progress.generation = state.ui.dialogs.progress.generation.wrapping_add(1);
         state.ui.dialogs.progress.generation
-    };
+    });
     // Abort whatever the window was showing before it is reused.
-    if let Some(previous) = cx.global::<AppState>().ui.dialogs.progress.cancel.clone() {
+    if let Some(previous) =
+        cx.update(|cx| cx.global::<AppState>().ui.dialogs.progress.cancel.clone())
+    {
         previous.store(true, Ordering::SeqCst);
     }
     // Reuse the progress window only while it still exists. Windows and Linux
     // destroy it on Cancel, so a cached handle would otherwise be reused for the
     // next download and never shown.
-    let existing = take_live_dialog(cx, |state| &mut state.ui.dialogs.progress.slot);
-    if let Some((window, view)) = existing {
+    let existing = cx.update(|cx| {
+        let (window, view) = take_live_dialog(cx, |state| &mut state.ui.dialogs.progress.slot)?;
         let _ = window.update(cx, |_, window, _| {
             window.set_window_title(&crate::i18n::t("Open URL..."));
         });
@@ -187,25 +193,34 @@ fn open_download_progress(
         });
         cx.global_mut::<AppState>().ui.dialogs.progress.cancel = Some(cancelled.clone());
         show_progress_when_ready(window, view.clone(), generation, cx);
-        return (Some(window), Some(view), cancelled, generation);
+        Some((Some(window), Some(view), cancelled.clone(), generation))
+    });
+    if let Some(existing) = existing {
+        return existing;
     }
 
-    let options = dialog_options("Open URL...", 440., 168., cx);
-    let opened = gpui_kit::open_window(options, cx, {
-        let cancelled = cancelled.clone();
-        move |_, cx| {
-            cx.new(move |cx| {
-                ProgressDialog::new("Downloading image...", cancelled.clone(), generation, cx)
-            })
-        }
+    let opened = cx.update(|cx| {
+        let options = dialog_options("Open URL...", 440., 168., cx);
+        gpui_kit::open_window(options, cx, {
+            let cancelled = cancelled.clone();
+            move |_, cx| {
+                cx.new(move |cx| {
+                    ProgressDialog::new("Downloading image...", cancelled.clone(), generation, cx)
+                })
+            }
+        })
     });
-    match opened {
+    match opened.await {
         Ok((window, view)) => {
-            let state = cx.global_mut::<AppState>();
-            state.ui.dialogs.progress.slot.window = Some(window);
-            state.ui.dialogs.progress.slot.view = Some(view.clone());
-            state.ui.dialogs.progress.cancel = Some(cancelled.clone());
-            show_progress_when_ready(window, view.clone(), generation, cx);
+            cx.update(|cx| {
+                {
+                    let state = cx.global_mut::<AppState>();
+                    state.ui.dialogs.progress.slot.window = Some(window);
+                    state.ui.dialogs.progress.slot.view = Some(view.clone());
+                    state.ui.dialogs.progress.cancel = Some(cancelled.clone());
+                }
+                show_progress_when_ready(window, view.clone(), generation, cx);
+            });
             (Some(window), Some(view), cancelled, generation)
         }
         Err(_) => (None, None, cancelled, generation),
