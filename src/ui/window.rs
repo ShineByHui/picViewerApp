@@ -371,6 +371,7 @@ mod platform {
         }
         unsafe extern "system" {
             fn IsZoomed(hwnd: isize) -> i32;
+            fn IsIconic(hwnd: isize) -> i32;
             fn ShowWindow(hwnd: isize, command: i32) -> i32;
             fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
             fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
@@ -404,7 +405,9 @@ mod platform {
             (bounds.size.height.as_f32() * scale).round() as i32,
         );
         unsafe {
-            if IsZoomed(hwnd) != 0 {
+            // A minimized window reports a placeholder rect (-32000, …), so it
+            // must be restored before its live frame can be measured.
+            if IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
             }
             let mut outer = Rect::default();

@@ -277,9 +277,7 @@ impl MainWindow {
         // exact saved frame. Retry for a few frames because an early maximize
         // can be discarded when GPUI shows the window.
         if self.chrome.launch_maximize_attempts > 0 {
-            if window.is_maximized() {
-                self.chrome.launch_maximize_attempts = 0;
-            } else if guide_fixed {
+            if window.is_maximized() || guide_fixed {
                 self.chrome.launch_maximize_attempts = 0;
             } else {
                 if let Some(frame) = self.chrome.last_normal_bounds {
