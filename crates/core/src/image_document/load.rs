@@ -62,12 +62,20 @@ fn color_plan(
 
 /// Run a plan over decoded frames that have not been wrapped in a
 /// `RenderImage` yet.
-fn apply_color_plan(frames: &mut [DecodedFrame], plan: &ColorPlan) -> Result<(), ImageError> {
+/// Run a plan over decoded frames that have not been wrapped in a
+/// `RenderImage` yet, recording a profile the CMS could not apply.
+fn apply_color_plan(
+    frames: &mut [DecodedFrame],
+    plan: &ColorPlan,
+    meta: &mut ImageMeta,
+) -> Result<(), ImageError> {
     match plan {
         // Colour conversion never fails the load: an unusable profile shows the
-        // file untagged instead (see `apply_color_pipeline_decoded`).
+        // file untagged instead, and the flag makes that visible in File Info.
         ColorPlan::Steps(steps) => {
-            apply_color_pipeline_decoded(frames, steps);
+            if apply_color_pipeline_decoded(frames, steps) {
+                meta.color_profile_unapplied = true;
+            }
             Ok(())
         }
         ColorPlan::Gray(lut) => {
@@ -340,7 +348,7 @@ impl ImageDocument {
             let (mut frames, icc) = decode_heic(bytes)?;
             let icc = readable_icc(icc);
             let plan = color_plan(icc.as_deref(), mode, color)?;
-            apply_color_plan(&mut frames, &plan)?;
+            apply_color_plan(&mut frames, &plan, &mut meta)?;
             return finish_single_frame(
                 path,
                 name,
@@ -355,7 +363,7 @@ impl ImageDocument {
             let (mut frames, icc) = decode_avif(bytes)?;
             let icc = readable_icc(icc);
             let plan = color_plan(icc.as_deref(), mode, color)?;
-            apply_color_plan(&mut frames, &plan)?;
+            apply_color_plan(&mut frames, &plan, &mut meta)?;
             return finish_single_frame(
                 path,
                 name,
@@ -372,7 +380,7 @@ impl ImageDocument {
             let (mut frames, icc) = decode_hooked(bytes)?;
             let icc = readable_icc(icc);
             let plan = color_plan(icc.as_deref(), mode, color)?;
-            apply_color_plan(&mut frames, &plan)?;
+            apply_color_plan(&mut frames, &plan, &mut meta)?;
             return finish_single_frame(
                 path,
                 name,
@@ -416,7 +424,7 @@ impl ImageDocument {
             && format == ImageFormat::Jpeg
             && let Some(mut frames) = decode_jpeg_scaled(bytes, scaled_budget)
         {
-            apply_color_plan(&mut frames, &plan)?;
+            apply_color_plan(&mut frames, &plan, &mut meta)?;
             let (width, height) = frames[0].dimensions();
             let full_dimensions = (meta.width, meta.height);
             meta.format = format;
@@ -440,7 +448,7 @@ impl ImageDocument {
             && !is_apng(bytes)
             && let Some(mut frames) = png_stream::decode_png_scaled(bytes, scaled_budget)
         {
-            apply_color_plan(&mut frames, &plan)?;
+            apply_color_plan(&mut frames, &plan, &mut meta)?;
             let (width, height) = frames[0].dimensions();
             let full_dimensions = (meta.width, meta.height);
             meta.format = format;
@@ -487,12 +495,13 @@ impl ImageDocument {
                 }
                 if decoded_bytes > lazy_threshold {
                     let frame_count = info.frame_count;
-                    let seed = decode_animation_prefix(
+                    let (seed, color_degraded) = decode_animation_prefix(
                         bytes,
                         format,
                         crate::animation::WINDOW.min(frame_count),
                         plan.steps(),
                     )?;
+                    meta.color_profile_unapplied = color_degraded;
                     meta.format = format;
                     meta.width = info.width;
                     meta.height = info.height;
@@ -517,6 +526,7 @@ impl ImageDocument {
             }
 
             let scan = scan_image_animation(bytes, format, lazy_threshold, plan.steps())?;
+            meta.color_profile_unapplied |= scan.color_degraded;
             let (width, height) = (scan.width, scan.height);
             let frame_count = scan.frame_count;
             let decoded_bytes = (width as u64)
@@ -592,6 +602,7 @@ impl ImageDocument {
             // composed frames only need one conversion each. An unusable chain
             // degrades to "untagged" instead of failing the whole animation.
             let pipeline = ColorPipeline::new_lenient(plan.steps());
+            meta.color_profile_unapplied |= !plan.steps().is_empty() && pipeline.is_empty();
             for index in 0..decode_count {
                 let control = source.frames[index].clone();
                 let mut frame = compose_apng_frame(bytes, &source, &control, &mut canvas)?;
@@ -635,7 +646,7 @@ impl ImageDocument {
         }
 
         let mut frames = decode_static(bytes, format)?;
-        apply_color_plan(&mut frames, &plan)?;
+        apply_color_plan(&mut frames, &plan, &mut meta)?;
         let Some(first) = frames.first() else {
             return Err("image contained no frames".to_string().into());
         };

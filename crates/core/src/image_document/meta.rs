@@ -14,6 +14,10 @@ pub struct ImageMeta {
     pub mime_override: Option<&'static str>,
     /// EXIF/ICC values shown by the File Info dialog.
     pub photo: PhotoMeta,
+    /// True when the file carried an RGB profile but no transform could be
+    /// built for it, so the pixels are shown untagged. File Info flags the
+    /// profile instead of hiding the failure in the log alone.
+    pub color_profile_unapplied: bool,
 }
 impl ImageMeta {
     /// Read image dimensions without decoding all pixels.
@@ -61,6 +65,7 @@ impl ImageMeta {
                 is_svg: false,
                 mime_override: Some("image/avif"),
                 photo: PhotoMeta::default(),
+                color_profile_unapplied: false,
             });
         }
 
@@ -89,6 +94,7 @@ impl ImageMeta {
                 is_svg: false,
                 mime_override: special_mime(path),
                 photo: PhotoMeta::default(),
+                color_profile_unapplied: false,
             });
         }
 
@@ -106,6 +112,7 @@ impl ImageMeta {
                 is_svg: false,
                 mime_override: Some("image/heic"),
                 photo: PhotoMeta::default(),
+                color_profile_unapplied: false,
             });
         }
 
@@ -122,6 +129,7 @@ impl ImageMeta {
                 is_svg: true,
                 mime_override: None,
                 photo: PhotoMeta::default(),
+                color_profile_unapplied: false,
             });
         }
 
@@ -152,6 +160,7 @@ impl ImageMeta {
             is_svg: false,
             mime_override: special_mime(path),
             photo,
+            color_profile_unapplied: false,
         })
     }
 }

@@ -1108,6 +1108,10 @@ fn profiles_that_cannot_build_a_transform_still_open() {
         pixel, 128,
         "an unbuildable profile must leave pixels untouched"
     );
+    assert!(
+        document.meta.color_profile_unapplied,
+        "File Info must know the profile was not applied"
+    );
 }
 
 /// Hand-built ICC v2 matrix/TRC profile: sRGB primaries with a linear (gamma

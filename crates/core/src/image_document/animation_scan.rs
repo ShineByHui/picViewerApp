@@ -171,24 +171,25 @@ pub(crate) fn decode_animation_prefix(
     format: ImageFormat,
     limit: usize,
     pipeline: &[PipelineStep],
-) -> Result<Vec<Frame>, ImageError> {
+) -> Result<(Vec<Frame>, bool), ImageError> {
     let mut frames = Vec::with_capacity(limit.min(crate::animation::WINDOW));
     // One chain for every frame: `moxcms` bakes the tone-curve tables at build
     // time, so rebuilding it per frame would dominate the decode. A chain that
     // cannot be built degrades to "untagged" rather than failing the animation.
-    let pipeline = ColorPipeline::new_lenient(pipeline);
+    let chain = ColorPipeline::new_lenient(pipeline);
+    let degraded = !pipeline.is_empty() && chain.is_empty();
     for frame in animation_iterator(bytes, format)?.take(limit) {
         let Ok(mut frame) = frame else {
             break;
         };
         swap_rgba_to_bgra(frame.buffer_mut());
-        pipeline.apply(frame.buffer_mut().as_mut());
+        chain.apply(frame.buffer_mut().as_mut());
         frames.push(frame);
     }
     if frames.is_empty() {
         return Err("animation contained no decodable frames".to_string().into());
     }
-    Ok(frames)
+    Ok((frames, degraded))
 }
 pub(crate) struct AnimationScan {
     /// All frames for the eager path; the first `WINDOW` frames for lazy ones.
@@ -198,6 +199,8 @@ pub(crate) struct AnimationScan {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) lazy: bool,
+    /// Set when the colour chain could not be built; frames are untagged.
+    pub(crate) color_degraded: bool,
 }
 /// Decode a GIF/WebP once to learn its delays and frame count, keeping every
 /// frame until the decoded size passes `threshold`, then only the first window.
@@ -216,7 +219,8 @@ pub(crate) fn scan_image_animation(
     let mut height = 0u32;
 
     let mut iterator = animation_iterator(bytes, format)?;
-    let pipeline = ColorPipeline::new_lenient(pipeline);
+    let chain = ColorPipeline::new_lenient(pipeline);
+    let color_degraded = !pipeline.is_empty() && chain.is_empty();
 
     for frame in iterator.by_ref() {
         let Ok(mut frame) = frame else {
@@ -252,7 +256,7 @@ pub(crate) fn scan_image_animation(
         // Decoders yield RGBA; frames are stored in GPUI's BGRA order, so swap
         // here and let the colour pipeline swap back internally.
         swap_rgba_to_bgra(frame.buffer_mut());
-        pipeline.apply(frame.buffer_mut().as_mut());
+        chain.apply(frame.buffer_mut().as_mut());
         if !lazy && total > threshold {
             lazy = true;
             frames.truncate(crate::animation::WINDOW);
@@ -273,5 +277,6 @@ pub(crate) fn scan_image_animation(
         width,
         height,
         lazy,
+        color_degraded,
     })
 }

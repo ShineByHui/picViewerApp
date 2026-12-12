@@ -747,13 +747,19 @@ pub fn apply_color_conversion(
 /// A chain that cannot be built degrades to "untagged" with one warning: a
 /// profile this CMS cannot turn into a transform must not make the image
 /// unopenable, which is the same rule the parser already follows for corrupt
-/// profiles.
-pub(super) fn apply_color_pipeline_decoded(frames: &mut [DecodedFrame], steps: &[PipelineStep]) {
+/// profiles. Returns `true` when that degradation happened, so the caller can
+/// flag the profile in File Info instead of leaving the log as the only trace.
+pub(super) fn apply_color_pipeline_decoded(
+    frames: &mut [DecodedFrame],
+    steps: &[PipelineStep],
+) -> bool {
     // Build once, so every frame reuses the same tone-curve tables.
     let pipeline = ColorPipeline::new_lenient(steps);
+    let degraded = !steps.is_empty() && pipeline.is_empty();
     for frame in frames.iter_mut() {
         pipeline.apply(frame.bgra_mut());
     }
+    degraded
 }
 
 /// Build the lazy worker's per-frame processor.

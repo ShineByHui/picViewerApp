@@ -44,6 +44,9 @@ pub struct FileInfo {
     pub height: u32,
     /// EXIF/ICC values; empty for formats without readable metadata.
     pub photo: PhotoMeta,
+    /// Set when the file's profile could not be converted; the profile row
+    /// then says it was not applied instead of implying it was.
+    pub color_profile_unapplied: bool,
 }
 
 impl FileInfo {
@@ -111,6 +114,7 @@ impl FileInfo {
                 .to_string();
         }
         self.photo = meta.photo.clone();
+        self.color_profile_unapplied = meta.color_profile_unapplied;
     }
 
     /// Rows in Picview's inspector order; EXIF/ICC rows only appear when the
@@ -133,7 +137,14 @@ impl FileInfo {
             rows.push(("Color Space", space.clone()));
         }
         if let Some(profile) = &photo.color_profile {
-            rows.push(("Color Profile", profile.clone()));
+            if self.color_profile_unapplied {
+                rows.push((
+                    "Color Profile",
+                    format!("{profile} ({})", crate::i18n::t("not applied")),
+                ));
+            } else {
+                rows.push(("Color Profile", profile.clone()));
+            }
         }
         if let Some(make) = &photo.make {
             rows.push(("Camera Make", make.clone()));
@@ -687,6 +698,35 @@ mod tests {
         assert_eq!(rows["White Balance"], "auto");
         assert_eq!(rows["Exposure Mode"], "auto");
         assert_eq!(rows["Exposure Bias"], "0.0");
+    }
+
+    #[test]
+    fn an_unapplied_profile_is_marked_in_the_row() {
+        let mut info = FileInfo {
+            name: "scan".to_string(),
+            ..Default::default()
+        };
+        info.photo.color_profile = Some("Nikon LS-5000".to_string());
+        let plain = info
+            .rows()
+            .into_iter()
+            .find(|(label, _)| *label == "Color Profile")
+            .expect("the profile row")
+            .1;
+        assert_eq!(plain, "Nikon LS-5000");
+
+        info.color_profile_unapplied = true;
+        let marked = info
+            .rows()
+            .into_iter()
+            .find(|(label, _)| *label == "Color Profile")
+            .expect("the profile row")
+            .1;
+        assert!(marked.starts_with("Nikon LS-5000 ("), "got {marked}");
+        assert!(
+            marked.contains(&crate::i18n::t("not applied").to_string()),
+            "the marker must be translated, got {marked}"
+        );
     }
 
     #[test]
