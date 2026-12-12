@@ -164,6 +164,9 @@ pub struct WindowRegistry {
     pub quit_subscription: Option<gpui_kit::Subscription>,
     pub active_main: Option<Entity<MainWindow>>,
     pub main_windows: Vec<Entity<MainWindow>>,
+    /// A main window is being created by a task; repeated requests in the same
+    /// tick join it instead of opening a second one.
+    pub main_opening: bool,
     /// Window titles for the Window menu, keyed by entity id.
     pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
 }

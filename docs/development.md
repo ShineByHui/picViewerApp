@@ -34,7 +34,8 @@ cargo run --offline -- --about
   拉 `gpui-fast-platform`，镜像上没有这个包，打开会解析失败。
 - gpui-kit 0.13 / gpui-pre 0.3.16 的迁移要点：`open_window` 返回 `Task`，窗口登记与显示都在
   任务里完成（`src/windows/dialogs.rs`、`main_windows.rs`）；测试读对话框槽位前要
-  `run_until_parked()`；Windows 默认编入 D3D11 渲染后端。GPUI 的后端选择是纯环境判定：
+  `run_until_parked()`；同一 tick 的重复请求靠 `DialogSlot::pending` /
+  `WindowRegistry::main_opening` 占位合并，避免开出两个窗口；Windows 默认编入 D3D11 后端。GPUI 的后端选择是纯环境判定：
   `WAYLAND_DISPLAY` 有值走 Wayland，否则 `DISPLAY` 有值走 X11，两者都没有才落 headless。
   - Wayland 会话：原生后端，拖出可用，置顶无解（没有对应协议）。
   - X11（含只有 XWayland 的会话，例如 `env -u WAYLAND_DISPLAY ./picViewerApp`）：能开窗口、

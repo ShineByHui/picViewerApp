@@ -47,8 +47,17 @@ pub fn open<V: Render + 'static>(
             build,
         )
     });
-    cx.run_until_parked();
-    futures::executor::block_on(opened).expect("headless window")
+    // Park until the task finishes rather than blocking on a future the
+    // dispatcher has not run yet. A pending task would deadlock `block_on`.
+    use futures::FutureExt as _;
+    let mut opened = Box::pin(opened);
+    for _ in 0..8 {
+        cx.run_until_parked();
+        if let Some(result) = opened.as_mut().now_or_never() {
+            return result.expect("headless window");
+        }
+    }
+    panic!("headless window did not finish opening");
 }
 
 pub fn render(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) {

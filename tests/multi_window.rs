@@ -102,6 +102,24 @@ fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppCon
     assert!(predicate(cx), "timed out waiting for the UI state");
 }
 
+/// Two requests in one tick must share one main window: creation is a task, so
+/// the registry is still empty when the second caller looks at it.
+#[gpui::test]
+async fn repeated_main_window_requests_in_one_tick_open_one_window(cx: &mut TestAppContext) {
+    let dir = temp_dir("open-twice");
+    let _serial = init_app(cx, &dir);
+
+    cx.update(|cx| {
+        picviewer::windows::open_main_window(cx, None);
+        picviewer::windows::open_main_window(cx, None);
+    });
+    cx.run_until_parked();
+
+    let windows = cx.update(|cx| cx.global::<AppState>().windows.main_windows.len());
+    assert_eq!(windows, 1, "the pending main window must be reused");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[gpui::test]
 async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut TestAppContext) {
     let dir = temp_dir("shared");

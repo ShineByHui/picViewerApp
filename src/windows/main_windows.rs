@@ -587,7 +587,19 @@ pub fn open_main_window_task(
 }
 
 pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) {
-    open_main_window_task(cx, file).detach();
+    // Creation is a task, so the registry stays empty until it runs. Two
+    // requests in one tick (dock click plus Open Recent) would open two
+    // windows without this guard.
+    if cx.global::<AppState>().windows.main_opening {
+        return;
+    }
+    cx.global_mut::<AppState>().windows.main_opening = true;
+    let task = open_main_window_task(cx, file);
+    cx.spawn(async move |cx| {
+        let _ = task.await;
+        cx.update(|cx| cx.global_mut::<AppState>().windows.main_opening = false);
+    })
+    .detach();
 }
 
 /// Keep a restored window reachable. Saved frames can point at a display that
