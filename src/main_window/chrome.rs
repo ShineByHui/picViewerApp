@@ -8,14 +8,15 @@ use std::rc::Rc;
 
 /// Guide window size while the empty state is idle.
 ///
-/// The guide keeps Picview's 544×500 proportions on every display. It is only
-/// ever scaled down (both axes by the same factor) when the display cannot hold
-/// that box; it is never widened to a percentage of the screen and its height
-/// never follows the display's own aspect. Deriving either axis from the screen
-/// is what made the empty state read as a wide, flat document window and
-/// squeezed the recent-files strip.
+/// The guide keeps a fixed box on every display. It starts from Picview's
+/// 544×500 and trims 40 px of height: this port draws its own title bar and
+/// in-window menu bar inside the same box, and 500 left the icon block floating
+/// with a wide gap above the recent strip. The box is only ever scaled down
+/// (both axes by the same factor) when the display cannot hold it; it is never
+/// widened to a percentage of the screen and its height never follows the
+/// display's own aspect.
 const GUIDE_BASE_WIDTH: f32 = 544.;
-const GUIDE_BASE_HEIGHT: f32 = 500.;
+const GUIDE_BASE_HEIGHT: f32 = 460.;
 
 /// Window size for the fixed-size guide page, in logical pixels.
 ///
@@ -442,29 +443,29 @@ mod tests {
         // The designed box is never enlarged, whatever the screen.
         let wide = guide_window_size(1280., 800.);
         assert_eq!(wide.width.as_f32(), 544.);
-        assert_eq!(wide.height.as_f32(), 500.);
+        assert_eq!(wide.height.as_f32(), 460.);
         let big = guide_window_size(1920., 1200.);
         assert_eq!(big.width.as_f32(), 544.);
-        assert_eq!(big.height.as_f32(), 500.);
+        assert_eq!(big.height.as_f32(), 460.);
 
         // A short display scales both axes by the same factor.
         let short = guide_window_size(1920., 400.);
-        assert_eq!(short.width.as_f32(), 435.);
+        assert_eq!(short.width.as_f32(), 473.);
         assert_eq!(short.height.as_f32(), 400.);
 
         // A narrow display is limited by the width, keeping the height ratio.
         let narrow = guide_window_size(320., 1200.);
         assert_eq!(narrow.width.as_f32(), 320.);
-        assert_eq!(narrow.height.as_f32(), 294.);
+        assert_eq!(narrow.height.as_f32(), 271.);
 
         // Neither axis may exceed the display.
         let tiny = guide_window_size(300., 200.);
-        assert_eq!(tiny.width.as_f32(), 218.);
+        assert_eq!(tiny.width.as_f32(), 237.);
         assert_eq!(tiny.height.as_f32(), 200.);
 
         // A missing display size falls back to the designed box.
         let unknown = guide_window_size(f32::NAN, 0.);
         assert_eq!(unknown.width.as_f32(), 544.);
-        assert_eq!(unknown.height.as_f32(), 500.);
+        assert_eq!(unknown.height.as_f32(), 460.);
     }
 }

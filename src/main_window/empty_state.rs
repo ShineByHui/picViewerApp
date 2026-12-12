@@ -338,6 +338,10 @@ impl MainWindow {
             .size_full()
             .flex()
             .flex_col()
+            // The window's bottom corners are rounded; a strip painted to the
+            // very edge gets its corners clipped. Keep a safe inset so the
+            // thumbnails stay whole.
+            .pb(px(12.))
             .child(center)
             .child(settings_slot);
 
