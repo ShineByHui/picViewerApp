@@ -27,6 +27,9 @@ use crate::settings::Preferences;
 pub struct DialogSlot<T> {
     pub window: Option<AnyWindowHandle>,
     pub view: Option<Entity<T>>,
+    /// A window is being created by a task; a second request in the same tick
+    /// must join it instead of opening another one.
+    pub pending: bool,
 }
 
 impl<T> Default for DialogSlot<T> {
@@ -34,6 +37,7 @@ impl<T> Default for DialogSlot<T> {
         Self {
             window: None,
             view: None,
+            pending: false,
         }
     }
 }

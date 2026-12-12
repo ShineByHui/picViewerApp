@@ -99,13 +99,26 @@ fn open_dialog<T: 'static + gpui_kit::Render>(
     maximize: bool,
     build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<T> + 'static,
 ) {
-    // `open_window` is a task since gpui-kit 0.13: create it here (it needs the
-    // app) and finish the bookkeeping once the window exists.
+    // Window creation is a task since gpui-kit 0.13, so the slot stays empty
+    // until the task runs. Mark it pending first: a second request in the same
+    // tick would otherwise pass `reuse_dialog` and open a duplicate window.
+    {
+        let state = cx.global_mut::<AppState>();
+        let dialog = slot(state);
+        if dialog.pending {
+            return;
+        }
+        dialog.pending = true;
+    }
     let opened = gpui_kit::open_window(options, cx, build);
     let task = cx.spawn(async move |cx| -> anyhow::Result<()> {
-        let (handle, view) = opened
-            .await
-            .map_err(|error| anyhow::anyhow!("could not open {label} window: {error:?}"))?;
+        let opened = opened.await;
+        cx.update(|cx| {
+            let state = cx.global_mut::<AppState>();
+            slot(state).pending = false;
+        });
+        let (handle, view) =
+            opened.map_err(|error| anyhow::anyhow!("could not open {label} window: {error:?}"))?;
         cx.update(|cx| {
             remember_dialog(cx, slot, handle, Some(view.clone()));
             if block {

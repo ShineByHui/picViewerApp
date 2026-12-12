@@ -24,6 +24,28 @@ fn dismiss(window: &mut Window) {
     window.remove_window();
 }
 
+/// Two requests in the same tick must share one window: dialog creation is a
+/// task since gpui-kit 0.13, so the slot is still empty when the second caller
+/// looks at it.
+#[gpui::test]
+async fn opening_settings_twice_in_one_tick_opens_one_window(cx: &mut TestAppContext) {
+    let dir = temp_dir("settings-double");
+    let _serial = init_app(cx, &dir);
+
+    cx.update(|cx| {
+        picviewer::windows::open_options_window(cx);
+        picviewer::windows::open_options_window(cx);
+    });
+    cx.run_until_parked();
+
+    let windows = cx.update(|cx| cx.windows().len());
+    assert_eq!(
+        windows, 1,
+        "the pending dialog must be reused, not duplicated"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[gpui::test]
 async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) {
     let dir = temp_dir("settings");
