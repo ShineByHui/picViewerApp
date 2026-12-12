@@ -8,57 +8,36 @@ use std::rc::Rc;
 
 /// Guide window size while the empty state is idle.
 ///
-/// The width is 40% of the display's usable area and the height follows the
-/// display's own aspect, so the window reads as a scaled-down screen instead of
-/// a tall box: 512×320 on a 1280×800 logical display, 720×450 on a 1920×1200
-/// one. Picview's guide window is 544×500; this port draws the title bar and
-/// the in-window menu bar inside the same box and also carries a recent-files
-/// strip, so each axis keeps a floor to stay on screen.
-const GUIDE_SCREEN_WIDTH_RATIO: f32 = 0.40;
-/// Caps keep very large displays from opening a guide window the size of a
-/// document window; floors keep the page's icon, hint, button and recent
-/// strip inside the frame on small ones.
-const GUIDE_MAX_WIDTH: f32 = 720.;
-const GUIDE_MAX_HEIGHT: f32 = 720.;
-const GUIDE_MIN_WIDTH: f32 = 360.;
-const GUIDE_MIN_HEIGHT: f32 = 300.;
+/// The guide keeps Picview's 544×500 proportions on every display. It is only
+/// ever scaled down (both axes by the same factor) when the display cannot hold
+/// that box; it is never widened to a percentage of the screen and its height
+/// never follows the display's own aspect. Deriving either axis from the screen
+/// is what made the empty state read as a wide, flat document window and
+/// squeezed the recent-files strip.
+const GUIDE_BASE_WIDTH: f32 = 544.;
+const GUIDE_BASE_HEIGHT: f32 = 500.;
 
 /// Window size for the fixed-size guide page, in logical pixels.
 ///
-/// The width is `available_width * 40%`, capped and floored; the height keeps
-/// the display's aspect. Both axes are also limited by the display itself. A
-/// missing display size falls back to the caps and a 16:10 aspect.
+/// The designed 544×500 box is scaled as a whole to fit the display's usable
+/// area and never enlarged, so its aspect is identical on every screen. A
+/// missing display size falls back to the designed box.
 pub(crate) fn guide_window_size(available_width: f32, available_height: f32) -> Size<Pixels> {
-    fn axis(available: f32, ratio: f32, cap: f32, floor: f32) -> f32 {
-        if !available.is_finite() || available <= 0. {
-            return cap;
-        }
-        (available * ratio)
-            .min(cap)
-            .max(floor.min(available))
-            .round()
-    }
     let known = available_width.is_finite()
         && available_width > 0.
         && available_height.is_finite()
         && available_height > 0.;
-    let width = axis(
-        available_width,
-        GUIDE_SCREEN_WIDTH_RATIO,
-        GUIDE_MAX_WIDTH,
-        GUIDE_MIN_WIDTH,
-    );
-    let height = if known {
-        (width * (available_height / available_width))
-            .min(GUIDE_MAX_HEIGHT)
-            .max(GUIDE_MIN_HEIGHT.min(available_height))
-            .round()
-    } else {
-        (width * 0.625).min(GUIDE_MAX_HEIGHT).round()
-    };
-    size(px(width), px(height))
+    if !known {
+        return size(px(GUIDE_BASE_WIDTH), px(GUIDE_BASE_HEIGHT));
+    }
+    let scale = (available_width / GUIDE_BASE_WIDTH)
+        .min(available_height / GUIDE_BASE_HEIGHT)
+        .min(1.);
+    size(
+        px((GUIDE_BASE_WIDTH * scale).round()),
+        px((GUIDE_BASE_HEIGHT * scale).round()),
+    )
 }
-
 /// The frame to restore when an image is opened out of the fixed-size guide:
 /// the last ordinary window frame from the settings, not the guide window.
 ///
@@ -459,32 +438,33 @@ mod tests {
     }
 
     #[test]
-    fn guide_window_follows_the_display_within_cap_and_floor() {
-        // 40% of the width, and the display's own aspect.
+    fn guide_window_keeps_its_designed_aspect_on_every_display() {
+        // The designed box is never enlarged, whatever the screen.
         let wide = guide_window_size(1280., 800.);
-        assert_eq!(wide.width.as_f32(), 512.);
-        assert_eq!(wide.height.as_f32(), 320.);
-
-        // A roomy display is capped on the width, and the height keeps the
-        // same aspect instead of drifting.
+        assert_eq!(wide.width.as_f32(), 544.);
+        assert_eq!(wide.height.as_f32(), 500.);
         let big = guide_window_size(1920., 1200.);
-        assert_eq!(big.width.as_f32(), 720.);
-        assert_eq!(big.height.as_f32(), 450.);
+        assert_eq!(big.width.as_f32(), 544.);
+        assert_eq!(big.height.as_f32(), 500.);
 
-        // A very short display keeps the page's height floor.
-        let short = guide_window_size(1920., 500.);
-        assert_eq!(short.width.as_f32(), 720.);
-        assert_eq!(short.height.as_f32(), 300.);
+        // A short display scales both axes by the same factor.
+        let short = guide_window_size(1920., 400.);
+        assert_eq!(short.width.as_f32(), 435.);
+        assert_eq!(short.height.as_f32(), 400.);
 
-        // A display smaller than the floor uses the display instead of
-        // overflowing it.
+        // A narrow display is limited by the width, keeping the height ratio.
+        let narrow = guide_window_size(320., 1200.);
+        assert_eq!(narrow.width.as_f32(), 320.);
+        assert_eq!(narrow.height.as_f32(), 294.);
+
+        // Neither axis may exceed the display.
         let tiny = guide_window_size(300., 200.);
-        assert_eq!(tiny.width.as_f32(), 300.);
+        assert_eq!(tiny.width.as_f32(), 218.);
         assert_eq!(tiny.height.as_f32(), 200.);
 
-        // A missing display size falls back to the cap and a 16:10 aspect.
+        // A missing display size falls back to the designed box.
         let unknown = guide_window_size(f32::NAN, 0.);
-        assert_eq!(unknown.width.as_f32(), 720.);
-        assert_eq!(unknown.height.as_f32(), 450.);
+        assert_eq!(unknown.width.as_f32(), 544.);
+        assert_eq!(unknown.height.as_f32(), 500.);
     }
 }
