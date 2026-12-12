@@ -349,7 +349,12 @@ mod tests {
         assert!(store_into(&dir, "old.pvth", &tile()));
         let file = dir.join("old.pvth");
         let long_ago = SystemTime::now() - TTL - Duration::from_secs(60);
-        std::fs::File::open(&file)
+        // Windows needs FILE_WRITE_ATTRIBUTES to set a timestamp, so the
+        // handle has to be opened for writing; a read-only one fails with
+        // ERROR_ACCESS_DENIED (Unix accepts either).
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
             .unwrap()
             .set_modified(long_ago)
             .unwrap();
@@ -364,7 +369,9 @@ mod tests {
         assert!(store_into(&dir, "fresh.pvth", &tile()));
         assert!(store_into(&dir, "stale.pvth", &tile()));
         let long_ago = SystemTime::now() - TTL - Duration::from_secs(60);
-        std::fs::File::open(dir.join("stale.pvth"))
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("stale.pvth"))
             .unwrap()
             .set_modified(long_ago)
             .unwrap();
