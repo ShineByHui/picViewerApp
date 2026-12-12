@@ -285,6 +285,24 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   变换。灰度 profile 因此走独立路径：读 `kTRC`（`curv` 的 gamma/table，或 `para` type 0）
   生成 256 项 LUT，把每个通道的编码值还原成线性光后按 sRGB 曲线重编码（Display P3 与 sRGB
   共用该传递函数）；曲线类型不认识时退回「未标记」。CMYK 没有 LUT 路径，按未标记处理。
+  实现取舍（改这段之前先读）：
+  - 工作色域 profile 优先取系统：macOS 用 `CGColorSpace` 的 sRGB / Display P3 ICC，解析失败
+    回退 `moxcms::ColorProfile::new_srgb()` / `new_display_p3()`。窗口层无论解析成败都按 P3
+    打标，所以这里不能返回 `None`——那会让全应用像素不转、整体过饱和。
+  - sRGB 判定用探针而不是标签：把 profile 转成 sRGB 后跑 16 级灰阶 + 8 个基色/混色（96 字节），
+    逐字节差 ≤1 即视为 sRGB。`moxcms` 没有 `is_SRGB()`，而按曲线/基色比较会把「采样型曲线」的真实
+    sRGB profile 判错。代价是每次判定建一次变换（亚毫秒级），且近似 sRGB 会判成非 sRGB，
+    只多一次转换，不影响正确性。
+  - `TransformOptions` 取 moxcms 默认值：Perceptual 意图、`allow_use_cicp_transfer = true`
+    （profile 带 CICP 时优先用 CICP 传递函数，与旧 CMS 不完全等价）、
+    `prefer_fixed_point = true`。
+  - 执行器选 out-of-place（`create_transform_8bit`），不用 `in_place`：后者只支持
+    matrix-shaper，LUT 型扫描仪/相机 profile 会直接建不出来；代价是每 64 KiB 块多一次
+    缓存内回拷。
+  - RGBA→RGBA 由 moxcms 的 `CopyAlphaStage` 复制 alpha，透明 PNG/APNG 不会丢 alpha。
+  - 变换链按「每次解码一次」构建；懒动画是每个 worker 各建一次（tone curve 表在构建时烘焙）。
+  - 容器格式（JXL/JP2/AVIF/HEIC）的 profile 先过 `readable_icc` 过滤，PNG/JPEG 在
+    `resolve_color_pipeline` 解析时降级：两条入口，降级行为一致。
 - **色域上限与取舍**（2026-11 评估）：工作色域固定 Display P3。GPUI 的纹理只能整层打标签、
   不能携带 per-image profile，所以解码期必须选一个全局目标色域；超出 P3 的显示器
   （Rec.2020/EDR）由 Core Animation 把 P3 映射上去，源文件中原本超出 P3 的颜色在解码时
