@@ -18,7 +18,7 @@
 - **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView)（Qt 图片查看器）的
   界面与交互，基线是上游 `main` 分支而不是某个旧版本。
 - **技术栈**：Rust 2024；`gpui-kit` 0.11.0（底层 `gpui-pre =0.3.14`，**精确锁定**）；
-  `image` 0.25 + `qcms` + `usvg` + JXL/HEIF/AVIF 解码。
+  `image` 0.25 + `moxcms` + `usvg` + JXL/HEIF/AVIF 解码。
 
 **规模**（2026-12-06 实测）：
 

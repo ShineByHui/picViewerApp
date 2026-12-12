@@ -4592,7 +4592,7 @@ dependencies = [
 
 [[package]]
 name = "picViewerApp"
-version = "7.2.82"
+version = "7.2.83"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4619,7 +4619,7 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "picviewer-core"
-version = "7.2.82"
+version = "7.2.83"
 dependencies = [
  "avif-rust",
  "block2 0.6.2",
@@ -4635,13 +4635,13 @@ dependencies = [
  "libc",
  "memmap2",
  "mime_guess",
+ "moxcms",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "png 0.17.16",
- "qcms",
  "resvg",
  "serde",
  "serde_json",
@@ -4947,12 +4947,6 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
-
-[[package]]
-name = "qcms"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edecfcd5d755a5e5d98e24cf43113e7cdaec5a070edd0f6b250c03a573da30fa"
 
 [[package]]
 name = "qoi"

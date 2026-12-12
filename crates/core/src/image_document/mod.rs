@@ -32,14 +32,14 @@ pub(crate) use apng::ApngFrames;
 use apng::{PNG_SIGNATURE, compose_apng_frame, is_apng, parse_apng};
 #[cfg(test)]
 use apng::{png_chunks, push_png_chunk};
+use color::{
+    ColorPipeline, PipelineStep, apply_color_pipeline_decoded, apply_gray_lut, embedded_icc,
+    gray_lut_for, make_frame_processor, readable_icc, resolve_color_pipeline,
+};
 pub use color::{
     ColorProfile, ColorSpaceMode, apply_color_conversion, can_preserve_source_space,
     is_rgb_profile, is_srgb_profile, srgb_working_space, use_srgb_working_space, working_profile,
     working_space_icc,
-};
-use color::{
-    PipelineStep, apply_color_pipeline_decoded, apply_gray_lut, apply_pipeline_to_buffer,
-    embedded_icc, gray_lut_for, make_frame_processor, readable_icc, resolve_color_pipeline,
 };
 pub use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
 
@@ -65,7 +65,9 @@ use proxy::{
     proxy_pixel_budget, scaled_proxy_skips_limit,
 };
 pub use render::render_image_from_rgba;
-pub(crate) use render::{DecodedFrame, render_decoded_frames, render_frames, swap_rgba_to_bgra};
+pub(crate) use render::{
+    DecodedFrame, render_decoded_frames, render_frames, swap_rgba_to_bgra, swap_rgba_to_bgra_bytes,
+};
 pub(crate) use static_decode::*;
 pub(crate) use svg::*;
 

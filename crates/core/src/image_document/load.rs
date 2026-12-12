@@ -583,12 +583,15 @@ impl ImageDocument {
             };
             let mut canvas = image::RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 0]));
             let mut frames = Vec::with_capacity(decode_count);
+            // Build the colour chain once: it bakes tone-curve tables, and the
+            // composed frames only need one conversion each.
+            let pipeline = ColorPipeline::new(plan.steps())?;
             for index in 0..decode_count {
                 let control = source.frames[index].clone();
                 let mut frame = compose_apng_frame(bytes, &source, &control, &mut canvas)?;
-                // Composed frames are RGBA; qcms expects BGRA.
+                // Composed frames are RGBA; frames are stored BGRA for GPUI.
                 swap_rgba_to_bgra(frame.buffer_mut());
-                apply_pipeline_to_buffer(plan.steps(), frame.buffer_mut().as_mut());
+                pipeline.apply(frame.buffer_mut().as_mut());
                 frames.push(frame);
             }
 

@@ -173,12 +173,15 @@ pub(crate) fn decode_animation_prefix(
     pipeline: &[PipelineStep],
 ) -> Result<Vec<Frame>, ImageError> {
     let mut frames = Vec::with_capacity(limit.min(crate::animation::WINDOW));
+    // One chain for every frame: `moxcms` bakes the tone-curve tables at build
+    // time, so rebuilding it per frame would dominate the decode.
+    let pipeline = ColorPipeline::new(pipeline)?;
     for frame in animation_iterator(bytes, format)?.take(limit) {
         let Ok(mut frame) = frame else {
             break;
         };
         swap_rgba_to_bgra(frame.buffer_mut());
-        apply_pipeline_to_buffer(pipeline, frame.buffer_mut().as_mut());
+        pipeline.apply(frame.buffer_mut().as_mut());
         frames.push(frame);
     }
     if frames.is_empty() {
@@ -212,6 +215,7 @@ pub(crate) fn scan_image_animation(
     let mut height = 0u32;
 
     let mut iterator = animation_iterator(bytes, format)?;
+    let pipeline = ColorPipeline::new(pipeline)?;
 
     for frame in iterator.by_ref() {
         let Ok(mut frame) = frame else {
@@ -244,9 +248,10 @@ pub(crate) fn scan_image_animation(
             .into());
         }
         delays.push(frame_delay_ms(&frame));
-        // qcms `BGRA8` expects GPUI's byte order, so convert before filtering.
+        // Decoders yield RGBA; frames are stored in GPUI's BGRA order, so swap
+        // here and let the colour pipeline swap back internally.
         swap_rgba_to_bgra(frame.buffer_mut());
-        apply_pipeline_to_buffer(pipeline, frame.buffer_mut().as_mut());
+        pipeline.apply(frame.buffer_mut().as_mut());
         if !lazy && total > threshold {
             lazy = true;
             frames.truncate(crate::animation::WINDOW);

@@ -32,7 +32,9 @@ jxl-oxide = { version = "0.12", features = ["image"] }
 heic-decoder = "0.1"
 hayro-jpeg2000 = "0.4"
 avif-rust = "0.3"
-qcms = "0.3"
+# ICC parsing and transforms. Pinned to 0.8 so it unifies with the copy `image`
+# and `hayro-jpeg2000` already pull in; `in_place` is not used (see color.rs).
+moxcms = "0.8"
 fast_image_resize = { version = "6.1", optional = true }
 
 # Extended attribute / ACL copying on Unix (macOS copyfile, Linux xattr).

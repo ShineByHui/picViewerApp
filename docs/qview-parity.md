@@ -240,7 +240,7 @@
 
 补充：
 
-- 色彩管线：非 macOS 平台用 qcms 内置 sRGB profile 作为工作色域，内嵌 ICC 会真正参与转换
+- 色彩管线：非 macOS 平台用 moxcms 内置 sRGB profile 作为工作色域，内嵌 ICC 会真正参与转换
   （此前 Windows/Linux 上目标 profile 解析为 `None`，整条管线空转，广色域图片被当 sRGB 显示）。
   JXL/JP2 经 `ImageDecoder::icc_profile` 读取容器 profile（JXL 总是返回其渲染 profile），
   AVIF 读 `colr` box 的 ICC；这三类若 profile 无法解析会退化为「未标记」而不是加载失败。

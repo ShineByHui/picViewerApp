@@ -23,7 +23,7 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
       tests.rs       解码/变换/代理/缩略图单测
       apng.rs        APNG 分块解析/合成/按需解码
       png_stream.rs  PNG 行流式 box 平均直产代理（非隔行、无旋转）
-      color.rs       ICC 解析、Display P3 工作色域、qcms 变换链
+      color.rs       ICC 解析、Display P3 工作色域、moxcms 变换链
       photo.rs       File Info 的 EXIF/ICC 轻量读取（无第三方元数据库）
     animation.rs     大动画按需解码（帧窗口 + 解码线程）
     resample.rs      缩放重采样双后端
@@ -263,20 +263,22 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   每 250ms 轮询一次；恢复可见后从当前帧继续。多窗口各自独立判断。
 - **ICC / 工作色域**：目标 profile 由 `color::working_pipeline_profile()` 解析——macOS 是
   Display P3（`ui::window::ensure_working_color_space` 给每个窗口的 CAMetalLayer 设
-  `displayP3ColorSpace`），Windows/Linux 是 qcms 内置 sRGB（surface 未标记）。解码时按
-  「内嵌 profile →（`Srgb` 模式下先裁剪到 sRGB）→ 工作色域」组成 qcms 变换链；profile 解析成
-  `Arc<qcms::Profile>` 后按 4 字节对齐分块并行执行，worker 只构建 `Transform`、不重复解析
-  ICC 字节。UI 调色板（`theme::working_palette`）、查看器背景色、系统文件/应用图标也统一转
-  工作色域；无头渲染（snapshot 与像素测试）调用 `use_srgb_working_space()` 退回 sRGB。
+  `displayP3ColorSpace`），Windows/Linux 是 moxcms 内置 sRGB（surface 未标记）。解码时按
+  「内嵌 profile →（`Srgb` 模式下先裁剪到 sRGB）→ 工作色域」组成 moxcms 变换链；profile 解析成
+  `Arc<moxcms::ColorProfile>` 后一次性构建 `ColorPipeline`（8-bit RGBA 执行器，`Send + Sync`），
+  大图按 2 MiB 阈值分块并行、块内再按 64 KiB 流式转换。GPUI 帧是 BGRA，而 moxcms 只认 RGBA，
+  所以整条链前后各做一次 R/B 交换。UI 调色板（`theme::working_palette`）、查看器背景色、
+  系统文件/应用图标也统一转工作色域；无头渲染（snapshot 与像素测试）调用
+  `use_srgb_working_space()` 退回 sRGB。
   **不要**只给 CAMetalLayer 标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
   格式覆盖：JPEG/PNG/WebP/TIFF 从容器读 ICC，HEIC 由解码器给出，JXL/JP2 走
   `ImageDecoder::icc_profile`，AVIF 读 `colr` box；SVG 按 sRGB 栅格化，不参与转换。
   模式语义：`Disabled`（qView 的「禁用」）忽略内嵌 profile、把文件当 sRGB，但仍转到工作色域
   ——surface 只有一种标记，不转换会让 sRGB 值在 P3 层上偏色；`AutoDetect` 使用内嵌 profile。
   `Srgb` 先经 sRGB 裁剪再进工作色域，`DisplayP3` 在非 macOS 上等同工作色域（即 sRGB）。
-  解析不了的 ICC（损坏、qcms 不支持的 v4 lut 类型）降级为「未标记」，**不**让整张图打不开。
-  源 profile 的 ICC 色彩空间必须是 `RGB `（`color::is_rgb_profile`）：qcms 的 BGRA8 通道只能
-  配 RGB profile，灰度 / CMYK profile 会被按 GrayA8 误读或直接建不出变换。灰度 profile 因此走
+  解析不了的 ICC（损坏、moxcms 无法建链的 profile）降级为「未标记」，**不**让整张图打不开。
+  源 profile 的 ICC 色彩空间必须是 `RGB `（`color::is_rgb_profile`）：moxcms 的 RGBA 布局只能
+  配 RGB profile，灰度 / CMYK profile 会因布局不匹配建不出变换。灰度 profile 因此走
   独立路径：读 `kTRC`（`curv` 的 gamma/table，或 `para` type 0）生成 256 项 LUT，把每个通道的
   编码值还原成线性光后按 sRGB 曲线重编码（Display P3 与 sRGB 共用该传递函数）；曲线类型不认识
   时退回「未标记」。CMYK 没有 LUT 路径，按未标记处理。

@@ -39,7 +39,7 @@ const WORKER_IDLE: Duration = Duration::from_secs(30);
 pub const DEFAULT_LAZY_THRESHOLD: u64 = 128 * 1024 * 1024;
 
 /// Builds the per-frame post-processing closure inside the worker thread, so
-/// non-`Send` transform state (qcms) never crosses thread boundaries.
+/// each worker owns one ICC chain instead of rebuilding its tables per frame.
 pub type FrameProcessorFactory = Arc<dyn Fn() -> Box<dyn FnMut(Frame) -> Frame> + Send + Sync>;
 
 /// Every decoded frame, either fully materialised or lazily produced.
@@ -684,8 +684,8 @@ impl Worker {
                     decoded_error = true;
                     break;
                 };
-                // Decoders yield RGBA; switch to GPUI's BGRA before the qcms
-                // transform (which is configured for BGRA8).
+                // Decoders yield RGBA; switch to GPUI's BGRA before the colour
+                // transform (which swaps back internally for moxcms).
                 let mut buffer = frame.into_buffer();
                 swap_to_bgra(&mut buffer);
                 let frame = processor(Frame::new(buffer));

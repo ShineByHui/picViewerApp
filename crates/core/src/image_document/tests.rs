@@ -937,36 +937,11 @@ fn working_profile_resolves_on_every_platform() {
 
 #[test]
 fn pipeline_converts_linear_pixels_to_srgb() {
-    use std::sync::Arc;
-
-    use qcms::{CIE_xyY, CIE_xyYTRIPLE, Profile};
-
-    let white = CIE_xyY {
-        x: 0.3127,
-        y: 0.3290,
-        Y: 1.0,
-    };
-    let primaries = CIE_xyYTRIPLE {
-        red: CIE_xyY {
-            x: 0.64,
-            y: 0.33,
-            Y: 1.0,
-        },
-        green: CIE_xyY {
-            x: 0.30,
-            y: 0.60,
-            Y: 1.0,
-        },
-        blue: CIE_xyY {
-            x: 0.15,
-            y: 0.06,
-            Y: 1.0,
-        },
-    };
-    let source = Profile::new_rgb_with_gamma_set(white, primaries, 1.0, 1.0, 1.0)
-        .expect("linear sRGB-primaries profile");
-    let target = Profile::new_sRGB();
-    let steps = vec![(Arc::from(source), Arc::from(target))];
+    // Built from ICC bytes rather than a CMS builder API, so the test also
+    // covers `moxcms` parsing the v2 matrix/TRC profile this app writes.
+    let source = super::color::profile_from_icc(&linear_srgb_icc())
+        .expect("the hand-built linear profile must parse");
+    let steps = vec![(source, super::color::srgb_profile())];
 
     let mut frames =
         vec![DecodedFrame::from_rgba(1, 1, vec![128, 128, 128, 255]).expect("valid RGBA buffer")];
@@ -980,6 +955,115 @@ fn pipeline_converts_linear_pixels_to_srgb() {
         "linear mid-gray should brighten, got R={}",
         bgra[2]
     );
+}
+
+/// The built-in sRGB profile must be recognised as sRGB, or every load would
+/// pay for an identity transform and every save would think the file needs a
+/// second decode.
+#[test]
+fn builtin_srgb_profile_is_recognised_as_srgb() {
+    let icc = moxcms::ColorProfile::new_srgb()
+        .encode()
+        .expect("the built-in sRGB profile must serialise");
+    assert!(
+        super::color::profile_from_icc(&icc).is_some(),
+        "moxcms must parse its own encoded profile"
+    );
+    assert!(
+        super::is_srgb_profile(&icc),
+        "the built-in sRGB profile must classify as sRGB"
+    );
+}
+
+/// A wide-gamut profile must not be mistaken for sRGB: it is the transform
+/// source for Adobe RGB / ProPhoto files. ProPhoto is used for the pixel check
+/// because its gamma 1.8 curve moves mid-gray by ~19 steps, while Adobe RGB's
+/// gamma 2.2 is close enough to sRGB to differ by one step at 128.
+#[test]
+fn wide_gamut_profiles_are_not_srgb_and_change_pixels() {
+    let adobe = moxcms::ColorProfile::new_adobe_rgb()
+        .encode()
+        .expect("the built-in Adobe RGB profile must serialise");
+    assert!(!super::is_srgb_profile(&adobe));
+
+    let icc = moxcms::ColorProfile::new_pro_photo_rgb()
+        .encode()
+        .expect("the built-in ProPhoto profile must serialise");
+    assert!(!super::is_srgb_profile(&icc));
+    let steps = vec![(
+        super::color::profile_from_icc(&icc).expect("ProPhoto must parse"),
+        super::color::srgb_profile(),
+    )];
+    let mut frames = vec![
+        DecodedFrame::from_rgba(2, 1, vec![128, 128, 128, 40, 255, 0, 0, 128])
+            .expect("valid RGBA buffer"),
+    ];
+    apply_color_pipeline_decoded(&mut frames, &steps).unwrap();
+
+    let bgra = frames[0].bgra_mut();
+    // ProPhoto's gamma 1.8 lifts mid-gray well beyond rounding.
+    assert!(
+        (bgra[2] as i32 - 128).abs() >= 10,
+        "ProPhoto mid-gray must be converted, got R={}",
+        bgra[2]
+    );
+    assert_eq!(
+        [bgra[0], bgra[1], bgra[2]],
+        [bgra[2], bgra[2], bgra[2]],
+        "neutral gray must stay neutral through the R/B swap"
+    );
+    // A pure red must come back red in BGRA order; a missed swap would put the
+    // red byte in the blue channel and leave the pixel looking blue.
+    assert!(
+        bgra[6] > 200 && bgra[4] < 40,
+        "pure red must stay red, got B,G,R = {:?}",
+        &bgra[4..7]
+    );
+    // Alpha survives the round trip through moxcms' RGBA layout.
+    assert_eq!(bgra[3], 40);
+    assert_eq!(bgra[7], 128);
+}
+
+/// Buffers above the parallel threshold are chunked across threads; the chunk
+/// boundaries must not corrupt pixels or shift the channels.
+#[test]
+fn parallel_chunks_keep_pixels_and_alpha_intact() {
+    let icc = moxcms::ColorProfile::new_pro_photo_rgb()
+        .encode()
+        .expect("the built-in ProPhoto profile must serialise");
+    let steps = vec![(
+        super::color::profile_from_icc(&icc).expect("ProPhoto must parse"),
+        super::color::srgb_profile(),
+    )];
+
+    // 2 MiB is the parallel threshold; go past it with whole pixels.
+    const PIXELS: usize = 600_000;
+    let mut rgba = Vec::with_capacity(PIXELS * 4);
+    for index in 0..PIXELS {
+        let alpha = (index % 256) as u8;
+        rgba.extend_from_slice(&[200, 120, 60, alpha]);
+    }
+    let mut frames =
+        vec![DecodedFrame::from_rgba(PIXELS as u32, 1, rgba).expect("valid RGBA buffer")];
+    apply_color_pipeline_decoded(&mut frames, &steps).unwrap();
+
+    let bgra = frames[0].bgra_mut();
+    let first = [bgra[0], bgra[1], bgra[2]];
+    let pixels = bgra.as_chunks::<4>().0;
+    for pixel in pixels {
+        assert_eq!(
+            [pixel[0], pixel[1], pixel[2]],
+            first,
+            "every pixel starts from the same source color"
+        );
+    }
+    for (index, pixel) in pixels.iter().enumerate() {
+        assert_eq!(
+            pixel[3],
+            (index % 256) as u8,
+            "alpha must survive conversion at pixel {index}"
+        );
+    }
 }
 
 /// Hand-built ICC v2 matrix/TRC profile: sRGB primaries with a linear (gamma
@@ -1125,8 +1209,8 @@ fn disabled_mode_ignores_the_embedded_profile() {
 #[test]
 fn unreadable_icc_degrades_to_untagged_instead_of_failing_the_load() {
     let mut icc = linear_srgb_icc();
-    // qcms needs the tag table at offset 128; truncating keeps a valid-looking
-    // "RGB " header while making the profile impossible to parse.
+    // The CMS needs the tag table at offset 128; truncating keeps a
+    // valid-looking "RGB " header while making the profile impossible to parse.
     icc.truncate(64);
     assert!(super::is_rgb_profile(&icc));
     assert!(super::color::profile_from_icc(&icc).is_none());
@@ -1271,7 +1355,7 @@ fn source_redecode_policy_follows_the_profile_and_working_space() {
 
 #[test]
 fn non_rgb_profiles_do_not_enter_the_pipeline() {
-    // Only the header is needed: the RGB guard runs before qcms parses the
+    // Only the header is needed: the RGB guard runs before the CMS parses the
     // profile, so this pins the decision regardless of what the rest contains.
     for space in [b"GRAY", b"CMYK"] {
         let mut icc = vec![0u8; 132];
@@ -1305,11 +1389,11 @@ fn non_rgb_profiles_do_not_enter_the_pipeline() {
 
 #[test]
 fn gray_tagged_png_loads_with_untouched_pixels() {
-    // A Gray profile cannot drive a BGRA8 transform; before the guard this
+    // A Gray profile cannot drive an RGBA transform; before the guard this
     // path failed the whole load (`could not create the ICC transform`) or,
-    // once qcms accepted it, read the buffer as GrayA8 and shifted every
+    // once the CMS accepted it, read the buffer as GrayA and shifted every
     // pixel. The profile only needs a valid header here: the RGB check runs
-    // before qcms parses it.
+    // before the CMS parses it.
     let mut gray = vec![0u8; 132];
     gray[0..4].copy_from_slice(&132u32.to_be_bytes());
     gray[16..20].copy_from_slice(b"GRAY");

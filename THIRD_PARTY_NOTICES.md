@@ -53,7 +53,8 @@ Notable additions:
 - `heic-decoder` (MIT/Apache-2.0): HEIC/HEIF decoding
 - `hayro-jpeg2000` (MIT/Apache-2.0): JPEG 2000 decoding
 - `avif-rust` (MIT): AVIF decoding
-- `qcms` (MIT): ICC color management transforms
+- `moxcms` (BSD-3-Clause OR Apache-2.0): ICC parsing and color management
+  transforms
 - `fast_image_resize` (MIT OR Apache-2.0): SIMD image resampling for the
   filtering/scaling settings (optional `fast-resize` feature)
 - `jpeg-decoder` (MIT/Apache-2.0): DCT-scaled JPEG decoding for the large-still
