@@ -6,8 +6,8 @@ use super::sidebar::TILE_RADIUS;
 
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbSurface,
-    color_mode, menu_bar, perceived_brightness, release_images, revalidation_due,
+    Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbSurface, color_mode, menu_bar,
+    perceived_brightness, release_images, revalidation_due,
 };
 use crate::actions::{ClearRecents, Open, Settings};
 use crate::app_state;
@@ -153,6 +153,28 @@ fn grouped_recents(recents: &[crate::settings::RecentFile]) -> Vec<crate::settin
         }
     }
     grouped
+}
+
+/// Tile size and visible count for the recent strip.
+///
+/// The strip never scrolls: a clipped tile shows a cut edge with no corner
+/// radius and reads as a partially hidden item. Tiles shrink from `preferred`
+/// down to `THUMB_MIN_SIZE` to fit every entry; below that the strip shows as
+/// many whole tiles as fit.
+fn recent_strip_layout(available: f32, count: usize, preferred: f32) -> (f32, usize) {
+    const STRIP_GAP: f32 = 8.;
+    let mut shown = count.min(RECENT_LIMIT);
+    if shown == 0 {
+        return (preferred, 0);
+    }
+    let fit = ((available - (shown as f32 - 1.) * STRIP_GAP) / shown as f32).floor();
+    let tile = preferred.min(fit).max(THUMB_MIN_SIZE);
+    if tile <= THUMB_MIN_SIZE {
+        let max_count =
+            (((available + STRIP_GAP) / (THUMB_MIN_SIZE + STRIP_GAP)).floor() as usize).max(1);
+        shown = shown.min(max_count);
+    }
+    (tile, shown)
 }
 
 impl MainWindow {
@@ -377,22 +399,27 @@ impl MainWindow {
                             .child(crate::i18n::t("Clear Recents")),
                     ),
             );
+            // Fit the strip instead of scrolling it: a horizontally clipped
+            // tile shows a cut edge with no corner radius, which reads as a
+            // partially hidden item. Shrink the tiles until every shown entry
+            // fits, and drop entries only when even the minimum tile cannot.
+            const STRIP_GAP: f32 = 8.;
+            const STRIP_PADDING: f32 = 20.;
+            let available = (window.bounds().size.width.as_f32() - STRIP_PADDING).max(0.);
+            let (tile_size, shown) =
+                recent_strip_layout(available, self.empty_state.grouped.len(), thumb_size);
             let mut strip = div()
                 .flex_none()
-                .px(px(10.))
+                .px(px(STRIP_PADDING / 2.))
                 .py(px(3.))
                 .bg(gpui_kit::rgba(if bright { 0x00000008 } else { 0xFFFFFF0A }));
-            let mut row = div()
-                .id("empty-recents-row")
-                .flex()
-                .gap(px(8.))
-                .overflow_x_scroll();
+            let mut row = div().id("empty-recents-row").flex().gap(px(STRIP_GAP));
             let open_paths = self.empty_state.open_paths.clone();
-            for index in 0..self.empty_state.grouped.len() {
+            for index in 0..shown {
                 let open_paths = open_paths.clone();
                 let mut tile = div()
                     .id(("empty-recent", index as u64))
-                    .size(px(thumb_size))
+                    .size(px(tile_size))
                     .flex_none()
                     .rounded(px(TILE_RADIUS))
                     .cursor_pointer()
@@ -413,7 +440,7 @@ impl MainWindow {
                     // bounds and the corner radii apply to the visible sprite.
                     tile = tile.child(
                         img(image)
-                            .size(px(thumb_size))
+                            .size(px(tile_size))
                             .object_fit(ObjectFit::Cover)
                             .rounded(px(TILE_RADIUS)),
                     );
@@ -430,6 +457,19 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_strip_fits_every_tile_instead_of_clipping_the_last_one() {
+        // Ten tiles shrink just enough to fit the guide's inner width.
+        assert_eq!(recent_strip_layout(524., 10, 52.), (45., 10));
+        // A short list keeps the preferred tile size.
+        assert_eq!(recent_strip_layout(524., 3, 52.), (52., 3));
+        // Narrow windows hit the minimum tile and drop the entries that would
+        // otherwise be cut in half.
+        assert_eq!(recent_strip_layout(280., 10, 52.), (32., 7));
+        // Degenerate width still renders one whole tile.
+        assert_eq!(recent_strip_layout(0., 5, 52.), (32., 1));
+    }
 
     #[test]
     fn recents_group_by_folder_keeping_the_latest_per_folder() {
