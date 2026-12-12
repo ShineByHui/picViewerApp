@@ -363,6 +363,37 @@ pub struct MainWindow {
 }
 
 impl MainWindow {
+    /// Seed the cached ordinary frame and the launch-maximize request from the
+    /// saved geometry. A geometry that looks like the old maximized frame is
+    /// healed the same way the guide path heals it, so a direct file launch
+    /// also comes back maximized instead of as a work-area-sized window.
+    fn seed_saved_window_state(chrome: &mut WindowChrome, cx: &Context<Self>, has_file: bool) {
+        let state = app_state::state(cx);
+        let Some(geometry) = state.prefs.window_geometry.as_ref() else {
+            return;
+        };
+        let saved = gpui_kit::Bounds::new(
+            gpui_kit::point(gpui_kit::px(geometry.x), gpui_kit::px(geometry.y)),
+            gpui_kit::size(gpui_kit::px(geometry.width), gpui_kit::px(geometry.height)),
+        );
+        let healed = !geometry.maximized
+            && looks_maximized(
+                &(geometry.x, geometry.y, geometry.width, geometry.height),
+                &visible_frames(cx),
+            );
+        chrome.last_normal_bounds = Some(if healed {
+            default_frame_at((geometry.x, geometry.y))
+        } else {
+            saved
+        });
+        let guide_will_show = !has_file && state.settings().guide_fixed_size_enabled;
+        chrome.launch_maximize_attempts = if (geometry.maximized || healed) && !guide_will_show {
+            8
+        } else {
+            0
+        };
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let documents = app_state::state(cx).services.documents.clone();
         let thumbnails = app_state::state(cx).services.thumbnails.clone();
@@ -372,21 +403,7 @@ impl MainWindow {
         #[cfg(debug_assertions)]
         spawn_frame_report(cx);
         let mut chrome = WindowChrome::default();
-        {
-            let state = app_state::state(cx);
-            if let Some(geometry) = state.prefs.window_geometry.as_ref() {
-                chrome.last_normal_bounds = Some(gpui_kit::Bounds::new(
-                    gpui_kit::point(gpui_kit::px(geometry.x), gpui_kit::px(geometry.y)),
-                    gpui_kit::size(gpui_kit::px(geometry.width), gpui_kit::px(geometry.height)),
-                ));
-                chrome.launch_maximize_attempts =
-                    if geometry.maximized && !state.settings().guide_fixed_size_enabled {
-                        8
-                    } else {
-                        0
-                    };
-            }
-        }
+        Self::seed_saved_window_state(&mut chrome, cx, false);
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
@@ -414,15 +431,8 @@ impl MainWindow {
         let mut window = Self::new(cx);
         window.chrome.launched_with_image = true;
         // A file is open, so the fixed-size guide does not apply: a maximized
-        // saved window launches maximized.
-        if app_state::state(cx)
-            .prefs
-            .window_geometry
-            .as_ref()
-            .is_some_and(|geometry| geometry.maximized)
-        {
-            window.chrome.launch_maximize_attempts = 8;
-        }
+        // (or healed maximized) saved window launches maximized.
+        Self::seed_saved_window_state(&mut window.chrome, cx, true);
         if path.is_dir() {
             // A directory argument means "open its first image". Scan off the
             // UI thread: large and network folders would otherwise freeze

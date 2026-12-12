@@ -61,6 +61,10 @@ fn guide_restore_bounds(
     window: &Window,
     guide_target: Size<Pixels>,
 ) -> (Bounds<Pixels>, bool) {
+    let default_bounds = default_frame_at((
+        window.bounds().origin.x.as_f32(),
+        window.bounds().origin.y.as_f32(),
+    ));
     let saved = app_state::state(cx)
         .prefs
         .window_geometry
@@ -71,29 +75,12 @@ fn guide_restore_bounds(
             let height_diff = (geometry.height - guide_target.height.as_f32()).abs();
             width_diff > 1. || height_diff > 1.
         });
-    let origin = window.bounds().origin;
-    let default_frame = || {
-        (
-            origin.x.as_f32(),
-            origin.y.as_f32(),
-            DEFAULT_WINDOW_WIDTH,
-            DEFAULT_WINDOW_HEIGHT,
-        )
-    };
     let Some(saved) = saved else {
-        let (x, y, width, height) = default_frame();
-        return (
-            Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
-            false,
-        );
+        return (default_bounds, false);
     };
     let frame = (saved.x, saved.y, saved.width, saved.height);
+    let displays = visible_frames(cx);
     let primary = cx.primary_display();
-    let displays: Vec<(f32, f32, f32, f32)> = cx
-        .displays()
-        .iter()
-        .map(|display| visible_frame(display.as_ref()))
-        .collect();
     let reachable = |frame| match primary.as_ref() {
         Some(primary) => crate::windows::reachable_window_bounds(
             frame,
@@ -102,31 +89,55 @@ fn guide_restore_bounds(
         ),
         None => frame,
     };
-    let (frame, maximized) = if saved.maximized {
+    if saved.maximized {
         // The frame stored next to the flag is the restore frame.
-        (reachable(frame), true)
-    } else if looks_maximized(&frame, &displays) {
+        let (x, y, width, height) = reachable(frame);
+        return (
+            Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
+            true,
+        );
+    }
+    if looks_maximized(&frame, &displays) {
         // Written by a build that saved the maximized frame itself; there is no
         // ordinary frame to return to, so maximize with the default one.
-        (default_frame(), true)
-    } else {
-        (reachable(frame), false)
-    };
-    let (x, y, width, height) = frame;
+        return (default_bounds, true);
+    }
+    let (x, y, width, height) = reachable(frame);
     (
         Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
-        maximized,
+        false,
     )
 }
 
 /// Heuristic for a geometry saved while maximized: it spans a display's work
 /// area width from its left edge and is nearly as tall (the title bar and
 /// borders account for the difference).
-fn looks_maximized(frame: &(f32, f32, f32, f32), displays: &[(f32, f32, f32, f32)]) -> bool {
+pub(super) fn looks_maximized(
+    frame: &(f32, f32, f32, f32),
+    displays: &[(f32, f32, f32, f32)],
+) -> bool {
     let (x, _y, width, height) = *frame;
     displays.iter().any(|&(vx, _vy, vw, vh)| {
         (x - vx).abs() <= 2. && (width - vw).abs() <= 2. && height >= vh - 100.
     })
+}
+
+/// Visible frames of every display, in the same (logical) space as the saved
+/// window geometry.
+pub(super) fn visible_frames(cx: &gpui_kit::App) -> Vec<(f32, f32, f32, f32)> {
+    cx.displays()
+        .iter()
+        .map(|display| visible_frame(display.as_ref()))
+        .collect()
+}
+
+/// Default ordinary frame at `origin`, used when the saved geometry only holds
+/// a guide or maximized frame.
+pub(super) fn default_frame_at(origin: (f32, f32)) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(origin.0), px(origin.1)),
+        size(px(DEFAULT_WINDOW_WIDTH), px(DEFAULT_WINDOW_HEIGHT)),
+    )
 }
 
 fn visible_frame(display: &dyn gpui_kit::PlatformDisplay) -> (f32, f32, f32, f32) {
