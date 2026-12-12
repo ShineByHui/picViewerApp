@@ -157,24 +157,19 @@ fn grouped_recents(recents: &[crate::settings::RecentFile]) -> Vec<crate::settin
 
 /// Tile size and visible count for the recent strip.
 ///
-/// The strip never scrolls: a clipped tile shows a cut edge with no corner
-/// radius and reads as a partially hidden item. Tiles shrink from `preferred`
-/// down to `THUMB_MIN_SIZE` to fit every entry; below that the strip shows as
-/// many whole tiles as fit.
+/// The strip never scrolls and never resizes a tile: a clipped or shrunken tile
+/// loses its square proportion (and its corner radius at the cut edge). Tiles
+/// keep `preferred`; when the row cannot hold every entry, it shows as many
+/// whole tiles as fit.
 fn recent_strip_layout(available: f32, count: usize, preferred: f32) -> (f32, usize) {
     const STRIP_GAP: f32 = 8.;
-    let mut shown = count.min(RECENT_LIMIT);
-    if shown == 0 {
+    if count == 0 {
         return (preferred, 0);
     }
-    let fit = ((available - (shown as f32 - 1.) * STRIP_GAP) / shown as f32).floor();
-    let tile = preferred.min(fit).max(THUMB_MIN_SIZE);
-    if tile <= THUMB_MIN_SIZE {
-        let max_count =
-            (((available + STRIP_GAP) / (THUMB_MIN_SIZE + STRIP_GAP)).floor() as usize).max(1);
-        shown = shown.min(max_count);
-    }
-    (tile, shown)
+    let fit = ((available + STRIP_GAP) / (preferred + STRIP_GAP))
+        .floor()
+        .max(1.) as usize;
+    (preferred, count.min(RECENT_LIMIT).min(fit))
 }
 
 impl MainWindow {
@@ -399,10 +394,9 @@ impl MainWindow {
                             .child(crate::i18n::t("Clear Recents")),
                     ),
             );
-            // Fit the strip instead of scrolling it: a horizontally clipped
-            // tile shows a cut edge with no corner radius, which reads as a
-            // partially hidden item. Shrink the tiles until every shown entry
-            // fits, and drop entries only when even the minimum tile cannot.
+            // Fit whole tiles instead of scrolling: a clipped tile shows a cut
+            // edge with no corner radius, and a shrunken one loses its square
+            // proportion. Keep the preferred size and show fewer entries.
             const STRIP_GAP: f32 = 8.;
             const STRIP_PADDING: f32 = 20.;
             let available = (window.bounds().size.width.as_f32() - STRIP_PADDING).max(0.);
@@ -459,16 +453,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recent_strip_fits_every_tile_instead_of_clipping_the_last_one() {
-        // Ten tiles shrink just enough to fit the guide's inner width.
-        assert_eq!(recent_strip_layout(524., 10, 52.), (45., 10));
-        // A short list keeps the preferred tile size.
+    fn recent_strip_keeps_tile_size_and_drops_whole_entries() {
+        // 524px holds eight 52px tiles plus gaps; the rest are not shown.
+        assert_eq!(recent_strip_layout(524., 10, 52.), (52., 8));
+        // A short list keeps every entry.
         assert_eq!(recent_strip_layout(524., 3, 52.), (52., 3));
-        // Narrow windows hit the minimum tile and drop the entries that would
-        // otherwise be cut in half.
-        assert_eq!(recent_strip_layout(280., 10, 52.), (32., 7));
+        // Narrow windows show fewer tiles, never smaller ones.
+        assert_eq!(recent_strip_layout(280., 10, 52.), (52., 4));
         // Degenerate width still renders one whole tile.
-        assert_eq!(recent_strip_layout(0., 5, 52.), (32., 1));
+        assert_eq!(recent_strip_layout(0., 5, 52.), (52., 1));
     }
 
     #[test]
