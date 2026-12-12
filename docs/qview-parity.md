@@ -268,7 +268,7 @@
   （`windows::export_pixels` 优先 `load_source_space`），区别是导出还要重放缩放百分比，
   且动画图统一回退工作色域以免逐帧重解码。
 - i18n：简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 共十种词表已与英文源文案全量同步
-  （各 465 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游
+  （各 466 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游
   qView 的 `.ts` 翻译，覆盖率随上游完成度（多数 37%–50%，vi 仅 3%），缺词条回退英文；
   上游 `qview_sl.ts` 的 279 条全部标记为未翻译，`sl` 已从语言列表移除，避免出现
   「可选中但整个界面是英文」的选项；已保存的配置若还写着 `sl`，加载时由 schema 迁移
@@ -341,7 +341,7 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（465 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护），旧配置里的 `sl` 由 schema 迁移归一。扫描器同时识别跨行的 `t(\n"…")` 调用 |
+| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（466 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护），旧配置里的 `sl` 由 schema 迁移归一。扫描器同时识别跨行的 `t(\n"…")` 调用 |
 | CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
 | 缓存 | 解码邻图缓存由所有窗口共享（按预加载窗口的模式预算 + 32 条上限裁剪），另有 2 GiB 全局上限；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；缩略图（侧边栏、引导页最近文件）按磁贴预算解码，不再整图解码；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 的主图仍全图（后三者无缩放 API），受上限约束 |

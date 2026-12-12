@@ -277,7 +277,7 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   ——surface 只有一种标记，不转换会让 sRGB 值在 P3 层上偏色；`AutoDetect` 使用内嵌 profile。
   `Srgb` 先经 sRGB 裁剪再进工作色域，`DisplayP3` 在非 macOS 上等同工作色域（即 sRGB）。
   解析不了的 ICC（损坏，或能解析但 moxcms 建不出变换）降级为「未标记」并记 warning（每次
-  加载每个文件一条，不做去重），**不**让整张图打不开；静态图、动画与 APNG 共用这一容错策略
+  建链一条；懒动画每个 worker 各建一次、同一文件可能重复记，未做去重），**不**让整张图打不开；静态图、动画与 APNG 共用这一容错策略
   （`ColorPipeline::new_lenient`）。
   降级结果写入 `ImageMeta::color_profile_unapplied`，属性面板的 Color Profile 行会标注「未应用」。
   源 profile 的 ICC 色彩空间必须是 `RGB `（`color::is_rgb_profile`）：灰度 / CMYK profile 在

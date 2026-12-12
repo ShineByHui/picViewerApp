@@ -125,6 +125,9 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 11. **不做原生 Cocoa 右键菜单**：GPUI 没有 context menu API，自绘菜单（`ui/menu.rs` +
     `main_window/context_menu.rs`）已是最终形态，带 AccessKit 角色。不要桥接 NSMenu，
     也不要把这条列为缺口。
+12. **色彩故障不得升级为加载失败**：ICC 解析失败、或能解析但建不出变换时，一律按「未标记」
+    显示并记 warning，`ColorPipeline::new_lenient` 是唯一入口；不要改回 `new()?` 的严格路径。
+    降级结果要写入 `ImageMeta::color_profile_unapplied`，属性面板据此标注「未应用」。
 
 ## 5. 平台差异里最容易踩的坑
 
