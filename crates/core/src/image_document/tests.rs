@@ -1073,6 +1073,52 @@ fn parallel_chunks_keep_pixels_and_alpha_intact() {
     }
 }
 
+/// Display P3 conversion is exercised without the platform working space:
+/// sRGB red must move towards P3's wider red primary (green and blue rise from
+/// zero) and a neutral gray must stay neutral; converting back must return the
+/// original values within rounding.
+#[test]
+fn srgb_and_display_p3_round_trip() {
+    let srgb = super::color::profile_from_icc(
+        &moxcms::ColorProfile::new_srgb()
+            .encode()
+            .expect("sRGB must encode"),
+    )
+    .expect("sRGB must parse");
+    let p3 = super::color::profile_from_icc(
+        &moxcms::ColorProfile::new_display_p3()
+            .encode()
+            .expect("Display P3 must encode"),
+    )
+    .expect("Display P3 must parse");
+
+    let mut frames = vec![
+        DecodedFrame::from_rgba(2, 1, vec![255, 0, 0, 255, 128, 128, 128, 255])
+            .expect("valid RGBA buffer"),
+    ];
+    apply_color_pipeline_decoded(&mut frames, &[(srgb.clone(), p3.clone())]);
+    let bgra = frames[0].bgra_mut();
+    assert!(bgra[2] > 200, "sRGB red stays red in P3, got R={}", bgra[2]);
+    assert!(
+        bgra[1] > 10 && bgra[0] > 5,
+        "P3 needs green/blue to describe an sRGB red, got B,G,R={:?}",
+        &bgra[..3]
+    );
+    assert!(
+        (bgra[6] as i32 - 128).abs() <= 1,
+        "neutral gray must stay neutral, got R={}",
+        bgra[6]
+    );
+
+    apply_color_pipeline_decoded(&mut frames, &[(p3, srgb)]);
+    let bgra = frames[0].bgra_mut();
+    assert!(
+        (bgra[2] as i32 - 255).abs() <= 2 && bgra[1] <= 2 && bgra[0] <= 2,
+        "the round trip must return sRGB red, got B,G,R={:?}",
+        &bgra[..3]
+    );
+}
+
 /// An RGB profile without tone curves parses, but no matrix/TRC transform can
 /// be built from it. Loading must degrade to "untagged" instead of failing the
 /// whole image, which is what the strict path used to do.

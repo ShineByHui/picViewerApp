@@ -210,8 +210,9 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   GPUI 交互仍需真机验证。
 - 色彩：2026-11 在 qcms 管线下用 sRGB 色块图与 Display P3 色块图对比 qView 截图，P3 层标记后
   八个色块逐通道一致（误差 ≤1），宽色域 P3 原色也一致。2026-12 换成 moxcms 后只跑过编译与
-  逻辑测试，**色块/截图对比尚未复测**（误差数值不再有实测依据）。无头渲染走
-  `use_srgb_working_space()`，不做 P3 转换。
+  逻辑测试，**色块/截图对比尚未复测**（误差数值不再有实测依据）。数学层面有平台无关的
+  `srgb_and_display_p3_round_trip`：sRGB 纯红转 P3 得到 (234, 51, 35)，再转回误差 ≤2；
+  无头渲染走 `use_srgb_working_space()`，不做 P3 转换。
 - `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
   `check-cross.yml` 额外验证 `crates/core/src/platform` 的三目标编译。
   Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
