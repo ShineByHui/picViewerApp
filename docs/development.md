@@ -208,8 +208,9 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   节流后稳定 10/s、其余 ~45/s 被挡，无自旋、定时补帧正常；缩略图 10fps 预览视觉可接受，
   且常见 GIF 多为 10–20fps（100ms 只对更高帧率内容生效），维持 100ms；
   GPUI 交互仍需真机验证。
-- 色彩：用 sRGB 色块图与 Display P3 色块图分别对比 qView 截图，P3 层标记后同一张图的
-  八个色块逐通道一致（误差 ≤1）；宽色域 P3 原色也一致。无头渲染走
+- 色彩：2026-11 在 qcms 管线下用 sRGB 色块图与 Display P3 色块图对比 qView 截图，P3 层标记后
+  八个色块逐通道一致（误差 ≤1），宽色域 P3 原色也一致。2026-12 换成 moxcms 后只跑过编译与
+  逻辑测试，**色块/截图对比尚未复测**（误差数值不再有实测依据）。无头渲染走
   `use_srgb_working_space()`，不做 P3 转换。
 - `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
   `check-cross.yml` 额外验证 `crates/core/src/platform` 的三目标编译。
