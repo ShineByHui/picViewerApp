@@ -1049,6 +1049,13 @@ fn parallel_chunks_keep_pixels_and_alpha_intact() {
 
     let bgra = frames[0].bgra_mut();
     let first = [bgra[0], bgra[1], bgra[2]];
+    // The conversion must actually happen: an empty chain would also be
+    // uniform and keep alpha, so pin the source color against the result.
+    assert_ne!(
+        [first[2], first[1], first[0]],
+        [200, 120, 60],
+        "the pipeline must convert, not pass pixels through"
+    );
     let pixels = bgra.as_chunks::<4>().0;
     for pixel in pixels {
         assert_eq!(

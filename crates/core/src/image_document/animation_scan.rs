@@ -174,8 +174,9 @@ pub(crate) fn decode_animation_prefix(
 ) -> Result<Vec<Frame>, ImageError> {
     let mut frames = Vec::with_capacity(limit.min(crate::animation::WINDOW));
     // One chain for every frame: `moxcms` bakes the tone-curve tables at build
-    // time, so rebuilding it per frame would dominate the decode.
-    let pipeline = ColorPipeline::new(pipeline)?;
+    // time, so rebuilding it per frame would dominate the decode. A chain that
+    // cannot be built degrades to "untagged" rather than failing the animation.
+    let pipeline = ColorPipeline::new_lenient(pipeline);
     for frame in animation_iterator(bytes, format)?.take(limit) {
         let Ok(mut frame) = frame else {
             break;
@@ -215,7 +216,7 @@ pub(crate) fn scan_image_animation(
     let mut height = 0u32;
 
     let mut iterator = animation_iterator(bytes, format)?;
-    let pipeline = ColorPipeline::new(pipeline)?;
+    let pipeline = ColorPipeline::new_lenient(pipeline);
 
     for frame in iterator.by_ref() {
         let Ok(mut frame) = frame else {

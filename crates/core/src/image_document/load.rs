@@ -584,8 +584,9 @@ impl ImageDocument {
             let mut canvas = image::RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 0]));
             let mut frames = Vec::with_capacity(decode_count);
             // Build the colour chain once: it bakes tone-curve tables, and the
-            // composed frames only need one conversion each.
-            let pipeline = ColorPipeline::new(plan.steps())?;
+            // composed frames only need one conversion each. An unusable chain
+            // degrades to "untagged" instead of failing the whole animation.
+            let pipeline = ColorPipeline::new_lenient(plan.steps());
             for index in 0..decode_count {
                 let control = source.frames[index].clone();
                 let mut frame = compose_apng_frame(bytes, &source, &control, &mut canvas)?;

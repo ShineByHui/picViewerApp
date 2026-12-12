@@ -99,6 +99,11 @@ pub(super) type PipelineStep = (PipelineProfile, PipelineProfile);
 ///
 /// `moxcms` only understands R,G,B channel order, so callers hand it RGBA data
 /// even though GPUI frames are BGRA (see [`ColorPipeline::apply`]).
+///
+/// This is the out-of-place executor rather than `create_in_place_transform`:
+/// the in-place one only accepts matrix-shaper profiles, so a LUT-based
+/// scanner/camera profile would fail to build and that file would lose its
+/// conversion. The block-sized scratch buffer keeps the extra copy in L2.
 type StepExecutor = Arc<moxcms::Transform8BitExecutor>;
 
 /// Bytes per block handed to one transform call.
@@ -128,9 +133,24 @@ impl ColorPipeline {
         self.steps.is_empty()
     }
 
-    /// A chain that converts nothing; used when a lazy worker cannot build one.
+    /// A chain that converts nothing; used when a chain cannot be built.
     fn empty() -> Self {
         Self { steps: Vec::new() }
+    }
+
+    /// Build a chain, degrading to "no conversion" when a step cannot be built.
+    ///
+    /// Animation paths use this so an unusable profile shows untagged colours
+    /// instead of failing the whole animation, mirroring how the previous CMS
+    /// path swallowed transform errors.
+    pub(super) fn new_lenient(steps: &[PipelineStep]) -> Self {
+        match Self::new(steps) {
+            Ok(pipeline) => pipeline,
+            Err(error) => {
+                crate::log_warn!("could not build the ICC transform chain: {error}");
+                Self::empty()
+            }
+        }
     }
 
     /// Convert one BGRA buffer into its target space.
@@ -532,11 +552,19 @@ pub(super) fn working_pipeline_profile() -> Option<PipelineProfile> {
     }
     #[cfg(target_os = "macos")]
     {
-        static P3: OnceLock<Option<PipelineProfile>> = OnceLock::new();
-        P3.get_or_init(|| {
-            builtin_target_icc(&ColorProfile::display_p3()).and_then(|icc| profile_from_icc(&icc))
-        })
-        .clone()
+        // The window layer is tagged Display P3 regardless of what the CMS can
+        // parse, so a Core Graphics profile the parser rejects must fall back to
+        // the built-in one: returning `None` here would leave every pixel
+        // unconverted on a P3 layer, i.e. oversaturated across the whole app.
+        static P3: OnceLock<PipelineProfile> = OnceLock::new();
+        Some(
+            P3.get_or_init(|| {
+                builtin_target_icc(&ColorProfile::display_p3())
+                    .and_then(|icc| profile_from_icc(&icc))
+                    .unwrap_or_else(|| Arc::new(IccProfile::new_display_p3()))
+            })
+            .clone(),
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -550,7 +578,14 @@ fn target_pipeline_profile(target: &ColorProfile) -> Option<PipelineProfile> {
     }
     #[cfg(target_os = "macos")]
     {
-        builtin_target_icc(target).and_then(|icc| profile_from_icc(&icc))
+        // Same reason as `working_pipeline_profile`: the only other target this
+        // app offers is Display P3, so an unparseable system profile degrades to
+        // the built-in P3 profile instead of silently skipping the conversion.
+        Some(
+            builtin_target_icc(target)
+                .and_then(|icc| profile_from_icc(&icc))
+                .unwrap_or_else(|| Arc::new(IccProfile::new_display_p3())),
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -728,11 +763,7 @@ pub(super) fn apply_color_pipeline_decoded(
 /// same chain serves every frame that worker produces.
 pub(super) fn make_frame_processor(steps: Vec<PipelineStep>) -> FrameProcessorFactory {
     Arc::new(move || {
-        let pipeline = ColorPipeline::new(&steps).unwrap_or_else(|error| {
-            crate::log_warn!("could not build the ICC transform chain: {error}");
-            ColorPipeline::empty()
-        });
-        let pipeline = Arc::new(pipeline);
+        let pipeline = Arc::new(ColorPipeline::new_lenient(&steps));
         Box::new(move |mut frame: Frame| {
             pipeline.apply(frame.buffer_mut().as_mut());
             frame
