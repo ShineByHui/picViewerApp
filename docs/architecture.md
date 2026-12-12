@@ -276,7 +276,8 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   模式语义：`Disabled`（qView 的「禁用」）忽略内嵌 profile、把文件当 sRGB，但仍转到工作色域
   ——surface 只有一种标记，不转换会让 sRGB 值在 P3 层上偏色；`AutoDetect` 使用内嵌 profile。
   `Srgb` 先经 sRGB 裁剪再进工作色域，`DisplayP3` 在非 macOS 上等同工作色域（即 sRGB）。
-  解析不了的 ICC（损坏、moxcms 无法建链的 profile）降级为「未标记」，**不**让整张图打不开。
+  解析不了的 ICC（损坏，或能解析但 moxcms 建不出变换）降级为「未标记」并记一次 warning，
+  **不**让整张图打不开；静态图、动画与 APNG 共用这一容错策略（`ColorPipeline::new_lenient`）。
   源 profile 的 ICC 色彩空间必须是 `RGB `（`color::is_rgb_profile`）：moxcms 的 RGBA 布局只能
   配 RGB profile，灰度 / CMYK profile 会因布局不匹配建不出变换。灰度 profile 因此走
   独立路径：读 `kTRC`（`curv` 的 gamma/table，或 `para` type 0）生成 256 项 LUT，把每个通道的

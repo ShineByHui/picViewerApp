@@ -743,17 +743,17 @@ pub fn apply_color_conversion(
 
 /// Run the decode-time pipeline on decoded frames that have not been wrapped in
 /// a `RenderImage` yet.
-pub(super) fn apply_color_pipeline_decoded(
-    frames: &mut [DecodedFrame],
-    steps: &[PipelineStep],
-) -> Result<(), ImageError> {
-    // Build once, so a broken transform fails the load instead of silently
-    // leaving unconverted pixels behind, and every frame reuses its tables.
-    let pipeline = ColorPipeline::new(steps)?;
+///
+/// A chain that cannot be built degrades to "untagged" with one warning: a
+/// profile this CMS cannot turn into a transform must not make the image
+/// unopenable, which is the same rule the parser already follows for corrupt
+/// profiles.
+pub(super) fn apply_color_pipeline_decoded(frames: &mut [DecodedFrame], steps: &[PipelineStep]) {
+    // Build once, so every frame reuses the same tone-curve tables.
+    let pipeline = ColorPipeline::new_lenient(steps);
     for frame in frames.iter_mut() {
         pipeline.apply(frame.bgra_mut());
     }
-    Ok(())
 }
 
 /// Build the lazy worker's per-frame processor.

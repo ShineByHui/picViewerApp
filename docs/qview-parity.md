@@ -244,7 +244,9 @@
   （此前 Windows/Linux 上目标 profile 解析为 `None`，整条管线空转，广色域图片被当 sRGB 显示）。
   JXL/JP2 经 `ImageDecoder::icc_profile` 读取容器 profile（JXL 总是返回其渲染 profile），
   AVIF 读 `colr` box 的 ICC；这三类若 profile 无法解析会退化为「未标记」而不是加载失败。
-  PNG/JPEG 等严格路径遇到无法解析的 ICC 同样降级为「未标记」并记日志，不再让整张图打不开。
+  PNG/JPEG 等严格路径遇到无法解析的 ICC 同样降级为「未标记」并记日志，不再让整张图打不开；
+  能解析但 moxcms 建不出变换的 profile（如缺 TRC、LUT 组合不支持）也按「未标记」显示，
+  不会把加载升级成失败——静态图、动画与 APNG 走同一条容错策略。
   「禁用」是 qView 的语义：忽略内嵌 profile、把文件当 sRGB，但仍转到工作色域（surface 只有一种
   标记，不转换会让 sRGB 值在 macOS 的 P3 层上偏色）；「自动检测」才使用内嵌 profile。
   灰度 profile 走独立路径：读 `kTRC`（`curv` 的 gamma/table、`para` type 0）生成 256 项 LUT，

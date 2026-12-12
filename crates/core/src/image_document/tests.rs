@@ -945,7 +945,7 @@ fn pipeline_converts_linear_pixels_to_srgb() {
 
     let mut frames =
         vec![DecodedFrame::from_rgba(1, 1, vec![128, 128, 128, 255]).expect("valid RGBA buffer")];
-    apply_color_pipeline_decoded(&mut frames, &steps).unwrap();
+    apply_color_pipeline_decoded(&mut frames, &steps);
 
     // Linear 0.5 encodes to ~0.735 in sRGB (~187/255). Assert a band instead
     // of an exact pixel so the test survives intent/rounding differences.
@@ -998,7 +998,7 @@ fn wide_gamut_profiles_are_not_srgb_and_change_pixels() {
         DecodedFrame::from_rgba(2, 1, vec![128, 128, 128, 40, 255, 0, 0, 128])
             .expect("valid RGBA buffer"),
     ];
-    apply_color_pipeline_decoded(&mut frames, &steps).unwrap();
+    apply_color_pipeline_decoded(&mut frames, &steps);
 
     let bgra = frames[0].bgra_mut();
     // ProPhoto's gamma 1.8 lifts mid-gray well beyond rounding.
@@ -1045,7 +1045,7 @@ fn parallel_chunks_keep_pixels_and_alpha_intact() {
     }
     let mut frames =
         vec![DecodedFrame::from_rgba(PIXELS as u32, 1, rgba).expect("valid RGBA buffer")];
-    apply_color_pipeline_decoded(&mut frames, &steps).unwrap();
+    apply_color_pipeline_decoded(&mut frames, &steps);
 
     let bgra = frames[0].bgra_mut();
     let first = [bgra[0], bgra[1], bgra[2]];
@@ -1073,10 +1073,53 @@ fn parallel_chunks_keep_pixels_and_alpha_intact() {
     }
 }
 
+/// An RGB profile without tone curves parses, but no matrix/TRC transform can
+/// be built from it. Loading must degrade to "untagged" instead of failing the
+/// whole image, which is what the strict path used to do.
+#[test]
+fn profiles_that_cannot_build_a_transform_still_open() {
+    let icc = matrix_srgb_icc(false);
+    let source = super::color::profile_from_icc(&icc).expect("the profile still parses");
+    let steps = vec![(source, super::color::srgb_profile())];
+    assert!(
+        super::color::ColorPipeline::new(&steps).is_err(),
+        "a profile without TRC must not build a transform, or this test proves nothing"
+    );
+
+    let rgba = image::RgbaImage::from_pixel(2, 2, Rgba([128u8, 128, 128, 255]));
+    let bytes = crate::exporter::encode_rgba(
+        &rgba,
+        crate::exporter::ExportOptions {
+            format: ImageFormat::Png,
+            icc: Some(icc),
+            ..Default::default()
+        },
+    )
+    .expect("PNG should encode");
+    let path = temp_path("png");
+    fs::write(&path, &bytes).unwrap();
+
+    let document = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect)
+        .expect("an unbuildable profile must not fail the load");
+    let pixel = document.frame_image(0).expect("one frame").bgra()[2];
+    let _ = fs::remove_file(path);
+
+    assert_eq!(
+        pixel, 128,
+        "an unbuildable profile must leave pixels untouched"
+    );
+}
+
 /// Hand-built ICC v2 matrix/TRC profile: sRGB primaries with a linear (gamma
 /// 1.0) tone curve. Used to prove the reader honours an embedded profile
 /// without shipping a binary fixture.
 fn linear_srgb_icc() -> Vec<u8> {
+    matrix_srgb_icc(true)
+}
+
+/// The same profile with the tone curves optionally dropped, so it parses but
+/// cannot be turned into a transform.
+fn matrix_srgb_icc(include_trc: bool) -> Vec<u8> {
     fn fixed(value: f32) -> [u8; 4] {
         ((value * 65_536.0).round() as i32).to_be_bytes()
     }
@@ -1095,15 +1138,19 @@ fn linear_srgb_icc() -> Vec<u8> {
         tag
     }
 
-    let tags: [(&[u8; 4], Vec<u8>); 7] = [
+    let mut tags: Vec<(&[u8; 4], Vec<u8>)> = vec![
         (b"wtpt", xyz_tag(0.9642, 1.0, 0.8249)),
         (b"rXYZ", xyz_tag(0.4360, 0.2225, 0.0139)),
         (b"gXYZ", xyz_tag(0.3851, 0.7169, 0.0971)),
         (b"bXYZ", xyz_tag(0.1431, 0.0606, 0.7141)),
-        (b"rTRC", gamma_tag()),
-        (b"gTRC", gamma_tag()),
-        (b"bTRC", gamma_tag()),
     ];
+    if include_trc {
+        tags.extend([
+            (b"rTRC", gamma_tag()),
+            (b"gTRC", gamma_tag()),
+            (b"bTRC", gamma_tag()),
+        ]);
+    }
 
     let table = 128 + 4 + tags.len() * 12;
     let mut entries = Vec::new();

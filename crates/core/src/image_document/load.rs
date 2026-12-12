@@ -64,7 +64,12 @@ fn color_plan(
 /// `RenderImage` yet.
 fn apply_color_plan(frames: &mut [DecodedFrame], plan: &ColorPlan) -> Result<(), ImageError> {
     match plan {
-        ColorPlan::Steps(steps) => apply_color_pipeline_decoded(frames, steps),
+        // Colour conversion never fails the load: an unusable profile shows the
+        // file untagged instead (see `apply_color_pipeline_decoded`).
+        ColorPlan::Steps(steps) => {
+            apply_color_pipeline_decoded(frames, steps);
+            Ok(())
+        }
         ColorPlan::Gray(lut) => {
             for frame in frames.iter_mut() {
                 apply_gray_lut(frame.bgra_mut(), lut);
