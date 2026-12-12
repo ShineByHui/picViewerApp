@@ -52,7 +52,8 @@
   另存为/覆盖成功后查看器切到写出的文件（继承旋转清零、目录重扫），覆盖保存仅支持 png / jpg，WebP 文件裁剪后只能另存为 PNG/JPEG（**有意排除**：`image` 只提供无损 WebP 编码，重编码后体积不可控，见提交 4bf18f0 与 `overwrite_formats_exclude_webp` 测试），
   JPEG 质量沿用最近一次导出选择，重编码会丢弃 EXIF 等附属元数据；覆盖保存**保持原文件的色彩空间**：
   后台按源编码重新解码（不做 ICC 变换）、按同一旋转与选区裁剪，像素值原样写回并带上原 ICC；
-  原文件未标记、已是 sRGB，或内嵌的是非 RGB profile（灰度/CMYK 解码后已变 RGB）时才退回工作空间 ICC（macOS 为 Display P3）。
+  原文件未标记、已是 sRGB，或内嵌的是非 RGB profile（灰度/CMYK 解码后已变 RGB）时才退回工作空间
+  ICC（macOS 为 Display P3，Windows/Linux 为 sRGB；两者都会写入标签，不再留成无标签文件）。
 
 ### 文件与系统
 
@@ -71,7 +72,8 @@
   静态图默认保留源文件的色彩空间：源文件带 RGB 且非 sRGB 的 profile 时，导出在后台按源编码
   重新解码（跳过 ICC 变换），重放旋转与缩放后写回原 profile，超出工作色域的颜色不再丢失。
   未标记 / sRGB / 灰度 / CMYK profile / 动画 / 内存来源（剪贴板、URL）回退到工作色域，
-  此时 macOS（Display P3）写入工作 ICC，避免被当作 sRGB 解读，Windows/Linux 不写标签。
+  此时写入工作色域 ICC：macOS 为 Display P3（避免被当作 sRGB 解读），Windows/Linux 为
+  moxcms 生成的 sRGB（ICC v4），导出文件不再依赖「无标签即 sRGB」的惯例。
   Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；
@@ -250,12 +252,12 @@
   「未标记」显示，不会把加载升级成失败——静态图、动画与 APNG 走同一条容错策略。
   「禁用」是 qView 的语义：忽略内嵌 profile、把文件当 sRGB，但仍转到工作色域（surface 只有一种
   标记，不转换会让 sRGB 值在 macOS 的 P3 层上偏色）；「自动检测」才使用内嵌 profile。
-  灰度 profile 走独立路径：读 `kTRC`（`curv` 的 gamma/table、`para` type 0）生成 256 项 LUT，
+  灰度 profile 走独立路径：由 moxcms 读 `kTRC`（`curv` 与 `para` type 0–4）生成 256 项 LUT，
   按源曲线还原线性光后用 sRGB 曲线重编码，Gray Gamma 2.2 / 1.8 的中间调不再被当成 sRGB。
   曲线类型不认识时退回「未标记」。CMYK 解码后已是 RGB，原 profile 不再描述字节，仍按「未标记」。
   SVG 不走色彩管线，按 sRGB 栅格化。
 - 复制到剪贴板：先写原文件路径，再异步补一份位图。位图 PNG 复用导出编码器并带工作色域 ICC
-  （macOS 为 Display P3；Windows/Linux 是 sRGB，不写标签），所以接收方按标签解释不会偏色；
+  （macOS 为 Display P3；Windows/Linux 为 sRGB），所以接收方按标签解释不会偏色；
   Windows 额外写的 CF_DIB 是 sRGB 原值。只给路径不能满足旋转、当前动画帧与无文件来源的图片。
 - 覆盖保存的色域：显示用文档始终在工作色域（macOS P3，其他 sRGB），但覆盖保存不复用这份像素。
   `ImageDocument::load_source_space` 重新解码且不施加 ICC 变换，裁剪窗口用 `applied_area` 重放同一
@@ -263,7 +265,7 @@
   原图不会把它压成 sRGB，像素值也保持不变。工作色域宽于 sRGB 的平台（macOS）上，sRGB 与未标记
   文件同样走这条路径（未标记就不写标签），否则一张普通 sRGB 文件会被静默改写成 P3 文件；
   Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素。只有源 profile 不是 RGB（灰度/CMYK）、
-  选区未知或重解码失败时，退回工作色域路径（macOS 写 P3 ICC，其他平台不写标签）。代价是这类文件
+  选区未知或重解码失败时，退回工作色域路径（macOS 写 P3 ICC，其他平台写 sRGB ICC）。代价是这类文件
   覆盖时多一次全分辨率解码，在后台 Preparing 阶段完成。Save Image As 复用同一机制
   （`windows::export_pixels` 优先 `load_source_space`），区别是导出还要重放缩放百分比，
   且动画图统一回退工作色域以免逐帧重解码。
@@ -347,7 +349,6 @@
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；缩略图（侧边栏、引导页最近文件）按磁贴预算解码，不再整图解码；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 的主图仍全图（后三者无缩放 API），受上限约束 |
 | 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见 [development.md](development.md) 的 bench 数据） |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
-| 灰度 profile 解析 | 只认 `kTRC` 的 `curv`（gamma / 采样表）与 `para` type 0；其余参数曲线与 LUT 型灰阶退回「未标记」。moxcms 的 `gray_trc` 已能解析这些类型，可用 `make_linear_evaluator` 替换手写解析，未排期 |
 | LUT 型 ICC 覆盖 | moxcms 支持 a2b/b2a 与 3D CLUT，但未做逐 profile 对照；现有实测样本（色块图）都是 matrix/TRC 型。遇到真实失败样例再补 fixture 与回归用例 |
 | 配置迁移 | `config_schema` 是迁移链索引：v0→v1 补齐快捷键表，v1→v2 把不在语言列表里的 `language`（典型是已移除的 `sl`）归一成 System Language；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域。2026-11 评估：8-bit 输出与固定目标色域是 GPUI 纹理模型的边界，不按显示器 profile 逐屏重解（缓存/任务跨窗口共享）；首次打标有 debug 诊断、打标失败 warning 一次 |

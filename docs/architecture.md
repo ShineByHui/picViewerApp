@@ -137,9 +137,10 @@ Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG）、JPEG 质量与�
 先弹应用内替换确认。编码与缩放由 `exporter.rs` 完成并放到后台 executor；写入前统一扩展名。
 像素由 `windows::export_pixels` 准备：源文件带 RGB profile（含 sRGB）时，先用
 `ImageDocument::load_source_space` 重新解码、重放旋转，再缩放并写回原 profile —— 工作色域的
-像素已经丢掉了色域外的颜色，直接导出会把广色域永久压窄。未标记文件同样重解码，只是不写标签。
-macOS 上工作色域是 P3，这一步对 sRGB 文件同样必要，否则导出会把普通 sRGB 图静默升级成 P3；
-Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素（少一次全分辨率解码）。灰度 / CMYK / 动画 / 内存来源回退到 `full_resolution` 的工作色域
+像素已经丢掉了色域外的颜色，直接导出会把广色域永久压窄。未标记文件在 macOS 上同样重解码、
+不写标签；Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素（少一次全分辨率解码），
+导出时补写 sRGB ICC。macOS 上工作色域是 P3，这一步对 sRGB 文件同样必要，否则导出会把普通
+sRGB 图静默升级成 P3。灰度 / CMYK / 动画 / 内存来源回退到 `full_resolution` 的工作色域
 像素，此时标签取 `working_space_icc()`（灰度源已由解码器展开成 RGB，原灰阶 profile 不再描述
 这些字节）。
 下载目录由 `platform::AppPaths::downloads_dir()` 解析（Windows 走 Known Folder API，
@@ -280,9 +281,12 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   建链一条；懒动画每个 worker 各建一次、同一文件可能重复记，未做去重），**不**让整张图打不开；静态图、动画与 APNG 共用这一容错策略
   （`ColorPipeline::new_lenient`）。
   降级结果写入 `ImageMeta::color_profile_unapplied`，属性面板的 Color Profile 行会标注「未应用」。
+  导出时工作色域的 ICC 总会写入：macOS P3 取自系统 profile，sRGB 由
+  `moxcms::ColorProfile::new_srgb().encode()` 生成（ICC v4），Windows/Linux 的导出不再是
+  无标签文件。
   源 profile 的 ICC 色彩空间必须是 `RGB `（`color::is_rgb_profile`）：灰度 / CMYK profile 在
   进入管线前就被这个签名过滤掉——moxcms 的 RGBA 布局只配 RGB profile，硬塞进去只会建不出
-  变换。灰度 profile 因此走独立路径：读 `kTRC`（`curv` 的 gamma/table，或 `para` type 0）
+  变换。灰度 profile 因此走独立路径：由 moxcms 读 `kTRC`（`curv` 与 `para` type 0–4）
   生成 256 项 LUT，把每个通道的编码值还原成线性光后按 sRGB 曲线重编码（Display P3 与 sRGB
   共用该传递函数）；曲线类型不认识时退回「未标记」。CMYK 没有 LUT 路径，按未标记处理。
   实现取舍（改这段之前先读）：

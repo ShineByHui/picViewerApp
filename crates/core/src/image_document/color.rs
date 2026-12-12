@@ -269,15 +269,29 @@ pub fn working_profile() -> ColorProfile {
     }
 }
 
-/// ICC bytes for the space decoded pixels are stored in, unless that space is
-/// plain sRGB. Exports embed this so other viewers do not reinterpret Display
-/// P3 pixels as sRGB.
+/// ICC bytes for the space decoded pixels are stored in.
+///
+/// Exports embed this so other viewers do not reinterpret Display P3 pixels as
+/// sRGB. sRGB exports are tagged too: Windows and Linux used to leave them
+/// untagged and rely on the "untagged means sRGB" convention, which colour-
+/// managed workflows handle less predictably than an explicit profile.
 pub fn working_space_icc() -> Option<Vec<u8>> {
     let profile = working_profile();
     if profile.name == "sRGB" {
-        return None;
+        return srgb_icc();
     }
     builtin_target_icc(&profile)
+}
+
+/// ICC bytes describing sRGB, generated once from moxcms' built-in profile.
+///
+/// `encode()` writes an ICC v4 matrix/TRC profile; every current colour-managed
+/// application reads it, and software that ignores ICC treats the file exactly
+/// as it treated the untagged export before.
+fn srgb_icc() -> Option<Vec<u8>> {
+    static SRGB: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    SRGB.get_or_init(|| IccProfile::new_srgb().encode().ok())
+        .clone()
 }
 
 #[cfg(target_os = "macos")]
@@ -378,9 +392,9 @@ pub fn is_rgb_profile(icc: &[u8]) -> bool {
 /// Whether the profile describes grayscale data.
 ///
 /// `moxcms` cannot turn a Gray buffer into the RGBA buffer the window expects,
-/// so gray profiles take a separate path: their tone curve is applied directly
-/// (see [`gray_lut_for`]). Accepting them here keeps a Gray Gamma 2.2 file from
-/// being displayed with the sRGB curve, which lifts the midtones.
+/// so gray profiles take a separate path: their `kTRC` is applied directly as a
+/// 256-entry LUT (see [`gray_lut_for`]). Accepting them here keeps a Gray Gamma
+/// 2.2 file from being displayed with the sRGB curve, which lifts the midtones.
 pub fn is_gray_profile(icc: &[u8]) -> bool {
     icc.get(16..20) == Some(b"GRAY")
 }
@@ -398,21 +412,29 @@ pub fn can_preserve_source_space(icc: Option<&[u8]>) -> bool {
 /// Build the 256-entry tone map for a grayscale source profile.
 ///
 /// The decoded buffer is already RGB, but all three channels carry the file's
-/// gray value. Re-encoding that value through the profile's `kTRC` and then
-/// through the sRGB curve puts it in the window's working space (Display P3
-/// shares the sRGB transfer function). `None` means "nothing to apply": the
-/// mode ignores profiles, the profile is not grayscale, or its curve type is
-/// one this parser does not know — in which case the file keeps its old
+/// gray value. Linearising that value through the profile's `kTRC` and then
+/// re-encoding it with the sRGB curve puts it in the window's working space
+/// (Display P3 shares the sRGB transfer function). `None` means "nothing to
+/// apply": the mode ignores profiles, the profile is not grayscale, or its tone
+/// curve is missing or unrecognised — in which case the file keeps its old
 /// untagged behaviour instead of being converted with a guessed curve.
 pub(super) fn gray_lut_for(icc: Option<&[u8]>, mode: ColorSpaceMode) -> Option<[u8; 256]> {
     if mode == ColorSpaceMode::Disabled {
         return None;
     }
     let icc = icc.filter(|icc| is_gray_profile(icc))?;
-    let curve = gray_tone_curve(icc)?;
+    // moxcms understands every `kTRC` form (sampled `curv`, `para` types 0-4),
+    // so the parser that used to live here is now just a profile read.
+    let profile = profile_from_icc(icc)?;
+    if profile.color_space != DataColorSpace::Gray {
+        return None;
+    }
+    let curve = profile.gray_trc.as_ref()?;
+    let linearize = curve.make_linear_evaluator().ok()?;
     let mut lut = [0u8; 256];
     for (value, slot) in lut.iter_mut().enumerate() {
-        *slot = srgb_encode(curve.linear(value as f64 / 255.0));
+        let linear = linearize.evaluate_value(value as f32 / 255.0) as f64;
+        *slot = srgb_encode(linear);
     }
     Some(lut)
 }
@@ -425,94 +447,6 @@ pub(super) fn apply_gray_lut(buffer: &mut [u8], lut: &[u8; 256]) {
         pixel[1] = gray;
         pixel[2] = gray;
     }
-}
-
-/// The tone curve of a grayscale ICC profile.
-enum ToneCurve {
-    Gamma(f64),
-    Table(Vec<u16>),
-}
-
-impl ToneCurve {
-    /// Device value in 0..=1 to linear light in 0..=1.
-    fn linear(&self, value: f64) -> f64 {
-        let value = value.clamp(0.0, 1.0);
-        match self {
-            Self::Gamma(gamma) => value.powf(*gamma),
-            Self::Table(table) => {
-                if table.len() < 2 {
-                    return value;
-                }
-                let position = value * (table.len() - 1) as f64;
-                let index = position.floor() as usize;
-                let fraction = position - index as f64;
-                let low = table[index] as f64 / 65535.0;
-                let high = table[(index + 1).min(table.len() - 1)] as f64 / 65535.0;
-                low + (high - low) * fraction
-            }
-        }
-    }
-}
-
-/// Read the `kTRC` tag of a grayscale profile.
-///
-/// Only `curv` (gamma or sampled table) and `para` type 0 (pure gamma) are
-/// understood. The other parametric types combine offsets and gains that have
-/// no equivalent in the sRGB encode below, so they fall back to "untagged".
-fn gray_tone_curve(icc: &[u8]) -> Option<ToneCurve> {
-    let count = u32::from_be_bytes(icc.get(128..132)?.try_into().ok()?) as usize;
-    // A tag table that claims more entries than the profile can hold is
-    // corrupt; refuse it instead of walking out of bounds.
-    let table_end = 132usize.checked_add(count.checked_mul(12)?)?;
-    if table_end > icc.len() {
-        return None;
-    }
-    for index in 0..count {
-        let entry = 132 + index * 12;
-        if icc.get(entry..entry + 4)? != b"kTRC" {
-            continue;
-        }
-        let offset = u32::from_be_bytes(icc.get(entry + 4..entry + 8)?.try_into().ok()?) as usize;
-        let size = u32::from_be_bytes(icc.get(entry + 8..entry + 12)?.try_into().ok()?) as usize;
-        let data = icc.get(offset..offset.checked_add(size)?)?;
-        let kind = data.get(0..4)?;
-        if kind == b"curv" {
-            let values = u32::from_be_bytes(data.get(8..12)?.try_into().ok()?) as usize;
-            return match values {
-                0 => Some(ToneCurve::Gamma(1.0)),
-                1 => {
-                    let fixed = u16::from_be_bytes(data.get(12..14)?.try_into().ok()?);
-                    Some(ToneCurve::Gamma(fixed as f64 / 256.0))
-                }
-                n => {
-                    let table: Vec<u16> = (0..n)
-                        .map(|i| {
-                            let at = 12 + i * 2;
-                            data.get(at..at + 2)
-                                .and_then(|bytes| bytes.try_into().ok())
-                                .map(u16::from_be_bytes)
-                        })
-                        .collect::<Option<_>>()?;
-                    Some(ToneCurve::Table(table))
-                }
-            };
-        }
-        if kind == b"para" {
-            let function = u16::from_be_bytes(data.get(8..10)?.try_into().ok()?);
-            if function != 0 {
-                return None;
-            }
-            let gamma = s15_fixed16(data.get(12..16)?)?;
-            return Some(ToneCurve::Gamma(gamma));
-        }
-        return None;
-    }
-    None
-}
-
-fn s15_fixed16(bytes: &[u8]) -> Option<f64> {
-    let raw = i32::from_be_bytes(bytes.try_into().ok()?);
-    Some(raw as f64 / 65536.0)
 }
 
 /// Encode linear light with the sRGB transfer function.
@@ -687,11 +621,11 @@ pub(super) fn embedded_icc(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>>
 /// `embedded_icc` keep the strict path: a corrupt PNG/JPEG profile is handled
 /// by [`resolve_color_pipeline`], which also degrades to "untagged". Grayscale
 /// profiles stay as long as their tone curve can be read — they never reach
-/// `moxcms`, so a profile it rejects is still usable here.
+/// `moxcms`' RGBA transform, but their tone curves are read through the parser.
 pub(super) fn readable_icc(icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
     icc.filter(|icc| {
         if is_gray_profile(icc) {
-            return gray_tone_curve(icc).is_some();
+            return gray_lut_for(Some(icc), ColorSpaceMode::AutoDetect).is_some();
         }
         is_rgb_profile(icc) && profile_from_icc(icc).is_some()
     })

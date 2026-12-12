@@ -774,11 +774,12 @@ async fn export_keeps_the_source_colour_space(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// An sRGB/untagged source must stay that way. Re-encoding the working-space
-/// pixels would turn it into a Display P3 file on macOS even though the colours
-/// look the same there, which changes what every other application sees.
+/// An untagged source keeps its encoded values, and the export now carries an
+/// explicit sRGB profile. It must never be tagged Display P3: the pixels were
+/// not converted, so a P3 tag would make every other application show them
+/// differently.
 #[gpui::test]
-async fn export_keeps_an_untagged_file_untagged(cx: &mut TestAppContext) {
+async fn export_tags_an_untagged_file_as_srgb(cx: &mut TestAppContext) {
     let _serial = serial();
     let dir = temp_dir("export-untagged");
     let path = dir.join("plain.png");
@@ -818,10 +819,11 @@ async fn export_keeps_an_untagged_file_untagged(cx: &mut TestAppContext) {
         [90, 120, 150, 255],
         "an untagged source must keep its encoded values"
     );
-    assert_eq!(
-        picviewer::image_document::embedded_profile(&out),
-        None,
-        "an untagged source must stay untagged instead of becoming P3"
+    let profile = picviewer::image_document::embedded_profile(&out)
+        .expect("the export must carry its colour profile");
+    assert!(
+        picviewer::image_document::is_srgb_profile(&profile),
+        "the tag must describe sRGB, never Display P3"
     );
 
     let _ = std::fs::remove_dir_all(dir);
