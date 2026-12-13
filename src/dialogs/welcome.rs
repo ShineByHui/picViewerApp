@@ -133,7 +133,8 @@ impl WelcomeDialog {
     }
 
     /// Primary action: open a file through the viewer's own open dialog and
-    /// dismiss the greeting.
+    /// dismiss the greeting. Sized as a footer action rather than a full-width
+    /// bar: the page is a greeting, not a call-to-action screen.
     fn open_button(palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let label = i18n::t("Choose File to Open");
         div()
@@ -143,12 +144,13 @@ impl WelcomeDialog {
             .flex()
             .items_center()
             .justify_center()
-            .h(px(30.))
-            .w_full()
-            .rounded(px(8.))
+            .h(px(28.))
+            .px(px(14.))
+            .flex_none()
+            .rounded(px(7.))
             .bg(rgb(palette.accent))
             .font_family(LATO)
-            .text_size(px(13.))
+            .text_size(px(12.5))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(rgb(palette.on_accent))
             .cursor_pointer()
@@ -157,6 +159,31 @@ impl WelcomeDialog {
                 crate::ui::window::hide_window(window);
             }))
             .child(label)
+            .into_any_element()
+    }
+
+    /// Footer line: what the viewer reads on the left, the action on the right.
+    fn footer(palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    // Let the hint shrink and wrap instead of pushing the
+                    // action out of the frame: its min-content width is the
+                    // whole format list, which is wider than the footer.
+                    .min_w(px(0.))
+                    .font_family(LATO)
+                    .text_size(px(11.))
+                    .line_height(px(15.))
+                    .text_color(rgb(MUTED))
+                    .child(i18n::t(
+                        "Supports JPG, PNG, GIF, WEBP, SVG, HEIC, AVIF and more.",
+                    )),
+            )
+            .child(Self::open_button(palette, cx))
             .into_any_element()
     }
 }
@@ -190,12 +217,6 @@ impl gpui_kit::Render for WelcomeDialog {
             .px(px(PAGE_PADDING_X))
             .pt(px(20.))
             .pb(px(20.))
-            // Centred rather than top-anchored with the button pinned to the
-            // bottom: the three hints wrap to two lines in Italian, French and
-            // Russian, so a fixed window cannot pin the action to the bottom
-            // edge without clipping it in some language. Centring keeps the
-            // block balanced in every locale.
-            .justify_center()
             .child(Self::identity(mode))
             .child(div().h(px(20.)))
             .child(
@@ -218,8 +239,11 @@ impl gpui_kit::Render for WelcomeDialog {
             )
             .child(div().h(px(18.)))
             .child(Self::hints(palette))
-            .child(div().h(px(22.)))
-            .child(Self::open_button(palette, cx))
+            // The footer is pinned to the bottom edge. The stretch above it is
+            // breathing room between the card and the action; the footer's own
+            // hint keeps the bottom edge from reading as empty.
+            .child(div().flex_1().min_h(px(14.)))
+            .child(Self::footer(palette, cx))
             .into_any_element();
 
         // The welcome window is always dark, so its title bar is too.
