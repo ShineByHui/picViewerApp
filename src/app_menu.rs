@@ -97,8 +97,13 @@ pub fn build(cx: &App) -> Vec<Menu> {
     if !open_with_items.is_empty() {
         open_with_items.push(MenuItem::separator());
     }
-    open_with_items.push(menu_action("Other...", OpenWithOther).disabled(!has_file));
-    let open_with = menu("Open With").items(open_with_items);
+    open_with_items.push(menu_action("Other...", OpenWithOther).disabled(!viewer_file));
+    // Gate the submenu itself, not just its entries: the in-window menus do the
+    // same, and an enabled submenu that only contains a greyed "Other..." reads
+    // as "this could work" on macOS.
+    let open_with = menu("Open With")
+        .items(open_with_items)
+        .disabled(!viewer_file);
 
     let mut file_items = Vec::new();
     if macos {
@@ -236,11 +241,14 @@ pub fn build(cx: &App) -> Vec<Menu> {
         ])
     };
 
+    // Window commands act on the frontmost window; with none open they would
+    // silently do nothing, so grey them out like the viewer commands.
+    let window_target = !state.windows.main_windows.is_empty();
     let mut window_items = vec![
-        menu_action("Minimize", MinimizeWindow),
-        menu_action("Zoom", ZoomWindow),
+        menu_action("Minimize", MinimizeWindow).disabled(!window_target),
+        menu_action("Zoom", ZoomWindow).disabled(!window_target),
         MenuItem::separator(),
-        menu_action("Bring All to Front", BringAllToFront),
+        menu_action("Bring All to Front", BringAllToFront).disabled(!window_target),
     ];
     // GPUI only feeds AppKit's `setWindowsMenu:` when the menu is literally
     // named "Window", so translated menus never get the automatic window list.
