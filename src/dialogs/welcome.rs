@@ -1,8 +1,35 @@
-//! qView's first-launch welcome window.
+//! qView's first-launch welcome window, restyled.
+//!
+//! qView stacks a 56pt "Welcome" label over a plain bullet list. This version
+//! keeps the same four strings — it is a greeting, not a feature showcase —
+//! but rebuilds the page around them: an identity row with the app icon and
+//! version, a compact statement, the three hints as rows of one card, and a
+//! single primary action. The window stays dark regardless of the system
+//! appearance, like qView's.
 
-use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, FocusHandle, IntoElement, KeyDownEvent, ObjectFit, Role,
+    Window, div, img, prelude::*, px, rgb,
+};
 
-use crate::{i18n, theme::LATO};
+use crate::actions::Open;
+use crate::app_state;
+use crate::i18n;
+use crate::image_document::ColorSpaceMode;
+use crate::theme::{APP_DISPLAY_NAME, APP_VERSION, LATO, Palette};
+use crate::ui::app_icon::app_icon;
+
+/// Surface, ink and hairlines of the always-dark page.
+const BACKGROUND: u32 = 0x1C1C1E;
+const INK: u32 = 0xF5F5F7;
+const MUTED: u32 = 0x98989D;
+const CARD_BG: u32 = 0xFFFFFF0A;
+const CARD_BORDER: u32 = 0xFFFFFF14;
+const ROW_DIVIDER: u32 = 0xFFFFFF12;
+const ROW_INK: u32 = 0xD6D6DB;
+
+const PAGE_PADDING_X: f32 = 30.;
+const ICON_SIZE: f32 = 38.;
 
 pub struct WelcomeDialog {
     focus_handle: FocusHandle,
@@ -15,8 +42,122 @@ impl WelcomeDialog {
         Self {
             focus_handle: cx.focus_handle(),
             first_frame: true,
-            applied_language: crate::i18n::language(),
+            applied_language: i18n::language(),
         }
+    }
+
+    /// Icon, product name and version: the page's identity line.
+    fn identity(mode: ColorSpaceMode) -> AnyElement {
+        let mut row = div().flex().items_center().gap(px(11.));
+        if let Some(icon) = app_icon(mode) {
+            row = row.child(
+                img(icon)
+                    .size(px(ICON_SIZE))
+                    .object_fit(ObjectFit::Contain)
+                    .rounded(px(9.)),
+            );
+        }
+        row.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .text_size(px(15.))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK))
+                        .child(APP_DISPLAY_NAME),
+                )
+                .child(
+                    div()
+                        .font_family(LATO)
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTED))
+                        .child(APP_VERSION),
+                ),
+        )
+        .into_any_element()
+    }
+
+    /// The three hints as rows of one card, divided by hairlines instead of
+    /// bullet glyphs: the same content, read as a list rather than a paragraph.
+    fn hints(palette: Palette) -> AnyElement {
+        let hints = [
+            "Drop images or folders onto the window",
+            "Double-click the image to toggle fullscreen",
+            "Scroll to zoom, drag to pan",
+        ];
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(gpui_kit::rgba(CARD_BORDER))
+            .bg(gpui_kit::rgba(CARD_BG))
+            .overflow_hidden();
+        for (index, hint) in hints.iter().enumerate() {
+            if index > 0 {
+                // Inset to the text column, not the card edge: the divider then
+                // starts where the hint text does, so the rows read as one
+                // aligned column. The wrapper carries the padding because a
+                // bare 1px rule has no intrinsic width to stretch inside it.
+                card = card.child(
+                    div()
+                        .pl(px(29.))
+                        .pr(px(14.))
+                        .child(div().h(px(1.)).w_full().bg(gpui_kit::rgba(ROW_DIVIDER))),
+                );
+            }
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .py(px(8.))
+                    .child(div().size(px(5.)).rounded(px(2.5)).bg(rgb(palette.accent)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_family(LATO)
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(rgb(ROW_INK))
+                            .child(i18n::t(hint)),
+                    ),
+            );
+        }
+        card.into_any_element()
+    }
+
+    /// Primary action: open a file through the viewer's own open dialog and
+    /// dismiss the greeting.
+    fn open_button(palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let label = i18n::t("Choose File to Open");
+        div()
+            .id("welcome-open")
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(30.))
+            .w_full()
+            .rounded(px(8.))
+            .bg(rgb(palette.accent))
+            .font_family(LATO)
+            .text_size(px(13.))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .text_color(rgb(palette.on_accent))
+            .cursor_pointer()
+            .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                window.dispatch_action(Box::new(Open), cx);
+                crate::ui::window::hide_window(window);
+            }))
+            .child(label)
+            .into_any_element()
     }
 }
 
@@ -29,81 +170,65 @@ impl gpui_kit::Render for WelcomeDialog {
             crate::ui::window::configure_dialog_window(window);
             window.focus(&self.focus_handle, cx);
         }
-        let bullets = [
-            "Drop images or folders onto the window",
-            "Double-click the image to toggle fullscreen",
-            "Scroll to zoom, drag to pan",
-        ];
+        let palette = Palette::dark_for_window(window);
+        let mode =
+            ColorSpaceMode::from_setting(app_state::state(cx).settings().color_space_conversion);
 
-        let mut list = div().flex().flex_col().gap(px(5.));
-        for bullet in bullets {
-            list = list.child(
+        let content = div()
+            .id("welcome-window")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BACKGROUND))
+            .text_color(rgb(INK))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
+                if event.keystroke.key == "escape" {
+                    crate::ui::window::hide_window(window);
+                }
+            }))
+            .px(px(PAGE_PADDING_X))
+            .pt(px(20.))
+            .pb(px(20.))
+            // Centred rather than top-anchored with the button pinned to the
+            // bottom: the three hints wrap to two lines in Italian, French and
+            // Russian, so a fixed window cannot pin the action to the bottom
+            // edge without clipping it in some language. Centring keeps the
+            // block balanced in every locale.
+            .justify_center()
+            .child(Self::identity(mode))
+            .child(div().h(px(20.)))
+            .child(
                 div()
-                    .flex()
-                    .items_start()
-                    .gap(px(9.))
                     .font_family(LATO)
-                    .text_size(px(14.))
-                    .text_color(rgb(0xFFFFFF))
-                    .child("•")
-                    .child(i18n::t(bullet)),
-            );
-        }
+                    .text_size(px(24.))
+                    .line_height(px(30.))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK))
+                    .child(i18n::t("Welcome")),
+            )
+            .child(
+                div()
+                    .mt(px(5.))
+                    .font_family(LATO)
+                    .text_size(px(12.5))
+                    .line_height(px(17.))
+                    .text_color(rgb(MUTED))
+                    .child(i18n::t("A lightweight, fast image viewer.")),
+            )
+            .child(div().h(px(18.)))
+            .child(Self::hints(palette))
+            .child(div().h(px(22.)))
+            .child(Self::open_button(palette, cx))
+            .into_any_element();
 
+        // The welcome window is always dark, so its title bar is too.
         crate::ui::title_bar::wrap(
             window,
-            div()
-                .id("welcome-window")
-                .size_full()
-                .flex()
-                .flex_col()
-                .bg(rgb(0x212121))
-                .text_color(rgb(0xFFFFFF))
-                .track_focus(&self.focus_handle)
-                .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
-                    if event.keystroke.key == "escape" {
-                        crate::ui::window::hide_window(window);
-                    }
-                }))
-                .px(px(30.))
-                .pt(px(22.))
-                .pb(px(24.))
-                .child(
-                    div()
-                        .font_family(LATO)
-                        .font_weight(gpui_kit::FontWeight::LIGHT)
-                        .text_size(px(70.))
-                        .text_color(rgb(0xFFFFFF))
-                        .child(i18n::t("Welcome")),
-                )
-                .child(div().h(px(6.)))
-                .child(
-                    div()
-                        .font_family(LATO)
-                        .text_size(px(12.5))
-                        .text_color(rgb(0x8A8A8F))
-                        .child(format!(
-                            "{} {}",
-                            crate::theme::APP_DISPLAY_NAME,
-                            crate::theme::APP_VERSION
-                        )),
-                )
-                .child(div().h(px(12.)))
-                .child(
-                    div()
-                        .font_family(LATO)
-                        .text_size(px(17.))
-                        .line_height(px(23.))
-                        .text_color(rgb(0xFFFFFF))
-                        .child(i18n::t("A lightweight, fast image viewer.")),
-                )
-                .child(div().h(px(18.)))
-                .child(list)
-                .into_any_element(),
-            // The welcome window is always dark, so its title bar is too.
+            content,
             i18n::t("Welcome"),
-            crate::theme::Palette::dark_for_window(window),
-            0x212121,
+            palette,
+            BACKGROUND,
             crate::ui::title_bar::DIALOG_CONTROLS,
         )
     }

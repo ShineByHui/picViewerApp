@@ -342,7 +342,10 @@ pub fn open_welcome_window(cx: &mut App) {
         defer_show(dialog.window, cx);
         return;
     }
-    let options = dialog_options("Welcome", 432., 310., cx);
+    // Taller than qView's 261 because the restyled page adds the identity row
+    // and a primary action, and because the hint rows wrap to two lines in a
+    // few translations.
+    let options = dialog_options("Welcome", 432., 360., cx);
     open_dialog(
         cx,
         |state| &mut state.ui.dialogs.welcome,

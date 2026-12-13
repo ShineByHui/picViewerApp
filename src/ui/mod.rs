@@ -1,3 +1,4 @@
+pub mod app_icon;
 pub mod error_text;
 pub mod format;
 pub mod menu;

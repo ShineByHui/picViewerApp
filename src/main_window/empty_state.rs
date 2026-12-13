@@ -11,19 +11,16 @@ use super::{
 };
 use crate::actions::{ClearRecents, Open, Settings};
 use crate::app_state;
-use crate::frame_bridge::gpu;
-use crate::image_document::{ColorSpaceMode, ImageDocument};
+use crate::image_document::ColorSpaceMode;
 use crate::theme::Palette;
 use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
+use crate::ui::app_icon::app_icon;
 use gpui_kit::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, RenderImage, Window, div, img, px,
-    rgb,
+    AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, Window, div, img, px, rgb,
 };
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Instant;
 
 // Sized against the guide window: the icon takes about a quarter of the width
@@ -99,39 +96,6 @@ impl EmptyStateController {
         self.key_mode = Some(mode);
         self.key_device = device;
     }
-}
-
-/// The bundled app icon, decoded and downscaled once per process and color
-/// mode. Goes through the same decode pipeline as any other image so the
-/// pixels land in the window's working space (Display P3 on macOS); uploading
-/// raw sRGB bytes into the P3-tagged layer would shift the icon's colours.
-fn app_icon(mode: ColorSpaceMode) -> Option<Arc<RenderImage>> {
-    thread_local! {
-        static ICON: RefCell<Option<(ColorSpaceMode, Arc<RenderImage>)>> = const { RefCell::new(None) };
-    }
-    ICON.with(|cell| {
-        if let Some((cached_mode, icon)) = cell.borrow().as_ref()
-            && *cached_mode == mode
-        {
-            return Some(icon.clone());
-        }
-        let document = ImageDocument::load_from_bytes(
-            Path::new("icon.png"),
-            include_bytes!("../../assets/icon.png"),
-            mode,
-        )
-        .ok()?;
-        let frame = document.first_render()?;
-        let resized = crate::resample::resize_frame_image(
-            &*frame,
-            256,
-            256,
-            crate::resample::Resample::Smooth,
-        )?;
-        let icon = gpu(&resized);
-        *cell.borrow_mut() = Some((mode, icon.clone()));
-        Some(icon)
-    })
 }
 
 /// One entry per folder: the most recently opened file of each folder, with

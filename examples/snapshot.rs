@@ -239,8 +239,8 @@ fn main() {
 
     // Dark welcome/about screens.
     let (welcome_handle, _) =
-        snapshot::open(&mut cx, 432., 392., |_, cx| cx.new(WelcomeDialog::new));
-    save(&mut cx, welcome_handle, "welcome.png", (432., 392.));
+        snapshot::open(&mut cx, 432., 360., |_, cx| cx.new(WelcomeDialog::new));
+    save(&mut cx, welcome_handle, "welcome.png", (432., 360.));
 
     let (about_handle, _) = snapshot::open(&mut cx, 380., 370., |_, cx| cx.new(AboutDialog::new));
     save(&mut cx, about_handle, "about.png", (380., 370.));

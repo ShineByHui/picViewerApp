@@ -137,6 +137,10 @@
   逻辑不变），底部「全部清空」「恢复默认」。
 - **其他窗口**：Welcome、About、Rename…、Open URL…、删除确认、Open With、
   Export Image、下载进度。对话框配色跟随系统亮/暗外观（Welcome/About 恒深色）。
+  Welcome 于 2026-12-13 有意重做，不再照搬 qView 排布：图标/版本标识行 + 24px 「欢迎」
+  + 三点要点卡片 + 底部主按钮「选择文件打开」（点击后关闭问候窗口并走 Open 动作，
+  由主窗口的打开对话框接管），窗口内容区 432×360；qView 是 56pt 标题 + 圆点列表、
+  347×261。文案仍沿用同一组词条，不新增翻译。
 - File Info：上游是独立对话框、7 项（Name / Type / Location / Size / Modified / Dimensions /
   Aspect Ratio，动画另加 Frames）；本项目按 Picview 属性面板做（2026-11-16 实机对照）：
   改为主窗口右侧常驻面板，信息按钮 / 菜单 / 快捷键第一次点击展开、再点收起，切图时实时刷新；
@@ -279,7 +283,8 @@
   「可选中但整个界面是英文」的选项；已保存的配置若还写着 `sl`，加载时由 schema 迁移
   归一成 System Language，否则下拉显示「System Language」而界面仍是英文；
   语言在 Apply/OK 后即时生效。
-- Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；视觉与排布对齐 qView。
+- Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；Settings/About 的视觉与排布对齐
+  qView，Welcome 是有意重做（见上文「其他窗口」）。
 - 右键菜单经 AccessKit 进入辅助功能树（VoiceOver 可读可激活），但不是原生 NSMenu；
   原生菜单栏可正常键盘/辅助功能访问。
 - macOS 窗口生命周期：隐藏全部主窗口后，点 Dock 图标 / 应用重激活会恢复上次活动的主窗口
