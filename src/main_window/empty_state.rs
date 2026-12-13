@@ -155,6 +155,16 @@ fn grouped_recents(recents: &[crate::settings::RecentFile]) -> Vec<crate::settin
     grouped
 }
 
+/// Top offset of the preferences slot on the guide page.
+///
+/// The slot keeps a fixed 8px margin below the page's top edge; `bar_overlay`
+/// is the height of the title / menu bars when they float over the page
+/// instead of taking layout space above it (macOS), and is zero when they are
+/// stacked above it (Windows, Linux) or not drawn at all.
+fn settings_slot_inset(bar_overlay: f32) -> f32 {
+    8. + bar_overlay
+}
+
 /// Tile size and visible count for the recent strip.
 ///
 /// The strip never scrolls and never resizes a tile: a clipped or shrunken tile
@@ -328,27 +338,42 @@ impl MainWindow {
                     )),
             );
 
-        // The page already starts below the self-drawn title bar and the
-        // in-window menu bar, so this offset is measured from the content
-        // area's top edge. It used to subtract the title/menu inset again,
-        // which pushed the button down into the page and left it floating
-        // beside the app icon instead of sitting in the corner.
-        let settings_slot =
-            div()
-                .absolute()
-                .top(px(8.))
-                .right(px(12.))
-                .child(crate::ui::widgets::button(
-                    cx,
-                    "empty-preferences",
-                    crate::i18n::t("Settings"),
-                    false,
-                    true,
-                    palette,
-                    |_, window, cx| {
-                        window.dispatch_action(Box::new(Settings), cx);
-                    },
-                ));
+        // Where the page's top edge sits depends on whether the bars are
+        // stacked above the content or floated over it, not on the platform
+        // name:
+        //
+        // - Windows and Linux lay the title bar and menu bar out as flex
+        //   siblings above the viewport, so the page already starts below them
+        //   and the slot is measured from the content area's top edge.
+        // - macOS keeps the native titlebar transparent and floats the
+        //   self-drawn bar over a full-bleed page, so the viewport starts at
+        //   the window's top edge. Without the inset the button sits inside
+        //   the floating bar (obscured by its tint and buttons).
+        //
+        // `glass_enabled` is the same condition `view.rs` uses to decide
+        // between stacking and overlaying, so the two layouts cannot drift
+        // apart; it also covers the hidden-titlebar and full-screen cases
+        // where no bar is drawn at all.
+        let bar_overlay = if crate::ui::title_bar::glass_enabled(window, settings.hide_titlebar) {
+            top_inset
+        } else {
+            0.
+        };
+        let settings_slot = div()
+            .absolute()
+            .top(px(settings_slot_inset(bar_overlay)))
+            .right(px(12.))
+            .child(crate::ui::widgets::button(
+                cx,
+                "empty-preferences",
+                crate::i18n::t("Settings"),
+                false,
+                true,
+                palette,
+                |_, window, cx| {
+                    window.dispatch_action(Box::new(Settings), cx);
+                },
+            ));
 
         let mut page = div()
             .relative()
@@ -482,6 +507,14 @@ mod tests {
         assert_eq!(grouped.len(), 2);
         assert_eq!(grouped[0].path, "/a/2.png");
         assert_eq!(grouped[1].path, "/b/1.png");
+    }
+
+    #[test]
+    fn preferences_slot_clears_a_floating_bar_only_when_one_is_drawn() {
+        // Stacked bars (Windows/Linux) already pushed the page down.
+        assert_eq!(settings_slot_inset(0.), 8.);
+        // macOS floats its 28px bar over the full-bleed page.
+        assert_eq!(settings_slot_inset(28.), 36.);
     }
 
     #[test]
