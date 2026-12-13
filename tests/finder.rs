@@ -9,7 +9,7 @@ use common::{init_app, temp_dir};
 
 use std::{path::PathBuf, time::Duration};
 
-use gpui::TestAppContext;
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use gpui_kit::{
     AppContext, Bounds, Entity, Point, WindowBounds, WindowHandle, WindowOptions, base::Root, px,
     size,
@@ -101,6 +101,111 @@ async fn finder_filters_by_name_and_jumps_to_the_match(cx: &mut TestAppContext) 
     cx.simulate_keystrokes(handle.into(), "enter");
     draw(cx, handle);
     assert!(!cx.update(|cx| view.read(cx).finder_open_for_test()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_path_ref() == Some(charlie.as_path()))
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn finder_arrow_keys_move_the_highlight_instead_of_stepping_the_folder(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("arrows");
+    let alpha = dir.join("alpha.png");
+    let bravo = dir.join("bravo.png");
+    let charlie = dir.join("charlie.png");
+    write_png(&alpha, [255, 0, 0, 255]);
+    write_png(&bravo, [0, 255, 0, 255]);
+    write_png(&charlie, [0, 0, 255, 255]);
+
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, alpha.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::FindFile);
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "a");
+    draw(cx, handle);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).finder_match_count_for_test()),
+        3,
+        "every file name contains \"a\""
+    );
+    assert_eq!(cx.update(|cx| view.read(cx).finder_selected_for_test()), 0);
+
+    // Up/Down are bound to file navigation. While the finder is open they must
+    // move its highlight and leave the photo alone.
+    cx.simulate_keystrokes(handle.into(), "down");
+    draw(cx, handle);
+    assert_eq!(cx.update(|cx| view.read(cx).finder_selected_for_test()), 1);
+    assert!(
+        cx.update(|cx| view.read(cx).image_path_ref() == Some(alpha.as_path())),
+        "Down must not navigate the folder while the finder is open"
+    );
+
+    cx.simulate_keystrokes(handle.into(), "down");
+    draw(cx, handle);
+    assert_eq!(cx.update(|cx| view.read(cx).finder_selected_for_test()), 2);
+
+    cx.simulate_keystrokes(handle.into(), "up");
+    draw(cx, handle);
+    assert_eq!(cx.update(|cx| view.read(cx).finder_selected_for_test()), 1);
+
+    // Enter still commits the highlighted row, here the second one.
+    cx.simulate_keystrokes(handle.into(), "enter");
+    draw(cx, handle);
+    assert!(!cx.update(|cx| view.read(cx).finder_open_for_test()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_path_ref() == Some(bravo.as_path()))
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn clicking_a_finder_row_opens_that_file(cx: &mut TestAppContext) {
+    let dir = temp_dir("click");
+    let alpha = dir.join("alpha.png");
+    let bravo = dir.join("bravo.png");
+    let charlie = dir.join("charlie.png");
+    write_png(&alpha, [255, 0, 0, 255]);
+    write_png(&bravo, [0, 255, 0, 255]);
+    write_png(&charlie, [0, 0, 255, 255]);
+
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, alpha.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::FindFile);
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "c h a r");
+    draw(cx, handle);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).finder_match_count_for_test()),
+        1
+    );
+
+    // A mouse user picks the row they can see instead of pressing Enter.
+    let point = cx
+        .update_window(handle.into(), |_, window, cx| {
+            view.read(cx).finder_row_center_for_test(0, window, cx)
+        })
+        .expect("the test window is alive")
+        .expect("the finder is open, so row 0 has a position");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.simulate_click(point, Modifiers::none());
+
+    draw(cx, handle);
+    assert!(
+        !cx.update(|cx| view.read(cx).finder_open_for_test()),
+        "clicking a row commits the finder like Enter does"
+    );
     wait_until(cx, |cx| {
         cx.update(|cx| view.read(cx).image_path_ref() == Some(charlie.as_path()))
     });

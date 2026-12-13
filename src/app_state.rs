@@ -243,6 +243,8 @@ pub fn init(cx: &mut App) {
     cx.set_global(AppState::new());
     // Popup menus are drawn inside the window; their navigation keys must win
     // over the viewer's action bindings, which resolve before key-down events.
+    // The finder runs even earlier: Up/Down are bound to file navigation, so
+    // the finder would otherwise step photos instead of its match list.
     cx.intercept_keystrokes(|event, window, cx| {
         let Some(root) = window.root::<gpui_kit::base::Root>().flatten() else {
             return;
@@ -256,7 +258,8 @@ pub fn init(cx: &mut App) {
             return;
         };
         let handled = view.update(cx, |main, cx| {
-            main.handle_menu_key(&event.keystroke, window, cx)
+            main.handle_finder_key(&event.keystroke, window, cx)
+                || main.handle_menu_key(&event.keystroke, window, cx)
         });
         if handled {
             cx.stop_propagation();

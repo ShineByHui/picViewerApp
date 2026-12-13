@@ -8,7 +8,7 @@ use super::{MainWindow, viewer_size};
 use crate::app_state;
 use crate::folder::Folder;
 use crate::image_document::ImageDocument;
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Pixels, Point, Window, px};
 
 impl MainWindow {
     /// Keep the snapshot harness from modifying the user's recent-files list.
@@ -54,6 +54,39 @@ impl MainWindow {
     #[doc(hidden)]
     pub fn finder_match_count_for_test(&self) -> usize {
         self.find.matches().len()
+    }
+
+    /// Index of the row the finder has highlighted.
+    #[doc(hidden)]
+    pub fn finder_selected_for_test(&self) -> usize {
+        self.find.selected()
+    }
+
+    /// Centre of the finder's `index`-th result row, in window coordinates.
+    ///
+    /// The panel is centred horizontally and rows stack at fixed heights, so
+    /// the point follows from the layout constants without measuring the
+    /// rendered tree. `None` while the overlay is closed.
+    #[doc(hidden)]
+    pub fn finder_row_center_for_test(
+        &self,
+        index: usize,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Point<Pixels>> {
+        if !self.find.is_open() {
+            return None;
+        }
+        let settings = app_state::state(cx).settings();
+        let top = super::find::panel_top(window, settings.hide_titlebar, settings.menu_bar_enabled);
+        let width = window.viewport_size().width.as_f32();
+        let left = (width - super::find::PANEL_WIDTH) / 2.;
+        let y = top
+            + super::find::INPUT_HEIGHT
+            + super::find::SEPARATOR_HEIGHT
+            + index as f32 * super::find::ROW_HEIGHT
+            + super::find::ROW_HEIGHT / 2.;
+        Some(Point::new(px(left + 40.), px(y)))
     }
 
     /// Current zoom scale, for the cross-window sync tests.

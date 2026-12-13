@@ -5,8 +5,8 @@
 //! state, the keyboard contract and the drawing.
 
 use gpui_kit::{
-    AnyElement, ClipboardEntry, Context, FocusHandle, KeyDownEvent, MouseDownEvent, Window, div,
-    px, rgb,
+    AnyElement, ClipboardEntry, Context, FocusHandle, Keystroke, MouseDownEvent, Window, div, px,
+    rgb,
 };
 
 use super::{
@@ -24,8 +24,23 @@ const MAX_RESULTS: usize = 8;
 const MATCH_BUDGET: usize = 64;
 /// Cap on the query so a pasted blob cannot stall matching.
 const MAX_QUERY_CHARS: usize = 120;
-const PANEL_WIDTH: f32 = 460.;
-const ROW_HEIGHT: f32 = 26.;
+/// Panel geometry. Shared with `test_api`, which derives click coordinates
+/// from the constants instead of measuring the rendered tree.
+pub(super) const PANEL_WIDTH: f32 = 460.;
+pub(super) const ROW_HEIGHT: f32 = 26.;
+/// Height of the query field above the result list.
+pub(super) const INPUT_HEIGHT: f32 = 38.;
+/// Gap between the top of the window content and the panel.
+const PANEL_MARGIN: f32 = 16.;
+/// Separator drawn between the query field and the rows.
+pub(super) const SEPARATOR_HEIGHT: f32 = 1.;
+
+/// Top edge of the finder panel, in window coordinates.
+pub(super) fn panel_top(window: &Window, hide_titlebar: bool, menu_bar_enabled: bool) -> f32 {
+    crate::ui::title_bar::main_inset(window, hide_titlebar)
+        + menu_bar::inset(menu_bar_enabled)
+        + PANEL_MARGIN
+}
 
 /// First row to draw so the selected row stays inside the visible window.
 ///
@@ -151,11 +166,10 @@ impl Finder {
         changed
     }
 
-    pub(super) fn key(&mut self, event: &KeyDownEvent, folder: Option<&Folder>) -> FindKey {
+    pub(super) fn key(&mut self, keystroke: &Keystroke, folder: Option<&Folder>) -> FindKey {
         if !self.open {
             return FindKey::Ignored;
         }
-        let keystroke = &event.keystroke;
         let command = keystroke.modifiers.platform;
         match keystroke.key.as_str() {
             "escape" => FindKey::Cancel,
@@ -215,10 +229,44 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn finder_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open the folder entry at `index` and dismiss the finder.
+    ///
+    /// Shared by Enter and by clicking a row, so both paths select, navigate
+    /// and hand the keyboard back to the viewer in exactly the same way.
+    fn commit_finder(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self
+            .session
+            .folder
+            .as_ref()
+            .and_then(|folder| folder.entries().get(index).cloned());
+        if let Some(path) = path {
+            if let Some(folder) = self.session.folder.as_mut() {
+                folder.select(&path);
+            }
+            self.stop_slideshow(cx);
+            self.open_path(path, false, cx);
+        }
+        self.find.close();
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Handle a keystroke while the finder is open.
+    ///
+    /// Called from the app-level keystroke interceptor rather than from a
+    /// key-down listener: keymap bindings resolve first, and Up/Down are bound
+    /// to file navigation, so using the binding path would step through the
+    /// folder instead of moving the highlighted match. Returns whether the key
+    /// belonged to the finder; `false` lets menus and global bindings proceed.
+    pub(crate) fn handle_finder_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let folder = self.session.folder.as_ref();
-        match self.find.key(event, folder) {
-            FindKey::Ignored => return,
+        match self.find.key(keystroke, folder) {
+            FindKey::Ignored => return false,
             FindKey::Edited => {}
             FindKey::Step(delta) => self.find.step(delta),
             FindKey::Paste => {
@@ -228,37 +276,19 @@ impl MainWindow {
             }
             FindKey::Commit => {
                 if let Some(index) = self.find.selected_entry() {
-                    let path = self
-                        .session
-                        .folder
-                        .as_ref()
-                        .and_then(|folder| folder.entries().get(index).cloned());
-                    if let Some(path) = path {
-                        if let Some(folder) = self.session.folder.as_mut() {
-                            folder.select(&path);
-                        }
-                        self.stop_slideshow(cx);
-                        self.open_path(path, false, cx);
-                    }
+                    self.commit_finder(index, window, cx);
+                } else {
+                    self.close_finder(window, cx);
                 }
-                self.find.close();
-                window.focus(&self.focus_handle, cx);
-                cx.notify();
-                cx.stop_propagation();
-                return;
+                return true;
             }
             FindKey::Cancel => {
-                self.find.close();
-                window.focus(&self.focus_handle, cx);
-                cx.notify();
-                cx.stop_propagation();
-                return;
+                self.close_finder(window, cx);
+                return true;
             }
         }
         cx.notify();
-        // Swallow the keystroke: while the field is open, letters belong to the
-        // query, not to the viewer's single-key shortcuts.
-        cx.stop_propagation();
+        true
     }
 
     pub(super) fn render_finder(
@@ -277,7 +307,7 @@ impl MainWindow {
 
         let input = {
             let mut row = div()
-                .h(px(38.))
+                .h(px(INPUT_HEIGHT))
                 .px(px(12.))
                 .flex()
                 .items_center()
@@ -330,6 +360,8 @@ impl MainWindow {
             // row is always among the visible ones.
             let selected = self.find.selected();
             let first = window_start(selected);
+            let highlight = gpui_kit::rgba((palette.accent << 8) | 0x33);
+            let hover = gpui_kit::rgba((palette.accent << 8) | 0x1F);
             for (row, &index) in self
                 .find
                 .matches()
@@ -357,10 +389,24 @@ impl MainWindow {
                     .items_center()
                     .gap(px(8.))
                     .text_size(px(12.))
-                    .text_color(rgb(palette.text));
+                    .text_color(rgb(palette.text))
+                    .cursor_pointer();
                 if row == selected {
-                    item = item.bg(gpui_kit::rgba((palette.accent << 8) | 0x33));
+                    item = item.bg(highlight);
+                } else {
+                    item = item.hover(move |style| style.bg(hover));
                 }
+                // Rows are also buttons: the finder is a picker, and a mouse
+                // user must be able to click the row they can see. Without this
+                // the panel swallowed the click (to keep the overlay from
+                // dismissing) and nothing was ever selected.
+                item = item.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.commit_finder(index, window, cx);
+                    }),
+                );
                 list = list.child(
                     item.child(div().flex_1().overflow_hidden().child(name))
                         .child(div().text_color(rgb(palette.secondary_text)).child(format!(
@@ -382,9 +428,6 @@ impl MainWindow {
             .overflow_hidden()
             .shadow_lg()
             .track_focus(&focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.finder_key(event, window, cx);
-            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _: &MouseDownEvent, _, cx| {
@@ -395,13 +438,11 @@ impl MainWindow {
             .child(input);
         if let Some(body) = body {
             panel = panel
-                .child(div().h(px(1.)).bg(rgb(palette.separator)))
+                .child(div().h(px(SEPARATOR_HEIGHT)).bg(rgb(palette.separator)))
                 .child(body);
         }
 
-        let top = crate::ui::title_bar::main_inset(window, settings.hide_titlebar)
-            + menu_bar::inset(settings.menu_bar_enabled)
-            + 16.;
+        let top = panel_top(window, settings.hide_titlebar, settings.menu_bar_enabled);
 
         Some(
             div()
