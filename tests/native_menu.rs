@@ -31,17 +31,19 @@ fn item<'a>(menu: &'a Menu, label: &str) -> &'a MenuItem {
     let name = i18n::t(label);
     menu.items
         .iter()
-        .find_map(|item| match item {
+        .find(|item| match item {
             MenuItem::Action {
                 name: item_name, ..
-            } if *item_name == name => Some(item),
-            MenuItem::Submenu(sub) => sub.items.iter().find_map(|item| match item {
-                MenuItem::Action {
-                    name: item_name, ..
-                } if *item_name == name => Some(item),
-                _ => None,
+            } if *item_name == name => true,
+            MenuItem::Submenu(sub) => sub.items.iter().any(|item| {
+                matches!(
+                    item,
+                    MenuItem::Action {
+                        name: item_name, ..
+                    } if *item_name == name
+                )
             }),
-            _ => None,
+            _ => false,
         })
         .unwrap_or_else(|| panic!("no {label} item in {}", menu.name))
 }

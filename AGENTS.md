@@ -17,7 +17,8 @@
 
 - **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView)（Qt 图片查看器）的
   界面与交互，基线是上游 `main` 分支而不是某个旧版本。
-- **技术栈**：Rust 2024；`gpui-kit` 0.13.0（底层 `gpui-pre =0.3.16`，**精确锁定**；需要 stable ≥ 1.100）；
+- **技术栈**：Rust 2024；`gpui-kit` 1.0.0（其 `gpui-pre` feature 自 1.0 起指向官方
+  `gpui =0.3.0` / `gpui_platform =0.3.0`，**精确锁定**；需要 stable ≥ 1.100）；
   `image` 0.25 + `moxcms` + `usvg` + JXL/HEIF/AVIF 解码。
 
 **规模**（2026-12-06 实测）：
@@ -34,9 +35,8 @@
 
 - **平台**：macOS 是参考实现（原生菜单栏、窗口隐藏代替销毁）；Windows 真机走查已完成
   （2026-11-10）；Linux **Wayland 与 X11 两种会话都支持**——后端由本项目自己的 `x11`
-  feature 打开（同时转发 `gpui-pre-platform/x11` 与 `/wayland`，0.3.16 起两者是独立 feature，
-  漏掉 wayland 会丢原生 Wayland；不是 `gpui-kit/x11`，那个会拉镜像上没有的
-  `gpui-fast-platform`）。两种会话
+  feature 打开（同时转发 `gpui_platform/x11` 与 `/wayland`；两者是独立 feature，
+  漏掉 wayland 会丢原生 Wayland；不直接用 `gpui-kit/x11`，它只转发 x11）。两种会话
   都自绘标题栏（X11 也请求客户端装饰，否则 pin/幻灯片按钮会被系统标题栏吞掉）。两者都
   没有（纯 ssh）时落 headless：进程活着、没窗口、不报错。
 - **界面语言**：源码写英文，运行时经 `crate::i18n::t()` 查表；默认简体中文。
@@ -67,7 +67,7 @@ cargo build --release --offline
 
 - 依赖走本地镜像，**一律带 `--offline`**，否则可能长时间卡在索引更新。
 - 无头截图 `cargo run --offline --example snapshot --features snapshot` 只在 macOS/Linux 可用
-  （Windows 的 `gpui-pre-platform` 没有 headless renderer），输出在 `target/screenshots/`（不入库）。
+  （Windows 的 `gpui_platform` 没有 headless renderer），输出在 `target/screenshots/`（不入库）。
 
 ## 3. 代码地图
 
@@ -111,8 +111,8 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
    在 UI 层分平台；新能力扩展 `Platform` trait 并补三平台实现。
 4. **macOS 不得销毁 NSWindow**：macOS 27 + AppKit 有 `_NSTouchBarFinderObservation` KVO 崩溃，
    关闭窗口一律走 `src/ui/window.rs` 的 hide/show，不要改成 `remove_window()`/`drop`。
-5. **依赖版本慎动**：`gpui-pre` 系列 `=0.3.16` 精确锁定（无头渲染与测试 harness 依赖它）；
-   升级或新增依赖前先问用户，并跑完整 check/test。
+5. **依赖版本慎动**：`gpui-kit` 1.x 与官方 `gpui` / `gpui_platform` `=0.3.0` 精确锁定
+   （无头渲染与测试 harness 依赖版本对齐）；升级或新增依赖前先问用户，并跑完整 check/test。
 6. **保持 GPLv3 与上游致谢**：LICENSE、`THIRD_PARTY_NOTICES.md`、README 的 qView 归属不要删。
    About 页按既定决定只做产品介绍，不放 qView 文案与链接。
 7. **不要修改本地 qView 参考仓库**（它有独立 `.git`），也不要把 C++ 代码直接翻译进来。
@@ -195,7 +195,7 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 - **不要在编译中重复触发构建**：会抢 `target\debug\.cargo-build-lock`，后一个直接报「拒绝访问」。
 - **不要中途打断构建**：损坏的增量缓存会让 MSVC 报 `LNK2001 anon.llvm...`；
   处理办法是删掉 `target/debug/incremental/picviewer-*` 后重编。
-- `cargo test` 会启用 `gpui-pre/test-support`，与 `cargo run` 是两套产物，来回切换各自重编。
+- `cargo test` 会启用 `gpui/test-support`，与 `cargo run` 是两套产物，来回切换各自重编。
 - **`error deleting lock file ... .lock: 拒绝访问 (os error 5)` 是杀毒软件句柄竞争，不是代码问题**：
   rustc 删除增量会话锁失败会计为 1 条 warning，控制台出现「generated 1 warning」而无 lint 正文。
   把 `target/` 加入安全软件白名单即可；或设 `CARGO_INCREMENTAL=0`（代价是全量重编）。

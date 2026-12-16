@@ -29,10 +29,9 @@ cargo run --offline -- --about
 
 - macOS、Windows：完整支持。
 - Linux：Wayland 与 X11 两种会话都支持，一份构建覆盖两者。后端由本项目自己的 `x11`
-  feature 打开（同时转发 `gpui-pre-platform/x11` 与 `gpui-pre-platform/wayland`；0.3.16 起
-  两者是独立 feature，只开 x11 会丢掉原生 Wayland），**不要**改成 `gpui-kit/x11`——后者还会
-  拉 `gpui-fast-platform`，镜像上没有这个包，打开会解析失败。
-- gpui-kit 0.13 / gpui-pre 0.3.16 的迁移要点：`open_window` 返回 `Task`，窗口登记与显示都在
+  feature 打开（同时转发 `gpui_platform/x11` 与 `gpui_platform/wayland`；
+  两者是独立 feature，只开 x11 会丢掉原生 Wayland），不直接用 `gpui-kit/x11`（它只转发 x11）。
+- gpui-kit 0.13 起的迁移要点：`open_window` 返回 `Task`，窗口登记与显示都在
   任务里完成（`src/windows/dialogs.rs`、`main_windows.rs`）；测试读对话框槽位前要
   `run_until_parked()`；同一 tick 的重复请求靠 `DialogSlot::pending` /
   `WindowRegistry::main_opening` 占位合并，避免开出两个窗口；Windows 默认编入 D3D11 后端。GPUI 的后端选择是纯环境判定：
@@ -223,4 +222,7 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
   `libxkbcommon-x11`、`libvulkan`、`pkg-config`。
 - workflow 已提交，但尚未在真实 runner 上跑过。
-- 依赖检查：`deny.toml` + CI 的 `cargo-deny` / `cargo-audit`；工具链由 `rust-toolchain.toml` 固定到 stable（≥ 1.100：gpui-pre 0.3.16 的宏用到 1.100 稳定的 `str::trim_prefix`）。
+- 依赖检查：`deny.toml` + CI 的 `cargo-deny` / `cargo-audit`；工具链由 `rust-toolchain.toml` 固定到 stable（≥ 1.100：GPUI 宏 crate `gpui-pre-macros` 0.3.16 用到 1.100 稳定的 `str::trim_prefix`）。
+- gpui-kit 1.0.0 起 `gpui-pre` feature 名保留，但底层从 `gpui-pre =0.3.16` 切到官方
+  `gpui =0.3.0` / `gpui_platform =0.3.0`。本项目只用了 `gpui_kit` 重导出与测试 harness，
+  源码无需改动，只需同步 `Cargo.toml` 的依赖与 feature 转发（`Cargo.lock` 一并更新）。

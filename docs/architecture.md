@@ -413,5 +413,5 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
    会嵌套 AppKit 事件循环并重入 GPUI 的 `App` RefCell（`RefCell already borrowed` → abort）。
 10. release 构建 strip 符号且 `panic = "abort"`：崩溃没有 Rust backtrace；排查问题用 debug 构建。
 11. 宽色域依赖 GPUI 把 `CAMetalLayer` 作为窗口 backing layer（`view.layer`）。升级
-    `gpui-kit` / `gpui-pre` 后要确认 `ensure_working_color_space` 仍能取到该 layer，并用 sRGB
+    `gpui-kit` / `gpui` 后要确认 `ensure_working_color_space` 仍能取到该 layer，并用 sRGB
     与 P3 两张色块图重新对比 qView。
