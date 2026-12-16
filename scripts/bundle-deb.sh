@@ -87,7 +87,7 @@ Depends: $SHLIBS
 Recommends: xdg-utils, zenity | kdialog
 Section: graphics
 Priority: optional
-Homepage: https://gitee.com/1099764422/picViewerApp
+Homepage: https://github.com/ShineByHui/picViewerApp
 Description: fast image viewer built with Rust and GPUI
  A qView-style image viewer with static and animated images, SVG, HEIC, AVIF,
  JPEG XL and JP2 support, folder navigation, slideshow and image export.
@@ -96,7 +96,7 @@ CONTROL
 cat > "$STAGE/usr/share/doc/$PKG/copyright" <<COPYRIGHT
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: picViewerApp
-Source: https://gitee.com/1099764422/picViewerApp
+Source: https://github.com/ShineByHui/picViewerApp
 
 Files: *
 Copyright: 2026 picViewerApp contributors

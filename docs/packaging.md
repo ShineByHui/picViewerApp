@@ -88,3 +88,28 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
   `./scripts/make-icon.sh`（macOS/Linux，需要 rsvg-convert / Inkscape / ImageMagick / sips 之一）
   或 `.\scripts\make-icon.ps1`（Windows，需要 Inkscape 或 ImageMagick），
   重新生成 `icon.png`、多尺寸 `icon.ico` 和 `AppIcon.icns`。
+
+## GitHub Release 自动打包（CD）
+
+`.github/workflows/release.yml` 在推送 `v<version>` 标签时自动出包并发布 Release，
+标签必须与 `Cargo.toml` 的 `version` 完全一致（`verify` job 会拒绝不一致的标签）：
+
+```bash
+git tag v7.2.114
+git push origin v7.2.114
+```
+
+- `package` 三平台并行，先 `cargo fetch --locked` 再运行现有打包脚本（脚本内部仍是 `--offline`）：
+  - macOS：`./scripts/bundle-dmg.sh` → `picViewerApp-<version>-macos.dmg`（ad-hoc 签名）
+  - Linux：`./scripts/bundle-linux.sh` + `./scripts/bundle-deb.sh` →
+    `picViewerApp-<version>-linux-<arch>.tar.gz`、`picviewerapp_<version>-1_<arch>.deb`
+  - Windows：`.\scripts\bundle-windows.ps1` + `.\scripts\bundle-windows-installer.ps1 -SkipBuild`
+    → `picViewerApp-<version>-windows-x86_64.zip`、`picViewerApp-<version>-win64.exe`
+    （runner 用 `choco install innosetup` 安装 ISCC）
+- `publish` 汇总全部产物到 `release/`，生成 `SHA256SUMS.txt`，用
+  `gh release create --generate-notes` 创建 Release；同名 Release 已存在时改为
+  `gh release upload --clobber`。标签带 `-`（如 `v7.3.0-beta.1`）自动标记为 prerelease。
+- 手动触发 `Release` workflow（`workflow_dispatch`）只打包并上传 workflow artifact
+  （保留 14 天），不创建 Release，适合验证打包链路。
+- 仍未做代码签名/公证：macOS 为 ad-hoc 签名，Windows 未签名（SmartScreen 会提示未知发布者）。
+  将来配置签名证书时，再加 secrets 与对应的 `codesign` / `notarize` / `signtool` 步骤。

@@ -41,10 +41,12 @@
   没有（纯 ssh）时落 headless：进程活着、没窗口、不报错。
 - **界面语言**：源码写英文，运行时经 `crate::i18n::t()` 查表；默认简体中文。
 
-> **当前阶段（2026-12）**：只做功能与体验，不排期 CI、自动发布与签名/公证。
-> `.github/workflows/` 仅作将来参考，不要求首跑；不要主动新增 Gitee Go / GitHub Actions /
-> self-hosted runner，除非用户明确要求。Windows 的 Inno Setup 脚本
-> （`scripts/picViewerApp.iss`）已落地，只在本机手动跑。
+> **当前阶段（2026-12）**：CI/CD 已落地。`.github/workflows/ci.yml` 与 `check-cross.yml`
+> 在 push `main` / PR 上跑检查，`release.yml` 在推送 `v<version>` 标签（必须与 `Cargo.toml`
+> 版本一致）时构建三平台产物并发布 GitHub Release（`workflow_dispatch` 只打包验证）。
+> 仍不做代码签名与公证（无证书）；不要主动新增 Gitee Go / self-hosted runner，
+> 除非用户明确要求。Windows 的 Inno Setup 安装包在 CD 中通过 `choco install innosetup`
+> 提供 ISCC，本机打包方式不变。
 
 ## 2. 开工命令
 
@@ -165,7 +167,8 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 - **门禁分层**：`./scripts/check-fast.sh` 跑 fmt + `cargo check --all-targets`（增量约 1 秒）；
   `./scripts/check.sh` 跑完整门禁（fmt / clippy `-D warnings` / snapshot / 全量测试）。
   `./scripts/install-hooks.sh` 装成 pre-push：**每次 push 跑快速门禁**，完整门禁只在 patch 号
-  能被 20 整除的版本（7.2.20、7.2.40…）追加。CI 不排期，发版前手动跑一轮完整门禁。
+  能被 20 整除的版本（7.2.20、7.2.40…）追加。GitHub CI 已在 push/PR 自动跑检查；
+  发版仍建议先跑一轮完整门禁，CD 触发方式见 docs/packaging.md。
 - **测试文件的平台限制**见 `docs/development.md`「测试与 CI」。写 GPUI 窗口测试
   （`tests/ui.rs` 模式）需要 `init` + `register_global_actions` + `rebind_keys`，并用
   `PICVIEWER_CONFIG_DIR` 指到临时目录；`tests/single_instance.rs` 仅 Unix，
@@ -186,7 +189,8 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
   `.git/COMMIT_MSG_CN.txt` 再 `git commit -F`，提交后删除。
 - 一个提交只做一件事；行为变更同步更新 `docs/qview-parity.md` 的「已知差异 / 工程债」。
   变更历史由 `git log` 记录，不另维护清单。
-- 远端是 Gitee：`origin` = `https://gitee.com/1099764422/picViewerApp.git`，主分支 `main`。
+- 远端目前是 Gitee：`origin` = `https://gitee.com/1099764422/picViewerApp.git`，主分支 `main`。
+  GitHub 仓库为 `https://github.com/ShineByHui/picViewerApp`；CI/CD 工作流跑在 GitHub Actions 上。
 
 ## 8. 已知工程坑（Windows 开发机尤其明显）
 

@@ -1,0 +1,158 @@
+name: Release
+
+# Tag-driven CD: pushing a tag `v<version>` (matching Cargo.toml) packages all
+# three platforms and publishes one GitHub Release with every artifact plus
+# SHA-256 checksums. `workflow_dispatch` runs the same packaging jobs for
+# verification without creating a release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag matches Cargo.toml
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version v$version"
+            exit 1
+          fi
+          echo "Releasing v$version"
+
+  package:
+    name: Package (${{ matrix.platform }})
+    needs: verify
+    # workflow_dispatch has no verify job result to wait for; always run.
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            os: macos-latest
+          - platform: linux
+            os: ubuntu-latest
+          - platform: windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The packaging scripts call `cargo build --offline` for the local mirror
+      # workflow; fetching first makes the cache complete for offline builds.
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            dpkg-dev \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libgl1-mesa-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libvulkan-dev \
+            pkg-config
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build macOS DMG
+        if: runner.os == 'macOS'
+        run: ./scripts/bundle-dmg.sh
+
+      - name: Build Linux tarball and deb
+        if: runner.os == 'Linux'
+        run: |
+          ./scripts/bundle-linux.sh
+          ./scripts/bundle-deb.sh
+
+      - name: Build Windows portable bundle and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/bundle-windows.ps1
+          ./scripts/bundle-windows-installer.ps1 -SkipBuild
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/picViewerApp-*-macos.dmg
+            dist/picViewerApp-*-linux-*.tar.gz
+            dist/picviewerapp_*_*.deb
+            dist/picViewerApp-*-windows-*.zip
+            dist/picViewerApp-*-win64.exe
+
+  publish:
+    name: Publish GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: release
+          merge-multiple: true
+
+      - name: Write checksums
+        run: |
+          cd release
+          rm -f SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          prerelease=""
+          case "$tag" in
+            *-*) prerelease="--prerelease" ;;
+          esac
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" --clobber release/*
+          else
+            gh release create "$tag" --title "picViewerApp $tag" \
+              --generate-notes $prerelease release/*
+          fi

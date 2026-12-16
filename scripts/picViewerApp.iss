@@ -17,7 +17,7 @@
 #define MyAppName "picViewerApp"
 #define MyAppDisplayName "PicViewerApp"
 #define MyAppPublisher "picViewerApp contributors"
-#define MyAppURL "https://gitee.com/1099764422/picViewerApp"
+#define MyAppURL "https://github.com/ShineByHui/picViewerApp"
 #define MyAppExeName "picViewerApp.exe"
 #define MyAppProgId "picViewerApp.1"
 #define MyAppYear "2026"

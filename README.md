@@ -35,6 +35,7 @@ cargo build --release --offline           # 发布构建
 
 `./scripts/bundle.sh` 按系统自动分派，一条命令出三平台产物，**不需要证书**；
 macOS 另有 dmg、Windows 另有 Inno Setup 安装包、Linux 另有 deb。详见 [docs/packaging.md](docs/packaging.md)。
+推送 `v<版本>` 标签后由 GitHub Actions 自动打包三平台产物并发布 GitHub Release。
 
 ## 文档
 

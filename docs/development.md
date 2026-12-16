@@ -164,10 +164,14 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 ./scripts/install-hooks.sh     # 可选：装成 pre-push（每次跑 check-fast，每 20 个版本追加 check.sh）
 ```
 
-- CI 不排期，`scripts/check.sh` 就是完整的提交前门禁：fmt 必须干净、clippy 用
-  `-D warnings`、snapshot feature 能编译、全量测试通过。它太慢，不适合每次推送，
-  所以 pre-push 钩子分层：**每次推送先跑 `check-fast.sh`**（格式 + 全 target 编译检查），
-  完整门禁只在 patch 号能被 20 整除的版本（7.2.20、7.2.40…）追加运行。
+- 本地完整门禁 `scripts/check.sh`：fmt 必须干净、clippy 用 `-D warnings`、
+  snapshot feature 能编译、全量测试通过。它太慢，不适合每次推送，所以 pre-push 钩子分层：
+  **每次推送先跑 `check-fast.sh`**（格式 + 全 target 编译检查），完整门禁只在 patch 号能被
+  20 整除的版本（7.2.20、7.2.40…）追加运行。
+- GitHub Actions：`.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt
+  （含 `--no-default-features` 与 snapshot feature 编译检查）和依赖审计；
+  `check-cross.yml` 验证 `crates/core/src/platform` 的三目标；`release.yml` 负责 CD
+  （见下节与 [packaging.md](packaging.md)）。
 
 - `examples/snapshot.rs` 带 `#![cfg(feature = "snapshot")]`，不开 feature 时不参与编译，
   普通 `--all-targets` 抓不到它对对话框/公开 API 签名的落伍；改签名后跑上面最后一条。
@@ -218,10 +222,18 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   `srgb_and_display_p3_round_trip`：sRGB 纯红转 P3 得到 (234, 51, 35)，再转回误差 ≤2；
   无头渲染走 `use_srgb_working_space()`，不做 P3 转换。
 - `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
-  `check-cross.yml` 额外验证 `crates/core/src/platform` 的三目标编译。
-  Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11-xcb`、
-  `libxkbcommon-x11`、`libvulkan`、`pkg-config`。
-- workflow 已提交，但尚未在真实 runner 上跑过。
+  `check-cross.yml` 额外验证 `crates/core/src/platform` 的三目标编译；
+  `release.yml` 在 `v*` 标签或手动触发时打包三平台并发布 GitHub Release。
+  Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11`、`libx11-xcb`、
+  `libxcb1`、`libxcb-shape0`、`libxcb-xfixes0`、`libxkbcommon`、`libxkbcommon-x11`、
+  `libvulkan`、`libgl1-mesa`、`pkg-config`（deb 另需 `dpkg-dev`）。
+- workflow 配置已补齐，但尚未在真实 GitHub runner 上跑过；首次推送后确认各 job 与 CD 产物。
+- CD：`git tag v<Cargo.toml 版本>` 后推送标签即可。`release.yml` 先校验 tag 与 `Cargo.toml`
+  版本一致，再并行打包（macOS DMG、Linux tar.gz + deb、Windows 便携 zip + Inno 安装包），
+  最后生成 `SHA256SUMS.txt` 并创建/更新 GitHub Release；tag 含 `-` 自动标 prerelease，
+  `workflow_dispatch` 只跑打包、不建 Release。三平台产物均未做代码签名/公证。
+  打包脚本内部仍是 `cargo build --release --offline`，因此 workflow 先执行
+  `cargo fetch --locked` 把依赖预取到 runner 的 Cargo 缓存。
 - 依赖检查：`deny.toml` + CI 的 `cargo-deny` / `cargo-audit`；工具链由 `rust-toolchain.toml` 固定到 stable（≥ 1.100：GPUI 宏 crate `gpui-pre-macros` 0.3.16 用到 1.100 稳定的 `str::trim_prefix`）。
 - gpui-kit 1.0.0 起 `gpui-pre` feature 名保留，但底层从 `gpui-pre =0.3.16` 切到官方
   `gpui =0.3.0` / `gpui_platform =0.3.0`。本项目只用了 `gpui_kit` 重导出与测试 harness，
