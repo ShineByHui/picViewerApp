@@ -361,7 +361,7 @@ pub fn open_about_window(cx: &mut App) {
         defer_show(dialog.window, cx);
         return;
     }
-    let options = dialog_options("About", 380., 320., cx);
+    let options = dialog_options("About", 420., 352., cx);
     open_dialog(
         cx,
         |state| &mut state.ui.dialogs.about,
