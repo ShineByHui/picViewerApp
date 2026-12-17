@@ -49,8 +49,9 @@ macOS 另有 dmg、Windows 另有 Inno Setup 安装包、Linux 另有 deb。详�
 
 ## 状态
 
-功能与体验收尾阶段（2026-11），CI 与自动发布暂不排期。Windows 真机走查已完成（2026-11-10），
-Linux 验证与体验收尾仍在补；具体待办见 [docs/qview-parity.md](docs/qview-parity.md) 的「工程债与待办」。
+CI/CD 已落地（push/PR 跑三平台检查，`v<版本>` 标签自动打包三平台产物并发布 GitHub Release）。
+Windows 真机走查已完成（2026-11-10），Linux 自动化测试与打包已补齐，真实桌面体验走查仍在收尾；
+具体待办见 [docs/qview-parity.md](docs/qview-parity.md) 的「工程债与待办」。
 
 ## 致谢与许可
 

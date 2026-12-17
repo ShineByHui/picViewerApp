@@ -169,7 +169,7 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   **每次推送先跑 `check-fast.sh`**（格式 + 全 target 编译检查），完整门禁只在 patch 号能被
   20 整除的版本（7.2.20、7.2.40…）追加运行。
 - GitHub Actions：`.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt
-  （含 `--no-default-features` 与 snapshot feature 编译检查）和依赖审计；
+  （含 `--no-default-features`、snapshot feature 编译检查，以及 macOS/Linux 的无头截图冒烟）和依赖审计；
   `check-cross.yml` 验证 `crates/core/src/platform` 的三目标；`release.yml` 负责 CD
   （见下节与 [packaging.md](packaging.md)）。
 
@@ -189,7 +189,8 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   `display_texture_size` / `prescaled_install_count` 观察器）、损坏缩略图不逐帧重试
   （`sidebar_thumbnail_attempts` / `sidebar_thumbnail_failures` 观察器）、键盘导航和
   Reload 强制重扫（目录 mtime 不变时仍刷新列表）。Reload 用例限 Unix：std 在 Windows
-  上无法打开目录句柄设置时间戳。测试用例会设置进程级环境变量（`PICVIEWER_CONFIG_DIR`），
+  上无法打开目录句柄设置时间戳；在禁止 `utimensat` 的沙箱里，该用例与缩略图 TTL 用例
+  会跳过而不是报错（普通桌面与 CI 会实际执行）。测试用例会设置进程级环境变量（`PICVIEWER_CONFIG_DIR`），
   因此 `tests/common::init_app` 返回一把进程级互斥锁，调用方必须写成
   `let _serial = init_app(cx, &dir);` 并持有到测试结束；其余单测（400+ 个）默认并行跑。
   改动测试脚手架时不要丢掉这个守卫。
@@ -226,12 +227,13 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   逻辑测试，**色块/截图对比尚未复测**（误差数值不再有实测依据）。数学层面有平台无关的
   `srgb_and_display_p3_round_trip`：sRGB 纯红转 P3 得到 (234, 51, 35)，再转回误差 ≤2；
   无头渲染走 `use_srgb_working_space()`，不做 P3 转换。
-- `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt；
+- `.github/workflows/ci.yml` 在 macOS/Ubuntu/Windows 跑 build/test/clippy/fmt，
+  macOS/Linux 还跑无头截图冒烟（Linux 依赖 `mesa-vulkan-drivers` 的软件 Vulkan，无需显示器）；
   `check-cross.yml` 额外验证 `crates/core/src/platform` 的三目标编译；
   `release.yml` 在 `v*` 标签或手动触发时打包三平台并发布 GitHub Release。
   Linux 需要 `libfontconfig`、`libfreetype`、`libwayland`、`libx11`、`libx11-xcb`、
   `libxcb1`、`libxcb-shape0`、`libxcb-xfixes0`、`libxkbcommon`、`libxkbcommon-x11`、
-  `libvulkan`、`libgl1-mesa`、`pkg-config`（deb 另需 `dpkg-dev`）。
+  `libvulkan`、`libgl1-mesa`、`mesa-vulkan-drivers`、`pkg-config`（deb 另需 `dpkg-dev`）。
 - workflow 配置已补齐，但尚未在真实 GitHub runner 上跑过；首次推送后确认各 job 与 CD 产物。
 - CD：`git tag v<Cargo.toml 版本>` 后推送标签即可。`release.yml` 先校验 tag 与 `Cargo.toml`
   版本一致，再并行打包（macOS DMG、Linux tar.gz + deb、Windows 便携 zip + Inno 安装包），

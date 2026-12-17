@@ -353,7 +353,7 @@
 | 项目 | 状态 |
 | --- | --- |
 | i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（466 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护），旧配置里的 `sl` 由 schema 迁移归一。扫描器同时识别跨行的 `t(\n"…")` 调用 |
-| CI 首跑 | 暂缓：当前阶段只做功能，不做 CI/自动发布 |
+| CI/CD | 已落地：`ci.yml` 与 `check-cross.yml` 在 push `main` / PR 上跑检查，`release.yml` 在 `v<version>` 标签构建三平台产物并发布 GitHub Release（`workflow_dispatch` 仅打包验证）；不做签名/公证 |
 | 缓存 | 解码邻图缓存由所有窗口共享（按预加载窗口的模式预算 + 32 条上限裁剪），另有 2 GiB 全局上限；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；缩略图（侧边栏、引导页最近文件）按磁贴预算解码，不再整图解码；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 的主图仍全图（后三者无缩放 API），受上限约束 |
 | 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见 [development.md](development.md) 的 bench 数据） |
@@ -365,13 +365,13 @@
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
 | 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；原生崩溃交给系统转储（macOS `~/Library/Logs/DiagnosticReports` 的 `.ips`、Windows `%LOCALAPPDATA%\CrashDumps` 的 `.dmp`），Help → Open Crash Reports 直接打开该目录，目录不存在时提示「没有找到崩溃报告」；不自研 minidump（离线依赖没有对应 crate，信号处理器内取回溯也不可靠） |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/decode` 覆盖各解码路径，`fuzz/README.md` 有长跑命令；fuzz 长跑未纳入 CI，需要手动跑，建议发版前跑一轮 |
-| 自动发布 | 暂缓：签名/公证与自动发布流程尚未排期；安装包脚本（Inno Setup/dmg/deb）已落地，仅本机手动运行 |
+| 自动发布 | GitHub Release 自动发布已落地（`release.yml`，见 [packaging.md](packaging.md)）；仍不做代码签名/公证，Gitee 侧不新增 Gitee Go / self-hosted runner |
 | Linux 打包 | 只提供 deb（`bundle-deb.sh`）；**rpm 不做**（没有真机验证条件，2026-12-06 定案） |
 
-当前阶段（2026-11）**只做功能与体验**，CI 与自动发布不在排期：
+当前阶段（2026-12）**CI/CD 已落地**，剩余工作集中在收尾与真机验证：
 
 1. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
    JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），缩略图按磁贴预算解码，
    其余格式接受全图峰值。
 2. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 真实桌面回收站、窗口内菜单栏、Settings 可见项与暗色主题。
-3. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、msi、签名/公证与自动发布。
+3. **暂缓/不做**：msi、签名/公证、rpm、更新检查；不新增 Gitee Go / self-hosted runner。

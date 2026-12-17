@@ -48,6 +48,7 @@ jobs:
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
             libvulkan-dev \
+            mesa-vulkan-drivers \
             pkg-config
 
       - name: Build
@@ -61,10 +62,10 @@ jobs:
       - name: Check snapshot feature
         run: cargo check --locked --features snapshot --all-targets
 
-      # The headless renderer exists on macOS/Linux; keep the smoke check on
-      # macOS so the Linux job does not depend on a software Vulkan driver.
+      # The headless renderer exists on macOS/Linux; Linux uses the software
+      # Vulkan driver (mesa-vulkan-drivers / lavapipe) and needs no display.
       - name: Headless snapshot smoke test
-        if: runner.os == 'macOS'
+        if: runner.os != 'Windows'
         run: cargo run --locked --example snapshot --features snapshot -- --check
 
       - name: Test without SIMD resampling

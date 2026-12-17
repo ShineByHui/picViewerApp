@@ -95,8 +95,8 @@ release profile 使用 `lto = "thin"`、`codegen-units = 1`，并 `strip = "symb
 标签必须与 `Cargo.toml` 的 `version` 完全一致（`verify` job 会拒绝不一致的标签）：
 
 ```bash
-git tag v7.2.114
-git push origin v7.2.114
+git tag v7.2.115
+git push origin v7.2.115
 ```
 
 - `package` 三平台并行，先 `cargo fetch --locked` 再运行现有打包脚本（脚本内部仍是 `--offline`）：

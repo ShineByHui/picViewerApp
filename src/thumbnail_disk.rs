@@ -331,6 +331,21 @@ mod tests {
         RenderImage::new(vec![Frame::new(RgbaImage::from_raw(2, 2, pixels).unwrap())])
     }
 
+    /// Backdate a cache file. Returns `false` when the environment forbids
+    /// `utimensat` (some sandboxes return EPERM), so the caller can skip the
+    /// timestamp-dependent case instead of reporting a spurious failure.
+    fn backdate(path: &std::path::Path, when: SystemTime) -> bool {
+        // Windows needs FILE_WRITE_ATTRIBUTES to set a timestamp, so the
+        // handle has to be opened for writing; a read-only one fails with
+        // ERROR_ACCESS_DENIED (Unix accepts either).
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        match file.set_modified(when) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => false,
+            Err(error) => panic!("could not backdate {}: {error}", path.display()),
+        }
+    }
+
     #[test]
     fn a_stored_tile_round_trips_through_the_filesystem() {
         let dir = scratch("roundtrip");
@@ -349,15 +364,10 @@ mod tests {
         assert!(store_into(&dir, "old.pvth", &tile()));
         let file = dir.join("old.pvth");
         let long_ago = SystemTime::now() - TTL - Duration::from_secs(60);
-        // Windows needs FILE_WRITE_ATTRIBUTES to set a timestamp, so the
-        // handle has to be opened for writing; a read-only one fails with
-        // ERROR_ACCESS_DENIED (Unix accepts either).
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_modified(long_ago)
-            .unwrap();
+        if !backdate(&file, long_ago) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
         assert!(load_from(&dir, "old.pvth").is_none());
         assert!(!file.exists(), "an expired entry is removed on the miss");
         let _ = std::fs::remove_dir_all(&dir);
@@ -369,12 +379,10 @@ mod tests {
         assert!(store_into(&dir, "fresh.pvth", &tile()));
         assert!(store_into(&dir, "stale.pvth", &tile()));
         let long_ago = SystemTime::now() - TTL - Duration::from_secs(60);
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(dir.join("stale.pvth"))
-            .unwrap()
-            .set_modified(long_ago)
-            .unwrap();
+        if !backdate(&dir.join("stale.pvth"), long_ago) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
         sweep(&dir);
         assert!(dir.join("fresh.pvth").exists());
         assert!(!dir.join("stale.pvth").exists());
