@@ -179,6 +179,14 @@ impl Session {
             (false, false) => Self::Headless,
         }
     }
+
+    fn supports_file_drag_out(self) -> bool {
+        self == Self::Wayland
+    }
+
+    fn supports_always_on_top(self) -> bool {
+        self == Self::X11
+    }
 }
 
 impl DesktopShell for LinuxPlatform {
@@ -187,13 +195,13 @@ impl DesktopShell for LinuxPlatform {
     /// drag source there leaves the badge chasing the pointer while the drop
     /// does nothing — worse than hiding the gesture.
     fn supports_file_drag_out(&self) -> bool {
-        Session::current() == Session::Wayland
+        Session::current().supports_file_drag_out()
     }
 
     /// Wayland has no always-on-top request; EWMH reaches X11 windows only, so
     /// this is a no-op whenever the process is not an X11 client.
     fn set_always_on_top(&self, _window_token: Option<usize>, on_top: bool) {
-        if Session::current() == Session::X11 {
+        if Session::current().supports_always_on_top() {
             x11_set_always_on_top(on_top);
         }
     }
@@ -390,38 +398,63 @@ impl super::FileDialogs for LinuxPlatform {
 
 impl AppPaths for LinuxPlatform {
     fn config_dir(&self) -> Option<PathBuf> {
-        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-            Some(PathBuf::from(xdg))
-        } else {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
-        }
+        config_dir_from(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )
     }
 
     fn cache_dir(&self) -> Option<PathBuf> {
-        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
-            Some(PathBuf::from(xdg))
-        } else {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"))
-        }
+        cache_dir_from(
+            std::env::var_os("XDG_CACHE_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )
     }
 
     fn downloads_dir(&self) -> Option<PathBuf> {
-        xdg_download_dir().or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join("Downloads"))
+        let config = config_dir_from(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        );
+        let home = std::env::var("HOME").ok();
+        let configured = match (config.as_deref(), home.as_deref()) {
+            (Some(config), Some(home)) => xdg_download_dir_in(config, home),
+            _ => None,
+        };
+        configured.or_else(|| {
+            home.map(|home| PathBuf::from(home).join("Downloads"))
                 .filter(|dir| dir.is_dir())
         })
     }
 }
 
-/// `XDG_DOWNLOAD_DIR` from `~/.config/user-dirs.dirs`, which is how desktop
+fn config_dir_from(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    match xdg_config_home {
+        Some(xdg) => Some(PathBuf::from(xdg)),
+        None => home.map(|home| PathBuf::from(home).join(".config")),
+    }
+}
+
+fn cache_dir_from(xdg_cache_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    match xdg_cache_home {
+        Some(xdg) => Some(PathBuf::from(xdg)),
+        None => home.map(|home| PathBuf::from(home).join(".cache")),
+    }
+}
+
+/// `XDG_DOWNLOAD_DIR` from `<config>/user-dirs.dirs`, which is how desktop
 /// environments record a relocated Downloads folder.
-fn xdg_download_dir() -> Option<PathBuf> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+fn xdg_download_dir_in(config: &Path, home: &str) -> Option<PathBuf> {
     let contents = std::fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
-    let home = std::env::var("HOME").ok()?;
+    download_dir_candidates(&contents, home)
+        .into_iter()
+        .find(|path| path.is_dir())
+}
+
+/// Every `XDG_DOWNLOAD_DIR` entry in declaration order; the caller picks the
+/// first one that exists.
+fn download_dir_candidates(contents: &str, home: &str) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
     for line in contents.lines() {
         let Some(value) = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=") else {
             continue;
@@ -431,21 +464,77 @@ fn xdg_download_dir() -> Option<PathBuf> {
             Some(rest) => PathBuf::from(format!("{home}{rest}")),
             None => PathBuf::from(value),
         };
-        if path.is_dir() {
-            return Some(path);
-        }
+        candidates.push(path);
     }
-    None
+    candidates
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Session;
-    use std::ffi::OsStr;
+    use super::{
+        LinuxPlatform, Session, cache_dir_from, config_dir_from, download_dir_candidates,
+        xdg_download_dir_in,
+    };
+    use crate::platform::FileManager;
+    use std::ffi::{OsStr, OsString};
+    use std::path::PathBuf;
+    use std::sync::Mutex;
 
     fn set(value: &str) -> Option<&OsStr> {
         Some(OsStr::new(value))
     }
+
+    struct TempTree(PathBuf);
+
+    impl TempTree {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "picviewer-linux-{tag}-{}-{sequence}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn join(&self, relative: &str) -> PathBuf {
+            self.0.join(relative)
+        }
+    }
+
+    impl Drop for TempTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct EnvGuard {
+        name: &'static str,
+        previous: Option<OsString>,
+    }
+
+    impl EnvGuard {
+        fn set(name: &'static str, value: impl AsRef<OsStr>) -> Self {
+            let previous = std::env::var_os(name);
+            // SAFETY: callers hold XDG_ENV_LOCK for the whole test.
+            unsafe { std::env::set_var(name, value) };
+            Self { name, previous }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match self.previous.take() {
+                Some(value) => unsafe { std::env::set_var(self.name, value) },
+                None => unsafe { std::env::remove_var(self.name) },
+            }
+        }
+    }
+
+    static XDG_ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn wayland_wins_whenever_its_socket_is_named() {
@@ -469,5 +558,130 @@ mod tests {
     fn neither_variable_is_headless() {
         assert_eq!(Session::from_env(None, None), Session::Headless);
         assert_eq!(Session::from_env(set(""), set("")), Session::Headless);
+    }
+
+    #[test]
+    fn drag_out_is_offered_only_on_wayland() {
+        assert!(Session::Wayland.supports_file_drag_out());
+        assert!(!Session::X11.supports_file_drag_out());
+        assert!(!Session::Headless.supports_file_drag_out());
+    }
+
+    #[test]
+    fn always_on_top_is_offered_only_on_x11() {
+        assert!(Session::X11.supports_always_on_top());
+        assert!(!Session::Wayland.supports_always_on_top());
+        assert!(!Session::Headless.supports_always_on_top());
+    }
+
+    #[test]
+    fn config_and_cache_dirs_prefer_xdg_then_home() {
+        assert_eq!(
+            config_dir_from(set("/xdg/config"), set("/home/user")),
+            Some(PathBuf::from("/xdg/config"))
+        );
+        assert_eq!(
+            config_dir_from(None, set("/home/user")),
+            Some(PathBuf::from("/home/user/.config"))
+        );
+        assert_eq!(config_dir_from(None, None), None);
+
+        assert_eq!(
+            cache_dir_from(set("/xdg/cache"), set("/home/user")),
+            Some(PathBuf::from("/xdg/cache"))
+        );
+        assert_eq!(
+            cache_dir_from(None, set("/home/user")),
+            Some(PathBuf::from("/home/user/.cache"))
+        );
+        assert_eq!(cache_dir_from(None, None), None);
+    }
+
+    #[test]
+    fn download_dir_candidates_expand_home_and_ignore_other_keys() {
+        let contents = "# comment\nXDG_DESKTOP_DIR=\"$HOME/桌面\"\nXDG_DOWNLOAD_DIR=\"$HOME/下载\"\nXDG_DOWNLOAD_DIR=\"/mnt/data/dl\"\n";
+        assert_eq!(
+            download_dir_candidates(contents, "/home/user"),
+            vec![
+                PathBuf::from("/home/user/下载"),
+                PathBuf::from("/mnt/data/dl"),
+            ]
+        );
+        assert!(
+            download_dir_candidates("XDG_DESKTOP_DIR=\"$HOME/Desktop\"\n", "/home/user").is_empty()
+        );
+    }
+
+    #[test]
+    fn xdg_download_dir_skips_missing_entries_and_falls_back_to_next() {
+        let temp = TempTree::new("downloads");
+        let config = temp.join("config");
+        let existing = temp.join("actual-downloads");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::create_dir_all(&existing).unwrap();
+        let missing = temp.join("gone");
+        std::fs::write(
+            config.join("user-dirs.dirs"),
+            format!(
+                "XDG_DOWNLOAD_DIR=\"{}\"\nXDG_DOWNLOAD_DIR=\"{}\"\n",
+                missing.display(),
+                existing.display()
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(xdg_download_dir_in(&config, "/home/user"), Some(existing));
+        assert_eq!(
+            xdg_download_dir_in(&temp.join("no-config"), "/home/user"),
+            None
+        );
+    }
+
+    #[test]
+    fn trash_round_trip_uses_the_isolated_xdg_data_home() {
+        let _lock = XDG_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let temp = TempTree::new("trash");
+        let data_home = temp.join("data");
+        let work = temp.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let _env = EnvGuard::set("XDG_DATA_HOME", &data_home);
+
+        let photo = work.join("photo.png");
+        std::fs::write(&photo, b"trash round trip").unwrap();
+        let platform = LinuxPlatform;
+
+        let original = platform
+            .move_to_trash(&photo)
+            .expect("the file should move to the isolated Trash");
+        assert_eq!(original, photo);
+        assert!(
+            !photo.exists(),
+            "the original path must be empty after trashing"
+        );
+        let trash = data_home.join("Trash");
+        assert!(
+            trash.join("files").is_dir() && trash.join("info").is_dir(),
+            "the freedesktop Trash folders must live under XDG_DATA_HOME"
+        );
+
+        platform
+            .restore_from_trash(&photo, &photo)
+            .expect("the trashed file should restore to its original path");
+        assert!(photo.exists(), "restore must recreate the original file");
+        assert_eq!(std::fs::read(&photo).unwrap(), b"trash round trip");
+        let payload: Vec<_> = std::fs::read_dir(trash.join("files"))
+            .unwrap()
+            .flatten()
+            .collect();
+        let infos: Vec<_> = std::fs::read_dir(trash.join("info"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(
+            payload.is_empty() && infos.is_empty(),
+            "restore must clear both Trash folders"
+        );
     }
 }

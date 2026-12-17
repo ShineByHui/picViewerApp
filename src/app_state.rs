@@ -240,7 +240,9 @@ impl AppState {
 
 pub fn init(cx: &mut App) {
     crate::frame_bridge::init();
-    cx.set_global(AppState::new());
+    let state = AppState::new();
+    crate::theme::set_force_dark_mode(state.prefs.options.force_dark_mode);
+    cx.set_global(state);
     // Popup menus are drawn inside the window; their navigation keys must win
     // over the viewer's action bindings, which resolve before key-down events.
     // The finder runs even earlier: Up/Down are bound to file navigation, so

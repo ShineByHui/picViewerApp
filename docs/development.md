@@ -201,6 +201,10 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - `tests/single_instance.rs`（仅 Unix）用真实子进程验证单实例转发：父测试持有 socket，
   子进程是同一个测试二进制加一个 `#[ignore]` 探针，转发参数后退出；另测崩溃残留 socket
   的回收，以及 socket 路径上是普通文件时不会被删除。
+- Linux 平台层单测（`crates/core/src/platform/linux*.rs`）覆盖：会话能力门控（Wayland 拖出 /
+  X11 置顶 / headless）、XDG 配置/缓存/下载目录解析、隔离 `XDG_DATA_HOME` 的回收站往返、
+  zenity/kdialog 参数构造与假可执行文件端到端、临时 XDG data 目录下 `.desktop` 的发现/过滤/启动；
+  真实桌面下的回收站、Open With 列表与窗口交互仍需真机走查。
 - `tests/i18n.rs` 扫描源码中的 `t("…")` 等字面量（含 `t(` 后换行的调用），守护简中
   翻译表不缺词条、十种完整词表（简繁中文与 de/fr/ja/es/ru/pt_BR/it/ko）与英文源文案
   全量同步，以及语言列表里每种语言都有非空词表；
@@ -208,7 +212,8 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
 - 本机（macOS 27）已通过 `cargo build`、`cargo test --lib`、无头截图与 `./scripts/bundle.sh`；
   Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏与暗色主题；此前 11-06
   已做亮色 150% DPI 视觉走查），Linux Wayland 自绘标题栏与 zenity 对话框已真机验证
-  （2026-11）；Linux 回收站、窗口内菜单栏与暗色主题仍待补验。
+  （2026-11）；Linux 回收站已有隔离 `XDG_DATA_HOME` 的自动往返测试，真实桌面回收站、
+  窗口内菜单栏与暗色主题仍待补验。
 - 纯逻辑（视口/窗口尺寸、排序、重采样、导出编码、i18n、ICC 模式映射）有单测；
   导航器缩略图对动画帧做 100ms 节流（切图/旋转/密度变化不受限，另有定时补一次
   重建保证暂停动画停在末帧），判定函数与每秒聚合的 debug 计数在 `navigator.rs` 内嵌单测；

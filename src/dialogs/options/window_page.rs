@@ -230,19 +230,19 @@ impl super::OptionsDialog {
                     palette,
                 ));
             }
-            page = page.child(widgets::form_row_control(widgets::checkbox(
-                cx,
-                "options-force-dark",
-                "Force dark mode",
-                self.draft.force_dark_mode,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.force_dark_mode = !this.draft.force_dark_mode;
-                    cx.notify();
-                },
-            )));
         }
+        page = page.child(widgets::form_row_control(widgets::checkbox(
+            cx,
+            "options-force-dark",
+            "Force dark mode",
+            self.draft.force_dark_mode,
+            true,
+            palette,
+            |this, _window, cx| {
+                this.draft.force_dark_mode = !this.draft.force_dark_mode;
+                cx.notify();
+            },
+        )));
         if show_fullscreen_details {
             page = page.child(widgets::form_row_control(widgets::checkbox(
                 cx,

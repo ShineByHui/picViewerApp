@@ -24,6 +24,18 @@ pub fn set_dark_appearance_override(dark: bool) {
     DARK_APPEARANCE.store(dark, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Process-wide "Force dark mode" override, synced from the saved setting at
+/// startup and whenever the Settings dialog applies changes.
+///
+/// macOS also swaps the window's `NSAppearance`; Windows and Linux have no
+/// portable window-appearance override, so their dialogs and window chrome
+/// take their palette from here instead of the system appearance.
+static FORCE_DARK_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_force_dark_mode(dark: bool) {
+    FORCE_DARK_MODE.store(dark, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// App name as the window title shows it: `PicViewerApp 7.0.100`.
 pub fn app_title() -> String {
     format!("{APP_DISPLAY_NAME} {APP_VERSION}")
@@ -131,10 +143,12 @@ impl Palette {
         if DARK_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed) {
             return working_palette(window, Self::dark());
         }
-        let base = match window.appearance() {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
-            _ => Self::light(),
-        };
+        let dark = FORCE_DARK_MODE.load(std::sync::atomic::Ordering::Relaxed)
+            || matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            );
+        let base = if dark { Self::dark() } else { Self::light() };
         working_palette(window, base)
     }
 

@@ -136,7 +136,8 @@
   「操作 / 键值」两列，键值画成圆角边框芯片，单击键值即进入录制（键位捕获、冲突校验、恢复默认、即时重新注册
   逻辑不变），底部「全部清空」「恢复默认」。
 - **其他窗口**：Welcome、About、Rename…、Open URL…、删除确认、Open With、
-  Export Image、下载进度。对话框配色跟随系统亮/暗外观（Welcome/About 恒深色）。
+  Export Image、下载进度。对话框配色跟随系统亮/暗外观，勾选“强制深色模式”后固定为深色
+  （三平台均可在设置中切换；Welcome/About 恒深色）。
   Welcome 于 2026-12-13 有意重做，不再照搬 qView 排布：图标/版本标识行 + 24px 「欢迎」
   + 三点要点卡片 + 底部一行（左：格式支持提示，11px 折行；右：小号主按钮「选择文件打开」，
   点击后关闭问候窗口并走 Open 动作，由主窗口的打开对话框接管），窗口内容区 432×360；
@@ -360,7 +361,7 @@
 | LUT 型 ICC 覆盖 | moxcms 支持 a2b/b2a 与 3D CLUT，但未做逐 profile 对照；现有实测样本（色块图）都是 matrix/TRC 型。遇到真实失败样例再补 fixture 与回归用例 |
 | 配置迁移 | `config_schema` 是迁移链索引：v0→v1 补齐快捷键表，v1→v2 把不在语言列表里的 `language`（典型是已移除的 `sl`）归一成 System Language；`config_version` 仅记录写入时的应用版本 |
 | 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域。2026-11 评估：8-bit 输出与固定目标色域是 GPUI 纹理模型的边界，不按显示器 profile 逐屏重解（缓存/任务跨窗口共享）；首次打标有 debug 诊断、打标失败 warning 一次 |
-| 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；core 的 Linux/Windows 平台代码已用交叉 target 编译通过（2026-12-06：`-p picviewer-core --target x86_64-unknown-linux-gnu` / `x86_64-pc-windows-msvc`），应用层仍需目标平台；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站、窗口内菜单栏、暗色主题仍待补验 |
+| 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；core 的 Linux/Windows 平台代码已用交叉 target 编译通过（2026-12-06：`-p picviewer-core --target x86_64-unknown-linux-gnu` / `x86_64-pc-windows-msvc`），应用层仍需目标平台；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站往返已有隔离 `XDG_DATA_HOME` 的自动测试，真实桌面回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |
 | 崩溃诊断 | 发布版 panic hook 写 `<配置目录>/logs/crash-*.log`（保留 5 份），Help → Open Log Folder；原生崩溃交给系统转储（macOS `~/Library/Logs/DiagnosticReports` 的 `.ips`、Windows `%LOCALAPPDATA%\CrashDumps` 的 `.dmp`），Help → Open Crash Reports 直接打开该目录，目录不存在时提示「没有找到崩溃报告」；不自研 minidump（离线依赖没有对应 crate，信号处理器内取回溯也不可靠） |
 | 安全 | 剪贴板/下载已改为内存解码；`fuzz/decode` 覆盖各解码路径，`fuzz/README.md` 有长跑命令；fuzz 长跑未纳入 CI，需要手动跑，建议发版前跑一轮 |
@@ -372,5 +373,5 @@
 1. **性能**：按需用 `PICVIEWER_LOG=debug` 实测 scan/decode/resample；超大图降采样已落地
    JPEG/PNG 两路（分格式矩阵见 [architecture.md](architecture.md)），缩略图按磁贴预算解码，
    其余格式接受全图峰值。
-2. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 回收站、窗口内菜单栏、Settings 可见项与暗色主题。
+2. **跨平台实机**：Windows 走查已完成（2026-11-10）；补验 Linux 真实桌面回收站、窗口内菜单栏、Settings 可见项与暗色主题。
 3. **暂缓**：CI 首跑、Gitee Go / GitHub Actions、msi、签名/公证与自动发布。

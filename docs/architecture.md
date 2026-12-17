@@ -86,7 +86,9 @@ Cannot remove an observer <_NSTouchBarFinderObservation …> for the key path "n
 
 `src/ui/window.rs` 因此直接调用 AppKit：关闭 = `orderOut:`（保留 NSWindow），
 再打开 = `makeKeyAndOrderFront:`；对话框设置 `setExcludedFromWindowsMenu:`；
-主窗口在勾选“强制深色模式”时设 `NSAppearanceNameDarkAqua`，否则清空窗口外观跟随系统。
+主窗口在勾选“强制深色模式”时设 `NSAppearanceNameDarkAqua`，否则清空窗口外观跟随系统；
+Windows/Linux 没有可移植的窗口外观覆盖，同一设置由 `theme` 的全局覆盖直接让对话框与窗口 chrome
+使用深色调色板，关闭时回退 `window.appearance()`。
 
 主窗口关闭按 `quitonlastwindow` 处理：最后一个仍打开的主窗口（用 AppKit
 `isVisible`/`isMiniaturized` 判断，隐藏的同级窗口不算）关闭时 `cx.quit()`，否则只隐藏。

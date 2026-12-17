@@ -30,6 +30,10 @@ static CACHE: OnceLock<std::sync::RwLock<(Option<String>, Vec<DesktopApp>)>> = O
 
 /// Applications registered for `path`'s MIME type, sorted by name.
 pub(crate) fn list_open_with_apps(path: &Path, limit: Option<usize>) -> Vec<OpenWithApp> {
+    list_matching(apps(), path, limit)
+}
+
+fn list_matching(apps: Vec<DesktopApp>, path: &Path, limit: Option<usize>) -> Vec<OpenWithApp> {
     let Some(file_mime) = mime_for_path(path) else {
         return Vec::new();
     };
@@ -39,7 +43,7 @@ pub(crate) fn list_open_with_apps(path: &Path, limit: Option<usize>) -> Vec<Open
         .unwrap_or("");
     let wildcard = format!("{category}/*");
 
-    let mut matches: Vec<OpenWithApp> = apps()
+    let mut matches: Vec<OpenWithApp> = apps
         .into_iter()
         .filter(|app| app_matches(app, file_mime, &wildcard))
         .filter(|app| !opens_itself(&app.exec))
@@ -69,15 +73,22 @@ pub(crate) fn open_with(path: &Path, app: &Path) -> Result<(), FileOpError> {
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("desktop"));
     if !is_desktop_entry {
-        return Command::new(app)
-            .arg(path)
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| {
-                FileOpError::from(format!("could not launch {}: {error}", app.display()))
-            });
+        return launch_program(app, path);
     }
-    let desktop = app;
+    launch_desktop_entry(app, path)
+}
+
+fn launch_program(program: &Path, path: &Path) -> Result<(), FileOpError> {
+    Command::new(program)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| {
+            FileOpError::from(format!("could not launch {}: {error}", program.display()))
+        })
+}
+
+fn launch_desktop_entry(desktop: &Path, path: &Path) -> Result<(), FileOpError> {
     // `gio` handles Exec field codes, D-Bus activation and Terminal=true.
     if let Ok(status) = Command::new("gio")
         .arg("launch")
@@ -88,6 +99,12 @@ pub(crate) fn open_with(path: &Path, app: &Path) -> Result<(), FileOpError> {
     {
         return Ok(());
     }
+    launch_desktop_entry_fallback(desktop, path)
+}
+
+/// Launch a `.desktop` entry directly, bypassing `gio` (used when `gio` is
+/// missing or refuses the entry).
+fn launch_desktop_entry_fallback(desktop: &Path, path: &Path) -> Result<(), FileOpError> {
     let text = fs::read_to_string(desktop).map_err(|error| {
         FileOpError::from(format!("could not read {}: {error}", desktop.display()))
     })?;
@@ -133,9 +150,13 @@ fn apps() -> Vec<DesktopApp> {
 }
 
 fn discover(name_candidates: &[String]) -> Vec<DesktopApp> {
+    discover_in(&data_dirs(), name_candidates)
+}
+
+fn discover_in(dirs: &[PathBuf], name_candidates: &[String]) -> Vec<DesktopApp> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
-    for dir in data_dirs() {
+    for dir in dirs {
         let applications = dir.join("applications");
         let mut files = Vec::new();
         collect_desktop_files(&applications, 0, &mut files);
@@ -159,15 +180,26 @@ fn discover(name_candidates: &[String]) -> Vec<DesktopApp> {
 }
 
 fn data_dirs() -> Vec<PathBuf> {
+    data_dirs_from(
+        env::var_os("XDG_DATA_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+        env::var("XDG_DATA_DIRS").ok().as_deref(),
+    )
+}
+
+fn data_dirs_from(
+    data_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    data_dirs: Option<&str>,
+) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    let data_home = env::var_os("XDG_DATA_HOME")
+    let data_home = data_home
         .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
+        .or_else(|| home.map(|home| PathBuf::from(home).join(".local/share")));
     if let Some(dir) = data_home {
         dirs.push(dir);
     }
-    let data_dirs =
-        env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
+    let data_dirs = data_dirs.unwrap_or("/usr/local/share:/usr/share");
     dirs.extend(
         data_dirs
             .split(':')
@@ -510,5 +542,202 @@ mod tests {
         assert!(app_matches(&app("image/*"), "image/png", "image/*"));
         assert!(app_matches(&app("*/*"), "image/png", "image/*"));
         assert!(!app_matches(&app("image/jpeg"), "image/png", "image/*"));
+    }
+
+    struct TempTree(PathBuf);
+
+    impl TempTree {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "picviewer-open-with-{tag}-{}-{sequence}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn join(&self, relative: &str) -> PathBuf {
+            self.0.join(relative)
+        }
+    }
+
+    impl Drop for TempTree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_file(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, contents).unwrap();
+    }
+
+    fn write_executable(path: &Path, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        write_file(path, script);
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+
+    fn wait_for_text(path: &Path) -> String {
+        for _ in 0..200 {
+            if let Ok(text) = fs::read_to_string(path)
+                && !text.is_empty()
+            {
+                return text;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{} was never written", path.display());
+    }
+
+    #[test]
+    fn data_dirs_prefer_xdg_data_home_and_split_data_dirs() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            data_dirs_from(
+                Some(OsStr::new("/data/home")),
+                Some(OsStr::new("/home/user")),
+                Some("/opt/share:/usr/share:"),
+            ),
+            vec![
+                PathBuf::from("/data/home"),
+                PathBuf::from("/opt/share"),
+                PathBuf::from("/usr/share"),
+            ]
+        );
+        assert_eq!(
+            data_dirs_from(None, Some(OsStr::new("/home/user")), None),
+            vec![
+                PathBuf::from("/home/user/.local/share"),
+                PathBuf::from("/usr/local/share"),
+                PathBuf::from("/usr/share"),
+            ]
+        );
+    }
+
+    #[test]
+    fn temporary_desktop_entries_drive_discovery_and_filtering() {
+        let temp = TempTree::new("discover");
+        let data = temp.join("data");
+        let applications = data.join("applications");
+        write_file(
+            &applications.join("viewer.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Viewer\nName[zh_CN]=看图\nExec=viewer %f\nMimeType=image/png;\n",
+        );
+        write_file(
+            &applications.join("kde/photos.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Photos\nExec=photos %f\nMimeType=image/*;\n",
+        );
+        write_file(
+            &applications.join("hidden.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Hidden\nHidden=true\nExec=hidden %f\nMimeType=image/png;\n",
+        );
+        write_file(
+            &applications.join("terminal.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Terminal\nTerminal=true\nExec=term %f\nMimeType=image/png;\n",
+        );
+        write_file(
+            &applications.join("text.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Text\nExec=text %f\nMimeType=text/plain;\n",
+        );
+        write_file(
+            &applications.join("self.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Self\nExec=picViewerApp %f\nMimeType=image/png;\n",
+        );
+        let second = temp.join("second");
+        write_file(
+            &second.join("applications/viewer.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Shadowed\nExec=shadow %f\nMimeType=image/png;\n",
+        );
+        write_file(
+            &second.join("applications/other.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Other\nExec=other %f\nMimeType=image/jpeg;\n",
+        );
+
+        let apps = discover_in(&[data, second], &["zh_CN".to_string()]);
+        let discovered: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(discovered, vec!["Photos", "Self", "Text", "看图", "Other"]);
+
+        let listed = list_matching(apps.clone(), Path::new("/tmp/photo.png"), None);
+        let names: Vec<&str> = listed.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, vec!["Photos", "看图"]);
+        assert_eq!(listed[0].path, applications.join("kde/photos.desktop"));
+        assert_eq!(listed[1].path, applications.join("viewer.desktop"));
+
+        let limited = list_matching(apps.clone(), Path::new("/tmp/photo.png"), Some(1));
+        assert_eq!(limited.len(), 1);
+        assert_eq!(limited[0].name, "Photos");
+
+        // The same desktop file under two names collapses to one entry after
+        // sorting by name.
+        let duplicate = DesktopApp {
+            name: "Aaa".into(),
+            desktop_path: applications.join("viewer.desktop"),
+            exec: "viewer %f".into(),
+            icon: None,
+            mime_types: vec!["image/png".into()],
+        };
+        let deduped = list_matching(
+            vec![duplicate, apps[0].clone(), apps[1].clone()],
+            Path::new("/tmp/photo.png"),
+            None,
+        );
+        let deduped_names: Vec<&str> = deduped.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(deduped_names, vec!["Aaa", "Photos"]);
+    }
+
+    #[test]
+    fn desktop_entry_fallback_launches_its_exec_with_the_file() {
+        let temp = TempTree::new("launch-entry");
+        let log = temp.join("launched");
+        let launcher = temp.join("launcher.sh");
+        write_executable(
+            &launcher,
+            &format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", log.display()),
+        );
+        let desktop = temp.join("launcher.desktop");
+        write_file(
+            &desktop,
+            &format!(
+                "[Desktop Entry]\nType=Application\nName=Launcher\nExec={} %f\nMimeType=image/png;\n",
+                launcher.display()
+            ),
+        );
+        let image = temp.join("photo one.png");
+        fs::write(&image, b"x").unwrap();
+
+        launch_desktop_entry_fallback(&desktop, &image).expect("the fallback should spawn");
+        assert_eq!(wait_for_text(&log), image.display().to_string());
+
+        let bad = temp.join("bad.desktop");
+        write_file(
+            &bad,
+            "[Desktop Entry]\nType=Link\nName=Bad\nExec=viewer %f\nMimeType=image/png;\n",
+        );
+        assert!(launch_desktop_entry_fallback(&bad, &image).is_err());
+    }
+
+    #[test]
+    fn open_with_direct_executable_passes_the_file() {
+        let temp = TempTree::new("launch-direct");
+        let log = temp.join("launched");
+        let launcher = temp.join("launcher.sh");
+        write_executable(
+            &launcher,
+            &format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", log.display()),
+        );
+        let image = temp.join("photo.png");
+        fs::write(&image, b"x").unwrap();
+
+        open_with(&image, &launcher).expect("the executable should spawn");
+        assert_eq!(wait_for_text(&log), image.display().to_string());
     }
 }

@@ -139,13 +139,16 @@ impl OptionsDialog {
         self.numeric_commit(NumericTarget::Timer);
         self.numeric_commit(NumericTarget::TimerDefault);
         self.numeric_commit(NumericTarget::Zoom);
-        let language_changed = cx.global::<AppState>().settings().language != self.draft.language;
+        let previous = cx.global::<AppState>().settings().clone();
+        let language_changed = previous.language != self.draft.language;
+        let force_dark_changed = previous.force_dark_mode != self.draft.force_dark_mode;
         {
             let state = cx.global_mut::<AppState>();
             state.prefs.options = self.draft.clone();
             state.prefs.shortcuts = self.draft_shortcuts.clone();
             state.save();
         }
+        crate::theme::set_force_dark_mode(self.draft.force_dark_mode);
         if !self.draft.save_recents || !self.draft.system_recents {
             crate::platform::current().clear_recent_documents();
         }
@@ -164,7 +167,7 @@ impl OptionsDialog {
                 cx.notify();
             });
         }
-        if language_changed {
+        if language_changed || force_dark_changed {
             cx.refresh_windows();
         }
         self.open_select = None;
@@ -650,6 +653,13 @@ impl OptionsDialog {
     #[doc(hidden)]
     pub fn apply_for_test(&mut self, cx: &mut Context<Self>) {
         self.apply(cx);
+    }
+
+    /// Used by the UI test harness to toggle Force dark mode without clicking.
+    #[doc(hidden)]
+    pub fn preview_set_force_dark_mode(&mut self, dark: bool, cx: &mut Context<Self>) {
+        self.draft.force_dark_mode = dark;
+        cx.notify();
     }
 
     /// Used by the UI test harness to pick a minimum window-size percentage.
