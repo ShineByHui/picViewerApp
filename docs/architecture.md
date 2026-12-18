@@ -140,11 +140,11 @@ Save Image As 先打开 `ExportDialog` 选格式（PNG/JPEG）、JPEG 质量与�
 像素由 `windows::export_pixels` 准备：源文件带 RGB profile（含 sRGB）时，先用
 `ImageDocument::load_source_space` 重新解码、重放旋转，再缩放并写回原 profile —— 工作色域的
 像素已经丢掉了色域外的颜色，直接导出会把广色域永久压窄。未标记文件在 macOS 上同样重解码、
-不写标签；Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素（少一次全分辨率解码），
-导出时补写 sRGB ICC。macOS 上工作色域是 P3，这一步对 sRGB 文件同样必要，否则导出会把普通
-sRGB 图静默升级成 P3。灰度 / CMYK / 动画 / 内存来源回退到 `full_resolution` 的工作色域
-像素，此时标签取 `working_space_icc()`（灰度源已由解码器展开成 RGB，原灰阶 profile 不再描述
-这些字节）。
+像素值原样保留，写回时补写显式 sRGB ICC（不能打工作色域的 P3 标签）；Windows/Linux 的工作
+色域就是 sRGB，直接复用已解码像素（少一次全分辨率解码），导出时同样补写 sRGB ICC。
+macOS 上工作色域是 P3，这一步对 sRGB 文件同样必要，否则导出会把普通 sRGB 图静默升级成 P3。
+灰度 / CMYK / 动画 / 内存来源回退到 `full_resolution` 的工作色域像素，此时标签取
+`working_space_icc()`（灰度源已由解码器展开成 RGB，原灰阶 profile 不再描述这些字节）。
 下载目录由 `platform::AppPaths::downloads_dir()` 解析（Windows 走 Known Folder API，
 Linux 读 XDG `user-dirs.dirs`，macOS 为 `~/Downloads`）。
 

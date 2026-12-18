@@ -52,8 +52,8 @@
   另存为/覆盖成功后查看器切到写出的文件（继承旋转清零、目录重扫），覆盖保存仅支持 png / jpg，WebP 文件裁剪后只能另存为 PNG/JPEG（**有意排除**：`image` 只提供无损 WebP 编码，重编码后体积不可控，见提交 4bf18f0 与 `overwrite_formats_exclude_webp` 测试），
   JPEG 质量沿用最近一次导出选择，重编码会丢弃 EXIF 等附属元数据；覆盖保存**保持原文件的色彩空间**：
   后台按源编码重新解码（不做 ICC 变换）、按同一旋转与选区裁剪，像素值原样写回并带上原 ICC；
-  原文件未标记、已是 sRGB，或内嵌的是非 RGB profile（灰度/CMYK 解码后已变 RGB）时才退回工作空间
-  ICC（macOS 为 Display P3，Windows/Linux 为 sRGB；两者都会写入标签，不再留成无标签文件）。
+  未标记文件补写显式 sRGB ICC；只有内嵌的是非 RGB profile（灰度/CMYK 解码后已变 RGB）时才退回
+  工作空间 ICC（macOS 为 Display P3，Windows/Linux 为 sRGB；两者都会写入标签，不再留成无标签文件）。
 
 ### 文件与系统
 
@@ -71,9 +71,11 @@
   动画导出当前帧；后台编码不阻塞界面；同名覆盖由应用内确认框二次确认；
   静态图默认保留源文件的色彩空间：源文件带 RGB 且非 sRGB 的 profile 时，导出在后台按源编码
   重新解码（跳过 ICC 变换），重放旋转与缩放后写回原 profile，超出工作色域的颜色不再丢失。
-  未标记 / sRGB / 灰度 / CMYK profile / 动画 / 内存来源（剪贴板、URL）回退到工作色域，
-  此时写入工作色域 ICC：macOS 为 Display P3（避免被当作 sRGB 解读），Windows/Linux 为
-  moxcms 生成的 sRGB（ICC v4），导出文件不再依赖「无标签即 sRGB」的惯例。
+  macOS（工作色域 P3）上 sRGB 与未标记文件同样重解码以保留原像素值：sRGB 写回原 profile，
+  未标记文件补写显式 sRGB ICC；Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素。
+  灰度 / CMYK profile / 动画 / 内存来源（剪贴板、URL）回退到工作色域，此时写入工作色域 ICC：
+  macOS 为 Display P3（避免被当作 sRGB 解读），Windows/Linux 为 moxcms 生成的 sRGB（ICC v4），
+  导出文件不再依赖「无标签即 sRGB」的惯例。
   Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；
@@ -271,11 +273,11 @@
   `ImageDocument::load_source_space` 重新解码且不施加 ICC 变换，裁剪窗口用 `applied_area` 重放同一
   旋转与选区，编码时写入原文件 ICC（`embedded_profile` 读文件头）——因此裁剪一张 Adobe RGB / ProPhoto
   原图不会把它压成 sRGB，像素值也保持不变。工作色域宽于 sRGB 的平台（macOS）上，sRGB 与未标记
-  文件同样走这条路径（未标记就不写标签），否则一张普通 sRGB 文件会被静默改写成 P3 文件；
-  Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素。只有源 profile 不是 RGB（灰度/CMYK）、
-  选区未知或重解码失败时，退回工作色域路径（macOS 写 P3 ICC，其他平台写 sRGB ICC）。代价是这类文件
-  覆盖时多一次全分辨率解码，在后台 Preparing 阶段完成。Save Image As 复用同一机制
-  （`windows::export_pixels` 优先 `load_source_space`），区别是导出还要重放缩放百分比，
+  文件同样走这条路径（sRGB 写回原 profile，未标记补写显式 sRGB ICC），否则一张普通 sRGB 文件
+  会被静默改写成 P3 文件；Windows/Linux 的工作色域就是 sRGB，直接复用已解码像素。只有源 profile
+  不是 RGB（灰度/CMYK）、选区未知或重解码失败时，退回工作色域路径（macOS 写 P3 ICC，其他平台写
+  sRGB ICC）。代价是这类文件覆盖时多一次全分辨率解码，在后台 Preparing 阶段完成。Save Image As
+  复用同一机制（`windows::export_pixels` 优先 `load_source_space`），区别是导出还要重放缩放百分比，
   且动画图统一回退工作色域以免逐帧重解码。
 - i18n：简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 共十种词表已与英文源文案全量同步
   （各 466 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游

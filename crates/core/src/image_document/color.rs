@@ -287,8 +287,10 @@ pub fn working_space_icc() -> Option<Vec<u8>> {
 ///
 /// `encode()` writes an ICC v4 matrix/TRC profile; every current colour-managed
 /// application reads it, and software that ignores ICC treats the file exactly
-/// as it treated the untagged export before.
-fn srgb_icc() -> Option<Vec<u8>> {
+/// as it treated the untagged export before. Untagged write-backs reuse it too,
+/// so their encoded values are explicitly tagged sRGB rather than the working
+/// space (which is Display P3 on macOS).
+pub(super) fn srgb_icc() -> Option<Vec<u8>> {
     static SRGB: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     SRGB.get_or_init(|| IccProfile::new_srgb().encode().ok())
         .clone()

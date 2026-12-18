@@ -108,7 +108,8 @@ pub(super) fn source_redecode_worthwhile(icc: Option<&[u8]>, working_is_srgb: bo
 /// The viewer stores pixels in the window working space, so saving them
 /// directly would retag the file and, on a wide-gamut source, permanently clip
 /// everything outside that space. The returned document keeps the file's own
-/// encoding; the second value is the ICC profile that describes it.
+/// encoding; the second value is the ICC profile that describes it — the
+/// source's own profile, or an explicit sRGB profile for an untagged source.
 ///
 /// `None` means there is nothing to preserve and the caller should keep the
 /// working-space pixels it already has. That covers grayscale/CMYK sources,
@@ -124,6 +125,11 @@ pub fn load_preserved_source(
     }
     let document = ImageDocument::load_source_space(path).ok()?;
     let document = document.rotated(rotation).ok()?;
+    // An untagged source is sRGB by convention; its encoded values were not
+    // converted, so tag them sRGB explicitly. Using the working-space profile
+    // instead would label them Display P3 on macOS and change how other
+    // applications interpret the bytes.
+    let icc = icc.or_else(super::color::srgb_icc);
     Some((document, icc))
 }
 
