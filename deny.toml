@@ -24,6 +24,9 @@ allow = [
     "ISC",
     "MIT",
     "MPL-2.0",
+    # rav1e declares libfuzzer-sys only under cfg(fuzzing), but Cargo.lock still
+    # resolves it; NCSA is permissive (OSI/FSF) and GPLv3-compatible.
+    "NCSA",
     "Unicode-3.0",
     "Zlib",
     "OFL-1.1",
