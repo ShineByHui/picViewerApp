@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "7.2.120"
+version = "7.2.121"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -17,6 +17,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Desktop app, never published: lets cargo-deny accept the version-less path
+# dependency on picviewer-core (crates.io forbids path deps in public crates).
+publish = false
 description = "A qView-style image viewer UI built with Rust and GPUI"
 default-run = "picViewerApp"
 
