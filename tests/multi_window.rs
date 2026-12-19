@@ -518,6 +518,10 @@ async fn window_menu_lists_open_main_windows(cx: &mut TestAppContext) {
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
     cx.update(|cx| picviewer::windows::refresh_menus(cx));
+    assert!(
+        cx.update(|cx| picviewer::windows::is_main_window(handle.into(), cx)),
+        "the handle must resolve back to its MainWindow through the Root wrapper"
+    );
 
     let menus = cx.update(|cx| picviewer::app_menu::build(cx));
     let window_name = picviewer::i18n::t("Window");

@@ -116,8 +116,14 @@ fn main_window_handles(cx: &mut App) -> Vec<AnyWindowHandle> {
         .collect()
 }
 
+/// Entity id of the `MainWindow` hosted by `handle`.
+///
+/// The window's root view is gpui-base's `Root` wrapper, so reading
+/// `entity_id()` directly from `AnyWindowHandle::update` yields the wrapper's
+/// id, not the `MainWindow`'s. Look through `Root::view()` instead.
 fn window_entity_id(handle: AnyWindowHandle, cx: &mut App) -> Option<gpui_kit::EntityId> {
-    handle.update(cx, |view, _, _| view.entity_id()).ok()
+    let root = handle.downcast::<gpui_kit::base::Root>()?;
+    root.update(cx, |root, _, _| root.view().entity_id()).ok()
 }
 
 /// The main window that Window-menu commands should act on.
