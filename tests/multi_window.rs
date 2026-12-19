@@ -503,3 +503,37 @@ async fn unavailable_tools_action_shows_toast(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The native Window menu must list every open main window even when the
+/// window was opened empty and the image arrived later.
+#[gpui::test]
+async fn window_menu_lists_open_main_windows(cx: &mut TestAppContext) {
+    let dir = temp_dir("window-menu");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, a).await;
+    register(cx, &view);
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    cx.update(|cx| picviewer::windows::refresh_menus(cx));
+
+    let menus = cx.update(|cx| picviewer::app_menu::build(cx));
+    let window_name = picviewer::i18n::t("Window");
+    let window_menu = menus
+        .iter()
+        .find(|menu| menu.name == window_name)
+        .expect("the native menu bar must have a Window menu");
+    let action_count = window_menu
+        .items
+        .iter()
+        .filter(|item| matches!(item, gpui_kit::MenuItem::Action { .. }))
+        .count();
+    assert!(
+        action_count >= 4,
+        "Window menu needs Minimize, Zoom, Bring All to Front and the window entry, got {action_count}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

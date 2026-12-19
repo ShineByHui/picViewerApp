@@ -367,11 +367,34 @@ pub fn focus_main_window(cx: &mut App, index: usize) {
     let Some(target) = target else {
         return;
     };
+    let target_id = target.entity_id();
     cx.global_mut::<AppState>().windows.active_main = Some(target.clone());
-    // No `Window` handle is available from an app-level action, so fall back to
-    // the App-level update that only re-renders; AppKit already knows the window
-    // from the menu item's target.
+    let handles = main_window_handles(cx);
+    if let Some(handle) = handles
+        .into_iter()
+        .find(|handle| window_entity_id(*handle, cx) == Some(target_id))
+    {
+        let _ = handle.update(cx, |view, window, cx| {
+            crate::ui::window::show_window(window);
+            window.activate_window();
+            cx.notify(view.entity_id());
+        });
+    }
+    cx.activate(true);
     target.update(cx, |_, cx| cx.notify());
+}
+
+/// Bring every main window back on screen and bring the app to the front.
+pub fn bring_all_main_windows_to_front(cx: &mut App) {
+    let handles = main_window_handles(cx);
+    for handle in handles {
+        let _ = handle.update(cx, |view, window, cx| {
+            crate::ui::window::show_window(window);
+            window.activate_window();
+            cx.notify(view.entity_id());
+        });
+    }
+    cx.activate(true);
 }
 /// Persist the active main window's frame. Used by Cmd+Q/AppleScript quit,
 /// where no window-close callback runs.
@@ -587,8 +610,11 @@ pub fn open_main_window_task(
                         state.prefs.add_recent(&path);
                         state.save();
                     }
-                    refresh_menus(cx);
                 }
+                // The Window menu's entries are built from the registry, so
+                // every new main window — empty or with a file — must refresh
+                // the native menus once it is registered.
+                refresh_menus(cx);
             });
             Some(view)
         }
