@@ -128,6 +128,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # `gh release create --generate-notes` needs a git repository context to
+      # resolve the remote and tag history.
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: dist-*
