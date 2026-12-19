@@ -30,9 +30,11 @@ impl MainWindow {
 
     pub(super) fn save_frame_as(&mut self, cx: &mut Context<Self>) {
         let Some(document) = self.session.document.clone() else {
+            self.show_unavailable_toast(cx);
             return;
         };
-        if !document.is_animated() {
+        if self.commands.blocked() || !document.is_animated() {
+            self.show_unavailable_toast(cx);
             return;
         }
         let frame = self.playback.animation_frame % document.meta.frames.max(1) as usize;

@@ -478,3 +478,28 @@ async fn sync_view_toasts_when_only_one_window_is_open(cx: &mut TestAppContext) 
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Tools-menu actions that cannot run must say so rather than silently doing
+/// nothing (the macOS menu keeps them clickable instead of greying them out).
+#[gpui::test]
+async fn unavailable_tools_action_shows_toast(cx: &mut TestAppContext) {
+    let dir = temp_dir("tools-unavailable");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, a).await;
+    register(cx, &view);
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::Pause);
+    draw(cx, handle);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).toast_text_for_test()),
+        Some(picviewer::i18n::t("This option is unavailable.").to_string()),
+        "Pause on a still image must explain that the option is unavailable"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

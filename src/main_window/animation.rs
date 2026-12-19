@@ -149,22 +149,31 @@ impl MainWindow {
         }));
     }
 
+    fn animation_available(&self) -> bool {
+        !self.commands.blocked()
+            && self
+                .session
+                .document
+                .as_ref()
+                .is_some_and(|document| document.is_animated())
+    }
+
     pub(super) fn toggle_animation_pause(&mut self, cx: &mut Context<Self>) {
-        if self
-            .session
-            .document
-            .as_ref()
-            .map(|document| document.is_animated())
-            .unwrap_or(false)
-        {
-            self.playback.animation_paused = !self.playback.animation_paused;
-            self.refresh_animation_task(cx);
-            self.publish_menu_state(cx);
-            cx.notify();
+        if !self.animation_available() {
+            self.show_unavailable_toast(cx);
+            return;
         }
+        self.playback.animation_paused = !self.playback.animation_paused;
+        self.refresh_animation_task(cx);
+        self.publish_menu_state(cx);
+        cx.notify();
     }
 
     pub(super) fn next_animation_frame(&mut self, cx: &mut Context<Self>) {
+        if !self.animation_available() {
+            self.show_unavailable_toast(cx);
+            return;
+        }
         let count = match self.session.document.as_ref() {
             Some(document) if document.is_animated() => document.meta.frames.max(1) as usize,
             _ => return,
@@ -182,17 +191,13 @@ impl MainWindow {
     }
 
     pub(super) fn set_animation_speed(&mut self, speed: i32, cx: &mut Context<Self>) {
-        if self
-            .session
-            .document
-            .as_ref()
-            .map(|document| document.is_animated())
-            .unwrap_or(false)
-        {
-            // qView allows 0 (frame timer stopped) up to 1000%.
-            self.playback.animation_speed = speed.clamp(0, 1000);
-            self.refresh_animation_task(cx);
-            cx.notify();
+        if !self.animation_available() {
+            self.show_unavailable_toast(cx);
+            return;
         }
+        // qView allows 0 (frame timer stopped) up to 1000%.
+        self.playback.animation_speed = speed.clamp(0, 1000);
+        self.refresh_animation_task(cx);
+        cx.notify();
     }
 }

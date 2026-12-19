@@ -466,5 +466,6 @@
 "Type to filter files": "Escriba para filtrar archivos",
 "No matching files": "No hay archivos coincidentes",
 "Sync View": "Sincronizar vista",
-"Sync View requires at least two windows.": "Sincronizar vista requiere al menos dos ventanas."
+"Sync View requires at least two windows.": "Sincronizar vista requiere al menos dos ventanas.",
+"This option is unavailable.": "Esta opción no está disponible en este momento."
 }

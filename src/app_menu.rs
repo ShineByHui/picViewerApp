@@ -194,32 +194,42 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Random File", RandomFile).disabled(!folder),
     ]);
 
+    // AppKit does not reliably grey out items through GPUI, so on macOS the
+    // Tools entries stay clickable and their actions show an "unavailable"
+    // toast when they cannot run. Other platforms keep the disabled state.
+    let gate_tool = |item: MenuItem, enabled: bool| {
+        if macos { item } else { item.disabled(!enabled) }
+    };
     let mut tools_items = vec![
-        menu_action("Save Frame As...", SaveFrameAs).disabled(!animation),
-        menu_action(
-            if state.ui.commands.animation_paused {
-                "Resume"
-            } else {
-                "Pause"
-            },
-            Pause,
-        )
-        .disabled(!animation),
-        menu_action("Next Frame", NextFrame).disabled(!animation),
+        gate_tool(menu_action("Save Frame As...", SaveFrameAs), animation),
+        gate_tool(
+            menu_action(
+                if state.ui.commands.animation_paused {
+                    "Resume"
+                } else {
+                    "Pause"
+                },
+                Pause,
+            ),
+            animation,
+        ),
+        gate_tool(menu_action("Next Frame", NextFrame), animation),
         MenuItem::separator(),
-        menu_action("Decrease Speed", DecreaseSpeed).disabled(!animation),
-        menu_action("Reset Speed", ResetSpeed).disabled(!animation),
-        menu_action("Increase Speed", IncreaseSpeed).disabled(!animation),
+        gate_tool(menu_action("Decrease Speed", DecreaseSpeed), animation),
+        gate_tool(menu_action("Reset Speed", ResetSpeed), animation),
+        gate_tool(menu_action("Increase Speed", IncreaseSpeed), animation),
         MenuItem::separator(),
-        menu_action(
-            if state.ui.commands.active_slideshow {
-                "Stop Slideshow"
-            } else {
-                "Start Slideshow"
-            },
-            ToggleSlideshow,
-        )
-        .disabled(!folder),
+        gate_tool(
+            menu_action(
+                if state.ui.commands.active_slideshow {
+                    "Stop Slideshow"
+                } else {
+                    "Start Slideshow"
+                },
+                ToggleSlideshow,
+            ),
+            folder,
+        ),
     ];
     if !macos {
         tools_items.push(menu_action("Settings...", Settings));

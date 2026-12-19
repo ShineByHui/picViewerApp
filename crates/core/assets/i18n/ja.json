@@ -466,5 +466,6 @@
 "Type to filter files": "入力してファイルを絞り込む",
 "No matching files": "一致するファイルがありません",
 "Sync View": "表示を同期",
-"Sync View requires at least two windows.": "表示を同期するには少なくとも 2 つのウィンドウが必要です。"
+"Sync View requires at least two windows.": "表示を同期するには少なくとも 2 つのウィンドウが必要です。",
+"This option is unavailable.": "この項目は現在使用できません。"
 }

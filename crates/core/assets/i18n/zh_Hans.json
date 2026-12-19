@@ -466,5 +466,6 @@
 "Type to filter files": "输入以筛选文件",
 "No matching files": "没有匹配的文件",
 "Sync View": "同步视图",
-"Sync View requires at least two windows.": "同步视图需要至少两个窗口才能使用。"
+"Sync View requires at least two windows.": "同步视图需要至少两个窗口才能使用。",
+"This option is unavailable.": "该选项当前不可用。"
 }

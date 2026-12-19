@@ -37,4 +37,9 @@ impl MainWindow {
     pub(super) fn toast_message(&self) -> Option<&SharedString> {
         self.toast.message.as_ref()
     }
+
+    /// Tell the user why a menu action did nothing.
+    pub(super) fn show_unavailable_toast(&mut self, cx: &mut Context<Self>) {
+        self.show_toast(crate::i18n::t("This option is unavailable."), cx);
+    }
 }

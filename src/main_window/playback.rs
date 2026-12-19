@@ -43,11 +43,16 @@ impl Default for SlideshowController {
 
 impl MainWindow {
     pub(super) fn toggle_slideshow(&mut self, cx: &mut Context<Self>) {
+        if self.commands.blocked() {
+            self.show_unavailable_toast(cx);
+            return;
+        }
         if self.playback.active {
             self.stop_slideshow(cx);
             return;
         }
         if self.session.file_path().is_none() {
+            self.show_unavailable_toast(cx);
             return;
         }
         self.playback.active = true;
