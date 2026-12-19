@@ -91,9 +91,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Run cargo-deny natively instead of through EmbarkStudios/cargo-deny-action:
+      # that action's Rust 1.85.0 musl container does not match the `stable`
+      # toolchain required by rust-toolchain.toml and tries to install it inside
+      # the container on every run, which failed mid-download. 0.22.2 matches the
+      # version the action bundled; bump it together with deny.toml when updating.
+      - uses: taiki-e/install-action@v2
         with:
-          command: check licenses advisories bans sources
+          tool: cargo-deny@0.22.2
+
+      # cargo-deny's global flags (--log-level, --manifest-path, --all-features)
+      # must come before the `check` subcommand.
+      - name: cargo deny
+        run: cargo deny --log-level warn --manifest-path ./Cargo.toml --all-features check licenses advisories bans sources
 
       - uses: rustsec/audit-check@v2
         with:

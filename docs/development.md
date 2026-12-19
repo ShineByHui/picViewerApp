@@ -241,7 +241,11 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   `workflow_dispatch` 只跑打包、不建 Release。三平台产物均未做代码签名/公证。
   打包脚本内部仍是 `cargo build --release --offline`，因此 workflow 先执行
   `cargo fetch --locked` 把依赖预取到 runner 的 Cargo 缓存。
-- 依赖检查：`deny.toml` + CI 的 `cargo-deny` / `cargo-audit`；工具链由 `rust-toolchain.toml` 固定到 stable（≥ 1.100：GPUI 宏 crate `gpui-pre-macros` 0.3.16 用到 1.100 稳定的 `str::trim_prefix`）。
+- 依赖检查：`deny.toml` + CI 的 `cargo-deny` / `cargo-audit`。`cargo-deny` 直接在 runner 上运行
+  （`dtolnay/rust-toolchain@stable` + `taiki-e/install-action@v2` 安装 0.22.2 预编译二进制），
+  不再用 `EmbarkStudios/cargo-deny-action` 的 Docker 容器：其镜像只带 Rust 1.85.0 的 musl
+  工具链，与 `rust-toolchain.toml` 的 `stable` 不匹配，每次都要在容器内联网下载整条工具链，
+  2026-12-19 复跑时下载失败。工具链由 `rust-toolchain.toml` 固定到 stable（≥ 1.100：GPUI 宏 crate `gpui-pre-macros` 0.3.16 用到 1.100 稳定的 `str::trim_prefix`）。
 - gpui-kit 1.0.0 起 `gpui-pre` feature 名保留，但底层从 `gpui-pre =0.3.16` 切到官方
   `gpui =0.3.0` / `gpui_platform =0.3.0`。本项目只用了 `gpui_kit` 重导出与测试 harness，
   源码无需改动，只需同步 `Cargo.toml` 的依赖与 feature 转发（`Cargo.lock` 一并更新）。

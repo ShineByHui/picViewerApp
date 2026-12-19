@@ -4,7 +4,8 @@
 #   cargo install cargo-deny --locked
 #   cargo deny check
 #
-# CI runs the same checks through EmbarkStudios/cargo-deny-action.
+# CI runs the same checks with cargo-deny installed by taiki-e/install-action
+# in .github/workflows/ci.yml.
 
 [advisories]
 version = 2
