@@ -50,12 +50,14 @@ async fn open_window(
 
 /// The real `open_main_window` registers the entity; tests creating windows
 /// directly must do the same for cache-owner fallback to find a live window.
-fn register(cx: &mut TestAppContext, view: &Entity<MainWindow>) {
+fn register(cx: &mut TestAppContext, handle: WindowHandle<Root>, view: &Entity<MainWindow>) {
     cx.update(|cx| {
-        cx.global_mut::<AppState>()
+        let state = cx.global_mut::<AppState>();
+        state.windows.main_windows.push(view.clone());
+        state
             .windows
-            .main_windows
-            .push(view.clone());
+            .window_entities
+            .insert(handle.window_id(), view.entity_id());
     });
 }
 
@@ -132,9 +134,9 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
 
     // Two windows ask for the same file before either has finished decoding.
     let (first_handle, first) = open_window(cx, a.clone()).await;
-    register(cx, &first);
+    register(cx, first_handle, &first);
     let (second_handle, second) = open_window(cx, a.clone()).await;
-    register(cx, &second);
+    register(cx, second_handle, &second);
     draw(cx, first_handle);
     draw(cx, second_handle);
 
@@ -149,7 +151,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
 
     // A later window reuses the pinned cache entry instead of decoding again.
     let (fourth_handle, fourth) = open_window(cx, a.clone()).await;
-    register(cx, &fourth);
+    register(cx, fourth_handle, &fourth);
     draw(cx, fourth_handle);
     wait_until(cx, |cx| cx.update(|cx| fourth.read(cx).image_ready()));
     assert_eq!(
@@ -166,7 +168,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
         })
     });
     let (fifth_handle, fifth) = open_window(cx, a.clone()).await;
-    register(cx, &fifth);
+    register(cx, fifth_handle, &fifth);
     draw(cx, fifth_handle);
     wait_until(cx, |cx| cx.update(|cx| fifth.read(cx).image_ready()));
     wait_drawing(cx, &[fifth_handle], |cx| {
@@ -185,7 +187,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     cx.run_until_parked();
 
     let (third_handle, third) = open_window(cx, b.clone()).await;
-    register(cx, &third);
+    register(cx, third_handle, &third);
     draw(cx, third_handle);
     wait_until(cx, |cx| cx.update(|cx| third.read(cx).image_ready()));
     assert_eq!(
@@ -199,7 +201,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     let changed = dir.join("changed.png");
     write_png_sized(&changed, 8, 6, [10, 80, 30, 255]);
     let (changed_handle, changed_view) = open_window(cx, changed.clone()).await;
-    register(cx, &changed_view);
+    register(cx, changed_handle, &changed_view);
     draw(cx, changed_handle);
     wait_until(cx, |cx| cx.update(|cx| changed_view.read(cx).image_ready()));
     assert_eq!(
@@ -211,7 +213,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
 
     write_png_sized(&changed, 10, 4, [80, 10, 30, 255]);
     let (changed_two_handle, changed_two) = open_window(cx, changed.clone()).await;
-    register(cx, &changed_two);
+    register(cx, changed_two_handle, &changed_two);
     draw(cx, changed_two_handle);
     wait_until(cx, |cx| cx.update(|cx| changed_two.read(cx).image_ready()));
     assert_eq!(
@@ -227,7 +229,7 @@ async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut T
     );
 
     let (changed_three_handle, changed_three) = open_window(cx, changed.clone()).await;
-    register(cx, &changed_three);
+    register(cx, changed_three_handle, &changed_three);
     draw(cx, changed_three_handle);
     wait_until(cx, |cx| {
         cx.update(|cx| changed_three.read(cx).image_ready())
@@ -278,8 +280,8 @@ async fn sync_view_mirrors_zoom_across_windows(cx: &mut TestAppContext) {
 
     let (handle_a, view_a) = open_window(cx, a).await;
     let (handle_b, view_b) = open_window(cx, b).await;
-    register(cx, &view_a);
-    register(cx, &view_b);
+    register(cx, handle_a, &view_a);
+    register(cx, handle_b, &view_b);
     draw(cx, handle_a);
     draw(cx, handle_b);
     wait_until(cx, |cx| {
@@ -375,8 +377,8 @@ async fn sync_view_keeps_the_source_framing_when_the_partner_clamps(cx: &mut Tes
 
     let (source_handle, source) = open_window(cx, wide).await;
     let (partner_handle, partner) = open_window(cx, square).await;
-    register(cx, &source);
-    register(cx, &partner);
+    register(cx, source_handle, &source);
+    register(cx, partner_handle, &partner);
     draw(cx, source_handle);
     draw(cx, partner_handle);
     wait_until(cx, |cx| {
@@ -453,7 +455,7 @@ async fn sync_view_toasts_when_only_one_window_is_open(cx: &mut TestAppContext) 
     let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a).await;
-    register(cx, &view);
+    register(cx, handle, &view);
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 
@@ -489,7 +491,7 @@ async fn unavailable_tools_action_shows_toast(cx: &mut TestAppContext) {
     let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a).await;
-    register(cx, &view);
+    register(cx, handle, &view);
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
 
@@ -514,7 +516,7 @@ async fn window_menu_lists_open_main_windows(cx: &mut TestAppContext) {
     let _serial = init_app(cx, &dir);
 
     let (handle, view) = open_window(cx, a).await;
-    register(cx, &view);
+    register(cx, handle, &view);
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
     cx.update(|cx| picviewer::windows::refresh_menus(cx));
@@ -522,6 +524,31 @@ async fn window_menu_lists_open_main_windows(cx: &mut TestAppContext) {
         cx.update(|cx| picviewer::windows::is_main_window(handle.into(), cx)),
         "the handle must resolve back to its MainWindow through the Root wrapper"
     );
+    // Window-menu switching looks up the handle by entity id; exercise it
+    // with a second window so an empty handle list cannot slip through.
+    let b = dir.join("b.png");
+    write_png(&b, [0, 0, 255, 255]);
+    let (handle_b, view_b) = open_window(cx, b).await;
+    register(cx, handle_b, &view_b);
+    draw(cx, handle_b);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().windows.active_main = Some(view.clone());
+    });
+    cx.update(|cx| picviewer::windows::focus_main_window(cx, 1));
+    assert_eq!(
+        cx.update(|cx| {
+            cx.global::<AppState>()
+                .windows
+                .active_main
+                .as_ref()
+                .map(|view| view.entity_id())
+        }),
+        Some(view_b.entity_id()),
+        "focus_main_window must find the target window handle and activate it"
+    );
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().windows.active_main = Some(view.clone());
+    });
 
     let menus = cx.update(|cx| picviewer::app_menu::build(cx));
     let window_name = picviewer::i18n::t("Window");

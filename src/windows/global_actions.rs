@@ -103,12 +103,18 @@ pub fn register_global_actions(cx: &mut App) {
     });
     cx.on_action(|_: &actions::MinimizeWindow, cx| {
         if let Some(handle) = active_main_window_handle(cx) {
-            let _ = handle.update(cx, |_, window, _| window.minimize_window());
+            // The active window is leased while the action runs; defer until
+            // GPUI restores it.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.minimize_window());
+            });
         }
     });
     cx.on_action(|_: &actions::ZoomWindow, cx| {
         if let Some(handle) = active_main_window_handle(cx) {
-            let _ = handle.update(cx, |_, window, _| window.zoom_window());
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.zoom_window());
+            });
         }
     });
     cx.on_action(move |_: &actions::FocusWindow0, cx| {

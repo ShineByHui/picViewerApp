@@ -108,11 +108,7 @@ fn main_window_handles(cx: &mut App) -> Vec<AnyWindowHandle> {
         .collect();
     cx.windows()
         .into_iter()
-        .filter(|handle| {
-            handle
-                .update(cx, |view, _, _| ids.contains(&view.entity_id()))
-                .unwrap_or(false)
-        })
+        .filter(|handle| window_entity_id(*handle, cx).is_some_and(|id| ids.contains(&id)))
         .collect()
 }
 
@@ -120,10 +116,15 @@ fn main_window_handles(cx: &mut App) -> Vec<AnyWindowHandle> {
 ///
 /// The window's root view is gpui-base's `Root` wrapper, so reading
 /// `entity_id()` directly from `AnyWindowHandle::update` yields the wrapper's
-/// id, not the `MainWindow`'s. Look through `Root::view()` instead.
-fn window_entity_id(handle: AnyWindowHandle, cx: &mut App) -> Option<gpui_kit::EntityId> {
-    let root = handle.downcast::<gpui_kit::base::Root>()?;
-    root.update(cx, |root, _, _| root.view().entity_id()).ok()
+/// id, not the `MainWindow`'s. Worse, during action dispatch the window is
+/// leased and cannot be updated or read at all, so resolve the id from the
+/// registry populated when the window was created.
+fn window_entity_id(handle: AnyWindowHandle, cx: &App) -> Option<gpui_kit::EntityId> {
+    cx.global::<AppState>()
+        .windows
+        .window_entities
+        .get(&handle.window_id())
+        .copied()
 }
 
 /// The main window that Window-menu commands should act on.
@@ -367,6 +368,10 @@ pub fn prune_main_windows(cx: &mut App) {
             .windows
             .window_titles
             .retain(|id, _| alive_ids.contains(id));
+        state
+            .windows
+            .window_entities
+            .retain(|_, id| alive_ids.contains(id));
         state.windows.main_windows = alive.clone();
         let active_alive = state
             .windows
@@ -400,33 +405,40 @@ pub fn focus_main_window(cx: &mut App, index: usize) {
         return;
     };
     let target_id = target.entity_id();
-    cx.global_mut::<AppState>().windows.active_main = Some(target.clone());
     let handles = main_window_handles(cx);
-    if let Some(handle) = handles
+    let Some(handle) = handles
         .into_iter()
         .find(|handle| window_entity_id(*handle, cx) == Some(target_id))
-    {
+    else {
+        return;
+    };
+    cx.global_mut::<AppState>().windows.active_main = Some(target.clone());
+    // Action handlers run while the active window is leased; defer the window
+    // calls until GPUI has put it back.
+    cx.defer(move |cx| {
         let _ = handle.update(cx, |view, window, cx| {
             crate::ui::window::show_window(window);
             window.activate_window();
             cx.notify(view.entity_id());
         });
-    }
-    cx.activate(true);
-    target.update(cx, |_, cx| cx.notify());
+        cx.activate(true);
+        target.update(cx, |_, cx| cx.notify());
+    });
 }
 
 /// Bring every main window back on screen and bring the app to the front.
 pub fn bring_all_main_windows_to_front(cx: &mut App) {
     let handles = main_window_handles(cx);
-    for handle in handles {
-        let _ = handle.update(cx, |view, window, cx| {
-            crate::ui::window::show_window(window);
-            window.activate_window();
-            cx.notify(view.entity_id());
-        });
-    }
-    cx.activate(true);
+    cx.defer(move |cx| {
+        for handle in handles {
+            let _ = handle.update(cx, |view, window, cx| {
+                crate::ui::window::show_window(window);
+                window.activate_window();
+                cx.notify(view.entity_id());
+            });
+        }
+        cx.activate(true);
+    });
 }
 /// Persist the active main window's frame. Used by Cmd+Q/AppleScript quit,
 /// where no window-close callback runs.
@@ -622,7 +634,7 @@ pub fn open_main_window_task(
         },
     );
     cx.spawn(async move |cx| match opened.await {
-        Ok((_handle, view)) => {
+        Ok((handle, view)) => {
             cx.update(|cx| {
                 {
                     let state = cx.global_mut::<AppState>();
@@ -635,6 +647,10 @@ pub fn open_main_window_task(
                     {
                         state.windows.main_windows.push(view.clone());
                     }
+                    state
+                        .windows
+                        .window_entities
+                        .insert(handle.window_id(), view.entity_id());
                 }
                 if has_file {
                     if let Some(path) = recent_path {

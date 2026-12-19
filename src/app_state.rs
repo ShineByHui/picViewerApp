@@ -169,6 +169,10 @@ pub struct WindowRegistry {
     pub main_opening: bool,
     /// Window titles for the Window menu, keyed by entity id.
     pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
+    /// Window id -> MainWindow entity id. Resolving a handle through the window
+    /// root is impossible while that window is leased (as during action
+    /// dispatch), so keep the mapping here.
+    pub window_entities: std::collections::HashMap<gpui_kit::WindowId, gpui_kit::EntityId>,
 }
 
 /// Interface/focus state derived from windows and dialogs.
