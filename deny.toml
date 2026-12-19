@@ -42,6 +42,9 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Local path dependencies (picviewer-core) inherit the workspace version, so
+# they carry no version requirement; only registry wildcards should be denied.
+allow-wildcard-paths = true
 deny = []
 
 [sources]
