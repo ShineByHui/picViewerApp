@@ -10,7 +10,12 @@
 [advisories]
 version = 2
 yanked = "warn"
-ignore = []
+# RUSTSEC-2026-0543: chrono is unmaintained (no fixed release). It is used
+# only to format file/EXIF timestamps, and is also pulled in transitively by
+# `trash` (optional `chrono` feature on Linux), so removing our direct use
+# would not clear the lockfile. Revisit when replacing it or when `trash`
+# drops the dependency.
+ignore = ["RUSTSEC-2026-0543"]
 
 [licenses]
 version = 2
