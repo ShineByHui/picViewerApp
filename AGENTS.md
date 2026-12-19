@@ -180,8 +180,8 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 
 ## 7. 提交与协作
 
-- **"提交"= 提交并推送**（`git commit` + `git push origin main`），不需要再问是否 push；
-  只有明确说「先别推」才只做本地提交。
+- **"提交"= 提交并推送**（`git commit` + `git push origin main`，origin 配置了两个 pushurl，
+  会同时推送 GitHub 与 Gitee），不需要再问是否 push；只有明确说「先别推」才只做本地提交。
 - **每次提交前递增版本**：`Cargo.toml` 的 `[workspace.package] version` 末位 +1，
   两个 crate 都继承它；手动同步 `Cargo.lock` 里 `picViewerApp` 与 `picviewer-core` 两条。
   一个提交一次递增，不要攒。第三段到 150 后下一次递增进位：第二段 +1、第三段归 0
@@ -190,8 +190,10 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
   `.git/COMMIT_MSG_CN.txt` 再 `git commit -F`，提交后删除。
 - 一个提交只做一件事；行为变更同步更新 `docs/qview-parity.md` 的「已知差异 / 工程债」。
   变更历史由 `git log` 记录，不另维护清单。
-- 远端目前是 Gitee：`origin` = `https://gitee.com/1099764422/picViewerApp.git`，主分支 `main`。
-  GitHub 仓库为 `https://github.com/ShineByHui/picViewerApp`；CI/CD 工作流跑在 GitHub Actions 上。
+- 远端两个：`origin` = `https://github.com/ShineByHui/picViewerApp.git`（主推送，CI/CD 工作流跑在
+  GitHub Actions 上），`gitee` = `https://gitee.com/1099764422/picViewerApp.git`；主分支 `main`。
+  `origin` 已配置两个 pushurl，`git push origin main`（以及推送标签 `git push origin <tag>`）会同时
+  推送到 GitHub 与 Gitee；需要单独操作时可用 `git push gitee ...`。
 
 ## 8. 已知工程坑（Windows 开发机尤其明显）
 
