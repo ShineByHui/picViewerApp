@@ -50,6 +50,12 @@ impl MainWindow {
         self.find.is_open()
     }
 
+    /// Text of the currently visible toast, if any.
+    #[doc(hidden)]
+    pub fn toast_text_for_test(&self) -> Option<String> {
+        self.toast_message().map(|message| message.to_string())
+    }
+
     /// Number of rows the finder is currently offering.
     #[doc(hidden)]
     pub fn finder_match_count_for_test(&self) -> usize {

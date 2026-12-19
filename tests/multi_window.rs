@@ -442,3 +442,39 @@ async fn sync_view_keeps_the_source_framing_when_the_partner_clamps(cx: &mut Tes
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Turning Sync View on with a single window has nothing to mirror, so the
+/// window must explain why via a toast instead of silently doing nothing.
+#[gpui::test]
+async fn sync_view_toasts_when_only_one_window_is_open(cx: &mut TestAppContext) {
+    let dir = temp_dir("sync-view-single");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, a).await;
+    register(cx, &view);
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::ToggleSyncView);
+    draw(cx, handle);
+
+    assert!(cx.update(|cx| cx.global::<AppState>().ui.sync_view));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).toast_text_for_test()),
+        Some(picviewer::i18n::t("Sync View requires at least two windows.").to_string()),
+        "enabling Sync View alone must explain that two windows are needed"
+    );
+
+    // Turning it off does not raise the warning again.
+    cx.dispatch_action(handle.into(), picviewer::actions::ToggleSyncView);
+    draw(cx, handle);
+    assert!(!cx.update(|cx| cx.global::<AppState>().ui.sync_view));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).toast_text_for_test()),
+        Some(picviewer::i18n::t("Sync View requires at least two windows.").to_string())
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

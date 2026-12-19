@@ -398,6 +398,28 @@ impl MainWindow {
             );
         }
 
+        if let Some(message) = self.toast_message().cloned() {
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(px(overlay.left))
+                    .right(px(overlay.right))
+                    .bottom(px(overlay.bottom + 12.))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .bg(gpui_kit::rgba(0x000000D9))
+                            .text_size(px(12.))
+                            .text_color(rgb(0xFFFFFF))
+                            .child(message),
+                    ),
+            );
+        }
+
         if fullscreen && settings.fullscreen_details {
             root = root.child(
                 div()

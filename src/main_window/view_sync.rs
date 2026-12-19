@@ -204,10 +204,18 @@ impl MainWindow {
         // Turning it on aligns the other windows to this one right away; turning
         // it off leaves every window where it is.
         self.view_sync.last = None;
-        if enabled && let Some(signature) = self.view_signature() {
-            self.view_sync.image = self.image_path_ref().map(Path::to_path_buf);
-            self.view_sync.last = Some(signature);
-            self.publish_view(signature, cx);
+        if enabled {
+            if let Some(signature) = self.view_signature() {
+                self.view_sync.image = self.image_path_ref().map(Path::to_path_buf);
+                self.view_sync.last = Some(signature);
+                self.publish_view(signature, cx);
+            }
+            if app_state::state(cx).windows.main_windows.len() < 2 {
+                self.show_toast(
+                    crate::i18n::t("Sync View requires at least two windows."),
+                    cx,
+                );
+            }
         }
         crate::windows::refresh_menus(cx);
         cx.notify();

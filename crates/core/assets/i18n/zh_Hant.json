@@ -465,5 +465,6 @@
 "Find File": "尋找檔案",
 "Type to filter files": "輸入以篩選檔案",
 "No matching files": "沒有符合的檔案",
-"Sync View": "同步檢視"
+"Sync View": "同步檢視",
+"Sync View requires at least two windows.": "同步檢視需要至少兩個視窗才能使用。"
 }

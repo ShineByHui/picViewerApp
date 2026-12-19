@@ -465,5 +465,6 @@
 "Find File": "Datei suchen",
 "Type to filter files": "Tippen, um Dateien zu filtern",
 "No matching files": "Keine passenden Dateien",
-"Sync View": "Ansicht synchronisieren"
+"Sync View": "Ansicht synchronisieren",
+"Sync View requires at least two windows.": "Ansicht synchronisieren erfordert mindestens zwei Fenster."
 }

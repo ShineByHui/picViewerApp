@@ -47,6 +47,7 @@ mod sidebar;
 mod test_api;
 mod texture;
 mod thumbnails;
+mod toast;
 mod tool_bar;
 mod transform;
 mod view;
@@ -65,6 +66,7 @@ use session::*;
 use sidebar::*;
 use texture::*;
 use thumbnails::*;
+use toast::*;
 use view_sync::*;
 use viewport_controller::*;
 
@@ -345,6 +347,8 @@ pub struct MainWindow {
     viewport: ViewportController,
     /// Cross-window view sync bookkeeping (View → Sync View).
     view_sync: ViewSyncState,
+    /// Transient bottom-of-window message (e.g. Sync View with one window).
+    toast: ToastState,
     /// Editing buffer for the quick bar's zoom percentage.
     zoom_edit: NumericEdit,
     /// File finder overlay (⌘F) state.
@@ -413,6 +417,7 @@ impl MainWindow {
             service: DocumentService::new(documents, owner),
             viewport: ViewportController::default(),
             view_sync: ViewSyncState::default(),
+            toast: ToastState::default(),
             zoom_edit: NumericEdit::new(cx),
             find: Finder::new(cx),
             resample: ResampleController::default(),
