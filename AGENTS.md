@@ -184,7 +184,8 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
   只有明确说「先别推」才只做本地提交。
 - **每次提交前递增版本**：`Cargo.toml` 的 `[workspace.package] version` 末位 +1，
   两个 crate 都继承它；手动同步 `Cargo.lock` 里 `picViewerApp` 与 `picviewer-core` 两条。
-  一个提交一次递增，不要攒。minor/major 只在用户明确要求时跳。
+  一个提交一次递增，不要攒。第三段到 150 后下一次递增进位：第二段 +1、第三段归 0
+  （`1.0.150` → `1.1.0`）；major 只在用户明确要求时跳。
 - **commit message 用简体中文**（标题一行 + 要点正文）。Windows/Git Bash 下多行中文建议先写
   `.git/COMMIT_MSG_CN.txt` 再 `git commit -F`，提交后删除。
 - 一个提交只做一件事；行为变更同步更新 `docs/qview-parity.md` 的「已知差异 / 工程债」。
