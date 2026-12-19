@@ -120,6 +120,32 @@ fn window_entity_id(handle: AnyWindowHandle, cx: &mut App) -> Option<gpui_kit::E
     handle.update(cx, |view, _, _| view.entity_id()).ok()
 }
 
+/// The main window that Window-menu commands should act on.
+///
+/// Menu tracking can leave `cx.active_window()` pointing at nothing (or at a
+/// dialog), so fall back to the recorded active main window and then to any
+/// live main window.
+pub fn active_main_window_handle(cx: &mut App) -> Option<AnyWindowHandle> {
+    let active = cx.active_window();
+    if let Some(handle) = active
+        && is_main_window(handle, cx)
+    {
+        return Some(handle);
+    }
+    let active_id = cx
+        .global::<AppState>()
+        .windows
+        .active_main
+        .as_ref()
+        .map(|view| view.entity_id());
+    let handles = main_window_handles(cx);
+    handles
+        .iter()
+        .copied()
+        .find(|handle| active_id.is_some() && window_entity_id(*handle, cx) == active_id)
+        .or_else(|| handles.first().copied())
+}
+
 /// Whether `handle` belongs to a registered main window.
 ///
 /// Used where the root type name would otherwise have to be string-matched

@@ -3,8 +3,8 @@
 use super::dialogs::{open_about_window, open_options_window, open_welcome_window};
 use super::file_ops::open_file_dialog;
 use super::main_windows::{
-    bring_all_main_windows_to_front, focus_main_window, is_main_window, open_main_window,
-    open_recent, refresh_menus, save_active_window_geometry,
+    active_main_window_handle, bring_all_main_windows_to_front, focus_main_window, is_main_window,
+    open_main_window, open_recent, refresh_menus, save_active_window_geometry,
 };
 use crate::app_state::AppState;
 use crate::{actions, app_state};
@@ -102,12 +102,12 @@ pub fn register_global_actions(cx: &mut App) {
         clear_recents(cx);
     });
     cx.on_action(|_: &actions::MinimizeWindow, cx| {
-        if let Some(handle) = cx.active_window() {
+        if let Some(handle) = active_main_window_handle(cx) {
             let _ = handle.update(cx, |_, window, _| window.minimize_window());
         }
     });
     cx.on_action(|_: &actions::ZoomWindow, cx| {
-        if let Some(handle) = cx.active_window() {
+        if let Some(handle) = active_main_window_handle(cx) {
             let _ = handle.update(cx, |_, window, _| window.zoom_window());
         }
     });
