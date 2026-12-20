@@ -1,10 +1,10 @@
+use super::SelectId;
+use super::controls;
 use super::numeric::NumericTarget;
-use super::{IntoElement, ParentElement, SelectId, Styled};
 use crate::settings;
 use crate::settings::{AFTER_DELETE_MODES, PRELOADING_MODES, SLIDESHOW_DIRECTIONS, SORT_MODES};
 use crate::theme::Palette;
-use crate::ui::widgets;
-use gpui_kit::{AnyElement, Context, div, px};
+use gpui_kit::{AnyElement, Context, div, prelude::*, px};
 
 impl super::OptionsDialog {
     pub(super) fn render_misc_page(
@@ -21,7 +21,7 @@ impl super::OptionsDialog {
             Self::language_labels(),
             language_index,
             true,
-            262.,
+            240.,
         );
 
         let sort_mode = self.draft.sort_mode as usize;
@@ -33,37 +33,27 @@ impl super::OptionsDialog {
             Self::select_labels(SORT_MODES),
             sort_mode,
             true,
-            185.,
+            160.,
         );
         let descending = self.draft.sort_descending;
-        let order_radios = div()
+        let order_control = controls::segmented(
+            cx,
+            "options-sort-order",
+            &["Ascending", "Descending"],
+            usize::from(descending),
+            true,
+            palette,
+            |this, index| {
+                this.draft.sort_descending = index == 1;
+            },
+        );
+        let sort_control = div()
             .flex()
-            .flex_col()
-            .gap(px(1.))
-            .child(widgets::radio(
-                cx,
-                "options-ascending",
-                "Ascending",
-                !descending,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.sort_descending = false;
-                    cx.notify();
-                },
-            ))
-            .child(widgets::radio(
-                cx,
-                "options-descending",
-                "Descending",
-                descending,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.sort_descending = true;
-                    cx.notify();
-                },
-            ));
+            .items_center()
+            .gap(px(8.))
+            .child(sort_combo)
+            .child(order_control)
+            .into_any_element();
 
         let preloading = self.draft.preloading_mode as usize;
         let preloading_combo = self.combo(
@@ -74,7 +64,7 @@ impl super::OptionsDialog {
             Self::select_labels(PRELOADING_MODES),
             preloading,
             true,
-            185.,
+            160.,
         );
 
         let slideshow_direction = if self.draft.slideshow_reversed { 1 } else { 0 };
@@ -88,7 +78,6 @@ impl super::OptionsDialog {
             true,
             150.,
         );
-
         let timer_spin = self.numeric_spin(
             cx,
             palette,
@@ -96,7 +85,7 @@ impl super::OptionsDialog {
             "options-slideshow-timer",
             "options-slideshow-timer-value",
             "sec",
-            82.,
+            92.,
             true,
         );
         let timer_default_spin = self.numeric_spin(
@@ -106,7 +95,7 @@ impl super::OptionsDialog {
             "options-slideshow-timer-default",
             "options-slideshow-timer-default-value",
             "sec",
-            82.,
+            92.,
             true,
         );
 
@@ -122,105 +111,97 @@ impl super::OptionsDialog {
             160.,
         );
 
-        let mut page = div().flex().flex_col().gap(px(4.));
-        page = page.child(widgets::form_row("Language:", language_combo, palette));
-        page = page.child(widgets::form_row("Sort files by:", sort_combo, palette));
-        page = page.child(widgets::form_row_control(order_radios.into_any_element()));
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row("Preloading:", preloading_combo, palette));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-loop-folders",
-            "Loop through folders",
-            self.draft.loop_folders_enabled,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.loop_folders_enabled = !this.draft.loop_folders_enabled;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row(
-            "Slideshow direction:",
-            direction_combo,
-            palette,
-        ));
-        page = page.child(widgets::form_row("Slideshow timer:", timer_spin, palette));
-        page = page.child(widgets::form_row(
-            "Default slideshow seconds:",
-            timer_default_spin,
-            palette,
-        ));
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row(
-            "After deletion:",
-            after_delete_combo,
-            palette,
-        ));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-ask-delete",
-            "Ask before deleting files",
-            self.draft.ask_delete,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.ask_delete = !this.draft.ask_delete;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-mime-detection",
-            "Allow MIME content detection",
-            self.draft.allow_mime_content_detection,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.allow_mime_content_detection = !this.draft.allow_mime_content_detection;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-save-recents",
-            "Save recent files",
-            self.draft.save_recents,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.save_recents = !this.draft.save_recents;
-                cx.notify();
-            },
-        )));
+        let general_rows = vec![
+            controls::row("Language:", language_combo, palette),
+            controls::row("Sort files by:", sort_control, palette),
+            controls::row("Preloading:", preloading_combo, palette),
+            controls::toggle_row(
+                cx,
+                "options-loop-folders",
+                "Loop through folders",
+                self.draft.loop_folders_enabled,
+                true,
+                palette,
+                |this| {
+                    this.draft.loop_folders_enabled = !this.draft.loop_folders_enabled;
+                },
+            ),
+        ];
+        let slideshow_rows = vec![
+            controls::row("Slideshow direction:", direction_combo, palette),
+            controls::row("Slideshow timer:", timer_spin, palette),
+            controls::row("Default slideshow seconds:", timer_default_spin, palette),
+        ];
+        let mut file_rows = vec![
+            controls::row("After deletion:", after_delete_combo, palette),
+            controls::toggle_row(
+                cx,
+                "options-ask-delete",
+                "Ask before deleting files",
+                self.draft.ask_delete,
+                true,
+                palette,
+                |this| {
+                    this.draft.ask_delete = !this.draft.ask_delete;
+                },
+            ),
+            controls::toggle_row(
+                cx,
+                "options-mime-detection",
+                "Allow MIME content detection",
+                self.draft.allow_mime_content_detection,
+                true,
+                palette,
+                |this| {
+                    this.draft.allow_mime_content_detection =
+                        !this.draft.allow_mime_content_detection;
+                },
+            ),
+            controls::toggle_row(
+                cx,
+                "options-save-recents",
+                "Save recent files",
+                self.draft.save_recents,
+                true,
+                palette,
+                |this| {
+                    this.draft.save_recents = !this.draft.save_recents;
+                },
+            ),
+        ];
         if crate::platform::current().show_system_recents_setting() {
-            page = page.child(widgets::form_row_control(widgets::checkbox(
+            file_rows.push(controls::toggle_row(
                 cx,
                 "options-system-recents",
                 "Add opened files to system recents",
                 self.draft.system_recents,
                 self.draft.save_recents,
                 palette,
-                |this, _window, cx| {
+                |this| {
                     this.draft.system_recents = !this.draft.system_recents;
-                    cx.notify();
                 },
-            )));
+            ));
         }
-        page = page.child(widgets::form_row_control(widgets::checkbox(
+        file_rows.push(controls::toggle_row(
             cx,
             "options-skip-hidden",
             "Skip hidden files",
             self.draft.skip_hidden,
             true,
             palette,
-            |this, _window, cx| {
+            |this| {
                 this.draft.skip_hidden = !this.draft.skip_hidden;
-                cx.notify();
             },
-        )));
-        page.into_any_element()
+        ));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .child(controls::section("General", general_rows, palette))
+            .child(controls::section("Slideshow", slideshow_rows, palette))
+            .child(controls::section("Files", file_rows, palette))
+            .into_any_element()
     }
 }

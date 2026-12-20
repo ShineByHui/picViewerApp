@@ -71,6 +71,9 @@ pub struct Palette {
     pub table_border: u32,
     pub field_text: u32,
     pub caret: u32,
+    /// Grouped-settings surface (cards) and its hairline border.
+    pub card_bg: u32,
+    pub card_border: u32,
 }
 
 impl Palette {
@@ -102,6 +105,8 @@ impl Palette {
             table_border: 0xD1D1D6,
             field_text: 0x1D1D1F,
             caret: 0x1D1D1F,
+            card_bg: 0xFFFFFF,
+            card_border: 0xE3E3E7,
         }
     }
 
@@ -133,6 +138,8 @@ impl Palette {
             table_border: 0x48484A,
             field_text: 0xF2F2F7,
             caret: 0xF2F2F7,
+            card_bg: 0x323234,
+            card_border: 0x3F3F42,
         }
     }
 
@@ -212,6 +219,8 @@ fn palette_in_working_space(mut palette: Palette) -> Palette {
         palette.field_text,
         palette.caret,
         palette.header_bg,
+        palette.card_bg,
+        palette.card_border,
     ];
     crate::image_document::convert_ui_colors(&mut colors);
     palette.window_bg = colors[0];
@@ -239,6 +248,8 @@ fn palette_in_working_space(mut palette: Palette) -> Palette {
     palette.field_text = colors[22];
     palette.caret = colors[23];
     palette.header_bg = colors[24];
+    palette.card_bg = colors[25];
+    palette.card_border = colors[26];
     palette
 }
 

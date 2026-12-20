@@ -178,7 +178,7 @@ fn main() {
 
     // Settings, one capture per category plus both sheets.
     let (options_handle, options_view) =
-        snapshot::open(&mut cx, 640., 530., |_, cx| cx.new(OptionsDialog::new));
+        snapshot::open(&mut cx, 680., 640., |_, cx| cx.new(OptionsDialog::new));
     for (tab, name) in [
         (0, "settings-window.png"),
         (1, "settings-image.png"),
@@ -195,7 +195,7 @@ fn main() {
                 this.preview_tab(tab, cx);
             },
         );
-        save(&mut cx, options_handle, name, (640., 530.));
+        save(&mut cx, options_handle, name, (680., 640.));
     }
     snapshot::update(
         &mut cx,
@@ -209,7 +209,7 @@ fn main() {
         &mut cx,
         options_handle,
         "settings-shortcut-editor.png",
-        (640., 530.),
+        (680., 640.),
     );
 
     snapshot::update(
@@ -220,7 +220,7 @@ fn main() {
             this.preview_color_editor(cx);
         },
     );
-    save(&mut cx, options_handle, "settings-color.png", (640., 530.));
+    save(&mut cx, options_handle, "settings-color.png", (680., 640.));
 
     // Export options dialog.
     let document = ImageDocument::load(&demo).expect("demo image");

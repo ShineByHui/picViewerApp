@@ -467,5 +467,12 @@
 "No matching files": "沒有符合的檔案",
 "Sync View": "同步檢視",
 "Sync View requires at least two windows.": "同步檢視需要至少兩個視窗才能使用。",
-"This option is unavailable.": "該選項目前無法使用。"
+"This option is unavailable.": "該選項目前無法使用。",
+"Appearance": "外觀",
+"Interface": "介面",
+"Scaling": "縮放",
+"Color": "色彩",
+"General": "一般",
+"Slideshow": "幻燈片放映",
+"Files": "檔案"
 }

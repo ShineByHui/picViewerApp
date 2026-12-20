@@ -467,5 +467,12 @@
 "No matching files": "No hay archivos coincidentes",
 "Sync View": "Sincronizar vista",
 "Sync View requires at least two windows.": "Sincronizar vista requiere al menos dos ventanas.",
-"This option is unavailable.": "Esta opción no está disponible en este momento."
+"This option is unavailable.": "Esta opción no está disponible en este momento.",
+"Appearance": "Apariencia",
+"Interface": "Interfaz",
+"Scaling": "Escalado",
+"Color": "Color",
+"General": "General",
+"Slideshow": "Presentación",
+"Files": "Archivos"
 }

@@ -13,7 +13,7 @@ use crate::{
     settings::{LANGUAGES, Settings},
     shortcuts,
     theme::{Palette, icons},
-    ui::{numeric::NumericEdit, widgets},
+    ui::numeric::NumericEdit,
 };
 
 mod controls;
@@ -289,39 +289,26 @@ impl OptionsDialog {
             ("Shortcuts", icons::KEYBOARD),
         ];
         let mut bar = div()
-            .relative()
             .flex()
-            .items_end()
-            .gap(px(1.))
-            .w_full()
-            .h(px(TAB_BAR_HEIGHT))
-            // Painted first so the selected tab can cover the pane's top edge
-            // and connect to the page below it.
-            .child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .right(px(0.))
-                    .bottom(px(0.))
-                    .h(px(1.))
-                    .bg(rgb(palette.separator)),
-            );
+            .items_center()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded(px(10.))
+            .bg(rgb(palette.sidebar_bg));
         for (index, (label, glyph)) in tabs.iter().enumerate() {
             let selected = self.active_tab == index;
             let mut tab = div()
                 .id(("options-tab", index as u64))
+                .role(gpui_kit::Role::Button)
+                .aria_label(i18n::t(label))
+                .aria_selected(selected)
                 .flex()
                 .items_center()
-                .gap(px(7.))
-                .h(px(if selected {
-                    TAB_BAR_HEIGHT
-                } else {
-                    TAB_BAR_HEIGHT - 3.
-                }))
+                .gap(px(6.))
+                .h(px(28.))
                 .px(px(12.))
-                .rounded_tl(px(5.))
-                .rounded_tr(px(5.))
-                .text_size(px(13.))
+                .rounded(px(7.))
+                .text_size(px(12.5))
                 .text_color(rgb(if selected {
                     palette.text
                 } else {
@@ -340,21 +327,19 @@ impl OptionsDialog {
                 }));
             if selected {
                 tab = tab
-                    .bg(rgb(palette.window_bg))
-                    .border_t_1()
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(rgb(palette.separator));
+                    .bg(rgb(palette.card_bg))
+                    .border_1()
+                    .border_color(rgb(palette.card_border))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD);
             } else {
                 tab = tab
-                    .bg(rgb(palette.sidebar_bg))
-                    .hover(move |style| style.bg(rgb(palette.button_hover)));
+                    .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.text)));
             }
             bar = bar.child(
                 tab.child(
                     div()
                         .font_family(crate::theme::MATERIAL_ICONS)
-                        .text_size(px(16.))
+                        .text_size(px(15.))
                         .text_color(rgb(if selected {
                             palette.accent
                         } else {
@@ -365,45 +350,67 @@ impl OptionsDialog {
                 .child(i18n::t(label)),
             );
         }
-        bar.into_any_element()
+        div()
+            .flex()
+            .justify_center()
+            .w_full()
+            .pt(px(12.))
+            .pb(px(10.))
+            .child(bar)
+            .into_any_element()
     }
     fn render_content(&mut self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
-        match self.active_tab {
-            3 => self.render_shortcuts_page(cx, palette),
-            tab => {
-                // QFormLayout with `FieldsStayAtSizeHint` keeps the label and
-                // field columns at their preferred width and centres the whole
-                // form in the page, so each page gets its own block width.
-                let (page, block_width) = match tab {
-                    0 => (
-                        self.render_window_page(cx, palette),
-                        widgets::FORM_LABEL_WIDTH + 185.,
-                    ),
-                    1 => (
-                        self.render_image_page(cx, palette),
-                        widgets::FORM_LABEL_WIDTH + 200.,
-                    ),
-                    _ => (
-                        self.render_misc_page(cx, palette),
-                        widgets::FORM_LABEL_WIDTH + 262.,
-                    ),
-                };
+        if self.active_tab == 3 {
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .flex()
+                .justify_center()
+                .px(px(20.))
+                .pt(px(6.))
+                .pb(px(18.))
+                .child(
+                    div()
+                        .w(px(controls::CONTENT_WIDTH))
+                        .max_w_full()
+                        .h_full()
+                        .min_h(px(0.))
+                        .child(self.render_shortcuts_page(cx, palette)),
+                )
+                .into_any_element();
+        }
+        let tab = self.active_tab;
+        let page = match tab {
+            0 => self.render_window_page(cx, palette),
+            1 => self.render_image_page(cx, palette),
+            _ => self.render_misc_page(cx, palette),
+        };
+        div()
+            .id(("options-page-scroll", tab as u64))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .w_full()
+            .child(
                 div()
-                    .id(("options-page-scroll", tab as u64))
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
+                    .flex()
+                    .justify_center()
+                    .w_full()
+                    .px(px(20.))
+                    .pt(px(6.))
+                    .pb(px(18.))
                     .child(
                         div()
+                            .w(px(controls::CONTENT_WIDTH))
+                            .max_w_full()
                             .flex()
-                            .justify_center()
-                            .w_full()
-                            .p(px(14.))
-                            .child(div().w(px(block_width)).child(page)),
-                    )
-                    .into_any_element()
-            }
-        }
+                            .flex_col()
+                            .gap(px(16.))
+                            .child(page),
+                    ),
+            )
+            .into_any_element()
     }
     fn render_bottom_bar(&mut self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let dirty = self.is_dirty(cx);
@@ -412,18 +419,18 @@ impl OptionsDialog {
         div()
             .flex()
             .items_center()
-            .h(px(46.))
+            .h(px(56.))
             .w_full()
-            .px(px(14.))
+            .px(px(20.))
             .gap(px(8.))
             .border_t_1()
-            .border_color(rgb(palette.separator))
+            .border_color(rgb(palette.card_border))
             .bg(rgb(palette.window_bg))
-            .child(widgets::button(
+            .child(controls::button(
                 cx,
                 "options-restore",
                 "Restore Defaults",
-                false,
+                controls::ButtonKind::Ghost,
                 can_default,
                 palette,
                 |this, _window, cx| this.restore_defaults(cx),
@@ -431,22 +438,22 @@ impl OptionsDialog {
             .when(self.active_tab == 3, |bar| {
                 // Picview-style "clear all shortcut bindings"; only shown on
                 // the Shortcuts tab since it touches nothing else.
-                bar.child(widgets::button(
+                bar.child(controls::button(
                     cx,
                     "options-clear-shortcuts",
                     "Clear All",
-                    false,
+                    controls::ButtonKind::Ghost,
                     self.can_clear_shortcuts(),
                     palette,
                     |this, _window, cx| this.clear_all_shortcuts(cx),
                 ))
             })
             .child(div().flex_1())
-            .child(widgets::button(
+            .child(controls::button(
                 cx,
                 "options-apply",
                 "Apply",
-                false,
+                controls::ButtonKind::Secondary,
                 dirty,
                 palette,
                 |this, _window, cx| {
@@ -454,20 +461,20 @@ impl OptionsDialog {
                     cx.notify();
                 },
             ))
-            .child(widgets::button(
+            .child(controls::button(
                 cx,
                 "options-cancel",
                 "Cancel",
-                false,
+                controls::ButtonKind::Secondary,
                 true,
                 palette,
                 |this, window, cx| this.close(window, cx),
             ))
-            .child(widgets::button(
+            .child(controls::button(
                 cx,
                 "options-ok",
                 "OK",
-                true,
+                controls::ButtonKind::Primary,
                 true,
                 palette,
                 |this, window, cx| {
@@ -502,50 +509,6 @@ fn percent_values(current: i32, lower: i32, upper: i32) -> Vec<i32> {
     values.sort_unstable();
     values
 }
-
-#[allow(clippy::too_many_arguments)]
-fn ui_widgets_select(
-    cx: &mut Context<OptionsDialog>,
-    id: &'static str,
-    labels: Arc<[SharedString]>,
-    current: usize,
-    enabled: bool,
-    width: f32,
-    palette: Palette,
-    is_open: bool,
-    select_id: SelectId,
-) -> AnyElement {
-    let value = labels
-        .get(current)
-        .cloned()
-        .unwrap_or_else(|| SharedString::new(""));
-    widgets::select_box(
-        cx,
-        format!("options-select-{id}"),
-        value,
-        width,
-        enabled,
-        palette,
-        move |this, _window, cx| {
-            if is_open {
-                this.open_select = None;
-                this.select_scroll = None;
-            } else {
-                this.open_select = Some(select_id);
-                // Long lists open scrolled to the active row, so the current
-                // choice is visible instead of the first entry.
-                let scroll = ScrollHandle::new();
-                scroll.scroll_to_item(current);
-                this.select_scroll = Some(scroll);
-            }
-            cx.notify();
-        },
-    )
-}
-
-/// Height of the Settings tab strip, in points. Selected tabs span the full
-/// height so they merge with the page frame below.
-const TAB_BAR_HEIGHT: f32 = 32.;
 
 /// Width of the "Shortcut" (key value) column in the shortcuts table; the
 /// action column takes the remaining space, like Picview's grouped table.
@@ -593,37 +556,23 @@ impl gpui_kit::Render for OptionsDialog {
             window,
             div()
                 .id("options-window")
+                .relative()
                 .size_full()
                 .flex()
                 .flex_col()
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
                 .track_focus(&self.focus_handle)
+                .child(tabs)
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_h(px(0.))
-                        .mx(px(12.))
-                        .mt(px(10.))
-                        .mb(px(12.))
-                        .child(tabs)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_h(px(0.))
-                                .w_full()
-                                .overflow_hidden()
-                                .border_l_1()
-                                .border_r_1()
-                                .border_b_1()
-                                .border_color(rgb(palette.separator))
-                                .bg(rgb(palette.window_bg))
-                                .child(content),
-                        ),
+                        .w_full()
+                        .overflow_hidden()
+                        .child(content),
                 )
                 .child(bottom)
                 .children(overlay)
@@ -714,14 +663,14 @@ mod tests {
     #[test]
     fn long_combo_lists_are_taller_than_the_popup_cap() {
         let language_list = LANGUAGES.len() as f32 * DROPDOWN_ROW_HEIGHT + 6.;
-        // 530 pt is the Settings window height.
-        let cap = combo_popup_max_height(530.);
+        // 640 pt is the Settings window height.
+        let cap = combo_popup_max_height(640.);
         assert!(
             language_list > cap,
             "the language list ({language_list}) should scroll inside a {cap} pt popup"
         );
         assert!(
-            cap < 530. - 100.,
+            cap < 640. - 100.,
             "the popup ({cap}) must leave room for the control above it"
         );
     }

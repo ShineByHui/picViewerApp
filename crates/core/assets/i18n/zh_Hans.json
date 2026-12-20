@@ -467,5 +467,12 @@
 "No matching files": "没有匹配的文件",
 "Sync View": "同步视图",
 "Sync View requires at least two windows.": "同步视图需要至少两个窗口才能使用。",
-"This option is unavailable.": "该选项当前不可用。"
+"This option is unavailable.": "该选项当前不可用。",
+"Appearance": "外观",
+"Interface": "界面",
+"Scaling": "缩放",
+"Color": "色彩",
+"General": "通用",
+"Slideshow": "幻灯片放映",
+"Files": "文件"
 }

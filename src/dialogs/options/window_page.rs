@@ -1,12 +1,9 @@
-use super::{
-    ColorEditor, InteractiveElement, IntoElement, Overlay, ParentElement, SelectId,
-    StatefulInteractiveElement, Styled,
-};
-use crate::settings::{TITLEBAR_MODES, WINDOW_RESIZE_MODES};
+use super::controls;
+use super::{ColorEditor, Overlay, SelectId};
+use crate::settings::{TITLEBAR_MODES, WINDOW_RESIZE_MODES, parse_hex_color};
 use crate::theme::Palette;
-use crate::ui::widgets;
 use crate::{i18n, settings};
-use gpui_kit::{AnyElement, ClickEvent, Context, div, px, rgb};
+use gpui_kit::{AnyElement, ClickEvent, Context, div, prelude::*, px, rgb};
 
 impl super::OptionsDialog {
     pub(super) fn render_window_page(
@@ -14,19 +11,25 @@ impl super::OptionsDialog {
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
+        let platform = crate::platform::current();
+        let hide_menubar = !platform.show_menu_bar_setting();
+        let show_titlebar_hide = platform.show_hide_titlebar_setting();
+        let show_transparency = platform.show_titlebar_transparency_setting();
+        let show_quit_on_last = platform.show_quit_on_last_window_setting();
+
+        // Background colour: the chip keeps the hex readout and opens the
+        // colour picker; the switch beside it enables the colour.
         let hex = self.draft.bg_color.clone();
-        let swatch_color = settings::parse_hex_color(&hex).unwrap_or(crate::theme::VIEWER_BG);
-        // qView disables the colour button while the checkbox is off, so the
-        // row reads as one control instead of two independent ones.
+        let swatch_color = parse_hex_color(&hex).unwrap_or(crate::theme::VIEWER_BG);
         let bg_enabled = self.draft.bg_color_enabled;
-        let mut color_button = div()
+        let mut color_chip = div()
             .id("options-bg-color")
             .flex()
             .items_center()
             .gap(px(7.))
-            .h(px(22.))
-            .px(px(8.))
-            .rounded(px(4.))
+            .h(px(26.))
+            .px(px(9.))
+            .rounded(px(6.))
             .border_1()
             .border_color(rgb(palette.control_border))
             .bg(rgb(palette.control_bg))
@@ -36,18 +39,18 @@ impl super::OptionsDialog {
             } else {
                 palette.disabled_text
             }))
-            .opacity(if bg_enabled { 1.0 } else { 0.6 })
+            .opacity(if bg_enabled { 1.0 } else { 0.5 })
             .child(
                 div()
-                    .size(px(13.))
-                    .rounded(px(2.))
+                    .size(px(14.))
+                    .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(palette.control_border))
+                    .border_color(rgb(palette.card_border))
                     .bg(rgb(swatch_color)),
             )
             .child(hex);
         if bg_enabled {
-            color_button = color_button.cursor_pointer().on_click(cx.listener(
+            color_chip = color_chip.cursor_pointer().on_click(cx.listener(
                 |this, _: &ClickEvent, _window, cx| {
                     let selected = settings::parse_hex_color(&this.draft.bg_color)
                         .unwrap_or(crate::theme::VIEWER_BG);
@@ -56,59 +59,100 @@ impl super::OptionsDialog {
                 },
             ));
         }
-
-        let bg_checkbox = widgets::checkbox(
+        let bg_switch = controls::switch(
             cx,
             "options-bg-enabled",
-            "Background color:",
+            i18n::t("Background color:"),
             bg_enabled,
             true,
             palette,
-            |this, _window, cx| {
+            |this| {
                 this.draft.bg_color_enabled = !this.draft.bg_color_enabled;
-                cx.notify();
+            },
+        );
+        let bg_control = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(color_chip)
+            .child(bg_switch)
+            .into_any_element();
+
+        let titlebar_mode = self
+            .draft
+            .titlebar_mode
+            .clamp(0, TITLEBAR_MODES.len() as i32 - 1) as usize;
+        let titlebar_control = controls::segmented(
+            cx,
+            "titlebar-mode",
+            TITLEBAR_MODES,
+            titlebar_mode,
+            true,
+            palette,
+            |this, index| {
+                this.draft.titlebar_mode = index as i32;
             },
         );
 
-        let bg_row = div()
-            .flex()
-            .items_center()
-            .w_full()
-            // QFormLayout right-aligns the label widget, so the checkbox ends
-            // at the same edge as the other labels in the column.
-            .child(
-                div()
-                    .w(px(widgets::FORM_LABEL_WIDTH))
-                    .pr(px(8.))
-                    .flex()
-                    .justify_end()
-                    .child(bg_checkbox),
-            )
-            .child(color_button);
-
-        let titlebar_mode = self.draft.titlebar_mode;
-        let mut titlebar_radios = div().flex().flex_col().gap(px(1.));
-        for (index, label) in TITLEBAR_MODES.iter().enumerate() {
-            titlebar_radios = titlebar_radios.child(widgets::radio(
+        let mut appearance = Vec::new();
+        appearance.push(controls::row("Background color:", bg_control, palette));
+        appearance.push(controls::row("Titlebar text:", titlebar_control, palette));
+        if show_titlebar_hide {
+            appearance.push(controls::toggle_row(
                 cx,
-                ("titlebar-mode", index as u64),
-                *label,
-                titlebar_mode == index as i32,
+                "options-hide-titlebar",
+                "Hide titlebar",
+                self.draft.hide_titlebar,
                 true,
                 palette,
-                move |this, _window, cx| {
-                    this.draft.titlebar_mode = index as i32;
-                    cx.notify();
+                |this| {
+                    this.draft.hide_titlebar = !this.draft.hide_titlebar;
                 },
             ));
+            // The tint only exists while the macOS glass bar is drawn; with
+            // the titlebar hidden there is nothing to adjust.
+            if show_transparency && !self.draft.hide_titlebar {
+                let (transparency_labels, transparency_index) =
+                    Self::percent_labels(self.draft.titlebar_transparency, 0, 100);
+                let transparency_combo = self.combo(
+                    cx,
+                    palette,
+                    "titlebar-transparency",
+                    SelectId::TitlebarTransparency,
+                    transparency_labels,
+                    transparency_index,
+                    true,
+                    150.,
+                );
+                appearance.push(controls::row(
+                    "Title bar transparency:",
+                    transparency_combo,
+                    palette,
+                ));
+            }
         }
-        let titlebar_row = div()
-            .flex()
-            .items_start()
-            .w_full()
-            .py(px(2.))
-            .child(widgets::form_label("Titlebar text:", palette, true))
-            .child(div().flex_1().child(titlebar_radios));
+        appearance.push(controls::toggle_row(
+            cx,
+            "options-force-dark",
+            "Force dark mode",
+            self.draft.force_dark_mode,
+            true,
+            palette,
+            |this| {
+                this.draft.force_dark_mode = !this.draft.force_dark_mode;
+            },
+        ));
+        appearance.push(controls::toggle_row(
+            cx,
+            "options-fullscreen-details",
+            "Show titlebar text in fullscreen",
+            self.draft.fullscreen_details,
+            true,
+            palette,
+            |this| {
+                this.draft.fullscreen_details = !this.draft.fullscreen_details;
+            },
+        ));
 
         let resize_mode = self.draft.window_resize_mode as usize;
         let resize_combo = self.combo(
@@ -135,7 +179,7 @@ impl super::OptionsDialog {
             min_labels,
             min_index,
             resize_labels_enabled,
-            152.,
+            150.,
         );
         let (max_labels, max_index) = Self::percent_labels(
             self.draft.max_window_resized_percentage,
@@ -150,178 +194,107 @@ impl super::OptionsDialog {
             max_labels,
             max_index,
             resize_labels_enabled,
-            152.,
+            150.,
         );
 
-        let platform = crate::platform::current();
-        let hide_menubar = !platform.show_menu_bar_setting();
-        let show_titlebar_hide = platform.show_hide_titlebar_setting();
-        let show_fullscreen_details = true;
-        let show_quit_on_last = platform.show_quit_on_last_window_setting();
-
-        let mut page = div().flex().flex_col().gap(px(4.));
-        page = page.child(bg_row);
-        page = page.child(titlebar_row);
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row(
+        let mut window_rows = Vec::new();
+        window_rows.push(controls::row(
             "Window matches image size:",
             resize_combo,
             palette,
         ));
-        page = page.child(widgets::form_row_disabled(
-            "Minimum size:",
-            min_combo,
-            palette,
-            resize_labels_enabled,
-        ));
-        page = page.child(widgets::form_row_disabled(
-            "Maximum size:",
-            max_combo,
-            palette,
-            resize_labels_enabled,
-        ));
-        page = page.child(widgets::v_space(6.));
-
-        if !hide_menubar {
-            page = page.child(widgets::form_row_control(widgets::checkbox(
-                cx,
-                "options-menubar",
-                "Show menubar",
-                self.draft.menu_bar_enabled,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.menu_bar_enabled = !this.draft.menu_bar_enabled;
-                    cx.notify();
-                },
-            )));
-        }
-        if show_titlebar_hide {
-            page = page.child(widgets::form_row_control(widgets::checkbox(
-                cx,
-                "options-hide-titlebar",
-                "Hide titlebar",
-                self.draft.hide_titlebar,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.hide_titlebar = !this.draft.hide_titlebar;
-                    cx.notify();
-                },
-            )));
-            // The tint only exists while the macOS glass bar is drawn; with
-            // the titlebar hidden there is nothing to adjust.
-            if platform.show_titlebar_transparency_setting() && !self.draft.hide_titlebar {
-                let (transparency_labels, transparency_index) =
-                    Self::percent_labels(self.draft.titlebar_transparency, 0, 100);
-                let transparency_combo = self.combo(
-                    cx,
-                    palette,
-                    "titlebar-transparency",
-                    SelectId::TitlebarTransparency,
-                    transparency_labels,
-                    transparency_index,
-                    true,
-                    152.,
-                );
-                page = page.child(widgets::form_row(
-                    "Title bar transparency:",
-                    transparency_combo,
-                    palette,
-                ));
-            }
-        }
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-force-dark",
-            "Force dark mode",
-            self.draft.force_dark_mode,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.force_dark_mode = !this.draft.force_dark_mode;
-                cx.notify();
-            },
-        )));
-        if show_fullscreen_details {
-            page = page.child(widgets::form_row_control(widgets::checkbox(
-                cx,
-                "options-fullscreen-details",
-                "Show titlebar text in fullscreen",
-                self.draft.fullscreen_details,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.fullscreen_details = !this.draft.fullscreen_details;
-                    cx.notify();
-                },
-            )));
+        if resize_labels_enabled {
+            window_rows.push(controls::row("Minimum size:", min_combo, palette));
+            window_rows.push(controls::row("Maximum size:", max_combo, palette));
+        } else {
+            window_rows.push(controls::row_disabled("Minimum size:", min_combo, palette));
+            window_rows.push(controls::row_disabled("Maximum size:", max_combo, palette));
         }
         if show_quit_on_last {
-            page = page.child(widgets::form_row_control(widgets::checkbox(
+            window_rows.push(controls::toggle_row(
                 cx,
                 "options-quit-on-last",
                 "Quit on last window closed",
                 self.draft.quit_on_last_window,
                 true,
                 palette,
-                |this, _window, cx| {
+                |this| {
                     this.draft.quit_on_last_window = !this.draft.quit_on_last_window;
-                    cx.notify();
                 },
-            )));
+            ));
         }
-        page = page.child(widgets::form_row_control(widgets::checkbox(
+
+        let mut interface = Vec::new();
+        if !hide_menubar {
+            interface.push(controls::toggle_row(
+                cx,
+                "options-menubar",
+                "Show menubar",
+                self.draft.menu_bar_enabled,
+                true,
+                palette,
+                |this| {
+                    this.draft.menu_bar_enabled = !this.draft.menu_bar_enabled;
+                },
+            ));
+        }
+        interface.push(controls::toggle_row(
             cx,
             "options-quick-bar",
             "Show quick action bar",
             self.draft.quick_bar_enabled,
             true,
             palette,
-            |this, _window, cx| {
+            |this| {
                 this.draft.quick_bar_enabled = !this.draft.quick_bar_enabled;
-                cx.notify();
             },
-        )));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
+        ));
+        interface.push(controls::toggle_row(
             cx,
             "options-sidebar",
             "Show thumbnail sidebar",
             self.draft.sidebar_enabled,
             true,
             palette,
-            |this, _window, cx| {
+            |this| {
                 this.draft.sidebar_enabled = !this.draft.sidebar_enabled;
-                cx.notify();
             },
-        )));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
+        ));
+        interface.push(controls::toggle_row(
             cx,
             "options-guide-fixed-size",
             "Fixed-size guide page",
             self.draft.guide_fixed_size_enabled,
             true,
             palette,
-            |this, _window, cx| {
+            |this| {
                 this.draft.guide_fixed_size_enabled = !this.draft.guide_fixed_size_enabled;
-                cx.notify();
             },
-        )));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
+        ));
+        let drag_label = i18n::tf(
+            "{} + drag to move window",
+            &[&self.draft.ctrl_drag_key_name()],
+        );
+        interface.push(controls::toggle_row(
             cx,
             "options-ctrl-drag",
-            i18n::tf(
-                "{} + drag to move window",
-                &[&self.draft.ctrl_drag_key_name()],
-            ),
+            drag_label,
             self.draft.ctrl_drag_window,
             true,
             palette,
-            |this, _window, cx| {
+            |this| {
                 this.draft.ctrl_drag_window = !this.draft.ctrl_drag_window;
-                cx.notify();
             },
-        )));
-        page.into_any_element()
+        ));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .child(controls::section("Appearance", appearance, palette))
+            .child(controls::section("Window", window_rows, palette))
+            .child(controls::section("Interface", interface, palette))
+            .into_any_element()
     }
 }

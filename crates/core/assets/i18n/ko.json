@@ -467,5 +467,12 @@
 "No matching files": "일치하는 파일이 없습니다",
 "Sync View": "보기 동기화",
 "Sync View requires at least two windows.": "보기 동기화를 사용하려면 창이 두 개 이상 필요합니다.",
-"This option is unavailable.": "이 옵션은 현재 사용할 수 없습니다."
+"This option is unavailable.": "이 옵션은 현재 사용할 수 없습니다.",
+"Appearance": "모양",
+"Interface": "인터페이스",
+"Scaling": "크기 조정",
+"Color": "색상",
+"General": "일반",
+"Slideshow": "슬라이드 쇼",
+"Files": "파일"
 }

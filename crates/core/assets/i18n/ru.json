@@ -467,5 +467,12 @@
 "No matching files": "Нет подходящих файлов",
 "Sync View": "Синхронизировать вид",
 "Sync View requires at least two windows.": "Для синхронизации вида нужно как минимум два окна.",
-"This option is unavailable.": "Эта функция сейчас недоступна."
+"This option is unavailable.": "Эта функция сейчас недоступна.",
+"Appearance": "Внешний вид",
+"Interface": "Интерфейс",
+"Scaling": "Масштабирование",
+"Color": "Цвет",
+"General": "Общие",
+"Slideshow": "Слайд-шоу",
+"Files": "Файлы"
 }

@@ -170,20 +170,25 @@ impl OptionsDialog {
         let select_all = edit.select_all();
         let focus = edit.focus_handle().clone();
         let step = target.step();
-        widgets::editable_spin(
+        let value = widgets::editable_value(
             cx,
-            id,
             value_id,
             &text,
             caret,
             select_all,
             &focus,
+            palette,
+            move |this, index, _window, cx| this.numeric_begin(target, index, cx),
+            move |this, event, window, cx| this.numeric_key(target, event, window, cx),
+        );
+        self.spin_shell(
+            cx,
+            id,
+            value,
             suffix,
             width,
             enabled,
             palette,
-            move |this, index, _window, cx| this.numeric_begin(target, index, cx),
-            move |this, event, window, cx| this.numeric_key(target, event, window, cx),
             move |this, _window, cx| this.numeric_step(target, -step, cx),
             move |this, _window, cx| this.numeric_step(target, step, cx),
         )

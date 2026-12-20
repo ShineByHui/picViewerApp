@@ -98,31 +98,18 @@ impl super::OptionsDialog {
         let os = cx.platform_info().os;
         let header = div()
             .flex()
-            .h(px(23.))
+            .flex_none()
+            .items_center()
+            .h(px(32.))
             .w_full()
-            .bg(rgb(palette.table_header))
-            .border_1()
-            .border_color(rgb(palette.table_border))
+            .px(px(14.))
+            .border_b_1()
+            .border_color(rgb(palette.card_border))
             .text_size(px(12.))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(rgb(palette.secondary_text))
-            .child(
-                div()
-                    .flex_1()
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .child(i18n::t("Action")),
-            )
-            .child(
-                div()
-                    .w(px(SHORTCUT_VALUE_WIDTH))
-                    .px(px(6.))
-                    .flex()
-                    .items_center()
-                    .border_l_1()
-                    .border_color(rgb(palette.table_border))
-                    .child(i18n::t("Shortcut")),
-            );
+            .child(div().flex_1().child(i18n::t("Action")))
+            .child(div().w(px(SHORTCUT_VALUE_WIDTH)).child(i18n::t("Shortcut")));
 
         // Picview presents the shortcut list as grouped sections. The order
         // inside a section follows DEFS (qView's list order).
@@ -135,6 +122,8 @@ impl super::OptionsDialog {
                 .unwrap_or(GROUP_ORDER.len())
         });
 
+        let group_bg = gpui_kit::rgba(if palette.dark { 0xFFFFFF0D } else { 0x00000006 });
+        let stripe_bg = gpui_kit::rgba(if palette.dark { 0xFFFFFF08 } else { 0x00000004 });
         let mut rows = div().flex().flex_col().w_full();
         let mut last_group: Option<&'static str> = None;
         let mut stripe = 0usize;
@@ -145,20 +134,16 @@ impl super::OptionsDialog {
                 rows = rows.child(
                     div()
                         .flex()
-                        .h(px(28.))
+                        .flex_none()
+                        .items_center()
+                        .h(px(30.))
                         .w_full()
-                        .bg(rgb(palette.control_bg))
+                        .px(px(14.))
+                        .bg(group_bg)
                         .text_size(px(12.))
-                        .child(
-                            div()
-                                .px(px(10.))
-                                .flex()
-                                .items_center()
-                                .h_full()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(rgb(palette.text))
-                                .child(i18n::t(group_label(group))),
-                        ),
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(rgb(palette.secondary_text))
+                        .child(i18n::t(group_label(group))),
                 );
                 stripe = 0;
                 last_group = Some(group);
@@ -184,18 +169,21 @@ impl super::OptionsDialog {
                     })
                     .collect()
             };
+            let row_bg = if selected {
+                rgb(palette.selection)
+            } else if stripe.is_multiple_of(2) {
+                rgb(palette.card_bg)
+            } else {
+                stripe_bg
+            };
             let row = div()
                 .flex()
-                .h(px(30.))
+                .flex_none()
+                .items_center()
+                .h(px(34.))
                 .w_full()
-                .bg(rgb(if selected {
-                    palette.selection
-                } else if stripe.is_multiple_of(2) {
-                    palette.control_bg
-                } else {
-                    palette.table_header
-                }))
-                .text_size(px(12.))
+                .bg(row_bg)
+                .text_size(px(13.))
                 .text_color(rgb(if selected {
                     palette.on_accent
                 } else {
@@ -204,7 +192,8 @@ impl super::OptionsDialog {
                 .child(
                     div()
                         .flex_1()
-                        .px(px(10.))
+                        .min_w(px(0.))
+                        .px(px(14.))
                         .flex()
                         .items_center()
                         .overflow_hidden()
@@ -215,12 +204,10 @@ impl super::OptionsDialog {
                         .id(("shortcut-value", index as u64))
                         .w(px(SHORTCUT_VALUE_WIDTH))
                         .h_full()
-                        .px(px(6.))
+                        .px(px(14.))
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .border_l_1()
-                        .border_color(rgb(palette.table_border))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             // Single click on the key-value cell starts
@@ -237,21 +224,30 @@ impl super::OptionsDialog {
             .flex()
             .flex_col()
             .size_full()
-            .p(px(10.))
-            .child(header)
+            .min_h(px(0.))
             .child(
                 div()
-                    .id("shortcut-table-scroll")
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .border_l_1()
-                    .border_r_1()
-                    .border_b_1()
-                    .border_color(rgb(palette.table_border))
-                    .child(rows),
+                    .w_full()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.card_border))
+                    .bg(rgb(palette.card_bg))
+                    .overflow_hidden()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("shortcut-table-scroll")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .child(rows),
+                    ),
             )
             .into_any_element()
     }
@@ -272,14 +268,14 @@ fn key_chip(label: &str, palette: Palette) -> AnyElement {
     div()
         .flex()
         .h(px(22.))
-        .px(px(10.))
-        .rounded(px(5.))
+        .px(px(9.))
+        .rounded(px(6.))
         .border_1()
-        .border_color(rgb(palette.control_border))
-        .bg(rgb(palette.window_bg))
+        .border_color(rgb(palette.card_border))
+        .bg(rgb(palette.control_bg))
         .items_center()
         .justify_center()
-        .text_size(px(11.))
+        .text_size(px(11.5))
         .text_color(rgb(palette.text))
         .child(label.to_string())
         .into_any_element()
@@ -290,9 +286,9 @@ fn empty_chip(palette: Palette) -> AnyElement {
         .flex()
         .w(px(64.))
         .h(px(22.))
-        .rounded(px(5.))
+        .rounded(px(6.))
         .border_1()
-        .border_color(rgb(palette.control_border))
-        .bg(rgb(palette.window_bg))
+        .border_color(rgb(palette.card_border))
+        .bg(rgb(palette.control_bg))
         .into_any_element()
 }

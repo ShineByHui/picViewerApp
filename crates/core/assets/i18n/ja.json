@@ -467,5 +467,12 @@
 "No matching files": "一致するファイルがありません",
 "Sync View": "表示を同期",
 "Sync View requires at least two windows.": "表示を同期するには少なくとも 2 つのウィンドウが必要です。",
-"This option is unavailable.": "この項目は現在使用できません。"
+"This option is unavailable.": "この項目は現在使用できません。",
+"Appearance": "外観",
+"Interface": "インターフェイス",
+"Scaling": "スケーリング",
+"Color": "色",
+"General": "一般",
+"Slideshow": "スライドショー",
+"Files": "ファイル"
 }

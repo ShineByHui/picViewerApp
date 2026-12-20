@@ -144,7 +144,7 @@ pub fn open_options_window(cx: &mut App) {
         return;
     }
 
-    let options = dialog_options("Settings", 640., 530., cx);
+    let options = dialog_options("Settings", 680., 640., cx);
     open_dialog(
         cx,
         |state| &mut state.ui.dialogs.options,

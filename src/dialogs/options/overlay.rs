@@ -1,3 +1,4 @@
+use super::controls::{self, ButtonKind};
 use super::{
     InteractiveElement, IntoElement, Overlay, ParentElement, StatefulInteractiveElement, Styled,
 };
@@ -103,11 +104,11 @@ impl super::OptionsDialog {
                         .items_center()
                         .justify_between()
                         .w_full()
-                        .child(widgets::button(
+                        .child(controls::button(
                             cx,
                             "shortcut-restore",
                             "Restore Defaults",
-                            false,
+                            ButtonKind::Ghost,
                             true,
                             palette,
                             move |this, _window, cx| {
@@ -122,20 +123,20 @@ impl super::OptionsDialog {
                             div()
                                 .flex()
                                 .gap(px(8.))
-                                .child(widgets::button(
+                                .child(controls::button(
                                     cx,
                                     "shortcut-cancel",
                                     "Cancel",
-                                    false,
+                                    ButtonKind::Secondary,
                                     true,
                                     palette,
                                     |this, _window, cx| this.dismiss_overlay(cx),
                                 ))
-                                .child(widgets::button(
+                                .child(controls::button(
                                     cx,
                                     "shortcut-ok",
                                     "OK",
-                                    true,
+                                    ButtonKind::Primary,
                                     true,
                                     palette,
                                     |this, _window, cx| this.confirm_shortcut(cx),
@@ -211,20 +212,20 @@ impl super::OptionsDialog {
                             .flex()
                             .justify_end()
                             .gap(px(8.))
-                            .child(widgets::button(
+                            .child(controls::button(
                                 cx,
                                 "color-cancel",
                                 "Cancel",
-                                false,
+                                ButtonKind::Secondary,
                                 true,
                                 palette,
                                 |this, _window, cx| this.dismiss_overlay(cx),
                             ))
-                            .child(widgets::button(
+                            .child(controls::button(
                                 cx,
                                 "color-ok",
                                 "OK",
-                                true,
+                                ButtonKind::Primary,
                                 true,
                                 palette,
                                 |this, _window, cx| {
@@ -257,11 +258,11 @@ impl super::OptionsDialog {
                     .id("options-overlay-panel")
                     .flex()
                     .flex_col()
-                    .p(px(18.))
-                    .rounded(px(8.))
+                    .p(px(20.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(rgb(palette.separator))
-                    .bg(rgb(palette.window_bg))
+                    .border_color(rgb(palette.card_border))
+                    .bg(rgb(palette.card_bg))
                     .shadow_xl()
                     .on_mouse_down(
                         MouseButton::Left,

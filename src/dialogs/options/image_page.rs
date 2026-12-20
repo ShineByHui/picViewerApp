@@ -1,9 +1,9 @@
+use super::SelectId;
+use super::controls;
 use super::numeric::NumericTarget;
-use super::{IntoElement, ParentElement, SelectId, Styled};
 use crate::settings::{COLOR_SPACE_MODES, CROP_MODES, SCROLL_ZOOM_MODES};
 use crate::theme::Palette;
-use crate::ui::widgets;
-use gpui_kit::{AnyElement, Context, div, px};
+use gpui_kit::{AnyElement, Context, div, prelude::*, px};
 
 impl super::OptionsDialog {
     pub(super) fn render_image_page(
@@ -11,56 +11,6 @@ impl super::OptionsDialog {
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
-        let filtering = self.draft.filtering_enabled;
-        let scaling = self.draft.scaling_enabled;
-        let scaling_two = self.draft.scaling_two_enabled;
-
-        let mut scaling_checks = div().flex().flex_col().gap(px(1.));
-        scaling_checks = scaling_checks
-            .child(widgets::checkbox(
-                cx,
-                "options-filtering",
-                "Bilinear filtering",
-                filtering,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.filtering_enabled = !this.draft.filtering_enabled;
-                    cx.notify();
-                },
-            ))
-            .child(widgets::checkbox(
-                cx,
-                "options-scaling",
-                "Image scaling",
-                scaling,
-                true,
-                palette,
-                |this, _window, cx| {
-                    this.draft.scaling_enabled = !this.draft.scaling_enabled;
-                    cx.notify();
-                },
-            ))
-            .child(widgets::checkbox(
-                cx,
-                "options-scaling-two",
-                "Scaling above window size",
-                scaling_two,
-                scaling,
-                palette,
-                |this, _window, cx| {
-                    this.draft.scaling_two_enabled = !this.draft.scaling_two_enabled;
-                    cx.notify();
-                },
-            ));
-        let scaling_row = div()
-            .flex()
-            .items_start()
-            .w_full()
-            .py(px(2.))
-            .child(widgets::form_label("Scaling:", palette, true))
-            .child(div().flex_1().child(scaling_checks));
-
         let scale_spin = self.numeric_spin(
             cx,
             palette,
@@ -68,10 +18,9 @@ impl super::OptionsDialog {
             "options-scale-factor",
             "options-scale-factor-value",
             "%",
-            72.,
+            84.,
             true,
         );
-
         let scroll_zoom = self.draft.scroll_zoom as usize;
         let scroll_combo = self.combo(
             cx,
@@ -83,7 +32,6 @@ impl super::OptionsDialog {
             true,
             185.,
         );
-
         let crop_mode = self.draft.crop_mode as usize;
         let crop_combo = self.combo(
             cx,
@@ -95,7 +43,6 @@ impl super::OptionsDialog {
             true,
             200.,
         );
-
         let color_space = self.draft.color_space_conversion as usize;
         let color_combo = self.combo(
             cx,
@@ -108,71 +55,104 @@ impl super::OptionsDialog {
             200.,
         );
 
-        let mut page = div().flex().flex_col().gap(px(4.));
-        page = page.child(scaling_row);
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row("Zoom amount:", scale_spin, palette));
-        page = page.child(widgets::form_row(
-            "Scrolling behavior:",
-            scroll_combo,
-            palette,
-        ));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-cursor-zoom",
-            "Zoom towards cursor",
-            self.draft.cursor_zoom,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.cursor_zoom = !this.draft.cursor_zoom;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-fractional-zoom",
-            "Fractional zooming",
-            self.draft.fractional_zoom,
-            self.draft.scroll_zoom != 2,
-            palette,
-            |this, _window, cx| {
-                this.draft.fractional_zoom = !this.draft.fractional_zoom;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row("On window resize:", crop_combo, palette));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-past-actual-size",
-            "Image resizes past actual size",
-            self.draft.past_actual_size_enabled,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.past_actual_size_enabled = !this.draft.past_actual_size_enabled;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::form_row_control(widgets::checkbox(
-            cx,
-            "options-navigator",
-            "Show navigator when zoomed",
-            self.draft.navigator_enabled,
-            true,
-            palette,
-            |this, _window, cx| {
-                this.draft.navigator_enabled = !this.draft.navigator_enabled;
-                cx.notify();
-            },
-        )));
-        page = page.child(widgets::v_space(6.));
-        page = page.child(widgets::form_row(
+        let scaling_rows = vec![
+            controls::toggle_row(
+                cx,
+                "options-filtering",
+                "Bilinear filtering",
+                self.draft.filtering_enabled,
+                true,
+                palette,
+                |this| {
+                    this.draft.filtering_enabled = !this.draft.filtering_enabled;
+                },
+            ),
+            controls::toggle_row(
+                cx,
+                "options-scaling",
+                "Image scaling",
+                self.draft.scaling_enabled,
+                true,
+                palette,
+                |this| {
+                    this.draft.scaling_enabled = !this.draft.scaling_enabled;
+                },
+            ),
+            controls::toggle_row(
+                cx,
+                "options-scaling-two",
+                "Scaling above window size",
+                self.draft.scaling_two_enabled,
+                self.draft.scaling_enabled,
+                palette,
+                |this| {
+                    this.draft.scaling_two_enabled = !this.draft.scaling_two_enabled;
+                },
+            ),
+            controls::row("Zoom amount:", scale_spin, palette),
+            controls::row("Scrolling behavior:", scroll_combo, palette),
+            controls::toggle_row(
+                cx,
+                "options-cursor-zoom",
+                "Zoom towards cursor",
+                self.draft.cursor_zoom,
+                true,
+                palette,
+                |this| {
+                    this.draft.cursor_zoom = !this.draft.cursor_zoom;
+                },
+            ),
+            controls::toggle_row(
+                cx,
+                "options-fractional-zoom",
+                "Fractional zooming",
+                self.draft.fractional_zoom,
+                self.draft.scroll_zoom != 2,
+                palette,
+                |this| {
+                    this.draft.fractional_zoom = !this.draft.fractional_zoom;
+                },
+            ),
+        ];
+        let window_rows = vec![
+            controls::row("On window resize:", crop_combo, palette),
+            controls::toggle_row(
+                cx,
+                "options-past-actual-size",
+                "Image resizes past actual size",
+                self.draft.past_actual_size_enabled,
+                true,
+                palette,
+                |this| {
+                    this.draft.past_actual_size_enabled = !this.draft.past_actual_size_enabled;
+                },
+            ),
+            controls::toggle_row(
+                cx,
+                "options-navigator",
+                "Show navigator when zoomed",
+                self.draft.navigator_enabled,
+                true,
+                palette,
+                |this| {
+                    this.draft.navigator_enabled = !this.draft.navigator_enabled;
+                },
+            ),
+        ];
+        let color_rows = vec![controls::row(
             "Color space conversion:",
             color_combo,
             palette,
-        ));
-        page.into_any_element()
+        )];
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .child(controls::section("Scaling", scaling_rows, palette))
+            .child(controls::section("Window", window_rows, palette))
+            .child(controls::section("Color", color_rows, palette))
+            .into_any_element()
     }
 }
