@@ -199,6 +199,34 @@ async fn tabbing_through_a_page_that_fits_never_scrolls(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+async fn tabbing_to_the_last_row_of_the_window_page_reaches_the_end(cx: &mut TestAppContext) {
+    // The Window page's last rows sit below the fold. Tab has to bring them
+    // into view: a stop that is still off-screen when it takes focus is
+    // invisible to the user, which reads as "Tab skipped it".
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-window-end");
+    view.update(cx, |dialog, cx| dialog.preview_tab(0, cx));
+    cx.update_window(handle, |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .expect("draw the Window page");
+
+    let mut deepest = 0_f32;
+    for _ in 0..40 {
+        press(cx, handle, "tab");
+        let offset = view.update(cx, |dialog, _| dialog.preview_page_scroll_offset());
+        deepest = deepest.min(offset);
+    }
+    let max = view.update(cx, |dialog, _| dialog.preview_page_scroll_max());
+
+    assert!(
+        deepest <= -(max - 8.),
+        "Tab must scroll the Window page to its end (deepest {deepest}, max {max})"
+    );
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
 async fn arrow_keys_step_a_focused_segmented_control(cx: &mut TestAppContext) {
     let (_serial, dir, handle, view) = open_settings(cx, "kbd-segmented");
     view.update(cx, |dialog, cx| dialog.preview_tab(0, cx));

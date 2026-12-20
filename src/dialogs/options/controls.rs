@@ -111,14 +111,16 @@ pub(super) fn track_tab_span(focus: &FocusHandle, element: Div) -> Div {
             span: span.clone(),
         })
     });
-    element.on_children_prepainted(move |bounds, window, _cx| {
-        // `layout_bounds` is relative to the accumulated element offset, so
-        // add it back to get window coordinates.
-        let offset = window.element_offset().y;
+    element.on_children_prepainted(move |bounds, _window, _cx| {
+        // `Window::layout_bounds` already adds the accumulated element offset,
+        // so these are window coordinates. Adding `element_offset()` again
+        // would count the page's scroll offset twice and make every control
+        // look `|offset|` higher than it is, so a stop below the fold reads as
+        // already visible and never scrolls into view.
         let mut extent: Option<(Pixels, Pixels)> = None;
         for bounds in bounds {
-            let top = bounds.top() + offset;
-            let bottom = bounds.bottom() + offset;
+            let top = bounds.top();
+            let bottom = bounds.bottom();
             extent = Some(match extent {
                 Some((t, b)) => (t.min(top), b.max(bottom)),
                 None => (top, bottom),

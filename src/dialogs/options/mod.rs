@@ -811,6 +811,12 @@ impl OptionsDialog {
         self.page_scroll[self.active_tab].offset().y.as_f32()
     }
 
+    /// Used by the UI test harness to read how far the page can scroll.
+    #[doc(hidden)]
+    pub fn preview_page_scroll_max(&self) -> f32 {
+        self.page_scroll[self.active_tab].max_offset().y.as_f32()
+    }
+
     /// Used by the local UI snapshot harness to open a combo popup.
     #[doc(hidden)]
     pub fn preview_open_select(&mut self, name: &str, cx: &mut Context<Self>) {
