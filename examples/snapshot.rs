@@ -225,6 +225,40 @@ fn main() {
         );
         save(&mut cx, options_handle, name, (680., 640.));
     }
+    // Open combo popups, so a regression in the popup's anchoring below its
+    // control shows up in the captures. The language list doubles as a check
+    // that a long popup still scrolls instead of running past the window.
+    snapshot::update(
+        &mut cx,
+        options_handle,
+        options_view.clone(),
+        |this: &mut OptionsDialog, _window: &mut Window, cx: &mut Context<OptionsDialog>| {
+            this.preview_tab(1, cx);
+            this.preview_open_select("scroll-zoom", cx);
+        },
+    );
+    save(
+        &mut cx,
+        options_handle,
+        "settings-combo-open.png",
+        (680., 640.),
+    );
+    snapshot::update(
+        &mut cx,
+        options_handle,
+        options_view.clone(),
+        |this: &mut OptionsDialog, _window: &mut Window, cx: &mut Context<OptionsDialog>| {
+            this.preview_tab(2, cx);
+            this.preview_open_select("language", cx);
+        },
+    );
+    save(
+        &mut cx,
+        options_handle,
+        "settings-combo-language.png",
+        (680., 640.),
+    );
+
     snapshot::update(
         &mut cx,
         options_handle,

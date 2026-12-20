@@ -751,6 +751,27 @@ impl OptionsDialog {
         cx.notify();
     }
 
+    /// Used by the local UI snapshot harness to open a combo popup.
+    #[doc(hidden)]
+    pub fn preview_open_select(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.open_select = match name {
+            "window-resize" => Some(SelectId::WindowResize),
+            "min-window-size" => Some(SelectId::MinWindowSize),
+            "max-window-size" => Some(SelectId::MaxWindowSize),
+            "scroll-zoom" => Some(SelectId::ScrollZoom),
+            "crop-mode" => Some(SelectId::CropMode),
+            "color-space" => Some(SelectId::ColorSpace),
+            "language" => Some(SelectId::Language),
+            "sort" => Some(SelectId::Sort),
+            "preloading" => Some(SelectId::Preloading),
+            "slideshow-direction" => Some(SelectId::SlideshowDirection),
+            "after-delete" => Some(SelectId::AfterDelete),
+            "titlebar-transparency" => Some(SelectId::TitlebarTransparency),
+            _ => None,
+        };
+        cx.notify();
+    }
+
     /// Used by the local UI snapshot harness.
     #[doc(hidden)]
     pub fn preview_shortcut_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {

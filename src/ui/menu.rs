@@ -620,12 +620,29 @@ pub fn dropdown<T: 'static>(
         .when_some(scroll_handle, |this, handle| this.track_scroll(&handle))
         .children(rows);
 
+    // `anchored()` with no `position`/`attach` resolves its origin from the
+    // layout bounds of its own (absolutely positioned) node, i.e. taffy's
+    // static position — which sits *after* the in-flow siblings of the popup
+    // inside the caller's `relative()` wrapper. Since the closed control is
+    // such a sibling, `offset_y` used to be measured from the control's bottom
+    // edge and the popup opened a full control height too low. Pinning the
+    // popup to a zero-size absolutely positioned box gives `anchored()` a
+    // deterministic origin at the wrapper's top-left again, while keeping the
+    // window snapping that long lists (the language picker) rely on.
     deferred(
-        anchored()
-            .anchor(Anchor::TopLeft)
-            .offset(point(px(0.), px(offset_y)))
-            .snap_to_window_with_margin(px(6.))
-            .child(panel),
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .w(px(0.))
+            .h(px(0.))
+            .child(
+                anchored()
+                    .anchor(Anchor::TopLeft)
+                    .offset(point(px(0.), px(offset_y)))
+                    .snap_to_window_with_margin(px(6.))
+                    .child(panel),
+            ),
     )
     .priority(200)
     .into_any_element()
