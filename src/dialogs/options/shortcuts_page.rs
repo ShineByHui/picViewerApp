@@ -252,6 +252,7 @@ impl super::OptionsDialog {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                                super::controls::mark_pointer_nav();
                                 window.focus(&focus_for_mouse, cx);
                             }),
                         )

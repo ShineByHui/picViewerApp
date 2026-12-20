@@ -271,7 +271,10 @@ impl super::OptionsDialog {
                     .shadow_xl()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
+                        cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                            super::controls::mark_pointer_nav();
+                            cx.stop_propagation();
+                        }),
                     )
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.stop_propagation()))
                     .child(panel),

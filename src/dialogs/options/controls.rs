@@ -45,12 +45,38 @@ pub(super) fn ring_color(focused: bool, palette: Palette) -> u32 {
     }
 }
 
+thread_local! {
+    /// Whether focus was last moved by the keyboard. GPUI's
+    /// `last_input_was_keyboard()` flips to `Mouse` on a mere pointer *move*,
+    /// which made the ring vanish under a resting cursor even though focus had
+    /// not changed — Tab then appeared to jump somewhere invisible. Only a
+    /// real pointer press hands navigation back to the mouse.
+    static KEYBOARD_NAV: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Focus just moved by keyboard (Tab / Shift+Tab): keep the ring visible
+/// until a pointer press takes over.
+pub(super) fn mark_keyboard_nav() {
+    KEYBOARD_NAV.with(|state| state.set(true));
+}
+
+/// A pointer press took over: the ring would read as a stuck outline, so
+/// hide it until the keyboard moves focus again.
+pub(super) fn mark_pointer_nav() {
+    KEYBOARD_NAV.with(|state| state.set(false));
+}
+
+/// Forget the modality, e.g. when the dialog is reopened.
+pub(super) fn reset_nav_modality() {
+    KEYBOARD_NAV.with(|state| state.set(false));
+}
+
 /// Whether a control should draw its focus ring: it holds focus and the
-/// last input came from the keyboard. Mouse clicks focus controls too, but
+/// keyboard is what moved focus there. Mouse clicks focus controls too, but
 /// painting the ring there reads as a stuck outline (and doubled with an
 /// open combo's accent border), so only Tab/keyboard navigation shows it.
 pub(super) fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
-    focus.is_focused(window) && window.last_input_was_keyboard()
+    focus.is_focused(window) && KEYBOARD_NAV.with(Cell::get)
 }
 
 /// Per-element focus handle backed by GPUI's keyed element state, so a
@@ -286,6 +312,7 @@ pub(super) fn reset_button<T: 'static>(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                mark_pointer_nav();
                 window.focus(&focus_for_mouse, cx);
             }),
         )
@@ -382,6 +409,7 @@ pub(super) fn switch<T: 'static>(
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                    mark_pointer_nav();
                     window.focus(&focus_for_mouse, cx);
                 }),
             )
@@ -524,6 +552,7 @@ pub(super) fn segmented<T: 'static>(
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                    mark_pointer_nav();
                     window.focus(&focus_for_mouse, cx);
                 }),
             )
@@ -531,6 +560,7 @@ pub(super) fn segmented<T: 'static>(
                 if event.keystroke.modifiers.modified() {
                     return;
                 }
+                mark_keyboard_nav();
                 let delta = match event.keystroke.key.as_str() {
                     "left" | "up" => -1isize,
                     "right" | "down" => 1,
@@ -644,6 +674,7 @@ pub(super) fn button<T: 'static>(
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                    mark_pointer_nav();
                     window.focus(&focus_for_mouse, cx);
                 }),
             )
@@ -733,6 +764,7 @@ impl super::OptionsDialog {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                        mark_pointer_nav();
                         window.focus(&focus_for_mouse, cx);
                     }),
                 )
@@ -765,6 +797,7 @@ impl super::OptionsDialog {
                     if this.open_select != Some(select_id) {
                         return;
                     }
+                    mark_keyboard_nav();
                     match event.keystroke.key.as_str() {
                         "up" | "down" => {
                             let len = labels_for_keys.len();
@@ -813,6 +846,9 @@ impl super::OptionsDialog {
             .child(root)
             .when(is_open && enabled, |this| {
                 let select_cb: DropdownSelect<Self> = Rc::new(move |this, index, _window, cx| {
+                    // The popup panel stops mouse-down propagation, so a row
+                    // click has to mark the modality itself.
+                    mark_pointer_nav();
                     this.apply_select(select_id, index, cx);
                 });
                 let close_cb: DropdownClose<Self> = Rc::new(move |this, _window, cx| {

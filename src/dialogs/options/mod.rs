@@ -92,6 +92,7 @@ pub struct OptionsDialog {
 
 impl OptionsDialog {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        controls::reset_nav_modality();
         let state = app_state::state(cx);
         Self {
             focus_handle: cx.focus_handle(),
@@ -130,6 +131,7 @@ impl OptionsDialog {
         self.timer_edit.reset();
         self.timer_default_edit.reset();
         self.zoom_edit.reset();
+        controls::reset_nav_modality();
         self.restore_bindings(cx);
         cx.notify();
     }
@@ -361,6 +363,7 @@ impl OptionsDialog {
                 .on_mouse_down(
                     gpui_kit::MouseButton::Left,
                     cx.listener(move |_this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                        controls::mark_pointer_nav();
                         window.focus(&focus_for_mouse, cx);
                     }),
                 )
@@ -666,7 +669,18 @@ impl gpui_kit::Render for OptionsDialog {
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
                 .track_focus(&self.focus_handle)
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(|_this, _: &gpui_kit::MouseDownEvent, _window, _cx| {
+                        // A press anywhere in the dialog hands navigation back
+                        // to the pointer, including on empty space where no
+                        // control listens.
+                        controls::mark_pointer_nav();
+                    }),
+                )
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    // Any key means the keyboard is driving the dialog.
+                    controls::mark_keyboard_nav();
                     // GPUI ships no Tab binding, and `rebind_keys` rebuilds the
                     // keymap from the user's shortcut table alone, so nothing
                     // moved focus on Tab: every control stayed on whichever
@@ -794,6 +808,7 @@ impl OptionsDialog {
         ] {
             self.numeric_commit(target);
         }
+        controls::mark_keyboard_nav();
         if forward {
             window.focus_next(cx);
         } else {
@@ -803,6 +818,19 @@ impl OptionsDialog {
         if let Some(focused) = window.focused(cx) {
             controls::reveal_focused(&self.page_scroll[self.active_tab], &focused);
         }
+    }
+
+    /// Used by the UI test harness to read whether the focused control would
+    /// paint its focus ring right now.
+    #[doc(hidden)]
+    pub fn preview_focus_ring_visible(
+        &self,
+        window: &gpui_kit::Window,
+        cx: &gpui_kit::App,
+    ) -> bool {
+        window
+            .focused(cx)
+            .is_some_and(|focused| controls::focus_visible(&focused, window))
     }
 
     /// Used by the UI test harness to read how far the page has scrolled.

@@ -227,6 +227,66 @@ async fn tabbing_to_the_last_row_of_the_window_page_reaches_the_end(cx: &mut Tes
 }
 
 #[gpui::test]
+async fn a_pointer_move_does_not_take_the_focus_ring_away(cx: &mut TestAppContext) {
+    // The ring used to follow GPUI's `last_input_was_keyboard()`, which flips
+    // to `Mouse` on a mere pointer move. With the cursor resting over the
+    // dialog the ring vanished while focus had not moved, so Tab then appeared
+    // to jump to an invisible control. Only a pointer press may hide it.
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-pointer-move");
+    for _ in 0..5 {
+        press(cx, handle, "tab");
+    }
+    let ring = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |dialog, cx| {
+                dialog.preview_focus_ring_visible(window, cx)
+            })
+        })
+        .expect("read the focus ring")
+    };
+    assert!(ring(cx), "Tab must leave a visible focus ring");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(
+            gpui::MouseMoveEvent {
+                position: gpui::point(gpui::px(340.), gpui::px(600.)),
+                pressed_button: None,
+                modifiers: gpui::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let _ = window.draw(cx);
+    })
+    .expect("move the pointer over the dialog");
+    cx.run_until_parked();
+
+    assert!(ring(cx), "a pointer move must not hide the focus ring");
+
+    // A real press hands navigation back to the pointer.
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: gpui::point(gpui::px(340.), gpui::px(600.)),
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let _ = window.draw(cx);
+    })
+    .expect("press the pointer on the dialog");
+    cx.run_until_parked();
+
+    assert!(!ring(cx), "a pointer press must hide the focus ring");
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
 async fn arrow_keys_step_a_focused_segmented_control(cx: &mut TestAppContext) {
     let (_serial, dir, handle, view) = open_settings(cx, "kbd-segmented");
     view.update(cx, |dialog, cx| dialog.preview_tab(0, cx));
