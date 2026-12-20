@@ -325,6 +325,9 @@ fn apply_values(prefs: &mut Preferences, values: &HashMap<String, Value>) -> boo
         }
         if !recents.is_empty() {
             prefs.recents = recents;
+            // qView only keeps a per-file history; derive the per-folder list
+            // the guide page reads from it.
+            prefs.seed_folder_recents();
             changed = true;
         }
     }

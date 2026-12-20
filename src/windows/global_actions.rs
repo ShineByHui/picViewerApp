@@ -78,6 +78,7 @@ fn close_all_windows(cx: &mut App) {
 fn clear_recents(cx: &mut App) {
     let state = cx.global_mut::<AppState>();
     state.prefs.recents.clear();
+    state.prefs.folder_recents.clear();
     state.save();
     crate::platform::current().clear_recent_documents();
     refresh_menus(cx);

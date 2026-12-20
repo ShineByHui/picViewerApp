@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -22,10 +22,13 @@ pub const CONFIG_FILE_NAME: &str = "settings.json";
 /// Minimum spacing between recents filesystem audits.
 const RECENTS_AUDIT_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Entries kept in the per-file and per-folder recents lists.
+const RECENT_LIMIT: usize = 10;
+
 /// Ordered schema migrations. `config_schema` is an index into this table;
 /// older files without the field are treated as schema 0.
 type Migration = fn(&mut Preferences);
-const MIGRATIONS: &[Migration] = &[migrate_v0_to_v1, migrate_v1_to_v2];
+const MIGRATIONS: &[Migration] = &[migrate_v0_to_v1, migrate_v1_to_v2, migrate_v2_to_v3];
 
 fn migrate_v0_to_v1(prefs: &mut Preferences) {
     // v0 predates the numeric schema. Normalize the shortcut table before the
@@ -48,6 +51,37 @@ fn migrate_v1_to_v2(prefs: &mut Preferences) {
     if !LANGUAGES.iter().any(|(code, _)| *code == language) {
         prefs.options.language = "system".to_string();
     }
+}
+
+fn migrate_v2_to_v3(prefs: &mut Preferences) {
+    // v2 predates the per-folder recents list; the guide page used to derive
+    // one-per-folder from the per-file list on every render. Seed the stored
+    // list from the saved files so upgrading keeps the same folders visible.
+    prefs.seed_folder_recents();
+}
+
+/// Folder that contains `path`; root-level paths group under an empty folder.
+fn recent_folder(path: &str) -> PathBuf {
+    Path::new(path)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+/// Collapse a per-file recents list to one entry per folder: the first (most
+/// recent) file of each folder, in activity order, capped at [`RECENT_LIMIT`].
+fn latest_per_folder(recents: &[RecentFile]) -> Vec<RecentFile> {
+    let mut seen = HashSet::new();
+    let mut folders = Vec::new();
+    for recent in recents {
+        if seen.insert(recent_folder(&recent.path)) {
+            folders.push(recent.clone());
+            if folders.len() >= RECENT_LIMIT {
+                break;
+            }
+        }
+    }
+    folders
 }
 
 fn legacy_schema() -> u32 {
@@ -360,6 +394,12 @@ pub struct Preferences {
     pub options: Settings,
     pub shortcuts: BTreeMap<String, Vec<String>>,
     pub recents: Vec<RecentFile>,
+    /// One entry per folder: the last file opened in each of the ten most
+    /// recently used folders. The guide page's recent strip reads this list
+    /// directly, so browsing many files in one folder cannot push the other
+    /// folders out (the per-file `recents` list only holds ten files).
+    #[serde(default)]
+    pub folder_recents: Vec<RecentFile>,
     pub first_launch: bool,
     /// Numeric schema version, independent of the app version in
     /// `config_version`. Missing in older files, which makes them schema 0.
@@ -396,6 +436,7 @@ impl Default for Preferences {
             options: Settings::default(),
             shortcuts: shortcuts::default_map(),
             recents: Vec::new(),
+            folder_recents: Vec::new(),
             first_launch: false,
             config_schema: MIGRATIONS.len() as u32,
             config_version: crate::consts::APP_VERSION.to_string(),
@@ -546,8 +587,20 @@ impl Preferences {
         }
         let entry = RecentFile::new(path);
         self.recents.retain(|recent| recent.path != entry.path);
-        self.recents.insert(0, entry);
-        self.recents.truncate(10);
+        self.recents.insert(0, entry.clone());
+        self.recents.truncate(RECENT_LIMIT);
+        self.folder_recents
+            .retain(|recent| recent_folder(&recent.path) != recent_folder(&entry.path));
+        self.folder_recents.insert(0, entry);
+        self.folder_recents.truncate(RECENT_LIMIT);
+    }
+
+    /// Fill the per-folder list from the per-file list when it is still empty.
+    /// Legacy configs (schema < 3) and the qView import only carry `recents`.
+    pub(crate) fn seed_folder_recents(&mut self) {
+        if self.folder_recents.is_empty() && !self.recents.is_empty() {
+            self.folder_recents = latest_per_folder(&self.recents);
+        }
     }
 
     /// Audit at most once per interval. Used by the context menu, which needs
@@ -571,6 +624,7 @@ impl Preferences {
     pub fn begin_recents_audit(&mut self) -> Option<Vec<String>> {
         if !self.options.save_recents {
             self.recents.clear();
+            self.folder_recents.clear();
             return None;
         }
         if self.recents_audit_inflight {
@@ -584,9 +638,12 @@ impl Preferences {
             return None;
         }
         self.recents_audit_inflight = true;
+        // The per-folder list can hold files that have already fallen out of
+        // the ten-entry per-file list, so audit both.
         Some(
             self.recents
                 .iter()
+                .chain(self.folder_recents.iter())
                 .map(|recent| recent.path.clone())
                 .collect(),
         )
@@ -594,28 +651,39 @@ impl Preferences {
 
     /// Apply a background audit's result. Returns whether the menu contents
     /// changed and therefore need to be rebuilt.
-    pub fn finish_recents_audit(&mut self, existing: &std::collections::HashSet<String>) -> bool {
+    pub fn finish_recents_audit(&mut self, existing: &HashSet<String>) -> bool {
         self.recents_audit_inflight = false;
         self.last_recents_audit = Some(Instant::now());
-        let before = self.recents.len();
-        let mut seen = std::collections::HashSet::new();
+        let before = (self.recents.len(), self.folder_recents.len());
+        let mut seen = HashSet::new();
         self.recents
             .retain(|recent| existing.contains(&recent.path) && seen.insert(recent.path.clone()));
-        self.recents.truncate(10);
-        before != self.recents.len()
+        self.recents.truncate(RECENT_LIMIT);
+        let mut seen_folders = HashSet::new();
+        self.folder_recents.retain(|recent| {
+            existing.contains(&recent.path) && seen_folders.insert(recent_folder(&recent.path))
+        });
+        self.folder_recents.truncate(RECENT_LIMIT);
+        before != (self.recents.len(), self.folder_recents.len())
     }
 
     /// Match qView's recents audit: remove missing files and duplicates, then
-    /// enforce the ten-item limit.
+    /// enforce the ten-item limit. The per-folder list follows the same rule.
     pub fn audit_recents(&mut self) {
         if !self.options.save_recents {
             self.recents.clear();
+            self.folder_recents.clear();
             return;
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         self.recents
             .retain(|recent| Path::new(&recent.path).is_file() && seen.insert(recent.path.clone()));
-        self.recents.truncate(10);
+        self.recents.truncate(RECENT_LIMIT);
+        let mut seen_folders = HashSet::new();
+        self.folder_recents.retain(|recent| {
+            Path::new(&recent.path).is_file() && seen_folders.insert(recent_folder(&recent.path))
+        });
+        self.folder_recents.truncate(RECENT_LIMIT);
     }
 }
 
@@ -1125,9 +1193,150 @@ mod tests {
                 ..Default::default()
             },
             recents: vec![RecentFile::new("/tmp/picviewer-old.png")],
+            folder_recents: vec![RecentFile::new("/tmp/picviewer-old-folder.png")],
             ..Default::default()
         };
         prefs.audit_recents();
         assert!(prefs.recents.is_empty());
+        assert!(prefs.folder_recents.is_empty());
+
+        prefs
+            .recents
+            .push(RecentFile::new("/tmp/picviewer-old.png"));
+        prefs
+            .folder_recents
+            .push(RecentFile::new("/tmp/picviewer-old-folder.png"));
+        assert!(prefs.begin_recents_audit().is_none());
+        assert!(prefs.recents.is_empty());
+        assert!(prefs.folder_recents.is_empty());
+    }
+
+    #[test]
+    fn folder_recents_keep_the_latest_file_of_each_folder() {
+        let mut prefs = Preferences::default();
+        prefs.add_recent("/a/1.png");
+        prefs.add_recent("/b/1.png");
+        prefs.add_recent("/a/2.png");
+
+        let paths: Vec<&str> = prefs
+            .folder_recents
+            .iter()
+            .map(|recent| recent.path.as_str())
+            .collect();
+        assert_eq!(paths, ["/a/2.png", "/b/1.png"]);
+    }
+
+    #[test]
+    fn browsing_one_folder_does_not_evict_other_folders_from_the_guide_strip() {
+        let mut prefs = Preferences::default();
+        prefs.add_recent("/b/cover.png");
+        for index in 0..15 {
+            prefs.add_recent(&format!("/a/{index}.png"));
+        }
+
+        // The per-file list is saturated by the folder being browsed...
+        assert_eq!(prefs.recents.len(), RECENT_LIMIT);
+        assert!(
+            prefs
+                .recents
+                .iter()
+                .all(|recent| recent.path.starts_with("/a/"))
+        );
+        // ...but the per-folder list still holds the other folder.
+        let paths: Vec<&str> = prefs
+            .folder_recents
+            .iter()
+            .map(|recent| recent.path.as_str())
+            .collect();
+        assert_eq!(paths, ["/a/14.png", "/b/cover.png"]);
+    }
+
+    #[test]
+    fn folder_recents_cap_at_ten_folders() {
+        let mut prefs = Preferences::default();
+        for index in 0..30 {
+            prefs.add_recent(&format!("/dir{index}/1.png"));
+        }
+        assert_eq!(prefs.folder_recents.len(), RECENT_LIMIT);
+        assert_eq!(prefs.folder_recents[0].path, "/dir29/1.png");
+        assert_eq!(prefs.folder_recents[RECENT_LIMIT - 1].path, "/dir20/1.png");
+    }
+
+    #[test]
+    fn migration_seeds_folder_recents_from_legacy_recents() {
+        let base =
+            std::env::temp_dir().join(format!("picviewer-folder-migrate-{}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        for file in [
+            dir_a.join("1.png"),
+            dir_a.join("2.png"),
+            dir_b.join("1.png"),
+        ] {
+            fs::write(&file, b"x").unwrap();
+        }
+        let mut prefs = Preferences {
+            config_schema: 2,
+            recents: vec![
+                RecentFile::new(dir_a.join("2.png").display().to_string()),
+                RecentFile::new(dir_b.join("1.png").display().to_string()),
+                RecentFile::new(dir_a.join("1.png").display().to_string()),
+            ],
+            ..Default::default()
+        };
+        assert!(prefs.folder_recents.is_empty());
+
+        prefs.migrate();
+
+        assert_eq!(prefs.config_schema, MIGRATIONS.len() as u32);
+        assert_eq!(prefs.folder_recents.len(), 2);
+        assert_eq!(
+            PathBuf::from(&prefs.folder_recents[0].path),
+            dir_a.join("2.png")
+        );
+        assert_eq!(
+            PathBuf::from(&prefs.folder_recents[1].path),
+            dir_b.join("1.png")
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn background_audit_prunes_folder_recents_outside_the_file_list() {
+        let path =
+            std::env::temp_dir().join(format!("picviewer-folder-audit-{}.png", std::process::id()));
+        fs::write(&path, b"x").unwrap();
+        let existing_path = path.display().to_string();
+        let mut prefs = Preferences {
+            // The per-folder entry no longer appears in the per-file list.
+            recents: vec![RecentFile::new(
+                "/definitely/missing/picviewer-recent-only.png",
+            )],
+            folder_recents: vec![
+                RecentFile::new(existing_path.clone()),
+                RecentFile::new("/definitely/missing/picviewer-folder-only.png"),
+            ],
+            ..Default::default()
+        };
+
+        let paths = prefs.begin_recents_audit().expect("audit should be due");
+        assert!(paths.contains(&existing_path));
+        assert!(paths.contains(&"/definitely/missing/picviewer-folder-only.png".to_string()));
+        let existing: HashSet<String> = paths
+            .into_iter()
+            .filter(|path| Path::new(path).is_file())
+            .collect();
+        assert!(prefs.finish_recents_audit(&existing));
+        assert!(prefs.recents.is_empty());
+        let remaining: Vec<&str> = prefs
+            .folder_recents
+            .iter()
+            .map(|recent| recent.path.as_str())
+            .collect();
+        assert_eq!(remaining, [existing_path.as_str()]);
+
+        let _ = fs::remove_file(path);
     }
 }

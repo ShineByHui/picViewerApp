@@ -539,6 +539,10 @@ fn spawn_recents_audit(cx: &mut App, paths: Vec<String>) {
             };
             if changed {
                 app_menu::install(cx);
+                // The guide page's strip reads the per-folder list on render;
+                // repaint so pruned entries disappear without waiting for an
+                // unrelated event.
+                cx.refresh_windows();
             }
         });
     })

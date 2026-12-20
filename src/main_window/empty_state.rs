@@ -18,8 +18,7 @@ use crate::ui::app_icon::app_icon;
 use gpui_kit::{
     AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, Window, div, img, px, rgb,
 };
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -39,12 +38,12 @@ const RECENT_LIMIT: usize = 10;
 pub(super) struct EmptyStateController {
     thumbs: ThumbnailCache,
     owner: ThumbOwner,
-    /// Recent list seen on the previous sync; a change resets failures and
-    /// rebuilds the folder-grouped strip.
-    last_recents: Vec<crate::settings::RecentFile>,
-    /// Folder-grouped recents handed to render; rebuilt only when the list
-    /// changes so a repaint does not re-group and re-allocate it.
-    grouped: Vec<crate::settings::RecentFile>,
+    /// Per-folder recents seen on the previous sync; a change resets failures
+    /// and rebuilds the strip.
+    last_folders: Vec<crate::settings::RecentFile>,
+    /// Per-folder recents handed to render; rebuilt only when the list changes
+    /// so a repaint does not re-clone and re-allocate it.
+    folders: Vec<crate::settings::RecentFile>,
     /// Paths the sync loop feeds to the thumbnail cache.
     paths: Vec<PathBuf>,
     /// Thumbnail keys and click targets for `paths`, rebuilt only when the
@@ -98,27 +97,6 @@ impl EmptyStateController {
     }
 }
 
-/// One entry per folder: the most recently opened file of each folder, with
-/// folders ordered by their latest activity. The raw per-file open order
-/// would flood the strip with a single folder.
-fn grouped_recents(recents: &[crate::settings::RecentFile]) -> Vec<crate::settings::RecentFile> {
-    let mut seen = HashSet::new();
-    let mut grouped = Vec::new();
-    for recent in recents {
-        let parent = Path::new(&recent.path)
-            .parent()
-            .map(|parent| parent.to_path_buf())
-            .unwrap_or_default();
-        if seen.insert(parent) {
-            grouped.push(recent.clone());
-            if grouped.len() >= RECENT_LIMIT {
-                break;
-            }
-        }
-    }
-    grouped
-}
-
 /// Top offset of the preferences slot on the guide page.
 ///
 /// The slot keeps a fixed 8px margin below the page's top edge; `bar_overlay`
@@ -152,7 +130,7 @@ impl MainWindow {
         if self.session.document.is_some() {
             return;
         }
-        let recents_empty = app_state::state(cx).prefs.recents.is_empty();
+        let recents_empty = app_state::state(cx).prefs.folder_recents.is_empty();
         let owner = self.empty_state.owner;
         let mode = color_mode(cx);
         // Tiles decoded for another color mode are not interchangeable.
@@ -167,22 +145,28 @@ impl MainWindow {
                 let images = self.empty_state.thumbs.clear_owner(owner);
                 release_images(images, cx);
             }
-            self.empty_state.last_recents.clear();
-            self.empty_state.grouped.clear();
+            self.empty_state.last_folders.clear();
+            self.empty_state.folders.clear();
             self.empty_state.paths.clear();
             self.empty_state.invalidate_keys();
             self.empty_state.batch.reset();
             return;
         }
         // Compare before cloning: this runs every frame while the guide page
-        // is up, and the recent list usually has not changed.
-        if app_state::state(cx).prefs.recents != self.empty_state.last_recents {
-            let recents = app_state::state(cx).prefs.recents.clone();
-            self.empty_state.last_recents = recents;
-            self.empty_state.grouped = grouped_recents(&self.empty_state.last_recents);
+        // is up, and the list usually has not changed.
+        if app_state::state(cx).prefs.folder_recents != self.empty_state.last_folders {
+            let folders: Vec<_> = app_state::state(cx)
+                .prefs
+                .folder_recents
+                .iter()
+                .take(RECENT_LIMIT)
+                .cloned()
+                .collect();
+            self.empty_state.last_folders = app_state::state(cx).prefs.folder_recents.clone();
+            self.empty_state.folders = folders;
             self.empty_state.paths = self
                 .empty_state
-                .grouped
+                .folders
                 .iter()
                 .map(|recent| PathBuf::from(&recent.path))
                 .collect();
@@ -347,7 +331,7 @@ impl MainWindow {
             .child(center)
             .child(settings_slot);
 
-        if !self.empty_state.grouped.is_empty() {
+        if !self.empty_state.folders.is_empty() {
             // Reference: the clear pill sits on the plain page background
             // above the tinted thumbnail band, with a single-layer tint.
             page = page.child(
@@ -386,7 +370,7 @@ impl MainWindow {
             const STRIP_PADDING: f32 = 20.;
             let available = (window.bounds().size.width.as_f32() - STRIP_PADDING).max(0.);
             let (tile_size, shown) =
-                recent_strip_layout(available, self.empty_state.grouped.len(), thumb_size);
+                recent_strip_layout(available, self.empty_state.folders.len(), thumb_size);
             let mut strip = div()
                 .flex_none()
                 .px(px(STRIP_PADDING / 2.))
@@ -461,31 +445,10 @@ mod tests {
     }
 
     #[test]
-    fn recents_group_by_folder_keeping_the_latest_per_folder() {
-        let recents = vec![
-            crate::settings::RecentFile::new("/a/2.png"),
-            crate::settings::RecentFile::new("/b/1.png"),
-            crate::settings::RecentFile::new("/a/1.png"),
-        ];
-        let grouped = grouped_recents(&recents);
-        assert_eq!(grouped.len(), 2);
-        assert_eq!(grouped[0].path, "/a/2.png");
-        assert_eq!(grouped[1].path, "/b/1.png");
-    }
-
-    #[test]
     fn preferences_slot_clears_a_floating_bar_only_when_one_is_drawn() {
         // Stacked bars (Windows/Linux) already pushed the page down.
         assert_eq!(settings_slot_inset(0.), 8.);
         // macOS floats its 28px bar over the full-bleed page.
         assert_eq!(settings_slot_inset(28.), 36.);
-    }
-
-    #[test]
-    fn recents_grouping_caps_at_the_limit() {
-        let recents: Vec<crate::settings::RecentFile> = (0..30)
-            .map(|index| crate::settings::RecentFile::new(format!("/dir{index}/1.png")))
-            .collect();
-        assert_eq!(grouped_recents(&recents).len(), RECENT_LIMIT);
     }
 }
