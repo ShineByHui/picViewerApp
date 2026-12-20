@@ -183,7 +183,7 @@ impl super::OptionsDialog {
                 cx,
                 ElementId::from(format!("options-shortcut-focus-{index}")),
             );
-            let focused = focus.is_focused(window);
+            let focused = controls::focus_visible(&focus, window);
             let focus_for_mouse = focus.clone();
             let row_bg = if selected {
                 rgb(palette.selection)

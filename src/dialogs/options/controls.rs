@@ -44,6 +44,14 @@ pub(super) fn ring_color(focused: bool, palette: Palette) -> u32 {
     }
 }
 
+/// Whether a control should draw its focus ring: it holds focus and the
+/// last input came from the keyboard. Mouse clicks focus controls too, but
+/// painting the ring there reads as a stuck outline (and doubled with an
+/// open combo's accent border), so only Tab/keyboard navigation shows it.
+pub(super) fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
 /// Per-element focus handle backed by GPUI's keyed element state, so a
 /// control keeps the same handle across frames without the dialog storing
 /// every row's handle itself.
@@ -152,7 +160,7 @@ pub(super) fn reset_button<T: 'static>(
     on_reset: impl Fn(&mut T) + 'static,
 ) -> AnyElement {
     let focus = keyed_focus(window, cx, key.clone());
-    let focused = focus.is_focused(window);
+    let focused = focus_visible(&focus, window);
     let tab_focus = focus.clone().tab_stop(true);
     let focus_for_mouse = focus.clone();
     let accent = opaque(palette.accent);
@@ -232,7 +240,7 @@ pub(super) fn switch<T: 'static>(
 ) -> AnyElement {
     let id: ElementId = id.into();
     let focus = keyed_focus(window, cx, id.clone());
-    let focused = focus.is_focused(window);
+    let focused = focus_visible(&focus, window);
     let tab_focus = focus.clone().tab_stop(enabled);
     let track = div()
         .flex()
@@ -344,7 +352,7 @@ pub(super) fn segmented<T: 'static>(
     let on_select = Rc::new(on_select);
     let focus_key = ElementId::from(format!("options-segmented-focus-{base_id}"));
     let focus = keyed_focus(window, cx, focus_key);
-    let focused = focus.is_focused(window);
+    let focused = focus_visible(&focus, window);
     let tab_focus = focus.clone().tab_stop(enabled);
     let mut track = div()
         .flex()
@@ -468,7 +476,7 @@ pub(super) fn button<T: 'static>(
     let id: ElementId = id.into();
     let label: SharedString = label.into();
     let focus = keyed_focus(window, cx, id.clone());
-    let focused = focus.is_focused(window);
+    let focused = focus_visible(&focus, window);
     let tab_focus = focus.clone().tab_stop(enabled);
     let text_color = if !enabled {
         palette.disabled_text
@@ -570,7 +578,7 @@ impl super::OptionsDialog {
         let value = labels.get(current).cloned().unwrap_or_default();
         let focus_key = ElementId::from(format!("options-select-focus-{id}"));
         let focus = keyed_focus(window, cx, focus_key);
-        let focused = focus.is_focused(window);
+        let focused = focus_visible(&focus, window);
         let tab_focus = focus.clone().tab_stop(enabled);
         let inner = div()
             .flex()
@@ -581,11 +589,7 @@ impl super::OptionsDialog {
             .pr(px(5.))
             .rounded(px(6.))
             .border_1()
-            .border_color(rgb(if is_open {
-                palette.control_border_focus
-            } else {
-                palette.control_border
-            }))
+            .border_color(rgb(palette.control_border))
             .bg(rgb(palette.control_bg))
             .text_size(px(12.5))
             .text_color(rgb(if enabled {

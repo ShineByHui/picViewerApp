@@ -170,7 +170,7 @@ impl OptionsDialog {
         let caret = edit.caret();
         let select_all = edit.select_all();
         let focus = edit.focus_handle().clone();
-        let focused = focus.is_focused(window);
+        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
         let tab_focus = focus.clone().tab_stop(enabled);
         let step = target.step();
         let value = widgets::editable_value(

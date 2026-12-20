@@ -324,7 +324,7 @@ impl OptionsDialog {
                 cx,
                 gpui_kit::ElementId::from(("options-tab-focus", index as u64)),
             );
-            let focused = focus.is_focused(window);
+            let focused = controls::focus_visible(&focus, window);
             let focus_for_mouse = focus.clone();
             let mut tab = div()
                 .id(("options-tab", index as u64))
