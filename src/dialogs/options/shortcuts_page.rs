@@ -1,3 +1,4 @@
+use super::controls;
 use super::{
     InteractiveElement, IntoElement, Overlay, ParentElement, SHORTCUT_VALUE_WIDTH, ShortcutEditor,
     StatefulInteractiveElement, Styled,
@@ -5,7 +6,10 @@ use super::{
 use crate::shortcuts::DEFS;
 use crate::theme::Palette;
 use crate::{i18n, shortcuts};
-use gpui_kit::{AnyElement, ClickEvent, Context, SharedString, Window, div, px, rgb};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, ElementId, MouseButton, MouseDownEvent, SharedString, Window,
+    div, px, rgb,
+};
 
 impl super::OptionsDialog {
     pub(super) fn open_shortcut_editor(
@@ -92,6 +96,7 @@ impl super::OptionsDialog {
     }
     pub(super) fn render_shortcuts_page(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
@@ -169,6 +174,15 @@ impl super::OptionsDialog {
                     })
                     .collect()
             };
+            // The key-value cell is a tab stop; Enter/Space on it start the
+            // same recording flow as a click.
+            let focus = controls::keyed_focus(
+                window,
+                cx,
+                ElementId::from(format!("options-shortcut-focus-{index}")),
+            );
+            let focused = focus.is_focused(window);
+            let focus_for_mouse = focus.clone();
             let row_bg = if selected {
                 rgb(palette.selection)
             } else if stripe.is_multiple_of(2) {
@@ -204,11 +218,21 @@ impl super::OptionsDialog {
                         .id(("shortcut-value", index as u64))
                         .w(px(SHORTCUT_VALUE_WIDTH))
                         .h_full()
-                        .px(px(14.))
+                        .px(px(12.))
                         .flex()
                         .items_center()
                         .gap(px(6.))
+                        .rounded(px(4.))
+                        .border_2()
+                        .border_color(gpui_kit::rgba(controls::ring_color(focused, palette)))
                         .cursor_pointer()
+                        .track_focus(&focus.tab_stop(true))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                                window.focus(&focus_for_mouse, cx);
+                            }),
+                        )
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             // Single click on the key-value cell starts
                             // recording, like Picview's ShortcutRecorder cell.

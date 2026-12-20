@@ -3,11 +3,12 @@ use super::{ColorEditor, Overlay, SelectId};
 use crate::settings::{TITLEBAR_MODES, WINDOW_RESIZE_MODES, parse_hex_color};
 use crate::theme::Palette;
 use crate::{i18n, settings};
-use gpui_kit::{AnyElement, ClickEvent, Context, div, prelude::*, px, rgb};
+use gpui_kit::{AnyElement, ClickEvent, Context, Window, div, prelude::*, px, rgb};
 
 impl super::OptionsDialog {
     pub(super) fn render_window_page(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
@@ -61,6 +62,7 @@ impl super::OptionsDialog {
         }
         let bg_switch = controls::switch(
             cx,
+            window,
             "options-bg-enabled",
             i18n::t("Background color:"),
             bg_enabled,
@@ -84,6 +86,7 @@ impl super::OptionsDialog {
             .clamp(0, TITLEBAR_MODES.len() as i32 - 1) as usize;
         let titlebar_control = controls::segmented(
             cx,
+            window,
             "titlebar-mode",
             TITLEBAR_MODES,
             titlebar_mode,
@@ -100,6 +103,7 @@ impl super::OptionsDialog {
         if show_titlebar_hide {
             appearance.push(controls::toggle_row(
                 cx,
+                window,
                 "options-hide-titlebar",
                 "Hide titlebar",
                 self.draft.hide_titlebar,
@@ -116,6 +120,7 @@ impl super::OptionsDialog {
                     Self::percent_labels(self.draft.titlebar_transparency, 0, 100);
                 let transparency_combo = self.combo(
                     cx,
+                    window,
                     palette,
                     "titlebar-transparency",
                     SelectId::TitlebarTransparency,
@@ -133,6 +138,7 @@ impl super::OptionsDialog {
         }
         appearance.push(controls::toggle_row(
             cx,
+            window,
             "options-force-dark",
             "Force dark mode",
             self.draft.force_dark_mode,
@@ -144,6 +150,7 @@ impl super::OptionsDialog {
         ));
         appearance.push(controls::toggle_row(
             cx,
+            window,
             "options-fullscreen-details",
             "Show titlebar text in fullscreen",
             self.draft.fullscreen_details,
@@ -157,6 +164,7 @@ impl super::OptionsDialog {
         let resize_mode = self.draft.window_resize_mode as usize;
         let resize_combo = self.combo(
             cx,
+            window,
             palette,
             "window-resize",
             SelectId::WindowResize,
@@ -173,6 +181,7 @@ impl super::OptionsDialog {
         );
         let min_combo = self.combo(
             cx,
+            window,
             palette,
             "min-resize",
             SelectId::MinWindowSize,
@@ -188,6 +197,7 @@ impl super::OptionsDialog {
         );
         let max_combo = self.combo(
             cx,
+            window,
             palette,
             "max-resize",
             SelectId::MaxWindowSize,
@@ -213,6 +223,7 @@ impl super::OptionsDialog {
         if show_quit_on_last {
             window_rows.push(controls::toggle_row(
                 cx,
+                window,
                 "options-quit-on-last",
                 "Quit on last window closed",
                 self.draft.quit_on_last_window,
@@ -228,6 +239,7 @@ impl super::OptionsDialog {
         if !hide_menubar {
             interface.push(controls::toggle_row(
                 cx,
+                window,
                 "options-menubar",
                 "Show menubar",
                 self.draft.menu_bar_enabled,
@@ -240,6 +252,7 @@ impl super::OptionsDialog {
         }
         interface.push(controls::toggle_row(
             cx,
+            window,
             "options-quick-bar",
             "Show quick action bar",
             self.draft.quick_bar_enabled,
@@ -251,6 +264,7 @@ impl super::OptionsDialog {
         ));
         interface.push(controls::toggle_row(
             cx,
+            window,
             "options-sidebar",
             "Show thumbnail sidebar",
             self.draft.sidebar_enabled,
@@ -262,6 +276,7 @@ impl super::OptionsDialog {
         ));
         interface.push(controls::toggle_row(
             cx,
+            window,
             "options-guide-fixed-size",
             "Fixed-size guide page",
             self.draft.guide_fixed_size_enabled,
@@ -277,6 +292,7 @@ impl super::OptionsDialog {
         );
         interface.push(controls::toggle_row(
             cx,
+            window,
             "options-ctrl-drag",
             drag_label,
             self.draft.ctrl_drag_window,

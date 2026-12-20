@@ -3,16 +3,18 @@ use super::controls;
 use super::numeric::NumericTarget;
 use crate::settings::{COLOR_SPACE_MODES, CROP_MODES, SCROLL_ZOOM_MODES};
 use crate::theme::Palette;
-use gpui_kit::{AnyElement, Context, div, prelude::*, px};
+use gpui_kit::{AnyElement, Context, Window, div, prelude::*, px};
 
 impl super::OptionsDialog {
     pub(super) fn render_image_page(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
         let scale_spin = self.numeric_spin(
             cx,
+            window,
             palette,
             NumericTarget::Zoom,
             "options-scale-factor",
@@ -24,6 +26,7 @@ impl super::OptionsDialog {
         let scroll_zoom = self.draft.scroll_zoom as usize;
         let scroll_combo = self.combo(
             cx,
+            window,
             palette,
             "scroll-zoom",
             SelectId::ScrollZoom,
@@ -35,6 +38,7 @@ impl super::OptionsDialog {
         let crop_mode = self.draft.crop_mode as usize;
         let crop_combo = self.combo(
             cx,
+            window,
             palette,
             "crop-mode",
             SelectId::CropMode,
@@ -46,6 +50,7 @@ impl super::OptionsDialog {
         let color_space = self.draft.color_space_conversion as usize;
         let color_combo = self.combo(
             cx,
+            window,
             palette,
             "color-space",
             SelectId::ColorSpace,
@@ -58,6 +63,7 @@ impl super::OptionsDialog {
         let scaling_rows = vec![
             controls::toggle_row(
                 cx,
+                window,
                 "options-filtering",
                 "Bilinear filtering",
                 self.draft.filtering_enabled,
@@ -69,6 +75,7 @@ impl super::OptionsDialog {
             ),
             controls::toggle_row(
                 cx,
+                window,
                 "options-scaling",
                 "Image scaling",
                 self.draft.scaling_enabled,
@@ -80,6 +87,7 @@ impl super::OptionsDialog {
             ),
             controls::toggle_row(
                 cx,
+                window,
                 "options-scaling-two",
                 "Scaling above window size",
                 self.draft.scaling_two_enabled,
@@ -93,6 +101,7 @@ impl super::OptionsDialog {
             controls::row("Scrolling behavior:", scroll_combo, palette),
             controls::toggle_row(
                 cx,
+                window,
                 "options-cursor-zoom",
                 "Zoom towards cursor",
                 self.draft.cursor_zoom,
@@ -104,6 +113,7 @@ impl super::OptionsDialog {
             ),
             controls::toggle_row(
                 cx,
+                window,
                 "options-fractional-zoom",
                 "Fractional zooming",
                 self.draft.fractional_zoom,
@@ -118,6 +128,7 @@ impl super::OptionsDialog {
             controls::row("On window resize:", crop_combo, palette),
             controls::toggle_row(
                 cx,
+                window,
                 "options-past-actual-size",
                 "Image resizes past actual size",
                 self.draft.past_actual_size_enabled,
@@ -129,6 +140,7 @@ impl super::OptionsDialog {
             ),
             controls::toggle_row(
                 cx,
+                window,
                 "options-navigator",
                 "Show navigator when zoomed",
                 self.draft.navigator_enabled,

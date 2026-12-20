@@ -1,0 +1,159 @@
+//! Keyboard and focus reachability in the Settings dialog: Tab moves through
+//! every control, Enter/Space press switches and buttons, segmented controls
+//! step with the arrow keys and combo popups pick with the keyboard.
+
+#![allow(clippy::await_holding_lock)]
+mod common;
+use common::{init_app, temp_dir};
+
+use gpui::{InputEvent as _, TestAppContext};
+use gpui_kit::AppContext;
+use picviewer::app_state::AppState;
+
+/// Open the Settings dialog, let its window register and draw one frame so
+/// the initial focus and the tab-stop list exist.
+fn open_settings(
+    cx: &mut TestAppContext,
+    tag: &str,
+) -> (
+    std::sync::MutexGuard<'static, ()>,
+    std::path::PathBuf,
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<picviewer::dialogs::options::OptionsDialog>,
+) {
+    let dir = temp_dir(tag);
+    let serial = init_app(cx, &dir);
+    cx.update(picviewer::windows::open_options_window);
+    cx.run_until_parked();
+    let (handle, view) = cx.update(|cx| {
+        let state = cx.global::<AppState>();
+        (
+            state
+                .ui
+                .dialogs
+                .options
+                .window
+                .expect("the Settings window should be created"),
+            state
+                .ui
+                .dialogs
+                .options
+                .view
+                .clone()
+                .expect("the Settings view should be cached"),
+        )
+    });
+    cx.update_window(handle, |_, window, cx| {
+        // Key bindings (Tab traversal) only dispatch to the active window.
+        window.activate_window();
+        let _ = window.draw(cx);
+    })
+    .expect("draw the Settings window");
+    (serial, dir, handle, view)
+}
+
+fn press(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, keys: &str) {
+    for key in keys.split_whitespace() {
+        let keystroke =
+            cx.update(|cx| gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+        cx.update_window(handle, |_, window, cx| {
+            let _ = window.draw(cx);
+            window.dispatch_event(
+                gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::KeyUpEvent {
+                    keystroke: keystroke.clone(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            let _ = window.draw(cx);
+        })
+        .expect("dispatch keys to the Settings window");
+        cx.run_until_parked();
+    }
+}
+
+fn cleanup(cx: &mut TestAppContext, dir: &std::path::Path) {
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().prefs.options = picviewer::settings::Settings::default();
+        cx.global_mut::<AppState>().save();
+    });
+    picviewer::settings::Preferences::flush();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Move focus `count` tab stops forward, the same call GPUI's Root makes
+/// when Tab is pressed.
+fn focus_next(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, count: usize) {
+    cx.update_window(handle, |_, window, cx| {
+        let _ = window.draw(cx);
+        for _ in 0..count {
+            window.focus_next(cx);
+        }
+    })
+    .expect("advance focus in the Settings window");
+}
+
+#[gpui::test]
+async fn tab_stops_reach_switches_and_space_toggles_them(cx: &mut TestAppContext) {
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-switch");
+    // The dialog opens on the Image tab. The first four tab stops are the
+    // four tab pills, so the fifth lands on "Bilinear filtering" and the
+    // sixth on "Image scaling".
+    focus_next(cx, handle, 5);
+    press(cx, handle, "space");
+    focus_next(cx, handle, 1);
+    press(cx, handle, "space");
+
+    view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
+    let settings = cx.update(|cx| cx.global::<AppState>().settings().clone());
+    assert!(!settings.filtering_enabled);
+    assert!(!settings.scaling_enabled);
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
+async fn arrow_keys_step_a_focused_segmented_control(cx: &mut TestAppContext) {
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-segmented");
+    view.update(cx, |dialog, cx| dialog.preview_tab(0, cx));
+    // Tabs (4 stops) → background-color switch (5) → titlebar-text segmented
+    // control (6). The control is one tab stop; Left/Right step the choice.
+    focus_next(cx, handle, 6);
+    let before = cx.update(|cx| cx.global::<AppState>().settings().titlebar_mode);
+    press(cx, handle, "left");
+    view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
+    let after_left = cx.update(|cx| cx.global::<AppState>().settings().titlebar_mode);
+    assert_ne!(after_left, before, "Left must step the titlebar choice");
+    press(cx, handle, "right");
+    view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
+    let after_right = cx.update(|cx| cx.global::<AppState>().settings().titlebar_mode);
+    assert_eq!(after_right, before, "Right must step back");
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
+async fn combo_popup_picks_with_arrow_keys_and_enter(cx: &mut TestAppContext) {
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-combo");
+    // Image tab stops: 4 tab pills, filtering, scaling, scaling-above-window,
+    // zoom spin box, then the scrolling-behavior combo (9th).
+    focus_next(cx, handle, 9);
+    let before = cx.update(|cx| cx.global::<AppState>().settings().scroll_zoom);
+    press(cx, handle, "enter");
+    press(cx, handle, "down");
+    press(cx, handle, "enter");
+    view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
+    let after = cx.update(|cx| cx.global::<AppState>().settings().scroll_zoom);
+    assert_eq!(after, (before + 1) % 3, "Down + Enter picks the next mode");
+
+    cleanup(cx, &dir);
+}

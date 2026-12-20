@@ -19,7 +19,7 @@ impl super::OptionsDialog {
     }
     pub(super) fn render_overlay(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
@@ -106,6 +106,7 @@ impl super::OptionsDialog {
                         .w_full()
                         .child(controls::button(
                             cx,
+                            window,
                             "shortcut-restore",
                             "Restore Defaults",
                             ButtonKind::Ghost,
@@ -125,6 +126,7 @@ impl super::OptionsDialog {
                                 .gap(px(8.))
                                 .child(controls::button(
                                     cx,
+                                    window,
                                     "shortcut-cancel",
                                     "Cancel",
                                     ButtonKind::Secondary,
@@ -134,6 +136,7 @@ impl super::OptionsDialog {
                                 ))
                                 .child(controls::button(
                                     cx,
+                                    window,
                                     "shortcut-ok",
                                     "OK",
                                     ButtonKind::Primary,
@@ -214,6 +217,7 @@ impl super::OptionsDialog {
                             .gap(px(8.))
                             .child(controls::button(
                                 cx,
+                                window,
                                 "color-cancel",
                                 "Cancel",
                                 ButtonKind::Secondary,
@@ -223,6 +227,7 @@ impl super::OptionsDialog {
                             ))
                             .child(controls::button(
                                 cx,
+                                window,
                                 "color-ok",
                                 "OK",
                                 ButtonKind::Primary,

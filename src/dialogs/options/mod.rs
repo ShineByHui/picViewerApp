@@ -67,6 +67,11 @@ pub struct OptionsDialog {
     /// Scroll state of the open combo popup, created when it opens so the
     /// current row can be brought into view for long lists.
     select_scroll: Option<ScrollHandle>,
+    /// Row highlighted while the combo popup is open (moved with Up/Down).
+    select_highlight: Option<usize>,
+    /// Set when Enter applies the open popup; the key-up click GPUI
+    /// synthesizes on the focused select must not reopen it.
+    skip_select_click: bool,
     overlay: Option<Overlay>,
     selected_shortcut: Option<usize>,
     /// Language the window title was last rendered for, so a hot switch can
@@ -86,12 +91,16 @@ impl OptionsDialog {
         let state = app_state::state(cx);
         Self {
             focus_handle: cx.focus_handle(),
-            capture_focus: cx.focus_handle(),
+            // The capture field is the overlay's entry focus stop, so Tab can
+            // move from it to the overlay's own buttons.
+            capture_focus: cx.focus_handle().tab_stop(true),
             active_tab: 1,
             draft: state.settings().clone(),
             draft_shortcuts: state.prefs.shortcuts.clone(),
             open_select: None,
             select_scroll: None,
+            select_highlight: None,
+            skip_select_click: false,
             overlay: None,
             selected_shortcut: None,
             applied_language: crate::i18n::language(),
@@ -109,6 +118,8 @@ impl OptionsDialog {
         self.draft_shortcuts = state.prefs.shortcuts.clone();
         self.open_select = None;
         self.select_scroll = None;
+        self.select_highlight = None;
+        self.skip_select_click = false;
         self.overlay = None;
         self.selected_shortcut = None;
         self.timer_edit.reset();
@@ -172,6 +183,8 @@ impl OptionsDialog {
         }
         self.open_select = None;
         self.select_scroll = None;
+        self.select_highlight = None;
+        self.skip_select_click = false;
         cx.notify();
     }
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,6 +202,8 @@ impl OptionsDialog {
         self.draft_shortcuts = shortcuts::default_map();
         self.open_select = None;
         self.select_scroll = None;
+        self.select_highlight = None;
+        self.skip_select_click = false;
         self.timer_edit.cancel();
         self.timer_default_edit.cancel();
         self.zoom_edit.cancel();
@@ -244,6 +259,8 @@ impl OptionsDialog {
         }
         self.open_select = None;
         self.select_scroll = None;
+        self.select_highlight = None;
+        self.skip_select_click = false;
         cx.notify();
     }
     fn select_labels(labels: &'static [&'static str]) -> Arc<[SharedString]> {
@@ -281,7 +298,12 @@ impl OptionsDialog {
             .collect::<Vec<_>>();
         (Arc::from(labels), index)
     }
-    fn render_tabs(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
+    fn render_tabs(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        palette: Palette,
+    ) -> AnyElement {
         let tabs = [
             ("Window", icons::WINDOW),
             ("Image", icons::IMAGE),
@@ -293,10 +315,17 @@ impl OptionsDialog {
             .items_center()
             .gap(px(2.))
             .p(px(3.))
-            .rounded(px(10.))
+            .rounded(px(12.))
             .bg(rgb(palette.sidebar_bg));
         for (index, (label, glyph)) in tabs.iter().enumerate() {
             let selected = self.active_tab == index;
+            let focus = controls::keyed_focus(
+                window,
+                cx,
+                gpui_kit::ElementId::from(("options-tab-focus", index as u64)),
+            );
+            let focused = focus.is_focused(window);
+            let focus_for_mouse = focus.clone();
             let mut tab = div()
                 .id(("options-tab", index as u64))
                 .role(gpui_kit::Role::Button)
@@ -308,6 +337,14 @@ impl OptionsDialog {
                 .h(px(28.))
                 .px(px(12.))
                 .rounded(px(7.))
+                .border_2()
+                .border_color(gpui_kit::rgba(if focused {
+                    controls::opaque(palette.control_border_focus)
+                } else if selected {
+                    controls::opaque(palette.card_border)
+                } else {
+                    0
+                }))
                 .text_size(px(12.5))
                 .text_color(rgb(if selected {
                     palette.text
@@ -315,10 +352,19 @@ impl OptionsDialog {
                     palette.secondary_text
                 }))
                 .cursor_pointer()
+                .track_focus(&focus.tab_stop(true))
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(move |_this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                        window.focus(&focus_for_mouse, cx);
+                    }),
+                )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.active_tab = index;
                     this.open_select = None;
                     this.select_scroll = None;
+                    this.select_highlight = None;
+                    this.skip_select_click = false;
                     this.overlay = None;
                     this.timer_edit.cancel();
                     this.timer_default_edit.cancel();
@@ -328,8 +374,6 @@ impl OptionsDialog {
             if selected {
                 tab = tab
                     .bg(rgb(palette.card_bg))
-                    .border_1()
-                    .border_color(rgb(palette.card_border))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD);
             } else {
                 tab = tab
@@ -359,7 +403,12 @@ impl OptionsDialog {
             .child(bar)
             .into_any_element()
     }
-    fn render_content(&mut self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
+    fn render_content(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        palette: Palette,
+    ) -> AnyElement {
         if self.active_tab == 3 {
             return div()
                 .flex_1()
@@ -376,15 +425,15 @@ impl OptionsDialog {
                         .max_w_full()
                         .h_full()
                         .min_h(px(0.))
-                        .child(self.render_shortcuts_page(cx, palette)),
+                        .child(self.render_shortcuts_page(window, cx, palette)),
                 )
                 .into_any_element();
         }
         let tab = self.active_tab;
         let page = match tab {
-            0 => self.render_window_page(cx, palette),
-            1 => self.render_image_page(cx, palette),
-            _ => self.render_misc_page(cx, palette),
+            0 => self.render_window_page(window, cx, palette),
+            1 => self.render_image_page(window, cx, palette),
+            _ => self.render_misc_page(window, cx, palette),
         };
         div()
             .id(("options-page-scroll", tab as u64))
@@ -412,7 +461,12 @@ impl OptionsDialog {
             )
             .into_any_element()
     }
-    fn render_bottom_bar(&mut self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
+    fn render_bottom_bar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        palette: Palette,
+    ) -> AnyElement {
         let dirty = self.is_dirty(cx);
         let can_default = self.can_restore_defaults();
 
@@ -428,6 +482,7 @@ impl OptionsDialog {
             .bg(rgb(palette.window_bg))
             .child(controls::button(
                 cx,
+                window,
                 "options-restore",
                 "Restore Defaults",
                 controls::ButtonKind::Ghost,
@@ -440,6 +495,7 @@ impl OptionsDialog {
                 // the Shortcuts tab since it touches nothing else.
                 bar.child(controls::button(
                     cx,
+                    window,
                     "options-clear-shortcuts",
                     "Clear All",
                     controls::ButtonKind::Ghost,
@@ -451,6 +507,7 @@ impl OptionsDialog {
             .child(div().flex_1())
             .child(controls::button(
                 cx,
+                window,
                 "options-apply",
                 "Apply",
                 controls::ButtonKind::Secondary,
@@ -463,6 +520,7 @@ impl OptionsDialog {
             ))
             .child(controls::button(
                 cx,
+                window,
                 "options-cancel",
                 "Cancel",
                 controls::ButtonKind::Secondary,
@@ -472,6 +530,7 @@ impl OptionsDialog {
             ))
             .child(controls::button(
                 cx,
+                window,
                 "options-ok",
                 "OK",
                 controls::ButtonKind::Primary,
@@ -542,9 +601,9 @@ impl gpui_kit::Render for OptionsDialog {
         // Dropdowns are capped against the content area, not the whole window.
         self.viewport_height =
             window.viewport_size().height.as_f32() - crate::ui::title_bar::inset(window);
-        let tabs = self.render_tabs(cx, palette);
-        let content = self.render_content(cx, palette);
-        let bottom = self.render_bottom_bar(cx, palette);
+        let tabs = self.render_tabs(window, cx, palette);
+        let content = self.render_content(window, cx, palette);
+        let bottom = self.render_bottom_bar(window, cx, palette);
         let has_overlay = self.overlay.is_some();
         let overlay = if has_overlay {
             Some(self.render_overlay(window, cx, palette))

@@ -155,6 +155,7 @@ impl OptionsDialog {
     pub(super) fn numeric_spin(
         &mut self,
         cx: &mut Context<Self>,
+        window: &mut Window,
         palette: Palette,
         target: NumericTarget,
         id: &'static str,
@@ -169,6 +170,8 @@ impl OptionsDialog {
         let caret = edit.caret();
         let select_all = edit.select_all();
         let focus = edit.focus_handle().clone();
+        let focused = focus.is_focused(window);
+        let tab_focus = focus.clone().tab_stop(enabled);
         let step = target.step();
         let value = widgets::editable_value(
             cx,
@@ -176,7 +179,7 @@ impl OptionsDialog {
             &text,
             caret,
             select_all,
-            &focus,
+            &tab_focus,
             palette,
             move |this, index, _window, cx| this.numeric_begin(target, index, cx),
             move |this, event, window, cx| this.numeric_key(target, event, window, cx),
@@ -188,6 +191,7 @@ impl OptionsDialog {
             suffix,
             width,
             enabled,
+            focused,
             palette,
             move |this, _window, cx| this.numeric_step(target, -step, cx),
             move |this, _window, cx| this.numeric_step(target, step, cx),

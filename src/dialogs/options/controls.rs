@@ -10,9 +10,9 @@ use crate::i18n;
 use crate::theme::{MATERIAL_ICONS, Palette, icons};
 use crate::ui::menu::{self, DropdownClose, DropdownSelect};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, FontWeight, IntoElement, ParentElement,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, ClickEvent, Context, ElementId, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgb,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -23,6 +23,36 @@ pub(super) const CONTENT_WIDTH: f32 = 600.;
 pub(super) const ROW_HEIGHT: f32 = 38.;
 /// Shared height of the editable controls (combo boxes, spin boxes).
 pub(super) const CONTROL_HEIGHT: f32 = 26.;
+
+/// Palette colors are opaque `0xRRGGBB`; `rgba` expects a trailing alpha byte.
+pub(super) fn opaque(color: u32) -> u32 {
+    (color << 8) | 0xFF
+}
+
+/// Focus ring color: the accent while focused, fully transparent otherwise,
+/// so every focusable control reserves the same 2px ring without shifting
+/// layout when focus moves.
+pub(super) fn ring_color(focused: bool, palette: Palette) -> u32 {
+    if focused {
+        opaque(palette.control_border_focus)
+    } else {
+        0
+    }
+}
+
+/// Per-element focus handle backed by GPUI's keyed element state, so a
+/// control keeps the same handle across frames without the dialog storing
+/// every row's handle itself.
+pub(super) fn keyed_focus<T: 'static>(
+    window: &mut Window,
+    cx: &mut Context<T>,
+    key: ElementId,
+) -> FocusHandle {
+    window
+        .use_keyed_state(key, cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone()
+}
 
 /// One titled group of rows inside a rounded card.
 pub(super) fn section(
@@ -128,9 +158,13 @@ pub(super) fn row_disabled(
 }
 
 /// An iOS-style switch, for use inside a row with an external label.
+///
+/// Focusable: Tab reaches it, the accent ring shows focus, and Enter/Space
+/// activate it (GPUI turns those keys into clicks on the focused element).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn switch<T: 'static>(
     cx: &mut Context<T>,
+    window: &mut Window,
     id: impl Into<ElementId>,
     label: SharedString,
     checked: bool,
@@ -138,6 +172,10 @@ pub(super) fn switch<T: 'static>(
     palette: Palette,
     on_toggle: impl Fn(&mut T) + 'static,
 ) -> AnyElement {
+    let id: ElementId = id.into();
+    let focus = keyed_focus(window, cx, id.clone());
+    let focused = focus.is_focused(window);
+    let tab_focus = focus.clone().tab_stop(enabled);
     let track = div()
         .flex()
         .items_center()
@@ -157,21 +195,34 @@ pub(super) fn switch<T: 'static>(
                 .rounded(px(8.))
                 .bg(rgb(palette.on_accent)),
         );
+    let focus_for_mouse = focus.clone();
     let mut element = div()
         .id(id)
-        .role(gpui_kit::Role::CheckBox)
+        .role(gpui_kit::Role::Switch)
         .aria_label(label)
         .aria_selected(checked)
         .flex()
         .items_center()
+        .justify_center()
+        .p(px(1.))
+        .rounded(px(13.))
+        .border_2()
+        .border_color(gpui_kit::rgba(ring_color(focused, palette)))
         .child(track);
     if enabled {
-        element = element.cursor_pointer().on_click(cx.listener(
-            move |this, _: &ClickEvent, _window, cx| {
+        element = element
+            .track_focus(&tab_focus)
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&focus_for_mouse, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_toggle(this);
                 cx.notify();
-            },
-        ));
+            }));
     } else {
         element = element.opacity(0.5);
     }
@@ -182,6 +233,7 @@ pub(super) fn switch<T: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn toggle_row<T: 'static>(
     cx: &mut Context<T>,
+    window: &mut Window,
     id: &'static str,
     label: impl Into<SharedString>,
     checked: bool,
@@ -193,6 +245,7 @@ pub(super) fn toggle_row<T: 'static>(
     let translated = i18n::t(&label);
     let control = switch(
         cx,
+        window,
         id,
         translated.clone(),
         checked,
@@ -204,8 +257,13 @@ pub(super) fn toggle_row<T: 'static>(
 }
 
 /// A segmented control for mutating a choice in place.
+///
+/// The group is one tab stop; Left/Right (and Up/Down) step the choice while
+/// focused, and clicking any segment focuses the group first so keyboard
+/// stepping continues from there.
 pub(super) fn segmented<T: 'static>(
     cx: &mut Context<T>,
+    window: &mut Window,
     base_id: &'static str,
     labels: &[&'static str],
     selected: usize,
@@ -214,6 +272,10 @@ pub(super) fn segmented<T: 'static>(
     on_select: impl Fn(&mut T, usize) + 'static,
 ) -> AnyElement {
     let on_select = Rc::new(on_select);
+    let focus_key = ElementId::from(format!("options-segmented-focus-{base_id}"));
+    let focus = keyed_focus(window, cx, focus_key);
+    let focused = focus.is_focused(window);
+    let tab_focus = focus.clone().tab_stop(enabled);
     let mut track = div()
         .flex()
         .items_center()
@@ -225,7 +287,7 @@ pub(super) fn segmented<T: 'static>(
         let active = index == selected;
         let mut segment = div()
             .id((base_id, index as u64))
-            .role(gpui_kit::Role::Button)
+            .role(gpui_kit::Role::RadioButton)
             .aria_label(i18n::t(label))
             .aria_selected(active)
             .flex()
@@ -253,8 +315,10 @@ pub(super) fn segmented<T: 'static>(
         }
         if enabled {
             let callback = on_select.clone();
+            let focus_for_click = focus.clone();
             segment = segment.cursor_pointer().on_click(cx.listener(
-                move |this, _: &ClickEvent, _window, cx| {
+                move |this, _: &ClickEvent, window, cx| {
+                    window.focus(&focus_for_click, cx);
                     callback(this, index);
                     cx.notify();
                 },
@@ -262,11 +326,50 @@ pub(super) fn segmented<T: 'static>(
         }
         track = track.child(segment);
     }
+    let focus_for_mouse = focus.clone();
+    let on_select_keys = on_select.clone();
+    let key_len = labels.len();
+    let mut group = div()
+        .id(format!("options-segmented-{base_id}"))
+        .role(gpui_kit::Role::RadioGroup)
+        .flex()
+        .items_center()
+        .p(px(1.))
+        .rounded(px(11.))
+        .border_2()
+        .border_color(gpui_kit::rgba(ring_color(focused, palette)))
+        .child(track);
     if enabled {
-        track.into_any_element()
+        group = group
+            .track_focus(&tab_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&focus_for_mouse, cx);
+                }),
+            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let delta = match event.keystroke.key.as_str() {
+                    "left" | "up" => -1isize,
+                    "right" | "down" => 1,
+                    _ => return,
+                };
+                let len = key_len;
+                if len == 0 {
+                    return;
+                }
+                let next = (selected as isize + delta).rem_euclid(len as isize) as usize;
+                on_select_keys(this, next);
+                cx.stop_propagation();
+                cx.notify();
+            }));
     } else {
-        track.opacity(0.55).into_any_element()
+        group = group.opacity(0.55);
     }
+    group.into_any_element()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -278,9 +381,13 @@ pub(super) enum ButtonKind {
 }
 
 /// A rounded dialog button matching the Settings surface.
+///
+/// Focusable like every other control: an accent ring surrounds the pill, and
+/// Enter/Space press it through GPUI's keyboard click synthesis.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn button<T: 'static>(
     cx: &mut Context<T>,
+    window: &mut Window,
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     kind: ButtonKind,
@@ -288,7 +395,11 @@ pub(super) fn button<T: 'static>(
     palette: Palette,
     on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
+    let id: ElementId = id.into();
     let label: SharedString = label.into();
+    let focus = keyed_focus(window, cx, id.clone());
+    let focused = focus.is_focused(window);
+    let tab_focus = focus.clone().tab_stop(enabled);
     let text_color = if !enabled {
         palette.disabled_text
     } else if kind == ButtonKind::Primary {
@@ -296,10 +407,6 @@ pub(super) fn button<T: 'static>(
     } else {
         palette.text
     };
-    // `rgba` carries an alpha byte, so opaque palette colors gain a trailing
-    // FF; Ghost stays fully transparent so it sits on whichever surface hosts
-    // it (the bottom bar or an overlay panel).
-    let opaque = |color: u32| (color << 8) | 0xFF;
     let (background, border, hover) = match kind {
         ButtonKind::Primary => (
             opaque(palette.accent),
@@ -313,10 +420,7 @@ pub(super) fn button<T: 'static>(
         ),
         ButtonKind::Ghost => (0, 0, opaque(palette.hover)),
     };
-    let mut element = div()
-        .id(id)
-        .role(gpui_kit::Role::Button)
-        .aria_label(label.clone())
+    let mut pill = div()
         .flex()
         .items_center()
         .justify_center()
@@ -335,16 +439,38 @@ pub(super) fn button<T: 'static>(
         .text_color(rgb(text_color))
         .child(i18n::t(&label));
     if enabled {
-        element = element.cursor_pointer().on_click(cx.listener(
-            move |this, _: &ClickEvent, window, cx| {
-                on_click(this, window, cx);
-            },
-        ));
-        element = if kind == ButtonKind::Primary {
-            element.hover(move |style| style.opacity(0.9))
+        pill = if kind == ButtonKind::Primary {
+            pill.hover(move |style| style.opacity(0.9))
         } else {
-            element.hover(move |style| style.bg(gpui_kit::rgba(hover)))
+            pill.hover(move |style| style.bg(gpui_kit::rgba(hover)))
         };
+    }
+    let focus_for_mouse = focus.clone();
+    let mut element = div()
+        .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(1.))
+        .rounded(px(10.))
+        .border_2()
+        .border_color(gpui_kit::rgba(ring_color(focused, palette)))
+        .child(pill);
+    if enabled {
+        element = element
+            .track_focus(&tab_focus)
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&focus_for_mouse, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                on_click(this, window, cx);
+            }));
     } else {
         element = element.opacity(0.45);
     }
@@ -352,10 +478,16 @@ pub(super) fn button<T: 'static>(
 }
 
 impl super::OptionsDialog {
+    /// Combo box with its popup.
+    ///
+    /// Keyboard: the closed control is a tab stop; Enter/Space open the
+    /// popup, Up/Down move the highlighted row (scrolling it into view),
+    /// Enter/Space apply it and Esc closes without changing the value.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn combo(
         &mut self,
         cx: &mut Context<Self>,
+        window: &mut Window,
         palette: Palette,
         id: &'static str,
         select_id: SelectId,
@@ -366,10 +498,11 @@ impl super::OptionsDialog {
     ) -> AnyElement {
         let is_open = self.open_select == Some(select_id);
         let value = labels.get(current).cloned().unwrap_or_default();
-        let mut select = div()
-            .id(format!("options-select-{id}"))
-            .role(gpui_kit::Role::ComboBox)
-            .aria_label(value.clone())
+        let focus_key = ElementId::from(format!("options-select-focus-{id}"));
+        let focus = keyed_focus(window, cx, focus_key);
+        let focused = focus.is_focused(window);
+        let tab_focus = focus.clone().tab_stop(enabled);
+        let inner = div()
             .flex()
             .items_center()
             .h(px(CONTROL_HEIGHT))
@@ -390,7 +523,6 @@ impl super::OptionsDialog {
             } else {
                 palette.disabled_text
             }))
-            .opacity(if enabled { 1.0 } else { 0.55 })
             .child(
                 div()
                     .flex_1()
@@ -405,14 +537,44 @@ impl super::OptionsDialog {
                     .text_color(rgb(palette.secondary_text))
                     .child(icons::ARROW_DROP_DOWN),
             );
+        let mut root = div()
+            .id(format!("options-select-{id}"))
+            .role(gpui_kit::Role::ComboBox)
+            .aria_label(value.clone())
+            .flex()
+            .items_center()
+            .p(px(1.))
+            .rounded(px(10.))
+            .border_2()
+            .border_color(gpui_kit::rgba(ring_color(focused, palette)))
+            .opacity(if enabled { 1.0 } else { 0.55 })
+            .child(inner);
         if enabled {
-            select = select.cursor_pointer().on_click(cx.listener(
-                move |this, _: &ClickEvent, _window, cx| {
+            let focus_for_mouse = focus.clone();
+            let labels_for_keys = labels.clone();
+            root = root
+                .track_focus(&tab_focus)
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                        window.focus(&focus_for_mouse, cx);
+                    }),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    // An Enter/Space press inside the open popup applies the
+                    // highlight; the key-up click synthesis must not reopen it.
+                    if this.skip_select_click {
+                        this.skip_select_click = false;
+                        return;
+                    }
                     if is_open {
                         this.open_select = None;
                         this.select_scroll = None;
+                        this.select_highlight = None;
                     } else {
                         this.open_select = Some(select_id);
+                        this.select_highlight = Some(current);
                         // Long lists open scrolled to the active row, so the
                         // current choice is visible instead of the first entry.
                         let scroll = ScrollHandle::new();
@@ -420,17 +582,60 @@ impl super::OptionsDialog {
                         this.select_scroll = Some(scroll);
                     }
                     cx.notify();
-                },
-            ));
+                }))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    if this.open_select != Some(select_id) {
+                        return;
+                    }
+                    match event.keystroke.key.as_str() {
+                        "up" | "down" => {
+                            let len = labels_for_keys.len();
+                            if len == 0 {
+                                return;
+                            }
+                            let from = this.select_highlight.unwrap_or(current);
+                            let next = if event.keystroke.key == "down" {
+                                (from + 1) % len
+                            } else {
+                                (from + len - 1) % len
+                            };
+                            this.select_highlight = Some(next);
+                            if let Some(scroll) = &this.select_scroll {
+                                scroll.scroll_to_item(next);
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        "enter" | "space" => {
+                            if let Some(index) = this.select_highlight.take() {
+                                this.skip_select_click = true;
+                                this.apply_select(select_id, index, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                        "escape" => {
+                            this.open_select = None;
+                            this.select_scroll = None;
+                            this.select_highlight = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        _ => {}
+                    }
+                }));
         }
         // Keep the popup inside the dialog: the language list alone is taller
         // than the window, and anything past the window edge is unreachable.
         let max_height = combo_popup_max_height(self.viewport_height);
         let scroll = self.select_scroll.clone();
+        let highlight = self.select_highlight;
         div()
             .relative()
-            .w(px(width))
-            .child(select)
+            .w(px(width + 6.))
+            .child(root)
             .when(is_open && enabled, |this| {
                 let select_cb: DropdownSelect<Self> = Rc::new(move |this, index, _window, cx| {
                     this.apply_select(select_id, index, cx);
@@ -438,6 +643,7 @@ impl super::OptionsDialog {
                 let close_cb: DropdownClose<Self> = Rc::new(move |this, _window, cx| {
                     this.open_select = None;
                     this.select_scroll = None;
+                    this.select_highlight = None;
                     cx.notify();
                 });
                 this.child(menu::dropdown(
@@ -445,8 +651,9 @@ impl super::OptionsDialog {
                     format!("options-dropdown-{id}"),
                     labels,
                     current,
+                    highlight,
                     width,
-                    CONTROL_HEIGHT + 4.,
+                    CONTROL_HEIGHT + 7.,
                     max_height,
                     palette,
                     select_cb,
@@ -458,6 +665,8 @@ impl super::OptionsDialog {
     }
 
     /// A modern spin box shell around the caller-rendered value field.
+    /// `focused` reflects the embedded text field's focus, so the border turns
+    /// into an accent ring while the value is being typed.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spin_shell(
         &mut self,
@@ -467,6 +676,7 @@ impl super::OptionsDialog {
         suffix: &'static str,
         width: f32,
         enabled: bool,
+        focused: bool,
         palette: Palette,
         on_decrement: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         on_increment: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -522,8 +732,13 @@ impl super::OptionsDialog {
             .h(px(CONTROL_HEIGHT))
             .w(px(width))
             .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(palette.control_border))
+            .when(focused && enabled, |this| {
+                this.border_2()
+                    .border_color(rgb(palette.control_border_focus))
+            })
+            .when(!(focused && enabled), |this| {
+                this.border_1().border_color(rgb(palette.control_border))
+            })
             .bg(rgb(palette.control_bg))
             .opacity(if enabled { 1.0 } else { 0.55 })
             .child(

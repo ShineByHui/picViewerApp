@@ -4,17 +4,19 @@ use super::numeric::NumericTarget;
 use crate::settings;
 use crate::settings::{AFTER_DELETE_MODES, PRELOADING_MODES, SLIDESHOW_DIRECTIONS, SORT_MODES};
 use crate::theme::Palette;
-use gpui_kit::{AnyElement, Context, div, prelude::*, px};
+use gpui_kit::{AnyElement, Context, Window, div, prelude::*, px};
 
 impl super::OptionsDialog {
     pub(super) fn render_misc_page(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
         let language_index = settings::language_index(&self.draft.language);
         let language_combo = self.combo(
             cx,
+            window,
             palette,
             "language",
             SelectId::Language,
@@ -27,6 +29,7 @@ impl super::OptionsDialog {
         let sort_mode = self.draft.sort_mode as usize;
         let sort_combo = self.combo(
             cx,
+            window,
             palette,
             "sort-mode",
             SelectId::Sort,
@@ -38,6 +41,7 @@ impl super::OptionsDialog {
         let descending = self.draft.sort_descending;
         let order_control = controls::segmented(
             cx,
+            window,
             "options-sort-order",
             &["Ascending", "Descending"],
             usize::from(descending),
@@ -58,6 +62,7 @@ impl super::OptionsDialog {
         let preloading = self.draft.preloading_mode as usize;
         let preloading_combo = self.combo(
             cx,
+            window,
             palette,
             "preloading",
             SelectId::Preloading,
@@ -70,6 +75,7 @@ impl super::OptionsDialog {
         let slideshow_direction = if self.draft.slideshow_reversed { 1 } else { 0 };
         let direction_combo = self.combo(
             cx,
+            window,
             palette,
             "slideshow-direction",
             SelectId::SlideshowDirection,
@@ -80,6 +86,7 @@ impl super::OptionsDialog {
         );
         let timer_spin = self.numeric_spin(
             cx,
+            window,
             palette,
             NumericTarget::Timer,
             "options-slideshow-timer",
@@ -90,6 +97,7 @@ impl super::OptionsDialog {
         );
         let timer_default_spin = self.numeric_spin(
             cx,
+            window,
             palette,
             NumericTarget::TimerDefault,
             "options-slideshow-timer-default",
@@ -102,6 +110,7 @@ impl super::OptionsDialog {
         let after_delete = self.draft.after_delete as usize;
         let after_delete_combo = self.combo(
             cx,
+            window,
             palette,
             "after-delete",
             SelectId::AfterDelete,
@@ -117,6 +126,7 @@ impl super::OptionsDialog {
             controls::row("Preloading:", preloading_combo, palette),
             controls::toggle_row(
                 cx,
+                window,
                 "options-loop-folders",
                 "Loop through folders",
                 self.draft.loop_folders_enabled,
@@ -136,6 +146,7 @@ impl super::OptionsDialog {
             controls::row("After deletion:", after_delete_combo, palette),
             controls::toggle_row(
                 cx,
+                window,
                 "options-ask-delete",
                 "Ask before deleting files",
                 self.draft.ask_delete,
@@ -147,6 +158,7 @@ impl super::OptionsDialog {
             ),
             controls::toggle_row(
                 cx,
+                window,
                 "options-mime-detection",
                 "Allow MIME content detection",
                 self.draft.allow_mime_content_detection,
@@ -159,6 +171,7 @@ impl super::OptionsDialog {
             ),
             controls::toggle_row(
                 cx,
+                window,
                 "options-save-recents",
                 "Save recent files",
                 self.draft.save_recents,
@@ -172,6 +185,7 @@ impl super::OptionsDialog {
         if crate::platform::current().show_system_recents_setting() {
             file_rows.push(controls::toggle_row(
                 cx,
+                window,
                 "options-system-recents",
                 "Add opened files to system recents",
                 self.draft.system_recents,
@@ -184,6 +198,7 @@ impl super::OptionsDialog {
         }
         file_rows.push(controls::toggle_row(
             cx,
+            window,
             "options-skip-hidden",
             "Skip hidden files",
             self.draft.skip_hidden,

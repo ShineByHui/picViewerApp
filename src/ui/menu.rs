@@ -535,13 +535,16 @@ pub type DropdownClose<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 /// Long lists (the language picker has 31 entries) would otherwise grow past
 /// the window and be clipped, so the panel stops growing at `max_height` and
 /// scrolls instead. Passing a `scroll` handle additionally lets the caller jump
-/// to a row before the popup is shown.
+/// to a row before the popup is shown. `highlight` is the keyboard-highlighted
+/// row while the popup is open (falling back to `selected`), so Up/Down can
+/// move the highlighted row without committing the choice.
 #[allow(clippy::too_many_arguments)]
 pub fn dropdown<T: 'static>(
     cx: &mut Context<T>,
     id: impl Into<ElementId>,
     labels: Arc<[SharedString]>,
     selected: usize,
+    highlight: Option<usize>,
     width: f32,
     offset_y: f32,
     max_height: f32,
@@ -554,7 +557,7 @@ pub fn dropdown<T: 'static>(
     for (index, label) in labels.iter().enumerate() {
         let select = on_select.clone();
         let close = on_close.clone();
-        let is_selected = index == selected;
+        let is_selected = highlight.unwrap_or(selected) == index;
         rows.push(
             div()
                 .id(("dropdown-row", index as u64))
