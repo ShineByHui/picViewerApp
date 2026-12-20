@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "1.0.13"
+version = "1.0.14"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"

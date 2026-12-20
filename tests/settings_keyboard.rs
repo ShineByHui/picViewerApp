@@ -23,6 +23,11 @@ fn open_settings(
 ) {
     let dir = temp_dir(tag);
     let serial = init_app(cx, &dir);
+    // A fresh config directory triggers the one-time qView import on machines
+    // that have qView settings; start every test from this app's own defaults.
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().prefs.options = picviewer::settings::Settings::default();
+    });
     cx.update(picviewer::windows::open_options_window);
     cx.run_until_parked();
     let (handle, view) = cx.update(|cx| {
