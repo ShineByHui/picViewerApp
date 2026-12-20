@@ -127,6 +127,37 @@ async fn tab_stops_reach_switches_and_space_toggles_them(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+async fn the_tab_key_itself_walks_the_tab_stops(cx: &mut TestAppContext) {
+    // The other tests call `window.focus_next` directly, which says nothing
+    // about the key binding. This one presses Tab (and Shift+Tab) for real.
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-tab-key");
+    // Four tab pills, then "Bilinear filtering".
+    for _ in 0..5 {
+        press(cx, handle, "tab");
+    }
+    press(cx, handle, "space");
+    view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
+    let settings = cx.update(|cx| cx.global::<AppState>().settings().clone());
+    assert!(
+        !settings.filtering_enabled,
+        "Tab must walk focus out of the tab bar and into the page"
+    );
+
+    // Shift+Tab steps back to the fourth pill, so Tab lands on the switch again.
+    press(cx, handle, "shift-tab");
+    press(cx, handle, "tab");
+    press(cx, handle, "space");
+    view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
+    let settings = cx.update(|cx| cx.global::<AppState>().settings().clone());
+    assert!(
+        settings.filtering_enabled,
+        "Shift+Tab must walk focus back out of the page"
+    );
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
 async fn arrow_keys_step_a_focused_segmented_control(cx: &mut TestAppContext) {
     let (_serial, dir, handle, view) = open_settings(cx, "kbd-segmented");
     view.update(cx, |dialog, cx| dialog.preview_tab(0, cx));

@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FocusHandle, ScrollHandle, SharedString, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window,
+    div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -656,6 +656,41 @@ impl gpui_kit::Render for OptionsDialog {
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
                 .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    // GPUI ships no Tab binding, and `rebind_keys` rebuilds the
+                    // keymap from the user's shortcut table alone, so nothing
+                    // moved focus on Tab: every control stayed on whichever
+                    // stop the mouse had last clicked. Drive the traversal here.
+                    // Recording a shortcut swallows every key, Tab included.
+                    let modifiers = &event.keystroke.modifiers;
+                    if event.keystroke.key != "tab"
+                        || modifiers.control
+                        || modifiers.alt
+                        || modifiers.platform
+                        || (this.overlay.is_some() && this.capture_focus.is_focused(window))
+                    {
+                        return;
+                    }
+                    // An open popup belongs to the control losing focus, and a
+                    // half-typed spin box value has to land before focus leaves.
+                    this.open_select = None;
+                    this.select_scroll = None;
+                    this.select_highlight = None;
+                    for target in [
+                        NumericTarget::Timer,
+                        NumericTarget::TimerDefault,
+                        NumericTarget::Zoom,
+                    ] {
+                        this.numeric_commit(target);
+                    }
+                    if modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
                 .child(tabs)
                 .child(
                     div()
