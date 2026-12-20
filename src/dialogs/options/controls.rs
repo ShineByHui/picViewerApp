@@ -20,9 +20,13 @@ use std::sync::Arc;
 /// Width of the centred content column inside the dialog.
 pub(super) const CONTENT_WIDTH: f32 = 600.;
 /// Height of one card row.
-pub(super) const ROW_HEIGHT: f32 = 38.;
+pub(super) const ROW_HEIGHT: f32 = 36.;
 /// Shared height of the editable controls (combo boxes, spin boxes).
 pub(super) const CONTROL_HEIGHT: f32 = 26.;
+/// Two width tiers for combo boxes, so the control column reads as one
+/// rhythm instead of five ad-hoc widths.
+pub(super) const SELECT_WIDTH_SHORT: f32 = 180.;
+pub(super) const SELECT_WIDTH_LONG: f32 = 240.;
 
 /// Palette colors are opaque `0xRRGGBB`; `rgba` expects a trailing alpha byte.
 pub(super) fn opaque(color: u32) -> u32 {
@@ -88,7 +92,7 @@ pub(super) fn section(
     div()
         .flex()
         .flex_col()
-        .gap(px(7.))
+        .gap(px(6.))
         .w_full()
         .child(
             div()
@@ -123,7 +127,7 @@ fn row_shell(label: AnyElement, marker: Option<AnyElement>, control: AnyElement)
         .w_full()
         .min_h(px(ROW_HEIGHT))
         .px(px(14.))
-        .py(px(5.))
+        .py(px(3.))
         .gap(px(8.))
         .child(label)
         .children(marker)

@@ -34,7 +34,7 @@ impl super::OptionsDialog {
             Self::select_labels(SCROLL_ZOOM_MODES),
             scroll_zoom,
             true,
-            185.,
+            controls::SELECT_WIDTH_SHORT,
         );
         let crop_mode = self.draft.crop_mode as usize;
         let crop_combo = self.combo(
@@ -46,7 +46,7 @@ impl super::OptionsDialog {
             Self::select_labels(CROP_MODES),
             crop_mode,
             true,
-            200.,
+            controls::SELECT_WIDTH_LONG,
         );
         let color_space = self.draft.color_space_conversion as usize;
         let color_combo = self.combo(
@@ -58,7 +58,7 @@ impl super::OptionsDialog {
             Self::select_labels(COLOR_SPACE_MODES),
             color_space,
             true,
-            200.,
+            controls::SELECT_WIDTH_LONG,
         );
 
         let scaling_rows = vec![
@@ -214,7 +214,7 @@ impl super::OptionsDialog {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(14.))
             .w_full()
             .child(controls::section("Scaling", scaling_rows, palette))
             .child(controls::section("Window", window_rows, palette))

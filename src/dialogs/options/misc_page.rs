@@ -26,7 +26,7 @@ impl super::OptionsDialog {
             Self::language_labels(),
             language_index,
             true,
-            240.,
+            controls::SELECT_WIDTH_LONG,
         );
 
         let sort_mode = self.draft.sort_mode as usize;
@@ -39,7 +39,7 @@ impl super::OptionsDialog {
             Self::select_labels(SORT_MODES),
             sort_mode,
             true,
-            160.,
+            controls::SELECT_WIDTH_SHORT,
         );
         let descending = self.draft.sort_descending;
         let order_control = controls::segmented(
@@ -72,7 +72,7 @@ impl super::OptionsDialog {
             Self::select_labels(PRELOADING_MODES),
             preloading,
             true,
-            160.,
+            controls::SELECT_WIDTH_SHORT,
         );
 
         let slideshow_direction = if self.draft.slideshow_reversed { 1 } else { 0 };
@@ -85,7 +85,7 @@ impl super::OptionsDialog {
             Self::select_labels(SLIDESHOW_DIRECTIONS),
             slideshow_direction,
             true,
-            150.,
+            controls::SELECT_WIDTH_SHORT,
         );
         let timer_spin = self.numeric_spin(
             cx,
@@ -120,7 +120,7 @@ impl super::OptionsDialog {
             Self::select_labels(AFTER_DELETE_MODES),
             after_delete,
             true,
-            160.,
+            controls::SELECT_WIDTH_SHORT,
         );
 
         let general_rows = vec![
@@ -307,7 +307,7 @@ impl super::OptionsDialog {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(14.))
             .w_full()
             .child(controls::section("General", general_rows, palette))
             .child(controls::section("Slideshow", slideshow_rows, palette))

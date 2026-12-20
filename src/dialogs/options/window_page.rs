@@ -156,7 +156,7 @@ impl super::OptionsDialog {
                     transparency_labels,
                     transparency_index,
                     true,
-                    150.,
+                    controls::SELECT_WIDTH_SHORT,
                 );
                 appearance.push(controls::row_reset(
                     cx,
@@ -212,7 +212,7 @@ impl super::OptionsDialog {
             Self::select_labels(WINDOW_RESIZE_MODES),
             resize_mode,
             true,
-            185.,
+            controls::SELECT_WIDTH_LONG,
         );
         let resize_labels_enabled = self.draft.window_resize_mode != 0;
         let (min_labels, min_index) = Self::percent_labels(
@@ -229,7 +229,7 @@ impl super::OptionsDialog {
             min_labels,
             min_index,
             resize_labels_enabled,
-            150.,
+            controls::SELECT_WIDTH_SHORT,
         );
         let (max_labels, max_index) = Self::percent_labels(
             self.draft.max_window_resized_percentage,
@@ -245,7 +245,7 @@ impl super::OptionsDialog {
             max_labels,
             max_index,
             resize_labels_enabled,
-            150.,
+            controls::SELECT_WIDTH_SHORT,
         );
 
         let mut window_rows = Vec::new();
@@ -388,7 +388,7 @@ impl super::OptionsDialog {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(14.))
             .w_full()
             .child(controls::section("Appearance", appearance, palette))
             .child(controls::section("Window", window_rows, palette))

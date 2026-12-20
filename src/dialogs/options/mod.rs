@@ -435,7 +435,7 @@ impl OptionsDialog {
             1 => self.render_image_page(window, cx, palette),
             _ => self.render_misc_page(window, cx, palette),
         };
-        div()
+        let scroll = div()
             .id(("options-page-scroll", tab as u64))
             .flex_1()
             .min_h(px(0.))
@@ -447,17 +447,48 @@ impl OptionsDialog {
                     .justify_center()
                     .w_full()
                     .px(px(20.))
-                    .pt(px(6.))
-                    .pb(px(18.))
+                    .pt(px(4.))
+                    // Keep at least the fade height of bottom padding so the
+                    // fade only ever covers padding once scrolled to the end
+                    // (or when the page fits).
+                    .pb(px(PAGE_FADE_HEIGHT + 2.))
                     .child(
                         div()
                             .w(px(controls::CONTENT_WIDTH))
                             .max_w_full()
                             .flex()
                             .flex_col()
-                            .gap(px(16.))
+                            .gap(px(14.))
                             .child(page),
                     ),
+            );
+        // Soft bottom edge: a short window-background gradient over the last
+        // rows tells the user the page continues instead of clipping a card
+        // at a hard line. It carries no id/listeners, so wheel and pointer
+        // events pass through to the scroll container below.
+        let clear = gpui_kit::rgba(palette.window_bg << 8);
+        let solid = gpui_kit::rgba((palette.window_bg << 8) | 0xFF);
+        let fade = gpui_kit::linear_gradient(
+            180.,
+            gpui_kit::linear_color_stop(clear, 0.),
+            gpui_kit::linear_color_stop(solid, 1.),
+        );
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(scroll)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .h(px(PAGE_FADE_HEIGHT))
+                    .bg(fade),
             )
             .into_any_element()
     }
@@ -568,6 +599,9 @@ fn percent_values(current: i32, lower: i32, upper: i32) -> Vec<i32> {
     values.sort_unstable();
     values
 }
+
+/// Height of the bottom scroll fade on the settings pages, in points.
+const PAGE_FADE_HEIGHT: f32 = 16.;
 
 /// Width of the "Shortcut" (key value) column in the shortcuts table; the
 /// action column takes the remaining space, like Picview's grouped table.
