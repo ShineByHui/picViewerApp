@@ -696,6 +696,27 @@ impl OptionsDialog {
         }
     }
 
+    /// Used by the local UI snapshot harness to exercise modified markers.
+    #[doc(hidden)]
+    pub fn preview_mark_modified(&mut self, cx: &mut Context<Self>) {
+        self.draft = Settings::default();
+        self.draft_shortcuts = shortcuts::default_map();
+        self.draft.titlebar_mode = 2;
+        self.draft.titlebar_transparency = 40;
+        self.draft.window_resize_mode = 2;
+        self.draft.min_window_resized_percentage = 30;
+        self.draft.quick_bar_enabled = false;
+        self.draft.filtering_enabled = false;
+        self.draft.scale_factor = 33;
+        self.draft.scroll_zoom = 2;
+        self.draft.sort_descending = true;
+        self.draft.slideshow_timer = 2.5;
+        self.draft.ask_delete = false;
+        self.draft.skip_hidden = false;
+        self.draft_shortcuts.insert("open".to_string(), Vec::new());
+        cx.notify();
+    }
+
     /// Used by the local UI snapshot harness.
     #[doc(hidden)]
     pub fn preview_shortcut_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {

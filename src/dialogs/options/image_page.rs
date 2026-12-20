@@ -1,7 +1,7 @@
 use super::SelectId;
 use super::controls;
 use super::numeric::NumericTarget;
-use crate::settings::{COLOR_SPACE_MODES, CROP_MODES, SCROLL_ZOOM_MODES};
+use crate::settings::{COLOR_SPACE_MODES, CROP_MODES, SCROLL_ZOOM_MODES, Settings};
 use crate::theme::Palette;
 use gpui_kit::{AnyElement, Context, Window, div, prelude::*, px};
 
@@ -12,6 +12,7 @@ impl super::OptionsDialog {
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
+        let default = Settings::default();
         let scale_spin = self.numeric_spin(
             cx,
             window,
@@ -68,10 +69,12 @@ impl super::OptionsDialog {
                 "Bilinear filtering",
                 self.draft.filtering_enabled,
                 true,
+                self.draft.filtering_enabled != default.filtering_enabled,
                 palette,
                 |this| {
                     this.draft.filtering_enabled = !this.draft.filtering_enabled;
                 },
+                |this| this.draft.filtering_enabled = Settings::default().filtering_enabled,
             ),
             controls::toggle_row(
                 cx,
@@ -80,10 +83,12 @@ impl super::OptionsDialog {
                 "Image scaling",
                 self.draft.scaling_enabled,
                 true,
+                self.draft.scaling_enabled != default.scaling_enabled,
                 palette,
                 |this| {
                     this.draft.scaling_enabled = !this.draft.scaling_enabled;
                 },
+                |this| this.draft.scaling_enabled = Settings::default().scaling_enabled,
             ),
             controls::toggle_row(
                 cx,
@@ -92,13 +97,35 @@ impl super::OptionsDialog {
                 "Scaling above window size",
                 self.draft.scaling_two_enabled,
                 self.draft.scaling_enabled,
+                self.draft.scaling_two_enabled != default.scaling_two_enabled,
                 palette,
                 |this| {
                     this.draft.scaling_two_enabled = !this.draft.scaling_two_enabled;
                 },
+                |this| this.draft.scaling_two_enabled = Settings::default().scaling_two_enabled,
             ),
-            controls::row("Zoom amount:", scale_spin, palette),
-            controls::row("Scrolling behavior:", scroll_combo, palette),
+            controls::row_reset(
+                cx,
+                window,
+                "image-zoom-amount",
+                "Zoom amount:",
+                scale_spin,
+                true,
+                self.draft.scale_factor != default.scale_factor,
+                palette,
+                |this| this.draft.scale_factor = Settings::default().scale_factor,
+            ),
+            controls::row_reset(
+                cx,
+                window,
+                "image-scroll-zoom",
+                "Scrolling behavior:",
+                scroll_combo,
+                true,
+                self.draft.scroll_zoom != default.scroll_zoom,
+                palette,
+                |this| this.draft.scroll_zoom = Settings::default().scroll_zoom,
+            ),
             controls::toggle_row(
                 cx,
                 window,
@@ -106,10 +133,12 @@ impl super::OptionsDialog {
                 "Zoom towards cursor",
                 self.draft.cursor_zoom,
                 true,
+                self.draft.cursor_zoom != default.cursor_zoom,
                 palette,
                 |this| {
                     this.draft.cursor_zoom = !this.draft.cursor_zoom;
                 },
+                |this| this.draft.cursor_zoom = Settings::default().cursor_zoom,
             ),
             controls::toggle_row(
                 cx,
@@ -118,14 +147,26 @@ impl super::OptionsDialog {
                 "Fractional zooming",
                 self.draft.fractional_zoom,
                 self.draft.scroll_zoom != 2,
+                self.draft.fractional_zoom != default.fractional_zoom,
                 palette,
                 |this| {
                     this.draft.fractional_zoom = !this.draft.fractional_zoom;
                 },
+                |this| this.draft.fractional_zoom = Settings::default().fractional_zoom,
             ),
         ];
         let window_rows = vec![
-            controls::row("On window resize:", crop_combo, palette),
+            controls::row_reset(
+                cx,
+                window,
+                "image-crop-mode",
+                "On window resize:",
+                crop_combo,
+                true,
+                self.draft.crop_mode != default.crop_mode,
+                palette,
+                |this| this.draft.crop_mode = Settings::default().crop_mode,
+            ),
             controls::toggle_row(
                 cx,
                 window,
@@ -133,9 +174,14 @@ impl super::OptionsDialog {
                 "Image resizes past actual size",
                 self.draft.past_actual_size_enabled,
                 true,
+                self.draft.past_actual_size_enabled != default.past_actual_size_enabled,
                 palette,
                 |this| {
                     this.draft.past_actual_size_enabled = !this.draft.past_actual_size_enabled;
+                },
+                |this| {
+                    this.draft.past_actual_size_enabled =
+                        Settings::default().past_actual_size_enabled
                 },
             ),
             controls::toggle_row(
@@ -145,16 +191,24 @@ impl super::OptionsDialog {
                 "Show navigator when zoomed",
                 self.draft.navigator_enabled,
                 true,
+                self.draft.navigator_enabled != default.navigator_enabled,
                 palette,
                 |this| {
                     this.draft.navigator_enabled = !this.draft.navigator_enabled;
                 },
+                |this| this.draft.navigator_enabled = Settings::default().navigator_enabled,
             ),
         ];
-        let color_rows = vec![controls::row(
+        let color_rows = vec![controls::row_reset(
+            cx,
+            window,
+            "image-color-space",
             "Color space conversion:",
             color_combo,
+            true,
+            self.draft.color_space_conversion != default.color_space_conversion,
             palette,
+            |this| this.draft.color_space_conversion = Settings::default().color_space_conversion,
         )];
 
         div()

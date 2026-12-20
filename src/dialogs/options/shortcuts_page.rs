@@ -8,7 +8,7 @@ use crate::theme::Palette;
 use crate::{i18n, shortcuts};
 use gpui_kit::{
     AnyElement, ClickEvent, Context, ElementId, MouseButton, MouseDownEvent, SharedString, Window,
-    div, px, rgb,
+    div, prelude::*, px, rgb,
 };
 
 impl super::OptionsDialog {
@@ -159,6 +159,8 @@ impl super::OptionsDialog {
                 .get(def.key)
                 .cloned()
                 .unwrap_or_default();
+            let modified = values != shortcuts::defaults_for(def.key);
+            let reset_key = def.key;
             // Picview draws every binding as a bordered rounded chip; empty
             // actions keep one empty chip as the click target for adding one.
             let chips: Vec<AnyElement> = if values.is_empty() {
@@ -210,8 +212,28 @@ impl super::OptionsDialog {
                         .px(px(14.))
                         .flex()
                         .items_center()
-                        .overflow_hidden()
-                        .child(shortcuts::display_name(&def)),
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .child(shortcuts::display_name(&def)),
+                        )
+                        .when(modified, |this| {
+                            this.child(controls::reset_button(
+                                cx,
+                                window,
+                                ElementId::from(format!("options-reset-shortcut-{reset_key}")),
+                                palette,
+                                move |this| {
+                                    this.draft_shortcuts.insert(
+                                        reset_key.to_string(),
+                                        shortcuts::defaults_for(reset_key),
+                                    );
+                                },
+                            ))
+                        }),
                 )
                 .child(
                     div()

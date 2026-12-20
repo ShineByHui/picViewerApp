@@ -197,6 +197,34 @@ fn main() {
         );
         save(&mut cx, options_handle, name, (680., 640.));
     }
+    // Second pass with a handful of modified options: exercises the per-row
+    // restore buttons without mixing them into the clean sheets above.
+    snapshot::update(
+        &mut cx,
+        options_handle,
+        options_view.clone(),
+        |this: &mut OptionsDialog, _window: &mut Window, cx: &mut Context<OptionsDialog>| {
+            this.preview_mark_modified(cx);
+        },
+    );
+    for (tab, name) in [
+        (0, "settings-modified-window.png"),
+        (1, "settings-modified-image.png"),
+        (2, "settings-modified-misc.png"),
+        (3, "settings-modified-shortcuts.png"),
+    ] {
+        snapshot::update(
+            &mut cx,
+            options_handle,
+            options_view.clone(),
+            move |this: &mut OptionsDialog,
+                  _window: &mut Window,
+                  cx: &mut Context<OptionsDialog>| {
+                this.preview_tab(tab, cx);
+            },
+        );
+        save(&mut cx, options_handle, name, (680., 640.));
+    }
     snapshot::update(
         &mut cx,
         options_handle,

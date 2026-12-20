@@ -116,7 +116,7 @@ fn row_label(label: SharedString, enabled: bool, palette: Palette) -> AnyElement
         .into_any_element()
 }
 
-fn row_shell(label: AnyElement, control: AnyElement) -> AnyElement {
+fn row_shell(label: AnyElement, marker: Option<AnyElement>, control: AnyElement) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -124,8 +124,9 @@ fn row_shell(label: AnyElement, control: AnyElement) -> AnyElement {
         .min_h(px(ROW_HEIGHT))
         .px(px(14.))
         .py(px(5.))
-        .gap(px(12.))
+        .gap(px(8.))
         .child(label)
+        .children(marker)
         .child(
             div()
                 .flex_none()
@@ -137,24 +138,77 @@ fn row_shell(label: AnyElement, control: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-/// A card row: translated label on the left, `control` on the right.
-pub(super) fn row(
-    label: impl Into<SharedString>,
-    control: AnyElement,
+/// The small accent restore button shown beside a modified option. It is
+/// focusable like every other control (Tab reaches it, Enter/Space resets).
+pub(super) fn reset_button<T: 'static>(
+    cx: &mut Context<T>,
+    window: &mut Window,
+    key: ElementId,
     palette: Palette,
+    on_reset: impl Fn(&mut T) + 'static,
 ) -> AnyElement {
-    let label: SharedString = label.into();
-    row_shell(row_label(label, true, palette), control)
+    let focus = keyed_focus(window, cx, key.clone());
+    let focused = focus.is_focused(window);
+    let tab_focus = focus.clone().tab_stop(true);
+    let focus_for_mouse = focus.clone();
+    let accent = opaque(palette.accent);
+    let tint = |alpha: u32| (accent & 0xFFFF_FF00) | alpha;
+    div()
+        .id(key)
+        .role(gpui_kit::Role::Button)
+        .aria_label(i18n::t("Restore Defaults"))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded(px(6.))
+        .border_2()
+        .border_color(gpui_kit::rgba(if focused { accent } else { 0 }))
+        .bg(gpui_kit::rgba(tint(0x24)))
+        .font_family(MATERIAL_ICONS)
+        .text_size(px(13.))
+        .text_color(rgb(palette.accent))
+        .cursor_pointer()
+        .track_focus(&tab_focus)
+        .hover(move |style| style.bg(gpui_kit::rgba(tint(0x3D))))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                window.focus(&focus_for_mouse, cx);
+            }),
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            on_reset(this);
+            cx.notify();
+        }))
+        .child(icons::UNDO)
+        .into_any_element()
 }
 
-/// [`row`] with the label dimmed because `control` is disabled.
-pub(super) fn row_disabled(
+/// A card row that shows a restore button while the option is modified.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn row_reset<T: 'static>(
+    cx: &mut Context<T>,
+    window: &mut Window,
+    id: &'static str,
     label: impl Into<SharedString>,
     control: AnyElement,
+    enabled: bool,
+    modified: bool,
     palette: Palette,
+    on_reset: impl Fn(&mut T) + 'static,
 ) -> AnyElement {
     let label: SharedString = label.into();
-    row_shell(row_label(label, false, palette), control)
+    let marker = modified.then(|| {
+        reset_button(
+            cx,
+            window,
+            ElementId::from(format!("options-reset-{id}")),
+            palette,
+            on_reset,
+        )
+    });
+    row_shell(row_label(label, enabled, palette), marker, control)
 }
 
 /// An iOS-style switch, for use inside a row with an external label.
@@ -229,7 +283,8 @@ pub(super) fn switch<T: 'static>(
     element.into_any_element()
 }
 
-/// A boolean option row: label on the left, switch on the right.
+/// A boolean option row: label on the left, switch on the right. A modified
+/// option also shows the restore button before the switch.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn toggle_row<T: 'static>(
     cx: &mut Context<T>,
@@ -238,8 +293,10 @@ pub(super) fn toggle_row<T: 'static>(
     label: impl Into<SharedString>,
     checked: bool,
     enabled: bool,
+    modified: bool,
     palette: Palette,
     on_toggle: impl Fn(&mut T) + 'static,
+    on_reset: impl Fn(&mut T) + 'static,
 ) -> AnyElement {
     let label: SharedString = label.into();
     let translated = i18n::t(&label);
@@ -253,7 +310,16 @@ pub(super) fn toggle_row<T: 'static>(
         palette,
         on_toggle,
     );
-    row_shell(row_label(translated, enabled, palette), control)
+    let marker = modified.then(|| {
+        reset_button(
+            cx,
+            window,
+            ElementId::from(format!("options-reset-{id}")),
+            palette,
+            on_reset,
+        )
+    });
+    row_shell(row_label(translated, enabled, palette), marker, control)
 }
 
 /// A segmented control for mutating a choice in place.

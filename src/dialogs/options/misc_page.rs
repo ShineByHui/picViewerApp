@@ -2,7 +2,9 @@ use super::SelectId;
 use super::controls;
 use super::numeric::NumericTarget;
 use crate::settings;
-use crate::settings::{AFTER_DELETE_MODES, PRELOADING_MODES, SLIDESHOW_DIRECTIONS, SORT_MODES};
+use crate::settings::{
+    AFTER_DELETE_MODES, PRELOADING_MODES, SLIDESHOW_DIRECTIONS, SORT_MODES, Settings,
+};
 use crate::theme::Palette;
 use gpui_kit::{AnyElement, Context, Window, div, prelude::*, px};
 
@@ -13,6 +15,7 @@ impl super::OptionsDialog {
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
+        let default = Settings::default();
         let language_index = settings::language_index(&self.draft.language);
         let language_combo = self.combo(
             cx,
@@ -121,9 +124,44 @@ impl super::OptionsDialog {
         );
 
         let general_rows = vec![
-            controls::row("Language:", language_combo, palette),
-            controls::row("Sort files by:", sort_control, palette),
-            controls::row("Preloading:", preloading_combo, palette),
+            controls::row_reset(
+                cx,
+                window,
+                "misc-language",
+                "Language:",
+                language_combo,
+                true,
+                self.draft.language != default.language,
+                palette,
+                |this| this.draft.language = Settings::default().language,
+            ),
+            controls::row_reset(
+                cx,
+                window,
+                "misc-sort",
+                "Sort files by:",
+                sort_control,
+                true,
+                self.draft.sort_mode != default.sort_mode
+                    || self.draft.sort_descending != default.sort_descending,
+                palette,
+                |this| {
+                    let default = Settings::default();
+                    this.draft.sort_mode = default.sort_mode;
+                    this.draft.sort_descending = default.sort_descending;
+                },
+            ),
+            controls::row_reset(
+                cx,
+                window,
+                "misc-preloading",
+                "Preloading:",
+                preloading_combo,
+                true,
+                self.draft.preloading_mode != default.preloading_mode,
+                palette,
+                |this| this.draft.preloading_mode = Settings::default().preloading_mode,
+            ),
             controls::toggle_row(
                 cx,
                 window,
@@ -131,19 +169,63 @@ impl super::OptionsDialog {
                 "Loop through folders",
                 self.draft.loop_folders_enabled,
                 true,
+                self.draft.loop_folders_enabled != default.loop_folders_enabled,
                 palette,
                 |this| {
                     this.draft.loop_folders_enabled = !this.draft.loop_folders_enabled;
                 },
+                |this| this.draft.loop_folders_enabled = Settings::default().loop_folders_enabled,
             ),
         ];
         let slideshow_rows = vec![
-            controls::row("Slideshow direction:", direction_combo, palette),
-            controls::row("Slideshow timer:", timer_spin, palette),
-            controls::row("Default slideshow seconds:", timer_default_spin, palette),
+            controls::row_reset(
+                cx,
+                window,
+                "misc-slideshow-direction",
+                "Slideshow direction:",
+                direction_combo,
+                true,
+                self.draft.slideshow_reversed != default.slideshow_reversed,
+                palette,
+                |this| this.draft.slideshow_reversed = Settings::default().slideshow_reversed,
+            ),
+            controls::row_reset(
+                cx,
+                window,
+                "misc-slideshow-timer",
+                "Slideshow timer:",
+                timer_spin,
+                true,
+                self.draft.slideshow_timer != self.draft.slideshow_timer_default,
+                palette,
+                |this| this.draft.slideshow_timer = this.draft.slideshow_timer_default,
+            ),
+            controls::row_reset(
+                cx,
+                window,
+                "misc-slideshow-timer-default",
+                "Default slideshow seconds:",
+                timer_default_spin,
+                true,
+                self.draft.slideshow_timer_default != default.slideshow_timer_default,
+                palette,
+                |this| {
+                    this.draft.slideshow_timer_default = Settings::default().slideshow_timer_default
+                },
+            ),
         ];
         let mut file_rows = vec![
-            controls::row("After deletion:", after_delete_combo, palette),
+            controls::row_reset(
+                cx,
+                window,
+                "misc-after-delete",
+                "After deletion:",
+                after_delete_combo,
+                true,
+                self.draft.after_delete != default.after_delete,
+                palette,
+                |this| this.draft.after_delete = Settings::default().after_delete,
+            ),
             controls::toggle_row(
                 cx,
                 window,
@@ -151,10 +233,12 @@ impl super::OptionsDialog {
                 "Ask before deleting files",
                 self.draft.ask_delete,
                 true,
+                self.draft.ask_delete != default.ask_delete,
                 palette,
                 |this| {
                     this.draft.ask_delete = !this.draft.ask_delete;
                 },
+                |this| this.draft.ask_delete = Settings::default().ask_delete,
             ),
             controls::toggle_row(
                 cx,
@@ -163,10 +247,15 @@ impl super::OptionsDialog {
                 "Allow MIME content detection",
                 self.draft.allow_mime_content_detection,
                 true,
+                self.draft.allow_mime_content_detection != default.allow_mime_content_detection,
                 palette,
                 |this| {
                     this.draft.allow_mime_content_detection =
                         !this.draft.allow_mime_content_detection;
+                },
+                |this| {
+                    this.draft.allow_mime_content_detection =
+                        Settings::default().allow_mime_content_detection
                 },
             ),
             controls::toggle_row(
@@ -176,10 +265,12 @@ impl super::OptionsDialog {
                 "Save recent files",
                 self.draft.save_recents,
                 true,
+                self.draft.save_recents != default.save_recents,
                 palette,
                 |this| {
                     this.draft.save_recents = !this.draft.save_recents;
                 },
+                |this| this.draft.save_recents = Settings::default().save_recents,
             ),
         ];
         if crate::platform::current().show_system_recents_setting() {
@@ -190,10 +281,12 @@ impl super::OptionsDialog {
                 "Add opened files to system recents",
                 self.draft.system_recents,
                 self.draft.save_recents,
+                self.draft.system_recents != default.system_recents,
                 palette,
                 |this| {
                     this.draft.system_recents = !this.draft.system_recents;
                 },
+                |this| this.draft.system_recents = Settings::default().system_recents,
             ));
         }
         file_rows.push(controls::toggle_row(
@@ -203,10 +296,12 @@ impl super::OptionsDialog {
             "Skip hidden files",
             self.draft.skip_hidden,
             true,
+            self.draft.skip_hidden != default.skip_hidden,
             palette,
             |this| {
                 this.draft.skip_hidden = !this.draft.skip_hidden;
             },
+            |this| this.draft.skip_hidden = Settings::default().skip_hidden,
         ));
 
         div()

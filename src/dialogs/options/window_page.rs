@@ -1,6 +1,6 @@
 use super::controls;
 use super::{ColorEditor, Overlay, SelectId};
-use crate::settings::{TITLEBAR_MODES, WINDOW_RESIZE_MODES, parse_hex_color};
+use crate::settings::{Settings, TITLEBAR_MODES, WINDOW_RESIZE_MODES, parse_hex_color};
 use crate::theme::Palette;
 use crate::{i18n, settings};
 use gpui_kit::{AnyElement, ClickEvent, Context, Window, div, prelude::*, px, rgb};
@@ -17,6 +17,7 @@ impl super::OptionsDialog {
         let show_titlebar_hide = platform.show_hide_titlebar_setting();
         let show_transparency = platform.show_titlebar_transparency_setting();
         let show_quit_on_last = platform.show_quit_on_last_window_setting();
+        let default = Settings::default();
 
         // Background colour: the chip keeps the hex readout and opens the
         // colour picker; the switch beside it enables the colour.
@@ -79,6 +80,8 @@ impl super::OptionsDialog {
             .child(color_chip)
             .child(bg_switch)
             .into_any_element();
+        let bg_modified = self.draft.bg_color_enabled != default.bg_color_enabled
+            || self.draft.bg_color != default.bg_color;
 
         let titlebar_mode = self
             .draft
@@ -98,8 +101,32 @@ impl super::OptionsDialog {
         );
 
         let mut appearance = Vec::new();
-        appearance.push(controls::row("Background color:", bg_control, palette));
-        appearance.push(controls::row("Titlebar text:", titlebar_control, palette));
+        appearance.push(controls::row_reset(
+            cx,
+            window,
+            "window-bg",
+            "Background color:",
+            bg_control,
+            true,
+            bg_modified,
+            palette,
+            |this| {
+                let default = Settings::default();
+                this.draft.bg_color_enabled = default.bg_color_enabled;
+                this.draft.bg_color = default.bg_color;
+            },
+        ));
+        appearance.push(controls::row_reset(
+            cx,
+            window,
+            "window-titlebar",
+            "Titlebar text:",
+            titlebar_control,
+            true,
+            self.draft.titlebar_mode != default.titlebar_mode,
+            palette,
+            |this| this.draft.titlebar_mode = Settings::default().titlebar_mode,
+        ));
         if show_titlebar_hide {
             appearance.push(controls::toggle_row(
                 cx,
@@ -108,10 +135,12 @@ impl super::OptionsDialog {
                 "Hide titlebar",
                 self.draft.hide_titlebar,
                 true,
+                self.draft.hide_titlebar != default.hide_titlebar,
                 palette,
                 |this| {
                     this.draft.hide_titlebar = !this.draft.hide_titlebar;
                 },
+                |this| this.draft.hide_titlebar = Settings::default().hide_titlebar,
             ));
             // The tint only exists while the macOS glass bar is drawn; with
             // the titlebar hidden there is nothing to adjust.
@@ -129,10 +158,18 @@ impl super::OptionsDialog {
                     true,
                     150.,
                 );
-                appearance.push(controls::row(
+                appearance.push(controls::row_reset(
+                    cx,
+                    window,
+                    "window-transparency",
                     "Title bar transparency:",
                     transparency_combo,
+                    true,
+                    self.draft.titlebar_transparency != default.titlebar_transparency,
                     palette,
+                    |this| {
+                        this.draft.titlebar_transparency = Settings::default().titlebar_transparency
+                    },
                 ));
             }
         }
@@ -143,10 +180,12 @@ impl super::OptionsDialog {
             "Force dark mode",
             self.draft.force_dark_mode,
             true,
+            self.draft.force_dark_mode != default.force_dark_mode,
             palette,
             |this| {
                 this.draft.force_dark_mode = !this.draft.force_dark_mode;
             },
+            |this| this.draft.force_dark_mode = Settings::default().force_dark_mode,
         ));
         appearance.push(controls::toggle_row(
             cx,
@@ -155,10 +194,12 @@ impl super::OptionsDialog {
             "Show titlebar text in fullscreen",
             self.draft.fullscreen_details,
             true,
+            self.draft.fullscreen_details != default.fullscreen_details,
             palette,
             |this| {
                 this.draft.fullscreen_details = !this.draft.fullscreen_details;
             },
+            |this| this.draft.fullscreen_details = Settings::default().fullscreen_details,
         ));
 
         let resize_mode = self.draft.window_resize_mode as usize;
@@ -208,18 +249,45 @@ impl super::OptionsDialog {
         );
 
         let mut window_rows = Vec::new();
-        window_rows.push(controls::row(
+        window_rows.push(controls::row_reset(
+            cx,
+            window,
+            "window-resize",
             "Window matches image size:",
             resize_combo,
+            true,
+            self.draft.window_resize_mode != default.window_resize_mode,
             palette,
+            |this| this.draft.window_resize_mode = Settings::default().window_resize_mode,
         ));
-        if resize_labels_enabled {
-            window_rows.push(controls::row("Minimum size:", min_combo, palette));
-            window_rows.push(controls::row("Maximum size:", max_combo, palette));
-        } else {
-            window_rows.push(controls::row_disabled("Minimum size:", min_combo, palette));
-            window_rows.push(controls::row_disabled("Maximum size:", max_combo, palette));
-        }
+        window_rows.push(controls::row_reset(
+            cx,
+            window,
+            "window-min-size",
+            "Minimum size:",
+            min_combo,
+            resize_labels_enabled,
+            self.draft.min_window_resized_percentage != default.min_window_resized_percentage,
+            palette,
+            |this| {
+                this.draft.min_window_resized_percentage =
+                    Settings::default().min_window_resized_percentage
+            },
+        ));
+        window_rows.push(controls::row_reset(
+            cx,
+            window,
+            "window-max-size",
+            "Maximum size:",
+            max_combo,
+            resize_labels_enabled,
+            self.draft.max_window_resized_percentage != default.max_window_resized_percentage,
+            palette,
+            |this| {
+                this.draft.max_window_resized_percentage =
+                    Settings::default().max_window_resized_percentage
+            },
+        ));
         if show_quit_on_last {
             window_rows.push(controls::toggle_row(
                 cx,
@@ -228,10 +296,12 @@ impl super::OptionsDialog {
                 "Quit on last window closed",
                 self.draft.quit_on_last_window,
                 true,
+                self.draft.quit_on_last_window != default.quit_on_last_window,
                 palette,
                 |this| {
                     this.draft.quit_on_last_window = !this.draft.quit_on_last_window;
                 },
+                |this| this.draft.quit_on_last_window = Settings::default().quit_on_last_window,
             ));
         }
 
@@ -244,10 +314,12 @@ impl super::OptionsDialog {
                 "Show menubar",
                 self.draft.menu_bar_enabled,
                 true,
+                self.draft.menu_bar_enabled != default.menu_bar_enabled,
                 palette,
                 |this| {
                     this.draft.menu_bar_enabled = !this.draft.menu_bar_enabled;
                 },
+                |this| this.draft.menu_bar_enabled = Settings::default().menu_bar_enabled,
             ));
         }
         interface.push(controls::toggle_row(
@@ -257,10 +329,12 @@ impl super::OptionsDialog {
             "Show quick action bar",
             self.draft.quick_bar_enabled,
             true,
+            self.draft.quick_bar_enabled != default.quick_bar_enabled,
             palette,
             |this| {
                 this.draft.quick_bar_enabled = !this.draft.quick_bar_enabled;
             },
+            |this| this.draft.quick_bar_enabled = Settings::default().quick_bar_enabled,
         ));
         interface.push(controls::toggle_row(
             cx,
@@ -269,10 +343,12 @@ impl super::OptionsDialog {
             "Show thumbnail sidebar",
             self.draft.sidebar_enabled,
             true,
+            self.draft.sidebar_enabled != default.sidebar_enabled,
             palette,
             |this| {
                 this.draft.sidebar_enabled = !this.draft.sidebar_enabled;
             },
+            |this| this.draft.sidebar_enabled = Settings::default().sidebar_enabled,
         ));
         interface.push(controls::toggle_row(
             cx,
@@ -281,9 +357,13 @@ impl super::OptionsDialog {
             "Fixed-size guide page",
             self.draft.guide_fixed_size_enabled,
             true,
+            self.draft.guide_fixed_size_enabled != default.guide_fixed_size_enabled,
             palette,
             |this| {
                 this.draft.guide_fixed_size_enabled = !this.draft.guide_fixed_size_enabled;
+            },
+            |this| {
+                this.draft.guide_fixed_size_enabled = Settings::default().guide_fixed_size_enabled
             },
         ));
         let drag_label = i18n::tf(
@@ -297,10 +377,12 @@ impl super::OptionsDialog {
             drag_label,
             self.draft.ctrl_drag_window,
             true,
+            self.draft.ctrl_drag_window != default.ctrl_drag_window,
             palette,
             |this| {
                 this.draft.ctrl_drag_window = !this.draft.ctrl_drag_window;
             },
+            |this| this.draft.ctrl_drag_window = Settings::default().ctrl_drag_window,
         ));
 
         div()
