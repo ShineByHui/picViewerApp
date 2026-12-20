@@ -63,7 +63,7 @@ fn menu_state(entries: &[(String, bool)], label: &str) -> Option<bool> {
 }
 
 /// One command as presented by a menu surface, keyed by its action name.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct MenuCommand {
     label: String,
     enabled: bool,
@@ -1064,11 +1064,29 @@ async fn native_and_context_menus_agree_on_shared_commands(cx: &mut TestAppConte
         })
     });
 
+    // AppKit does not reliably grey items out through GPUI, so on macOS the
+    // native Tools entries stay clickable and their actions show an
+    // "unavailable" toast instead (`app_menu::build`). Enablement is the only
+    // thing exempt for them; labels and check state still have to agree.
+    const MACOS_UNGATED_TOOLS: &[&str] = &[
+        "SaveFrameAs",
+        "Pause",
+        "NextFrame",
+        "DecreaseSpeed",
+        "ResetSpeed",
+        "IncreaseSpeed",
+    ];
+
     let mut drift = Vec::new();
     for (action, native_command) in &native {
-        if let Some(context_command) = context.get(action)
-            && native_command != context_command
-        {
+        let Some(context_command) = context.get(action) else {
+            continue;
+        };
+        let mut native_command = native_command.clone();
+        if cfg!(target_os = "macos") && MACOS_UNGATED_TOOLS.contains(&action.as_str()) {
+            native_command.enabled = context_command.enabled;
+        }
+        if native_command != *context_command {
             drift.push(format!(
                 "{action}: native = {native_command:?}, context = {context_command:?}"
             ));

@@ -158,6 +158,47 @@ async fn the_tab_key_itself_walks_the_tab_stops(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn tabbing_to_a_control_below_the_fold_scrolls_it_into_view(cx: &mut TestAppContext) {
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-reveal");
+    // The Misc page is taller than the dialog, so its lower controls start
+    // outside the viewport.
+    view.update(cx, |dialog, cx| dialog.preview_tab(2, cx));
+    cx.update_window(handle, |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .expect("draw the Misc page");
+
+    let mut scrolled = false;
+    for _ in 0..40 {
+        press(cx, handle, "tab");
+        if view.update(cx, |dialog, _| dialog.preview_page_scroll_offset()) < 0. {
+            scrolled = true;
+            break;
+        }
+    }
+    assert!(
+        scrolled,
+        "Tab must scroll the page when focus leaves the visible area"
+    );
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
+async fn tabbing_through_a_page_that_fits_never_scrolls(cx: &mut TestAppContext) {
+    // The Image page fits in one screen, so revealing must stay minimal and
+    // leave the page alone instead of snapping every stop to the top.
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-no-scroll");
+    for _ in 0..12 {
+        press(cx, handle, "tab");
+    }
+    let offset = view.update(cx, |dialog, _| dialog.preview_page_scroll_offset());
+    assert_eq!(offset, 0., "a page that fits must not scroll on Tab");
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
 async fn arrow_keys_step_a_focused_segmented_control(cx: &mut TestAppContext) {
     let (_serial, dir, handle, view) = open_settings(cx, "kbd-segmented");
     view.update(cx, |dialog, cx| dialog.preview_tab(0, cx));

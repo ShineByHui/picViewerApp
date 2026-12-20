@@ -236,7 +236,7 @@ impl super::OptionsDialog {
                         }),
                 )
                 .child(
-                    div()
+                    controls::track_tab_span(&focus, div())
                         .id(("shortcut-value", index as u64))
                         .w(px(SHORTCUT_VALUE_WIDTH))
                         .h_full()
@@ -292,6 +292,7 @@ impl super::OptionsDialog {
                             .flex_1()
                             .min_h(px(0.))
                             .overflow_y_scroll()
+                            .track_scroll(&self.page_scroll[3])
                             .child(rows),
                     ),
             )

@@ -656,12 +656,10 @@ pub fn open_main_window_task(
                         .window_entities
                         .insert(handle.window_id(), view.entity_id());
                 }
-                if has_file {
-                    if let Some(path) = recent_path {
-                        let state = cx.global_mut::<AppState>();
-                        state.prefs.add_recent(&path);
-                        state.save();
-                    }
+                if has_file && let Some(path) = recent_path {
+                    let state = cx.global_mut::<AppState>();
+                    state.prefs.add_recent(&path);
+                    state.save();
                 }
                 // The Window menu's entries are built from the registry, so
                 // every new main window — empty or with a file — must refresh

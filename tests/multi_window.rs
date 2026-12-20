@@ -519,7 +519,7 @@ async fn window_menu_lists_open_main_windows(cx: &mut TestAppContext) {
     register(cx, handle, &view);
     draw(cx, handle);
     wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
-    cx.update(|cx| picviewer::windows::refresh_menus(cx));
+    cx.update(picviewer::windows::refresh_menus);
     assert!(
         cx.update(|cx| picviewer::windows::is_main_window(handle.into(), cx)),
         "the handle must resolve back to its MainWindow through the Root wrapper"

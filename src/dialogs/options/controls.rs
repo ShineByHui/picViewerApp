@@ -10,10 +10,11 @@ use crate::i18n;
 use crate::theme::{MATERIAL_ICONS, Palette, icons};
 use crate::ui::menu::{self, DropdownClose, DropdownSelect};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px, rgb,
 };
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -64,6 +65,103 @@ pub(super) fn keyed_focus<T: 'static>(
         .use_keyed_state(key, cx, |_, cx| cx.focus_handle())
         .read(cx)
         .clone()
+}
+
+/// One tab stop of the scrollable page, with the vertical extent GPUI laid it
+/// out at this frame.
+struct TabSpan {
+    focus: FocusHandle,
+    span: Rc<RefCell<Option<(Pixels, Pixels)>>>,
+}
+
+thread_local! {
+    /// Tab stops drawn inside the scrollable page this frame.
+    static TAB_SPANS: RefCell<Vec<TabSpan>> = const { RefCell::new(Vec::new()) };
+    /// Whether controls built from now on belong to the scrollable page. The
+    /// tab pills, the bottom bar and overlays sit outside it, so Tab must
+    /// never try to scroll them into view.
+    static TRACK_SPANS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Start collecting the tab stops of a frame's scrollable page.
+pub(super) fn begin_tab_spans() {
+    TAB_SPANS.with(|spans| spans.borrow_mut().clear());
+    TRACK_SPANS.with(|tracking| tracking.set(true));
+}
+
+/// Stop collecting: everything built from here on is outside the page.
+pub(super) fn end_tab_spans() {
+    TRACK_SPANS.with(|tracking| tracking.set(false));
+}
+
+/// Record a tab stop's vertical extent, in window coordinates, on every frame.
+///
+/// Call before `.id()`: `on_children_prepainted` lives on `Div`, not on the
+/// stateful element `.id()` returns. The extent is the union of the children,
+/// which is the control minus its focus ring padding — close enough to decide
+/// whether Tab has to scroll.
+pub(super) fn track_tab_span(focus: &FocusHandle, element: Div) -> Div {
+    if !TRACK_SPANS.with(Cell::get) {
+        return element;
+    }
+    let span = Rc::new(RefCell::new(None));
+    TAB_SPANS.with(|spans| {
+        spans.borrow_mut().push(TabSpan {
+            focus: focus.clone(),
+            span: span.clone(),
+        })
+    });
+    element.on_children_prepainted(move |bounds, window, _cx| {
+        // `layout_bounds` is relative to the accumulated element offset, so
+        // add it back to get window coordinates.
+        let offset = window.element_offset().y;
+        let mut extent: Option<(Pixels, Pixels)> = None;
+        for bounds in bounds {
+            let top = bounds.top() + offset;
+            let bottom = bounds.bottom() + offset;
+            extent = Some(match extent {
+                Some((t, b)) => (t.min(top), b.max(bottom)),
+                None => (top, bottom),
+            });
+        }
+        *span.borrow_mut() = extent;
+    })
+}
+
+/// Space kept between a revealed control and the top of the page viewport, so
+/// the focus ring and the card edge are not flush against it.
+const REVEAL_MARGIN_TOP: f32 = 8.;
+/// The page draws a fade over its last rows, so keep a bigger gap at the
+/// bottom than at the top.
+const REVEAL_MARGIN_BOTTOM: f32 = 24.;
+
+/// Scroll `handle` by the smallest amount that brings the focused tab stop
+/// fully into view. Returns whether the page had to move.
+pub(super) fn reveal_focused(handle: &ScrollHandle, focused: &FocusHandle) -> bool {
+    let extent = TAB_SPANS.with(|spans| {
+        let spans = spans.borrow();
+        let span = spans.iter().find(|span| span.focus == *focused)?;
+        *span.span.borrow()
+    });
+    let Some((top, bottom)) = extent else {
+        return false;
+    };
+    let viewport = handle.bounds();
+    // Reveal the top first: a control taller than the viewport can only ever
+    // show its start.
+    let delta = if top < viewport.top() + px(REVEAL_MARGIN_TOP) {
+        top - viewport.top() - px(REVEAL_MARGIN_TOP)
+    } else if bottom > viewport.bottom() - px(REVEAL_MARGIN_BOTTOM) {
+        bottom - viewport.bottom() + px(REVEAL_MARGIN_BOTTOM)
+    } else {
+        return false;
+    };
+    // The offset maps content coordinates to window coordinates, so moving
+    // the content up by `delta` subtracts it. GPUI clamps to the scroll range
+    // when the next frame is laid out.
+    let offset = handle.offset();
+    handle.set_offset(point(offset.x, offset.y - delta));
+    true
 }
 
 /// One titled group of rows inside a rounded card.
@@ -165,7 +263,7 @@ pub(super) fn reset_button<T: 'static>(
     let focus_for_mouse = focus.clone();
     let accent = opaque(palette.accent);
     let tint = |alpha: u32| (accent & 0xFFFF_FF00) | alpha;
-    div()
+    track_tab_span(&focus, div())
         .id(key)
         .role(gpui_kit::Role::Button)
         .aria_label(i18n::t("Restore Defaults"))
@@ -262,7 +360,7 @@ pub(super) fn switch<T: 'static>(
                 .bg(rgb(palette.on_accent)),
         );
     let focus_for_mouse = focus.clone();
-    let mut element = div()
+    let mut element = track_tab_span(&focus, div())
         .id(id)
         .role(gpui_kit::Role::Switch)
         .aria_label(label)
@@ -339,6 +437,7 @@ pub(super) fn toggle_row<T: 'static>(
 /// The group is one tab stop; Left/Right (and Up/Down) step the choice while
 /// focused, and clicking any segment focuses the group first so keyboard
 /// stepping continues from there.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn segmented<T: 'static>(
     cx: &mut Context<T>,
     window: &mut Window,
@@ -407,7 +506,7 @@ pub(super) fn segmented<T: 'static>(
     let focus_for_mouse = focus.clone();
     let on_select_keys = on_select.clone();
     let key_len = labels.len();
-    let mut group = div()
+    let mut group = track_tab_span(&focus, div())
         .id(format!("options-segmented-{base_id}"))
         .role(gpui_kit::Role::RadioGroup)
         .flex()
@@ -524,7 +623,7 @@ pub(super) fn button<T: 'static>(
         };
     }
     let focus_for_mouse = focus.clone();
-    let mut element = div()
+    let mut element = track_tab_span(&focus, div())
         .id(id)
         .role(gpui_kit::Role::Button)
         .aria_label(label)
@@ -611,7 +710,7 @@ impl super::OptionsDialog {
                     .text_color(rgb(palette.secondary_text))
                     .child(icons::ARROW_DROP_DOWN),
             );
-        let mut root = div()
+        let mut root = track_tab_span(&focus, div())
             .id(format!("options-select-{id}"))
             .role(gpui_kit::Role::ComboBox)
             .aria_label(value.clone())
@@ -747,6 +846,7 @@ impl super::OptionsDialog {
         cx: &mut Context<Self>,
         id: &'static str,
         value: AnyElement,
+        focus: &FocusHandle,
         suffix: &'static str,
         width: f32,
         enabled: bool,
@@ -799,7 +899,7 @@ impl super::OptionsDialog {
                 on_decrement(this, window, cx);
             }));
         }
-        let mut shell = div()
+        let mut shell = track_tab_span(focus, div())
             .id(base_id)
             .flex()
             .items_center()

@@ -188,6 +188,7 @@ impl OptionsDialog {
             cx,
             id,
             value,
+            &focus,
             suffix,
             width,
             enabled,

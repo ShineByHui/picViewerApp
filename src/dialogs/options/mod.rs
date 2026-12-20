@@ -79,6 +79,10 @@ pub struct OptionsDialog {
     applied_language: String,
     bindings_suspended: bool,
     viewport_height: f32,
+    /// Scroll containers of the four pages, so Tab can bring a focused control
+    /// that sits below the fold back into view. One handle per page keeps each
+    /// page's scroll position when the tab changes.
+    page_scroll: Vec<ScrollHandle>,
     first_frame: bool,
     /// Inline editors for the numeric spin boxes.
     timer_edit: NumericEdit,
@@ -106,6 +110,7 @@ impl OptionsDialog {
             applied_language: crate::i18n::language(),
             bindings_suspended: false,
             viewport_height: 530.,
+            page_scroll: (0..4).map(|_| ScrollHandle::new()).collect(),
             first_frame: true,
             timer_edit: NumericEdit::new(cx),
             timer_default_edit: NumericEdit::new(cx),
@@ -440,6 +445,7 @@ impl OptionsDialog {
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll()
+            .track_scroll(&self.page_scroll[tab])
             .w_full()
             .child(
                 div()
@@ -636,7 +642,11 @@ impl gpui_kit::Render for OptionsDialog {
         self.viewport_height =
             window.viewport_size().height.as_f32() - crate::ui::title_bar::inset(window);
         let tabs = self.render_tabs(window, cx, palette);
+        // Only the page scrolls; the pills, the bottom bar and overlays must
+        // not be pulled into view by Tab.
+        controls::begin_tab_spans();
         let content = self.render_content(window, cx, palette);
+        controls::end_tab_spans();
         let bottom = self.render_bottom_bar(window, cx, palette);
         let has_overlay = self.overlay.is_some();
         let overlay = if has_overlay {
@@ -671,23 +681,7 @@ impl gpui_kit::Render for OptionsDialog {
                     {
                         return;
                     }
-                    // An open popup belongs to the control losing focus, and a
-                    // half-typed spin box value has to land before focus leaves.
-                    this.open_select = None;
-                    this.select_scroll = None;
-                    this.select_highlight = None;
-                    for target in [
-                        NumericTarget::Timer,
-                        NumericTarget::TimerDefault,
-                        NumericTarget::Zoom,
-                    ] {
-                        this.numeric_commit(target);
-                    }
-                    if modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
+                    this.move_focus(!modifiers.shift, window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 }))
@@ -784,6 +778,37 @@ impl OptionsDialog {
         self.draft.skip_hidden = false;
         self.draft_shortcuts.insert("open".to_string(), Vec::new());
         cx.notify();
+    }
+
+    /// One Tab / Shift+Tab step: move focus and bring the new stop into view.
+    fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // An open popup belongs to the control losing focus, and a half-typed
+        // spin box value has to land before focus leaves.
+        self.open_select = None;
+        self.select_scroll = None;
+        self.select_highlight = None;
+        for target in [
+            NumericTarget::Timer,
+            NumericTarget::TimerDefault,
+            NumericTarget::Zoom,
+        ] {
+            self.numeric_commit(target);
+        }
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        // The next stop may sit below the fold of the page.
+        if let Some(focused) = window.focused(cx) {
+            controls::reveal_focused(&self.page_scroll[self.active_tab], &focused);
+        }
+    }
+
+    /// Used by the UI test harness to read how far the page has scrolled.
+    #[doc(hidden)]
+    pub fn preview_page_scroll_offset(&self) -> f32 {
+        self.page_scroll[self.active_tab].offset().y.as_f32()
     }
 
     /// Used by the local UI snapshot harness to open a combo popup.
