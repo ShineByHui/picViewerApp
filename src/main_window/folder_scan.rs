@@ -171,6 +171,13 @@ impl MainWindow {
                         }
                     }
                     ScanWork::Scanned(Some(mut folder)) => {
+                        let was_empty = this
+                            .session
+                            .folder
+                            .as_ref()
+                            .is_none_or(|old| old.len() == 0);
+                        let viewer_empty =
+                            this.session.origin.is_none() && this.session.pending_path.is_none();
                         // The user may have navigated while the scan ran.
                         if let Some(current) = this
                             .session
@@ -186,12 +193,21 @@ impl MainWindow {
                             folder.len(),
                             folder.read_error()
                         );
+                        let restored = (viewer_empty && was_empty)
+                            .then(|| folder.entries().first().cloned())
+                            .flatten();
                         let read_error = folder.read_error().cloned();
                         let dir = folder.dir.clone();
                         this.session.folder = Some(folder);
                         match read_error {
                             Some(error) => this.report_folder_read_error(&dir, &error, cx),
                             None => this.session.folder_scan.read_error_dir = None,
+                        }
+                        // The last image was deleted in-app and later restored
+                        // from the system trash: open it again instead of
+                        // leaving the guide page up over a non-empty folder.
+                        if let Some(first) = restored {
+                            this.open_path(first, true, cx);
                         }
                     }
                     ScanWork::Scanned(None) => this.session.folder = None,
