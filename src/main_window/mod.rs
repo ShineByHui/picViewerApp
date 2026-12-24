@@ -21,6 +21,7 @@ use crate::frame_bridge::gpu_all;
 
 mod actions;
 mod animation;
+mod auto_reload;
 mod chrome;
 pub(crate) use chrome::guide_window_size;
 mod clipboard;
@@ -54,6 +55,7 @@ mod view;
 mod view_sync;
 mod viewport_controller;
 
+use auto_reload::AutoReloadState;
 use chrome::*;
 use document_service::*;
 use empty_state::*;
@@ -359,6 +361,7 @@ pub struct MainWindow {
     sidebar: SidebarController,
     inspector: Inspector,
     playback: SlideshowController,
+    auto_reload: AutoReloadState,
     /// Per-window "keep above other windows" state; session-only, the native
     /// window level is applied on toggle.
     always_on_top: bool,
@@ -408,6 +411,7 @@ impl MainWindow {
         spawn_frame_report(cx);
         let mut chrome = WindowChrome::default();
         Self::seed_saved_window_state(&mut chrome, cx, false);
+        auto_reload::spawn(cx);
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
@@ -426,6 +430,7 @@ impl MainWindow {
             sidebar: SidebarController::new(thumbnails, sidebar_owner),
             inspector: Inspector::default(),
             playback: SlideshowController::default(),
+            auto_reload: AutoReloadState::default(),
             always_on_top: false,
             chrome,
             frame_timings: FrameTimings::default(),

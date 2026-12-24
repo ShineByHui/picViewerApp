@@ -164,6 +164,18 @@ impl MainWindow {
         self.open_path(path, true, cx);
     }
 
+    /// Re-read the current file after it changed on disk. Unlike the manual
+    /// Reload action the folder listing keeps its mtime fast path: an in-place
+    /// overwrite did not change the directory, so there is no reason to walk
+    /// it again.
+    pub(super) fn auto_reload_file(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.session.file_path_owned() else {
+            return;
+        };
+        self.service.remove_cached(&path);
+        self.open_path(path, true, cx);
+    }
+
     /// Reveal the current file in the system file manager.
     ///
     /// The platform call is a process spawn and has been observed to block

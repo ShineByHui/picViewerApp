@@ -59,7 +59,9 @@
 
 - 原生多选 Open、拖拽打开（外部文件拖入窗口时显示强调色边框与淡色蒙层作为可放置提示）、
   复制/粘贴（路径 + 位图 + URL；粘贴的文本路径支持文件与目录，剪贴板有多张图片时只打开第一张并提示）、
-  Reload File、Show in Finder / Show File Info、Open Recent。
+  Reload File、Show in Finder / Show File Info、Open Recent；当前文件在磁盘上被外部修改后
+  自动重载（后台每 500ms 比较大小与 mtime，连续两次采样一致才重载，避开写入半成品；
+  窗口隐藏或加载中暂停，网络卷同样适用）。
 - Move to Trash / 永久删除 / Restore from Trash；`askdelete`（含 Do not ask again）与
   `afterdelete`（Move Back / Do Nothing / Move Forward；Move Back/Forward 到达边界时停在新的首/尾文件，
   Do Nothing 清空视图，与 qView 的 previousFile/nextFile clamp 行为一致）；跨文件系统的 Restore
