@@ -151,9 +151,15 @@ pub(super) struct AutoReloadState {
 
 impl AutoReloadState {
     /// Start the watcher thread and return the window handle plus the channel
-    /// of confirmed actions.
-    pub(super) fn start() -> (Self, UnboundedReceiver<Action>) {
+    /// of confirmed actions. `enabled = false` (deterministic test scheduler)
+    /// skips the OS thread entirely: events from another thread would be
+    /// flagged as non-deterministic activity by GPUI's test scheduler.
+    pub(super) fn start(enabled: bool) -> (Self, UnboundedReceiver<Action>) {
         let (action_tx, action_rx) = unbounded();
+        if !enabled {
+            drop(action_tx);
+            return (Self { control: None }, action_rx);
+        }
         let (control_tx, control_rx) = mpsc::channel();
         let event_tx = control_tx.clone();
         let spawned = thread::Builder::new()

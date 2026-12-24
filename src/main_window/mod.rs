@@ -411,7 +411,8 @@ impl MainWindow {
         spawn_frame_report(cx);
         let mut chrome = WindowChrome::default();
         Self::seed_saved_window_state(&mut chrome, cx, false);
-        let (auto_reload, mut reload_events) = AutoReloadState::start();
+        let (auto_reload, mut reload_events) =
+            AutoReloadState::start(!cx.background_executor().is_test());
         cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
             while let Some(action) = reload_events.next().await {
