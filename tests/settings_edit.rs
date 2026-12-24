@@ -50,7 +50,7 @@ async fn typed_timer_value_is_committed_by_apply(cx: &mut TestAppContext) {
     })
     .expect("focus the timer field");
 
-    // A fresh focus selects "1.0", so these keys replace it with 12.
+    // A fresh focus selects the current value, so these keys replace it with 12.
     cx.simulate_keystrokes(handle, "1 2");
 
     // Apply, not Enter: the pending buffer must still be folded into the draft.

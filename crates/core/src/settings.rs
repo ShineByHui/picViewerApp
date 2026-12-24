@@ -275,7 +275,7 @@ impl Default for Settings {
             titlebar_transparency: 20,
             force_dark_mode: false,
             quit_on_last_window: true,
-            menu_bar_enabled: false,
+            menu_bar_enabled: true,
             fullscreen_details: false,
             ctrl_drag_window: false,
             guide_fixed_size_enabled: false,
@@ -300,8 +300,8 @@ impl Default for Settings {
             preloading_mode: 1,
             loop_folders_enabled: false,
             slideshow_reversed: false,
-            slideshow_timer: 1.0,
-            slideshow_timer_default: 1.0,
+            slideshow_timer: 0.3,
+            slideshow_timer_default: 0.3,
             after_delete: 2,
             ask_delete: true,
             allow_mime_content_detection: false,
@@ -938,14 +938,14 @@ mod tests {
     }
 
     #[test]
-    fn slideshow_defaults_to_one_second_and_round_trips() {
+    fn slideshow_defaults_to_03_seconds_and_round_trips() {
         // Deliberate deviation from qView (5s): own product default.
         let settings = Settings::default();
-        assert_eq!(settings.slideshow_timer, 1.0);
-        assert_eq!(settings.slideshow_timer_default, 1.0);
+        assert_eq!(settings.slideshow_timer, 0.3);
+        assert_eq!(settings.slideshow_timer_default, 0.3);
         let missing: Settings = serde_json::from_str(r#"{"slideshowtimer":3.5}"#).unwrap();
         assert_eq!(missing.slideshow_timer, 3.5);
-        assert_eq!(missing.slideshow_timer_default, 1.0);
+        assert_eq!(missing.slideshow_timer_default, 0.3);
         let json = serde_json::to_string(&Settings {
             slideshow_timer_default: 2.5,
             ..Settings::default()
