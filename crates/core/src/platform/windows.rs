@@ -101,18 +101,12 @@ const COINIT_APARTMENTTHREADED: u32 = 0x2;
 fn spawn_explorer_select(path: &Path) -> Result<(), FileOpError> {
     use std::os::windows::process::CommandExt;
 
-    let started = std::time::Instant::now();
     let arg = format!("/select,\"{}\"", path.display());
-    crate::log_debug!("explorer spawn: explorer {arg}");
-    let result = Command::new("explorer")
+    Command::new("explorer")
         .raw_arg(&arg)
         .spawn()
         .map(|_| ())
-        .map_err(|error| {
-            FileOpError::from(format!("could not reveal file in Explorer: {error}"))
-        });
-    crate::log_debug!("explorer spawn returned in {:?}", started.elapsed());
-    result
+        .map_err(|error| FileOpError::from(format!("could not reveal file in Explorer: {error}")))
 }
 
 impl FileManager for WindowsPlatform {
@@ -152,7 +146,6 @@ impl FileManager for WindowsPlatform {
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
         use std::os::windows::ffi::OsStrExt;
 
-        let started = std::time::Instant::now();
         let wide: Vec<u16> = path
             .as_os_str()
             .encode_wide()
@@ -163,11 +156,6 @@ impl FileManager for WindowsPlatform {
         // a new `explorer.exe` (which can take seconds on its first launch).
         // SAFETY: null reserved pointer and a valid COINIT flag.
         let com = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
-        crate::log_debug!(
-            "reveal shell: CoInitializeEx -> 0x{:08X} in {:?}",
-            com as u32,
-            started.elapsed()
-        );
         // SAFETY: `wide` is NUL-terminated UTF-16.
         let pidl = unsafe { ILCreateFromPathW(wide.as_ptr()) };
         if pidl.is_null() {
@@ -175,10 +163,8 @@ impl FileManager for WindowsPlatform {
                 // SAFETY: balances the successful CoInitializeEx above.
                 unsafe { CoUninitialize() };
             }
-            crate::log_warn!("reveal shell: ILCreateFromPathW returned null for {}", path.display());
             return spawn_explorer_select(path);
         }
-        let after_pidl = started.elapsed();
         // SAFETY: `pidl` is a live absolute ITEMIDLIST; selecting it itself
         // (cidl = 0, apidl = null) opens its parent folder and selects it.
         let hr = unsafe { SHOpenFolderAndSelectItems(pidl, 0, std::ptr::null(), 0) };
@@ -188,16 +174,7 @@ impl FileManager for WindowsPlatform {
             // SAFETY: balances the successful CoInitializeEx above.
             unsafe { CoUninitialize() };
         }
-        let elapsed = started.elapsed();
-        crate::log_debug!(
-            "reveal shell: pidl in {after_pidl:?}, SHOpenFolderAndSelectItems -> 0x{:08X} in {elapsed:?}",
-            hr as u32
-        );
         if hr < 0 {
-            crate::log_warn!(
-                "SHOpenFolderAndSelectItems failed (0x{:08X}), falling back to explorer.exe",
-                hr as u32
-            );
             return spawn_explorer_select(path);
         }
         Ok(())

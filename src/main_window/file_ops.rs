@@ -171,34 +171,12 @@ impl MainWindow {
     /// not freeze the window and leave the hover cursor stuck.
     pub(super) fn reveal_in_finder(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.session.file_path_owned() else {
-            crate::log_debug!("open containing folder skipped: no current file");
             return;
         };
-        crate::log_debug!(
-            "open containing folder requested: {} (thread={})",
-            path.display(),
-            std::thread::current().name().unwrap_or("unnamed")
-        );
         cx.background_executor()
             .spawn(async move {
-                let started = std::time::Instant::now();
-                crate::log_debug!("open containing folder spawning: {}", path.display());
-                let result = crate::platform::current().reveal_in_file_manager(&path);
-                let elapsed = started.elapsed();
-                match result {
-                    Ok(()) => {
-                        crate::log_debug!(
-                            "open containing folder returned in {elapsed:?} (thread={})",
-                            std::thread::current().name().unwrap_or("unnamed")
-                        );
-                        if elapsed >= std::time::Duration::from_millis(500) {
-                            crate::log_warn!(
-                                "open containing folder took {elapsed:?} for {}",
-                                path.display()
-                            );
-                        }
-                    }
-                    Err(error) => crate::log_warn!("{error}"),
+                if let Err(error) = crate::platform::current().reveal_in_file_manager(&path) {
+                    crate::log_warn!("{error}");
                 }
             })
             .detach();

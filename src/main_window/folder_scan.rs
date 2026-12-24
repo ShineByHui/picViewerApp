@@ -76,11 +76,6 @@ impl MainWindow {
         self.session.folder_scan.key = Some(key);
         let cancel = self.session.folder_scan.begin();
         let generation = self.session.folder_scan.generation;
-        crate::log_debug!(
-            "folder scan start: {} (rescan={rescan}, reuse={})",
-            path.display(),
-            reuse.is_some()
-        );
         self.publish_menu_state(cx);
         let (progress_tx, mut progress_rx) = futures::channel::mpsc::unbounded::<(usize, usize)>();
         let scan_path = path.to_path_buf();
