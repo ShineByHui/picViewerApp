@@ -175,11 +175,18 @@ impl MainWindow {
             path.display(),
             std::thread::current().name().unwrap_or("unnamed")
         );
-        match crate::platform::current().reveal_in_file_manager(path) {
-            Ok(()) => crate::log_debug!(
-                "open containing folder returned in {:?}",
-                started.elapsed()
-            ),
+        let result = crate::platform::current().reveal_in_file_manager(path);
+        let elapsed = started.elapsed();
+        match result {
+            Ok(()) => {
+                crate::log_debug!("open containing folder returned in {elapsed:?}");
+                if elapsed >= std::time::Duration::from_millis(500) {
+                    crate::log_warn!(
+                        "open containing folder took {elapsed:?} for {}",
+                        path.display()
+                    );
+                }
+            }
             Err(error) => crate::log_warn!("{error}"),
         }
     }

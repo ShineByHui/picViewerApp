@@ -118,13 +118,18 @@ impl FileManager for WindowsPlatform {
         })
     }
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
-        Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
+        let arg = format!("/select,{}", path.display());
+        crate::log_debug!("explorer spawn: explorer {arg}");
+        let started = std::time::Instant::now();
+        let result = Command::new("explorer")
+            .arg(&arg)
             .spawn()
             .map(|_| ())
             .map_err(|error| {
                 FileOpError::from(format!("could not reveal file in Explorer: {error}"))
-            })
+            });
+        crate::log_debug!("explorer spawn returned in {:?}", started.elapsed());
+        result
     }
     fn is_valid_file_name(&self, name: &str) -> bool {
         if !super::common_is_valid_file_name(name) {
