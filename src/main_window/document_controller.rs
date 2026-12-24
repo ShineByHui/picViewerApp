@@ -578,8 +578,11 @@ impl MainWindow {
         self.service.cache_budget = preload_budget(settings.preloading_mode);
         self.service.preload_mode = settings.preloading_mode;
         self.session.origin = Some(origin.clone());
-        self.auto_reload
-            .anchor_document(&origin, document.meta.file_size, document.meta.modified);
+        self.auto_reload.set_file_for_origin(
+            &origin,
+            document.meta.file_size,
+            document.meta.modified,
+        );
         self.session.title_text = document.name.clone().into();
         self.session.image_width = document.meta.width;
         self.session.image_height = document.meta.height;
@@ -635,6 +638,18 @@ impl MainWindow {
             self.session.folder_scan.key = None;
             self.session.folder_scan.discard();
         }
+        let watch_dir = self
+            .session
+            .folder
+            .as_ref()
+            .map(|folder| folder.dir.clone())
+            .or_else(|| {
+                origin
+                    .file_path()
+                    .and_then(std::path::Path::parent)
+                    .map(std::path::Path::to_path_buf)
+            });
+        self.auto_reload.set_dir(watch_dir);
         self.service.log_cache_stats("image installed");
 
         // Recording every slideshow step would rewrite settings.json once per

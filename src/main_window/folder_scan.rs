@@ -199,6 +199,7 @@ impl MainWindow {
                         let read_error = folder.read_error().cloned();
                         let dir = folder.dir.clone();
                         this.session.folder = Some(folder);
+                        this.auto_reload.set_dir(Some(dir.clone()));
                         match read_error {
                             Some(error) => this.report_folder_read_error(&dir, &error, cx),
                             None => this.session.folder_scan.read_error_dir = None,

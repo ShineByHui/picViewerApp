@@ -130,6 +130,15 @@ impl MainWindow {
     pub(super) fn clear_current_image(&mut self, cx: &mut Context<Self>) {
         self.session.pending_path = None;
         self.session.origin = None;
+        // Keep watching the folder after the last image is removed, so a file
+        // restored from the system trash brings it back.
+        self.auto_reload.clear_file();
+        self.auto_reload.set_dir(
+            self.session
+                .folder
+                .as_ref()
+                .map(|folder| folder.dir.clone()),
+        );
         self.teardown_displayed_document(cx);
         if self.playback.active {
             self.stop_slideshow(cx);

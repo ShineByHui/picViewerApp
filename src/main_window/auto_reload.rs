@@ -1,21 +1,32 @@
-//! Automatic reload when the current image file changes on disk.
+//! Automatic reload when the current image file (or its folder) changes on disk.
 //!
-//! Rather than relying on OS file-watch notifications (which behave
-//! differently across editors that write in place vs. rename a temporary file,
-//! and often do not fire on network volumes), a single background poll reads
-//! the current file's and its folder's size/mtime twice per second. A change
-//! only triggers a reload (or a folder rescan) once the same new stamp has been
-//! observed on two consecutive polls, so a half-written file is not decoded
-//! while the writer is still busy.
+//! A per-window background thread owns a `notify` watcher for the current
+//! folder (non-recursive). File-system events are debounced and then checked
+//! against the file's and folder's size/mtime, so half-written files are not
+//! decoded while the writer is still busy and repeated events only cause one
+//! reload. Network volumes (where native events are unreliable) and watcher
+//! creation failures fall back to a periodic stat poll.
+//!
+//! The thread never touches GPUI state: confirmed changes are sent to the UI
+//! over a channel and applied by the window's task.
 
 use super::MainWindow;
 use crate::image_document::DocumentOrigin;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui_kit::Context;
+use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread,
+    time::{Duration, Instant, SystemTime},
 };
 
+/// Quiet period after an event before the file/folder stamps are sampled.
+const DEBOUNCE: Duration = Duration::from_millis(200);
+/// A changed stamp must be seen twice this far apart before it is acted on.
+const CONFIRM_DELAY: Duration = Duration::from_millis(250);
+/// Fallback poll interval for network volumes / when no native watcher exists.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Size + mtime identity of a file or folder on disk.
@@ -42,9 +53,8 @@ impl FileStamp {
     }
 }
 
-/// What the polling loop should do after observing the current file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Observation {
+enum Observation {
     Idle,
     Reload,
 }
@@ -59,17 +69,25 @@ struct ChangeWatch {
 
 impl ChangeWatch {
     fn anchor(&mut self, path: &Path, stamp: FileStamp) {
-        if self.path.as_deref() != Some(path) {
-            self.path = Some(path.to_path_buf());
-            self.pending = None;
-        }
+        self.path = Some(path.to_path_buf());
         self.baseline = Some(stamp);
+        self.pending = None;
+    }
+
+    fn anchor_optional(&mut self, path: &Path, stamp: Option<FileStamp>) {
+        self.path = Some(path.to_path_buf());
+        self.baseline = stamp;
+        self.pending = None;
     }
 
     fn forget(&mut self) {
         self.path = None;
         self.baseline = None;
         self.pending = None;
+    }
+
+    fn has_pending(&self) -> bool {
+        self.pending.is_some()
     }
 
     fn observe(&mut self, path: &Path, stamp: Option<FileStamp>) -> Observation {
@@ -106,137 +124,289 @@ impl ChangeWatch {
     }
 }
 
-/// Per-window bookkeeping for automatic reload and folder refresh.
-#[derive(Default)]
+/// Confirmed change handed to the UI thread.
+#[derive(Debug)]
+pub(super) enum Action {
+    ReloadFile(PathBuf),
+    RescanFolder(PathBuf),
+}
+
+struct AnchoredFile {
+    path: PathBuf,
+    stamp: FileStamp,
+}
+
+enum Message {
+    SetFile(Option<AnchoredFile>),
+    SetDir(Option<PathBuf>),
+    SetVisible(bool),
+    Notify(notify::Result<notify::Event>),
+    Shutdown,
+}
+
+/// Per-window handle to the watcher thread.
 pub(super) struct AutoReloadState {
-    file: ChangeWatch,
-    dir: ChangeWatch,
+    control: Option<Sender<Message>>,
 }
 
 impl AutoReloadState {
-    /// Record the file version that was just loaded, so the poll loop only
-    /// reacts to future external changes.
-    pub(super) fn anchor_document(
+    /// Start the watcher thread and return the window handle plus the channel
+    /// of confirmed actions.
+    pub(super) fn start() -> (Self, UnboundedReceiver<Action>) {
+        let (action_tx, action_rx) = unbounded();
+        let (control_tx, control_rx) = mpsc::channel();
+        let event_tx = control_tx.clone();
+        let spawned = thread::Builder::new()
+            .name("picviewer-watch".into())
+            .spawn(move || watcher_thread(control_rx, event_tx, action_tx));
+        let control = match spawned {
+            Ok(_) => Some(control_tx),
+            Err(error) => {
+                crate::log_warn!("could not start file watcher thread: {error}");
+                None
+            }
+        };
+        (Self { control }, action_rx)
+    }
+
+    fn send(&self, message: Message) {
+        if let Some(control) = &self.control {
+            let _ = control.send(message);
+        }
+    }
+
+    /// Record the file version that was just loaded (or that there is no
+    /// file-backed document), so the watcher only reacts to later changes.
+    pub(super) fn set_file_for_origin(
         &mut self,
         origin: &DocumentOrigin,
         size: u64,
         modified: Option<SystemTime>,
     ) {
-        match origin {
-            DocumentOrigin::File(path) => {
-                self.file.anchor(path, FileStamp::from_meta(size, modified));
-            }
-            DocumentOrigin::Memory { .. } => self.forget_file(),
-        }
+        let file = match origin {
+            DocumentOrigin::File(path) => Some(AnchoredFile {
+                path: path.clone(),
+                stamp: FileStamp::from_meta(size, modified),
+            }),
+            DocumentOrigin::Memory { .. } => None,
+        };
+        self.send(Message::SetFile(file));
     }
 
-    pub(super) fn forget_file(&mut self) {
-        self.file.forget();
+    pub(super) fn clear_file(&mut self) {
+        self.send(Message::SetFile(None));
     }
 
-    pub(super) fn observe_file(&mut self, path: &Path, stamp: Option<FileStamp>) -> Observation {
-        self.file.observe(path, stamp)
+    pub(super) fn set_dir(&mut self, dir: Option<PathBuf>) {
+        self.send(Message::SetDir(dir));
     }
 
-    pub(super) fn observe_dir(&mut self, path: &Path, stamp: Option<FileStamp>) -> Observation {
-        self.dir.observe(path, stamp)
+    pub(super) fn set_visible(&mut self, visible: bool) {
+        self.send(Message::SetVisible(visible));
     }
 }
 
-/// Where to look this tick; `None` means the window was busy or hidden.
-struct Targets {
-    file: Option<PathBuf>,
-    dir: Option<PathBuf>,
+impl Drop for AutoReloadState {
+    fn drop(&mut self) {
+        if let Some(control) = self.control.take() {
+            let _ = control.send(Message::Shutdown);
+        }
+    }
+}
+
+#[derive(Default)]
+struct WatchState {
+    file_path: Option<PathBuf>,
+    file: ChangeWatch,
+    dir_path: Option<PathBuf>,
+    dir: ChangeWatch,
+    /// Native events are unavailable (network volume or watcher failure):
+    /// poll instead.
+    polling: bool,
+    /// Hidden windows do not reload or rescan until they are shown again.
+    visible: bool,
+}
+
+impl WatchState {
+    fn polling_active(&self) -> bool {
+        self.polling && (self.file_path.is_some() || self.dir_path.is_some())
+    }
+
+    fn needs_confirmation(&self) -> bool {
+        self.file.has_pending() || self.dir.has_pending()
+    }
+
+    fn sample(&mut self, action_tx: &UnboundedSender<Action>) {
+        if let Some(path) = &self.file_path {
+            let stamp = FileStamp::read(path);
+            if self.file.observe(path, stamp) == Observation::Reload {
+                let _ = action_tx.unbounded_send(Action::ReloadFile(path.clone()));
+            }
+        }
+        if let Some(path) = &self.dir_path {
+            let stamp = FileStamp::read(path);
+            if self.dir.observe(path, stamp) == Observation::Reload {
+                let _ = action_tx.unbounded_send(Action::RescanFolder(path.clone()));
+            }
+        }
+    }
+}
+
+fn watcher_thread(
+    control: Receiver<Message>,
+    event_tx: Sender<Message>,
+    action_tx: UnboundedSender<Action>,
+) {
+    let config = Config::default().with_event_kinds(EventKindMask::CORE);
+    let mut watcher = match RecommendedWatcher::new(
+        move |event| {
+            let _ = event_tx.send(Message::Notify(event));
+        },
+        config,
+    ) {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            crate::log_warn!("could not create file watcher, falling back to polling: {error}");
+            None
+        }
+    };
+    let mut state = WatchState {
+        polling: watcher.is_none(),
+        visible: true,
+        ..WatchState::default()
+    };
+    // Deadline for the next debounced or confirmation sample (native mode).
+    let mut deadline: Option<Instant> = None;
+
+    loop {
+        let timeout = if !state.visible {
+            None
+        } else if state.polling_active() {
+            Some(POLL_INTERVAL)
+        } else {
+            deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
+        };
+        let message = match timeout {
+            Some(timeout) => match control.recv_timeout(timeout) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match control.recv() {
+                Ok(message) => Some(message),
+                Err(_) => break,
+            },
+        };
+        let Some(message) = message else {
+            state.sample(&action_tx);
+            if !state.polling_active() {
+                deadline = state
+                    .needs_confirmation()
+                    .then(|| Instant::now() + CONFIRM_DELAY);
+            }
+            continue;
+        };
+        match message {
+            Message::Shutdown => break,
+            Message::Notify(Ok(_)) => {
+                if state.visible && !state.polling_active() {
+                    deadline = Some(Instant::now() + DEBOUNCE);
+                }
+            }
+            Message::Notify(Err(error)) => {
+                crate::log_warn!("file watcher error: {error}");
+                // Some backends stop delivering events after an error; fall
+                // back to polling so changes are still noticed.
+                state.polling = true;
+                drop(watcher.take());
+            }
+            Message::SetVisible(visible) => {
+                if state.visible != visible {
+                    state.visible = visible;
+                    if visible {
+                        // Catch up on anything that changed while hidden.
+                        state.sample(&action_tx);
+                        deadline = (!state.polling_active() && state.needs_confirmation())
+                            .then(|| Instant::now() + CONFIRM_DELAY);
+                    } else {
+                        deadline = None;
+                    }
+                }
+            }
+            Message::SetFile(file) => match file {
+                Some(AnchoredFile { path, stamp }) => {
+                    state.file.anchor(&path, stamp);
+                    state.file_path = Some(path);
+                }
+                None => {
+                    state.file.forget();
+                    state.file_path = None;
+                }
+            },
+            Message::SetDir(dir) => {
+                if state.dir_path != dir {
+                    if let (Some(watcher), Some(old)) =
+                        (watcher.as_mut(), state.dir_path.as_deref())
+                    {
+                        let _ = watcher.unwatch(old);
+                    }
+                    state.dir_path = dir.clone();
+                    state.dir.forget();
+                    if let Some(dir) = &dir {
+                        state.dir.anchor_optional(dir, FileStamp::read(dir));
+                        if let Some(watcher) = watcher.as_mut() {
+                            if crate::platform::current().is_network_path(dir) {
+                                state.polling = true;
+                            } else {
+                                match watcher.watch(dir, RecursiveMode::NonRecursive) {
+                                    Ok(()) => state.polling = false,
+                                    Err(error) => {
+                                        crate::log_warn!(
+                                            "could not watch {} for changes, falling back to polling: {error}",
+                                            dir.display()
+                                        );
+                                        state.polling = true;
+                                    }
+                                }
+                            }
+                        } else {
+                            state.polling = true;
+                        }
+                    } else if watcher.is_some() {
+                        state.polling = false;
+                    }
+                    deadline = None;
+                }
+            }
+        }
+    }
 }
 
 impl MainWindow {
-    /// Rescan the folder currently being browsed (even when no image is open,
-    /// e.g. after deleting the last image) and pick up externally added files.
-    fn auto_reload_folder(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        // `request_folder_scan` keys the directory off its parent, and a probe
-        // name that cannot exist in the listing forces a real walk instead of
-        // the unchanged-directory reuse fast path.
-        let probe = dir.join(".picviewer-auto-reload-probe");
-        self.request_folder_scan(&probe, true, cx);
-    }
-}
-
-/// Start the per-window polling loop. It exits when the window is dropped.
-pub(super) fn spawn(cx: &mut Context<MainWindow>) {
-    cx.spawn(async move |this, cx| {
-        loop {
-            cx.background_executor().timer(POLL_INTERVAL).await;
-            let targets = this.update(cx, |main, _cx| {
-                // While loading another file, or while the window is hidden,
-                // do not stat or reload anything.
-                if main.session.is_loading() || !main.playback.window_visible {
-                    return None;
+    pub(super) fn handle_auto_reload_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        match action {
+            Action::ReloadFile(path) => {
+                if !self.session.is_loading() && self.session.file_path() == Some(path.as_path()) {
+                    self.auto_reload_file(&path, cx);
                 }
-                let file = main.session.file_path_owned();
-                let dir = main
+            }
+            Action::RescanFolder(dir) => {
+                let current_dir = self
                     .session
                     .folder
                     .as_ref()
-                    .map(|folder| folder.dir.clone())
-                    .or_else(|| {
-                        file.as_deref()
-                            .and_then(Path::parent)
-                            .map(Path::to_path_buf)
-                    });
-                Some(Targets { file, dir })
-            });
-            let Ok(targets) = targets else {
-                return;
-            };
-            let Some(Targets { file, dir }) = targets else {
-                continue;
-            };
-            let file_path = file.clone();
-            let dir_path = dir.clone();
-            let (file_stamp, dir_stamp) = cx
-                .background_executor()
-                .spawn(async move {
-                    (
-                        file_path.as_deref().and_then(FileStamp::read),
-                        dir_path.as_deref().and_then(FileStamp::read),
-                    )
-                })
-                .await;
-            this.update(cx, |main, cx| {
-                if main.session.is_loading() || !main.playback.window_visible {
-                    return;
+                    .map(|folder| folder.dir.as_path())
+                    .or_else(|| self.session.file_path().and_then(Path::parent));
+                if current_dir == Some(dir.as_path()) {
+                    // `request_folder_scan` keys the directory off its parent,
+                    // and a probe name that cannot exist in the listing forces
+                    // a real walk instead of the unchanged-directory reuse path.
+                    let probe = dir.join(".picviewer-auto-reload-probe");
+                    self.request_folder_scan(&probe, true, cx);
                 }
-                let file_changed = match &file {
-                    Some(path) if main.session.file_path() == Some(path.as_path()) => {
-                        main.auto_reload.observe_file(path, file_stamp) == Observation::Reload
-                    }
-                    Some(_) => false,
-                    None => {
-                        main.auto_reload.forget_file();
-                        false
-                    }
-                };
-                // The directory is watched even with no open image, so a file
-                // restored from the Recycle Bin (or dropped in externally)
-                // brings the folder listing back. A file reload already runs
-                // its own folder scan, so the directory tick is skipped then.
-                let dir_changed = if file_changed {
-                    false
-                } else if let Some(path) = &dir {
-                    main.auto_reload.observe_dir(path, dir_stamp) == Observation::Reload
-                } else {
-                    false
-                };
-                if file_changed && let Some(path) = file {
-                    main.auto_reload_file(&path, cx);
-                } else if dir_changed && let Some(path) = dir {
-                    main.auto_reload_folder(&path, cx);
-                }
-            })
-            .ok();
+            }
         }
-    })
-    .detach();
+    }
 }
 
 #[cfg(test)]
@@ -308,20 +478,10 @@ mod tests {
     #[test]
     fn anchoring_a_loaded_document_suppresses_its_own_write() {
         let path = Path::new("a.png");
-        let mut state = AutoReloadState::default();
-        state.anchor_document(
-            &DocumentOrigin::File(path.to_path_buf()),
-            20,
-            Some(std::time::UNIX_EPOCH + Duration::from_secs(2)),
-        );
-        assert_eq!(
-            state.observe_file(path, Some(stamp(20, 2))),
-            Observation::Idle
-        );
-        assert_eq!(
-            state.observe_file(path, Some(stamp(20, 2))),
-            Observation::Idle
-        );
+        let mut watch = ChangeWatch::default();
+        watch.anchor(path, stamp(20, 2));
+        assert_eq!(watch.observe(path, Some(stamp(20, 2))), Observation::Idle);
+        assert_eq!(watch.observe(path, Some(stamp(20, 2))), Observation::Idle);
     }
 
     #[test]

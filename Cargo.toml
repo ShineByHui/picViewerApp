@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "1.0.30"
+version = "1.0.31"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -49,6 +49,10 @@ chrono = "0.4"
 raw-window-handle = "0.6"
 smallvec = "1"
 futures = "0.3"
+# Native file-system change notifications for auto-reload (Windows
+# ReadDirectoryChangesW, Linux inotify, macOS FSEvents). Already in the lock
+# file through gpui-base, pinned to 9.0.0.
+notify = "9"
 url = "2"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
 # jpeg-decoder (in picviewer-core) decodes on the rayon global pool; the app

@@ -261,11 +261,15 @@ impl MainWindow {
                     this.publish_menu_state(cx);
                 }));
             self.playback.window_visible = window.is_visible();
+            self.auto_reload.set_visible(self.playback.window_visible);
             let this = cx.entity();
             self.chrome.visibility_subscription = Some(window.observe_window_visibility(
                 move |visibility, _window, cx| {
                     let visible = visibility.is_visible();
-                    this.update(cx, |this, _cx| this.playback.window_visible = visible);
+                    this.update(cx, |this, _cx| {
+                        this.playback.window_visible = visible;
+                        this.auto_reload.set_visible(visible);
+                    });
                 },
             ));
             // The initial activation happened before the observer was in

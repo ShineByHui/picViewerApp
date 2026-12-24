@@ -411,7 +411,19 @@ impl MainWindow {
         spawn_frame_report(cx);
         let mut chrome = WindowChrome::default();
         Self::seed_saved_window_state(&mut chrome, cx, false);
-        auto_reload::spawn(cx);
+        let (auto_reload, mut reload_events) = AutoReloadState::start();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(action) = reload_events.next().await {
+                if this
+                    .update(cx, |main, cx| main.handle_auto_reload_action(action, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             focus_handle: cx.focus_handle(),
             context_menu: None,
@@ -430,7 +442,7 @@ impl MainWindow {
             sidebar: SidebarController::new(thumbnails, sidebar_owner),
             inspector: Inspector::default(),
             playback: SlideshowController::default(),
-            auto_reload: AutoReloadState::default(),
+            auto_reload,
             always_on_top: false,
             chrome,
             frame_timings: FrameTimings::default(),
