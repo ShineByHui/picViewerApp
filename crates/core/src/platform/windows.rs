@@ -76,11 +76,43 @@ unsafe extern "system" {
         token: *mut std::ffi::c_void,
         path: *mut *mut u16,
     ) -> i32;
+    fn ILCreateFromPathW(path: *const u16) -> *mut std::ffi::c_void;
+    fn ILFree(pidl: *mut std::ffi::c_void);
+    fn SHOpenFolderAndSelectItems(
+        pidl_folder: *const std::ffi::c_void,
+        cidl: u32,
+        apidl: *const *const std::ffi::c_void,
+        flags: u32,
+    ) -> i32;
 }
 
 #[link(name = "ole32")]
 unsafe extern "system" {
     fn CoTaskMemFree(memory: *mut std::ffi::c_void);
+    fn CoInitializeEx(reserved: *mut std::ffi::c_void, coinit: u32) -> i32;
+    fn CoUninitialize();
+}
+
+const COINIT_APARTMENTTHREADED: u32 = 0x2;
+
+/// Fallback reveal path when the shell API cannot open the folder: spawn
+/// `explorer.exe /select,"path"`. The raw argument keeps Explorer's required
+/// quoting (the API does not use normal argv quoting for `/select,`).
+fn spawn_explorer_select(path: &Path) -> Result<(), FileOpError> {
+    use std::os::windows::process::CommandExt;
+
+    let started = std::time::Instant::now();
+    let arg = format!("/select,\"{}\"", path.display());
+    crate::log_debug!("explorer spawn: explorer {arg}");
+    let result = Command::new("explorer")
+        .raw_arg(&arg)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| {
+            FileOpError::from(format!("could not reveal file in Explorer: {error}"))
+        });
+    crate::log_debug!("explorer spawn returned in {:?}", started.elapsed());
+    result
 }
 
 impl FileManager for WindowsPlatform {
@@ -118,18 +150,57 @@ impl FileManager for WindowsPlatform {
         })
     }
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
-        let arg = format!("/select,{}", path.display());
-        crate::log_debug!("explorer spawn: explorer {arg}");
+        use std::os::windows::ffi::OsStrExt;
+
         let started = std::time::Instant::now();
-        let result = Command::new("explorer")
-            .arg(&arg)
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| {
-                FileOpError::from(format!("could not reveal file in Explorer: {error}"))
-            });
-        crate::log_debug!("explorer spawn returned in {:?}", started.elapsed());
-        result
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // Prefer the shell API: it asks the already-running desktop shell to
+        // open the window and select the item in-process, instead of spawning
+        // a new `explorer.exe` (which can take seconds on its first launch).
+        // SAFETY: null reserved pointer and a valid COINIT flag.
+        let com = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+        crate::log_debug!(
+            "reveal shell: CoInitializeEx -> 0x{:08X} in {:?}",
+            com as u32,
+            started.elapsed()
+        );
+        // SAFETY: `wide` is NUL-terminated UTF-16.
+        let pidl = unsafe { ILCreateFromPathW(wide.as_ptr()) };
+        if pidl.is_null() {
+            if com >= 0 {
+                // SAFETY: balances the successful CoInitializeEx above.
+                unsafe { CoUninitialize() };
+            }
+            crate::log_warn!("reveal shell: ILCreateFromPathW returned null for {}", path.display());
+            return spawn_explorer_select(path);
+        }
+        let after_pidl = started.elapsed();
+        // SAFETY: `pidl` is a live absolute ITEMIDLIST; selecting it itself
+        // (cidl = 0, apidl = null) opens its parent folder and selects it.
+        let hr = unsafe { SHOpenFolderAndSelectItems(pidl, 0, std::ptr::null(), 0) };
+        // SAFETY: `pidl` came from ILCreateFromPathW and is freed exactly once.
+        unsafe { ILFree(pidl) };
+        if com >= 0 {
+            // SAFETY: balances the successful CoInitializeEx above.
+            unsafe { CoUninitialize() };
+        }
+        let elapsed = started.elapsed();
+        crate::log_debug!(
+            "reveal shell: pidl in {after_pidl:?}, SHOpenFolderAndSelectItems -> 0x{:08X} in {elapsed:?}",
+            hr as u32
+        );
+        if hr < 0 {
+            crate::log_warn!(
+                "SHOpenFolderAndSelectItems failed (0x{:08X}), falling back to explorer.exe",
+                hr as u32
+            );
+            return spawn_explorer_select(path);
+        }
+        Ok(())
     }
     fn is_valid_file_name(&self, name: &str) -> bool {
         if !super::common_is_valid_file_name(name) {

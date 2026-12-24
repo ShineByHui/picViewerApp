@@ -77,8 +77,8 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &Paste, _window, cx| {
                 this.paste_from_clipboard(cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, _cx| {
-                this.reveal_in_finder();
+            .on_action(cx.listener(|this, _: &OpenContainingFolder, _window, cx| {
+                this.reveal_in_finder(cx);
             }))
             .on_action(cx.listener(|this, _: &CopyPath, _window, cx| {
                 this.copy_current_path(cx);
