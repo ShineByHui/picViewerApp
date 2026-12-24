@@ -28,6 +28,11 @@ fn open_selected_images(cx: &mut App, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
+    crate::log_debug!(
+        "open selection: {} path(s), first={}",
+        paths.len(),
+        paths[0].display()
+    );
     if let Some(chosen) = paths.first().cloned() {
         remember_dialog_directory(cx, &chosen);
     }
@@ -155,9 +160,19 @@ pub fn open_file_dialog(cx: &mut App) {
     // macOS gets an NSOpenPanel restricted to image extensions; other platforms
     // return None and keep using GPUI's unfiltered prompt.
     let directory = dialog_directory(cx, None);
+    crate::log_debug!(
+        "open file dialog requested: starting at {}",
+        directory.display()
+    );
     if let Some(receiver) = crate::platform::current().pick_image_files(true, Some(&directory)) {
         cx.spawn(async move |cx| {
+            let started = std::time::Instant::now();
             if let Ok(Some(paths)) = receiver.await {
+                crate::log_debug!(
+                    "native open dialog returned {} path(s) after {:?}",
+                    paths.len(),
+                    started.elapsed()
+                );
                 cx.update(|cx| open_selected_images(cx, paths));
             }
         })
@@ -172,20 +187,33 @@ pub fn open_file_dialog(cx: &mut App) {
         prompt: Some(crate::i18n::t("Open Images")),
     });
 
-    cx.spawn(async move |cx| match receiver.await {
-        Ok(Ok(Some(paths))) => {
-            cx.update(|cx| open_selected_images(cx, paths));
+    cx.spawn(async move |cx| {
+        let started = std::time::Instant::now();
+        match receiver.await {
+            Ok(Ok(Some(paths))) => {
+                crate::log_debug!(
+                    "open dialog returned {} path(s) after {:?}",
+                    paths.len(),
+                    started.elapsed()
+                );
+                cx.update(|cx| open_selected_images(cx, paths));
+            }
+            Ok(Ok(None)) => {
+                crate::log_debug!(
+                    "open dialog cancelled after {:?}",
+                    started.elapsed()
+                );
+            }
+            Ok(Err(error)) => {
+                cx.update(|cx| {
+                    open_alert(
+                        cx,
+                        crate::i18n::tf("Could not open file dialog: {}", &[&error.to_string()]),
+                    )
+                });
+            }
+            Err(_) => {}
         }
-        Ok(Ok(None)) => {}
-        Ok(Err(error)) => {
-            cx.update(|cx| {
-                open_alert(
-                    cx,
-                    crate::i18n::tf("Could not open file dialog: {}", &[&error.to_string()]),
-                )
-            });
-        }
-        Err(_) => {}
     })
     .detach();
 }

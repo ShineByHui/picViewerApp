@@ -166,10 +166,21 @@ impl MainWindow {
 
     pub(super) fn reveal_in_finder(&self) {
         let Some(path) = self.session.file_path() else {
+            crate::log_debug!("open containing folder skipped: no current file");
             return;
         };
-        if let Err(error) = crate::platform::current().reveal_in_file_manager(path) {
-            crate::log_warn!("{error}");
+        let started = std::time::Instant::now();
+        crate::log_debug!(
+            "open containing folder: {} (thread={})",
+            path.display(),
+            std::thread::current().name().unwrap_or("unnamed")
+        );
+        match crate::platform::current().reveal_in_file_manager(path) {
+            Ok(()) => crate::log_debug!(
+                "open containing folder returned in {:?}",
+                started.elapsed()
+            ),
+            Err(error) => crate::log_warn!("{error}"),
         }
     }
 
