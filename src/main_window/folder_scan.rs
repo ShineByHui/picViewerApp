@@ -175,7 +175,7 @@ impl MainWindow {
                             .session
                             .folder
                             .as_ref()
-                            .is_none_or(|old| old.len() == 0);
+                            .is_none_or(|old| old.is_empty());
                         let viewer_empty =
                             this.session.origin.is_none() && this.session.pending_path.is_none();
                         // The user may have navigated while the scan ran.
