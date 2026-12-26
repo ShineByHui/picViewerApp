@@ -140,13 +140,16 @@ impl ImageMeta {
             )?,
         };
         let (width, height) = oriented_dimensions(header.width, header.height, header.orientation);
+        let untagged = header.icc.is_none();
         let mut photo = PhotoMeta::from_chunks(header.exif.as_deref(), header.icc.as_deref());
         if photo.color_space.is_none() {
             photo.color_space = header.color_space.map(str::to_string);
         }
         // Untagged RGB images are treated as sRGB by the color pipeline, which
-        // is also what Picview's inspector reports for them.
-        if photo.color_profile.is_none() && photo.color_space.as_deref() == Some("RGB") {
+        // is also what Picview's inspector reports for them. An embedded profile
+        // that could not be read must not be misreported as sRGB.
+        if untagged && photo.color_profile.is_none() && photo.color_space.as_deref() == Some("RGB")
+        {
             photo.color_profile = Some("sRGB IEC61966-2.1".to_string());
         }
 

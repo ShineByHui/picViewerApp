@@ -106,23 +106,29 @@ pub fn run() {
             .detach();
         }
 
-        let initial_files: Vec<PathBuf> = std::env::args()
-            .skip(1)
-            .filter(|arg| !arg.starts_with('-'))
-            .map(PathBuf::from)
-            .collect();
+        let mut initial_urls = Vec::new();
+        let mut initial_files = Vec::new();
+        for arg in std::env::args().skip(1) {
+            match classify_arg(arg) {
+                ForwardedArg::Url(url) => initial_urls.push(url),
+                ForwardedArg::Path(path) => initial_files.push(PathBuf::from(path)),
+                _ => {}
+            }
+        }
         let mut files = initial_files.into_iter();
         let first = files.next();
         open_main_window(cx, first);
         for path in files {
             open_main_window(cx, Some(path));
         }
+        for url in initial_urls {
+            open_url(cx, url);
+        }
 
         if !app_state::state(cx).prefs.first_launch {
             {
                 let state = cx.global_mut::<AppState>();
                 state.prefs.first_launch = true;
-                state.prefs.config_version = crate::theme::APP_VERSION.to_string();
                 state.save();
             }
             open_welcome_window(cx);
@@ -195,7 +201,7 @@ enum ForwardedArg {
     Flag,
 }
 
-fn classify_forwarded_arg(arg: String) -> ForwardedArg {
+fn classify_arg(arg: String) -> ForwardedArg {
     match arg.as_str() {
         "--settings" => ForwardedArg::Settings,
         "--welcome" => ForwardedArg::Welcome,
@@ -216,7 +222,7 @@ fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
     let mut open_welcome = false;
     let mut open_about = false;
     for arg in args {
-        match classify_forwarded_arg(arg) {
+        match classify_arg(arg) {
             ForwardedArg::Settings => open_settings = true,
             ForwardedArg::Welcome => open_welcome = true,
             ForwardedArg::About => open_about = true,
@@ -319,34 +325,25 @@ fn show_cli_text(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ForwardedArg, classify_forwarded_arg};
+    use super::{ForwardedArg, classify_arg};
 
     #[test]
-    fn forwarded_urls_are_not_treated_as_file_paths() {
+    fn urls_are_not_treated_as_file_paths() {
         assert_eq!(
-            classify_forwarded_arg("https://example.com/a.png".into()),
+            classify_arg("https://example.com/a.png".into()),
             ForwardedArg::Url("https://example.com/a.png".into())
         );
         assert_eq!(
-            classify_forwarded_arg("http://example.com/a.png".into()),
+            classify_arg("http://example.com/a.png".into()),
             ForwardedArg::Url("http://example.com/a.png".into())
         );
         assert_eq!(
-            classify_forwarded_arg("/tmp/a.png".into()),
+            classify_arg("/tmp/a.png".into()),
             ForwardedArg::Path("/tmp/a.png".into())
         );
-        assert_eq!(
-            classify_forwarded_arg("--settings".into()),
-            ForwardedArg::Settings
-        );
-        assert_eq!(
-            classify_forwarded_arg("--welcome".into()),
-            ForwardedArg::Welcome
-        );
-        assert_eq!(
-            classify_forwarded_arg("--about".into()),
-            ForwardedArg::About
-        );
-        assert_eq!(classify_forwarded_arg("-h".into()), ForwardedArg::Flag);
+        assert_eq!(classify_arg("--settings".into()), ForwardedArg::Settings);
+        assert_eq!(classify_arg("--welcome".into()), ForwardedArg::Welcome);
+        assert_eq!(classify_arg("--about".into()), ForwardedArg::About);
+        assert_eq!(classify_arg("-h".into()), ForwardedArg::Flag);
     }
 }

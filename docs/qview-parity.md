@@ -220,8 +220,8 @@
   变化前不重试），按文件夹分组、每组取最后打开的一张（文件夹按最近活动排序、
   上限 10 组，不按逐文件打开顺序铺满）。分组结果单独持久化为 `folder_recents`
   （最近 10 个文件夹各自最后打开的文件，独立于 10 条的逐文件 `recents` 维护），
-  因此在同一文件夹连续浏览多张图不会把其他文件夹挤出引导页；旧配置与 qView 导入
-  在迁移时从 `recents` 派生一次。「设置默认打开」按钮已移除：macOS LaunchServices
+  因此在同一文件夹连续浏览多张图不会把其他文件夹挤出引导页；qView 导入时从
+  `recents` 派生一次。「设置默认打开」按钮已移除：macOS LaunchServices
   逐 UTI 弹系统确认框，一次点击连弹多个且无批量 API；默认打开交给系统设置与安装器文件关联。
   引导窗基准为 544×460：以 Picview 的 544×500 为参照，去掉自绘标题栏/菜单栏占位后压低 40，
   否则图标块与最近条之间空得发飘；屏幕放得下就用这个尺寸，放不下时宽高按同一比例缩小
@@ -240,8 +240,7 @@
 - 快捷键表：上游 36 条，本项目 38 条；多出的 `crop`（Picview 式裁剪窗口，默认 ⌘K）
   与 `find`（文件夹内查找，默认 ⌘F）
   不属上游，其余 **key 完全相同**。上游 `flip` 默认 Ctrl+F（⌘F）与 `find` 冲突，
-  本项目默认改为 `Shift+F`（`F` 镜像 / `Shift+F` 垂直翻转）；旧配置里的同一默认组合由
-  schema v3→v4 迁移自动把 `flip` 让到 `Shift+F`，用户自定义的快捷键不动。
+  本项目默认改为 `Shift+F`（`F` 镜像 / `Shift+F` 垂直翻转）。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
   本项目另多 `ToggleAlwaysOnTop`（标题栏按钮 + View 菜单勾选项）、`Crop`
@@ -330,8 +329,7 @@
   （各 466 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游
   qView 的 `.ts` 翻译，覆盖率随上游完成度（多数 37%–50%，vi 仅 3%），缺词条回退英文；
   上游 `qview_sl.ts` 的 279 条全部标记为未翻译，`sl` 已从语言列表移除，避免出现
-  「可选中但整个界面是英文」的选项；已保存的配置若还写着 `sl`，加载时由 schema 迁移
-  归一成 System Language，否则下拉显示「System Language」而界面仍是英文；
+  「可选中但整个界面是英文」的选项；
   语言在 Apply/OK 后即时生效。
 - Settings/About/Welcome 使用 GPUI 普通窗口而非 Qt 模态框；Settings/About 的视觉与排布对齐
   qView，Welcome 是有意重做（见上文「其他窗口」）。
@@ -401,14 +399,14 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（466 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护），旧配置里的 `sl` 由 schema 迁移归一。扫描器同时识别跨行的 `t(\n"…")` 调用 |
+| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（466 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护）。扫描器同时识别跨行的 `t(\n"…")` 调用 |
 | CI/CD | 已落地：`ci.yml` 与 `check-cross.yml` 在 push `main` / PR 上跑检查，`release.yml` 在 `v<version>` 标签构建三平台产物并发布 GitHub Release（`workflow_dispatch` 仅打包验证）；不做签名/公证 |
 | 缓存 | 解码邻图缓存由所有窗口共享（按预加载窗口的模式预算 + 32 条上限裁剪），另有 2 GiB 全局上限；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；缩略图（侧边栏、引导页最近文件）按磁贴预算解码，不再整图解码；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 的主图仍全图（后三者无缩放 API），受上限约束 |
 | 解码线程竞争 | `jpeg-decoder` 走 rayon 全局池；启动时已把池限制为逻辑核数的一半（`windows/startup.rs`），给 GPUI executor 与重采样留核；Windows 实测限核对解码吞吐无显著影响（见 [development.md](development.md) 的 bench 数据） |
 | JP2 缩放解码 | 暂不做：格式少见；hayro 的 `target_resolution` 需绕开 image hook 并重做色彩/ICC 转换 |
 | LUT 型 ICC 覆盖 | moxcms 支持 a2b/b2a 与 3D CLUT，但未做逐 profile 对照；现有实测样本（色块图）都是 matrix/TRC 型。遇到真实失败样例再补 fixture 与回归用例 |
-| 配置迁移 | `config_schema` 是迁移链索引：v0→v1 补齐快捷键表，v1→v2 把不在语言列表里的 `language`（典型是已移除的 `sl`）归一成 System Language；`config_version` 仅记录写入时的应用版本 |
+| 配置迁移 | 不做版本迁移：加载时只补齐/裁剪快捷键表（`ensure_shortcuts`），未知快捷键键名丢弃，未知 JSON 字段忽略 |
 | 色域上限 | 固定 Display P3 工作色域（仅 macOS）：比 P3 更宽的显示器（Rec.2020 等）会被压到 P3；GPUI 的混合在 P3 编码空间进行。Windows/Linux 的窗口表面是未标记 sRGB，内嵌 ICC 转到 sRGB 后显示，超出 sRGB 的颜色会被裁剪，无法保留宽色域。2026-11 评估：8-bit 输出与固定目标色域是 GPUI 纹理模型的边界，不按显示器 profile 逐屏重解（缓存/任务跨窗口共享）；首次打标有 debug 诊断、打标失败 warning 一次 |
 | 跨平台实机 | Windows 真机走查已完成（2026-11-10，含回收站、窗口内菜单栏、暗色主题；此前 11-06 亮色 150% DPI 走查、11-07 Open With/File Info 确认）；core 的 Linux/Windows 平台代码已用交叉 target 编译通过（2026-12-06：`-p picviewer-core --target x86_64-unknown-linux-gnu` / `x86_64-pc-windows-msvc`），应用层仍需目标平台；Linux Wayland 标题栏与 zenity 对话框已真机验证，回收站往返已有隔离 `XDG_DATA_HOME` 的自动测试，真实桌面回收站、窗口内菜单栏、暗色主题仍待补验 |
 | 模块规模 | `image_document/mod.rs` 已拆为门面（~360 行）、`load.rs`（解码编排）与 `tests.rs`（单测），`folder` 单测移至 `folder/tests.rs`；再增长时按功能继续拆 |

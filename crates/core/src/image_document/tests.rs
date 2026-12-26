@@ -1391,6 +1391,10 @@ fn unreadable_icc_degrades_to_untagged_instead_of_failing_the_load() {
         document.meta.color_profile_unapplied,
         "File Info must flag a profile that could not be parsed"
     );
+    assert_eq!(
+        document.meta.photo.color_profile, None,
+        "a corrupt profile must not be reported as sRGB"
+    );
     assert!(
         !ignored.meta.color_profile_unapplied,
         "Disabled ignores the profile on purpose, not as a degradation"

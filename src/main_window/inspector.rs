@@ -136,15 +136,14 @@ impl FileInfo {
         if let Some(space) = &photo.color_space {
             rows.push(("Color Space", space.clone()));
         }
-        if let Some(profile) = &photo.color_profile {
-            if self.color_profile_unapplied {
-                rows.push((
-                    "Color Profile",
-                    format!("{profile} ({})", crate::i18n::t("not applied")),
-                ));
-            } else {
-                rows.push(("Color Profile", profile.clone()));
-            }
+        let profile_row = match (&photo.color_profile, self.color_profile_unapplied) {
+            (Some(profile), true) => Some(format!("{profile} ({})", crate::i18n::t("not applied"))),
+            (Some(profile), false) => Some(profile.clone()),
+            (None, true) => Some(crate::i18n::t("not applied").to_string()),
+            (None, false) => None,
+        };
+        if let Some(value) = profile_row {
+            rows.push(("Color Profile", value));
         }
         if let Some(make) = &photo.make {
             rows.push(("Camera Make", make.clone()));
@@ -727,6 +726,15 @@ mod tests {
             marked.contains(&crate::i18n::t("not applied").to_string()),
             "the marker must be translated, got {marked}"
         );
+
+        info.photo.color_profile = None;
+        let unnamed = info
+            .rows()
+            .into_iter()
+            .find(|(label, _)| *label == "Color Profile")
+            .expect("a nameless unapplied profile still gets a row")
+            .1;
+        assert_eq!(unnamed, crate::i18n::t("not applied").to_string());
     }
 
     #[test]

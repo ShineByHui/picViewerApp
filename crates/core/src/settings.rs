@@ -2,7 +2,7 @@
 //!
 //! Every option keeps qView's key and default value so the Settings dialog can
 //! reproduce the upstream layout one-to-one. This module owns the preference
-//! state, schema migrations and the on-disk format.
+//! state and the on-disk format.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,68 +24,6 @@ const RECENTS_AUDIT_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Entries kept in the per-file and per-folder recents lists.
 const RECENT_LIMIT: usize = 10;
-
-/// Ordered schema migrations. `config_schema` is an index into this table;
-/// older files without the field are treated as schema 0.
-type Migration = fn(&mut Preferences);
-const MIGRATIONS: &[Migration] = &[
-    migrate_v0_to_v1,
-    migrate_v1_to_v2,
-    migrate_v2_to_v3,
-    migrate_v3_to_v4,
-];
-
-fn migrate_v0_to_v1(prefs: &mut Preferences) {
-    // v0 predates the numeric schema. Normalize the shortcut table before the
-    // next save so keys added by newer releases are present.
-    prefs.ensure_shortcuts();
-}
-
-/// Point `language` at a code that has a catalogue.
-///
-/// `sl` used to be offered, because qView ships a Slovenian translation in which
-/// every string is still marked unfinished — selecting it only ever produced an
-/// English interface, so it was dropped from `LANGUAGES`. A config written
-/// before that still names it, and the two readers then disagree: the Settings
-/// dropdown falls back to "System Language" (`language_index`), while `i18n`
-/// looks up a catalogue that no longer exists and renders English. Normalizing
-/// on load makes the stored value name something real, which is also what the
-/// dropdown shows.
-fn migrate_v1_to_v2(prefs: &mut Preferences) {
-    let language = prefs.options.language.trim();
-    if !LANGUAGES.iter().any(|(code, _)| *code == language) {
-        prefs.options.language = "system".to_string();
-    }
-}
-
-fn migrate_v2_to_v3(prefs: &mut Preferences) {
-    // v2 predates the per-folder recents list; the guide page used to derive
-    // one-per-folder from the per-file list on every render. Seed the stored
-    // list from the saved files so upgrading keeps the same folders visible.
-    prefs.seed_folder_recents();
-}
-
-fn migrate_v3_to_v4(prefs: &mut Preferences) {
-    // Find File and Flip shipped with the same default chord (cmd-f / ctrl-f);
-    // Flip's later binding won, so Find never opened from its shortcut. Move an
-    // untouched legacy default to the new Flip chord; customized bindings stay.
-    let platform = crate::platform::current();
-    let legacy = platform.default_shortcut("cmd-f");
-    let replacement = platform.default_shortcut("shift-f");
-    let find_legacy = prefs
-        .shortcuts
-        .get("find")
-        .is_some_and(|values| values.len() == 1 && values[0] == legacy);
-    let flip_legacy = prefs
-        .shortcuts
-        .get("flip")
-        .is_some_and(|values| values.len() == 1 && values[0] == legacy);
-    if find_legacy && flip_legacy {
-        prefs
-            .shortcuts
-            .insert("flip".to_string(), vec![replacement]);
-    }
-}
 
 /// Folder that contains `path`; root-level paths group under an empty folder.
 fn recent_folder(path: &str) -> PathBuf {
@@ -109,10 +47,6 @@ fn latest_per_folder(recents: &[RecentFile]) -> Vec<RecentFile> {
         }
     }
     folders
-}
-
-fn legacy_schema() -> u32 {
-    0
 }
 
 enum SaveRequest {
@@ -428,11 +362,6 @@ pub struct Preferences {
     #[serde(default)]
     pub folder_recents: Vec<RecentFile>,
     pub first_launch: bool,
-    /// Numeric schema version, independent of the app version in
-    /// `config_version`. Missing in older files, which makes them schema 0.
-    #[serde(default = "legacy_schema")]
-    pub config_schema: u32,
-    pub config_version: String,
     pub window_geometry: Option<WindowGeometry>,
     /// Directory last used by an open/save dialog, mirroring qView's
     /// `lastFileDialogDir`.
@@ -465,8 +394,6 @@ impl Default for Preferences {
             recents: Vec::new(),
             folder_recents: Vec::new(),
             first_launch: false,
-            config_schema: MIGRATIONS.len() as u32,
-            config_version: crate::consts::APP_VERSION.to_string(),
             window_geometry: None,
             last_file_dialog_dir: None,
             export_jpeg_quality: default_export_jpeg_quality(),
@@ -485,7 +412,7 @@ impl Preferences {
         match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
                 Ok(mut prefs) => {
-                    prefs.migrate();
+                    prefs.normalize();
                     prefs
                 }
                 Err(error) => {
@@ -536,16 +463,11 @@ impl Preferences {
         }
     }
 
-    /// Run every pending schema migration, then normalize parts that can gain
-    /// entries between releases (shortcuts) and stamp the writing version.
-    fn migrate(&mut self) {
-        while (self.config_schema as usize) < MIGRATIONS.len() {
-            MIGRATIONS[self.config_schema as usize](self);
-            self.config_schema += 1;
-        }
+    /// Normalize parts that can gain entries between releases (shortcuts) and
+    /// give the recents list its periodic filesystem audit.
+    fn normalize(&mut self) {
         self.ensure_shortcuts();
         self.audit_recents();
-        self.config_version = crate::consts::APP_VERSION.to_string();
     }
 
     fn ensure_shortcuts(&mut self) {
@@ -623,7 +545,7 @@ impl Preferences {
     }
 
     /// Fill the per-folder list from the per-file list when it is still empty.
-    /// Legacy configs (schema < 3) and the qView import only carry `recents`.
+    /// The qView import only carries `recents`.
     pub(crate) fn seed_folder_recents(&mut self) {
         if self.folder_recents.is_empty() && !self.recents.is_empty() {
             self.folder_recents = latest_per_folder(&self.recents);
@@ -1046,105 +968,17 @@ mod tests {
     }
 
     #[test]
-    fn legacy_configs_are_migrated_to_the_current_schema() {
-        let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs.config_schema, 0, "missing schema means a v0 file");
-        prefs.shortcuts.clear();
-
-        prefs.migrate();
-
-        assert_eq!(prefs.config_schema, MIGRATIONS.len() as u32);
-        assert!(prefs.shortcuts.contains_key("open"));
-        assert_eq!(prefs.config_version, crate::consts::APP_VERSION);
-    }
-
-    #[test]
-    fn current_configs_stay_on_the_current_schema() {
-        let mut prefs = Preferences::default();
-        prefs.migrate();
-        let schema = prefs.config_schema;
-        prefs.migrate();
-        assert_eq!(prefs.config_schema, schema);
-    }
-
-    #[test]
-    fn migration_breaks_the_legacy_find_flip_default_collision() {
-        let platform = crate::platform::current();
-        let legacy = platform.default_shortcut("cmd-f");
-        let replacement = platform.default_shortcut("shift-f");
-        let mut prefs = Preferences {
-            config_schema: 3,
-            ..Default::default()
-        };
-        prefs.shortcuts.insert("find".into(), vec![legacy.clone()]);
-        prefs.shortcuts.insert("flip".into(), vec![legacy.clone()]);
-
-        prefs.migrate();
-
-        assert_eq!(prefs.shortcuts.get("find"), Some(&vec![legacy]));
-        assert_eq!(prefs.shortcuts.get("flip"), Some(&vec![replacement]));
-    }
-
-    #[test]
-    fn migration_keeps_a_customized_flip_shortcut() {
-        let platform = crate::platform::current();
-        let legacy = platform.default_shortcut("cmd-f");
-        let mut prefs = Preferences {
-            config_schema: 3,
-            ..Default::default()
-        };
-        prefs.shortcuts.insert("find".into(), vec![legacy]);
-        prefs
-            .shortcuts
-            .insert("flip".into(), vec!["cmd-alt-f".into()]);
-
-        prefs.migrate();
+    fn loaded_configs_fill_missing_shortcuts_and_drop_unknown_ones() {
+        let mut prefs: Preferences =
+            serde_json::from_str(r#"{"shortcuts":{"flip":["cmd-f"],"removed":["x"]}}"#).unwrap();
+        prefs.normalize();
 
         assert_eq!(
             prefs.shortcuts.get("flip"),
-            Some(&vec!["cmd-alt-f".to_string()])
+            Some(&vec!["cmd-f".to_string()])
         );
-    }
-
-    #[test]
-    fn a_language_without_a_catalogue_falls_back_to_the_system_one() {
-        // "sl" was dropped when its catalogue turned out to be empty. A config
-        // that still names it must not keep the dropdown and the UI saying
-        // different things.
-        let mut prefs = Preferences {
-            config_schema: 1,
-            options: Settings {
-                language: "sl".to_string(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        prefs.migrate();
-
-        assert_eq!(prefs.options.language, "system");
-        assert_eq!(language_index(&prefs.options.language), 0);
-    }
-
-    #[test]
-    fn a_supported_language_survives_the_migration() {
-        for code in ["system", "en", "zh_Hant", "pt_BR"] {
-            let mut prefs = Preferences {
-                config_schema: 1,
-                options: Settings {
-                    language: code.to_string(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-
-            prefs.migrate();
-
-            assert_eq!(
-                prefs.options.language, code,
-                "{code} has a catalogue and must be kept"
-            );
-        }
+        assert!(prefs.shortcuts.contains_key("find"));
+        assert!(!prefs.shortcuts.contains_key("removed"));
     }
 
     #[test]
@@ -1326,47 +1160,6 @@ mod tests {
         assert_eq!(prefs.folder_recents.len(), RECENT_LIMIT);
         assert_eq!(prefs.folder_recents[0].path, "/dir29/1.png");
         assert_eq!(prefs.folder_recents[RECENT_LIMIT - 1].path, "/dir20/1.png");
-    }
-
-    #[test]
-    fn migration_seeds_folder_recents_from_legacy_recents() {
-        let base =
-            std::env::temp_dir().join(format!("picviewer-folder-migrate-{}", std::process::id()));
-        let dir_a = base.join("a");
-        let dir_b = base.join("b");
-        fs::create_dir_all(&dir_a).unwrap();
-        fs::create_dir_all(&dir_b).unwrap();
-        for file in [
-            dir_a.join("1.png"),
-            dir_a.join("2.png"),
-            dir_b.join("1.png"),
-        ] {
-            fs::write(&file, b"x").unwrap();
-        }
-        let mut prefs = Preferences {
-            config_schema: 2,
-            recents: vec![
-                RecentFile::new(dir_a.join("2.png").display().to_string()),
-                RecentFile::new(dir_b.join("1.png").display().to_string()),
-                RecentFile::new(dir_a.join("1.png").display().to_string()),
-            ],
-            ..Default::default()
-        };
-        assert!(prefs.folder_recents.is_empty());
-
-        prefs.migrate();
-
-        assert_eq!(prefs.config_schema, MIGRATIONS.len() as u32);
-        assert_eq!(prefs.folder_recents.len(), 2);
-        assert_eq!(
-            PathBuf::from(&prefs.folder_recents[0].path),
-            dir_a.join("2.png")
-        );
-        assert_eq!(
-            PathBuf::from(&prefs.folder_recents[1].path),
-            dir_b.join("1.png")
-        );
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
