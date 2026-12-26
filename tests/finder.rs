@@ -137,6 +137,56 @@ async fn the_default_find_shortcut_opens_the_finder(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn paste_shortcut_uses_the_platform_modifier_in_the_finder(cx: &mut TestAppContext) {
+    let dir = temp_dir("paste");
+    let alpha = dir.join("alpha.png");
+    let bravo = dir.join("bravo.png");
+    write_png(&alpha, [255, 0, 0, 255]);
+    write_png(&bravo, [0, 255, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, alpha.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::FindFile);
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).finder_open_for_test()));
+
+    cx.update(|cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem {
+            entries: vec![gpui_kit::ClipboardEntry::String(
+                gpui_kit::ClipboardString::new("bravo".to_string()),
+            )],
+        })
+    });
+    let chord = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+    cx.simulate_keystrokes(handle.into(), chord);
+    draw(cx, handle);
+
+    assert!(
+        cx.update(|cx| view.read(cx).finder_open_for_test()),
+        "paste must stay inside the finder"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).finder_match_count_for_test()),
+        1,
+        "pasted text should filter the finder"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from)),
+        Some(alpha)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn finder_arrow_keys_move_the_highlight_instead_of_stepping_the_folder(
     cx: &mut TestAppContext,
 ) {

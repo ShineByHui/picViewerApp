@@ -170,13 +170,18 @@ impl Finder {
         if !self.open {
             return FindKey::Ignored;
         }
-        let command = keystroke.modifiers.platform;
+        let modifiers = &keystroke.modifiers;
+        let paste_command = if cfg!(target_os = "macos") {
+            modifiers.platform
+        } else {
+            modifiers.control
+        };
         match keystroke.key.as_str() {
             "escape" => FindKey::Cancel,
             "enter" => FindKey::Commit,
             "up" => FindKey::Step(-1),
             "down" => FindKey::Step(1),
-            "v" if command => FindKey::Paste,
+            "v" if paste_command => FindKey::Paste,
             "backspace" => {
                 if self.query.pop().is_some() {
                     self.refresh(folder);
@@ -184,7 +189,7 @@ impl Finder {
                 FindKey::Edited
             }
             _ => {
-                if command || keystroke.modifiers.control || keystroke.modifiers.alt {
+                if modifiers.platform || modifiers.control || modifiers.alt {
                     return FindKey::Ignored;
                 }
                 let Some(text) = &keystroke.key_char else {
