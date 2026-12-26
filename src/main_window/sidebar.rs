@@ -284,18 +284,7 @@ impl MainWindow {
         let base = base_scroll(&self.sidebar.scroll);
         let viewport_height = base.bounds().size.height.as_f32();
         let offset = (-base.offset().y.as_f32()).max(0.0);
-        let (top, bottom) = if viewport_height > 0.0 {
-            (
-                (offset / ITEM_HEIGHT).floor() as usize,
-                ((offset + viewport_height) / ITEM_HEIGHT).ceil() as usize,
-            )
-        } else {
-            // First frame: no layout yet, feed the neighbourhood of the
-            // current image so the strip is populated when it appears.
-            (current.saturating_sub(LOOKAHEAD), current + LOOKAHEAD + 1)
-        };
-        let top = top.saturating_sub(LOOKAHEAD);
-        let bottom = (bottom + LOOKAHEAD).min(len);
+        let (top, bottom) = visible_range(offset, viewport_height, len, current);
 
         if self.sidebar.last_range != Some((top, bottom)) {
             self.sidebar.last_range = Some((top, bottom));
@@ -632,10 +621,43 @@ impl MainWindow {
     }
 }
 
+/// Visible tile range with lookahead, always a valid slice of `0..len`.
+///
+/// The scroll offset survives a folder switch until the next layout pass, so a
+/// long, scrolled folder followed by a short one can otherwise produce
+/// `top > bottom` and panic when slicing the entries.
+fn visible_range(offset: f32, viewport_height: f32, len: usize, current: usize) -> (usize, usize) {
+    let (top, bottom) = if viewport_height > 0.0 {
+        (
+            (offset / ITEM_HEIGHT).floor() as usize,
+            ((offset + viewport_height) / ITEM_HEIGHT).ceil() as usize,
+        )
+    } else {
+        // First frame: no layout yet, feed the neighbourhood of the current
+        // image so the strip is populated when it appears.
+        (current.saturating_sub(LOOKAHEAD), current + LOOKAHEAD + 1)
+    };
+    let top = top.saturating_sub(LOOKAHEAD);
+    let bottom = (bottom + LOOKAHEAD).min(len);
+    (top.min(bottom), bottom)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::main_window::REVALIDATE_INTERVAL;
+
+    #[test]
+    fn stale_scroll_offset_is_clamped_to_the_new_folder() {
+        // After switching from a long, scrolled folder to a short one the
+        // persisted scroll offset is still large; the visible range must stay
+        // a valid, non-inverted slice of the new entry list.
+        let (top, bottom) = visible_range(10_000.0, 500.0, 3, 0);
+        assert!(top <= bottom);
+        assert!(bottom <= 3);
+        let (top, bottom) = visible_range(0.0, 0.0, 0, 0);
+        assert_eq!((top, bottom), (0, 0));
+    }
 
     #[test]
     fn mix_blends_channels_and_clamps() {
