@@ -33,8 +33,9 @@ cargo run --offline -- --about
   两者是独立 feature，只开 x11 会丢掉原生 Wayland），不直接用 `gpui-kit/x11`（它只转发 x11）。
 - gpui-kit 0.13 起的迁移要点：`open_window` 返回 `Task`，窗口登记与显示都在
   任务里完成（`src/windows/dialogs.rs`、`main_windows.rs`）；测试读对话框槽位前要
-  `run_until_parked()`；同一 tick 的重复请求靠 `DialogSlot::pending` /
-  `WindowRegistry::main_opening` 占位合并，避免开出两个窗口；Windows 默认编入 D3D11 后端。GPUI 的后端选择是纯环境判定：
+  `run_until_parked()`；同一 tick 的重复空窗请求靠 `DialogSlot::pending` /
+  `WindowRegistry::main_opening` 合并，带不同文件的请求在 `pending_main_files`
+  排队依次开窗（多选打开不丢文件）；Windows 默认编入 D3D11 后端。GPUI 的后端选择是纯环境判定：
   `WAYLAND_DISPLAY` 有值走 Wayland，否则 `DISPLAY` 有值走 X11，两者都没有才落 headless。
   - Wayland 会话：原生后端，拖出可用，置顶无解（没有对应协议）。
   - X11（含只有 XWayland 的会话，例如 `env -u WAYLAND_DISPLAY ./picViewerApp`）：能开窗口、

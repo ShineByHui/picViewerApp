@@ -164,9 +164,10 @@ pub struct WindowRegistry {
     pub quit_subscription: Option<gpui_kit::Subscription>,
     pub active_main: Option<Entity<MainWindow>>,
     pub main_windows: Vec<Entity<MainWindow>>,
-    /// A main window is being created by a task; repeated requests in the same
-    /// tick join it instead of opening a second one.
+    /// A main window is being created by a task; new requests wait behind it.
     pub main_opening: bool,
+    /// Files queued for their own main window while `main_opening` is set.
+    pub pending_main_files: std::collections::VecDeque<std::path::PathBuf>,
     /// Window titles for the Window menu, keyed by entity id.
     pub window_titles: std::collections::HashMap<gpui_kit::EntityId, String>,
     /// Window id -> MainWindow entity id. Resolving a handle through the window

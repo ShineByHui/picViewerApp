@@ -122,6 +122,60 @@ async fn repeated_main_window_requests_in_one_tick_open_one_window(cx: &mut Test
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Distinct files requested in the same tick (multi-select Open, drag-drop, CLI
+/// arguments) must each get their own window instead of being dropped by the
+/// in-progress guard.
+#[gpui::test]
+async fn several_file_requests_in_one_tick_open_one_window_each(cx: &mut TestAppContext) {
+    let dir = temp_dir("open-many");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    let c = dir.join("c.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+    write_png(&c, [0, 0, 255, 255]);
+    let _serial = init_app(cx, &dir);
+
+    cx.update(|cx| {
+        picviewer::windows::open_main_window(cx, Some(a.clone()));
+        picviewer::windows::open_main_window(cx, Some(b.clone()));
+        picviewer::windows::open_main_window(cx, Some(c.clone()));
+    });
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            let windows = cx.global::<AppState>().windows.main_windows.clone();
+            windows.len() == 3
+                && windows
+                    .iter()
+                    .all(|view| view.read_with(cx, |main, _| main.image_path_ref().is_some()))
+        })
+    });
+
+    let mut opened: Vec<PathBuf> = cx.update(|cx| {
+        cx.global::<AppState>()
+            .windows
+            .main_windows
+            .iter()
+            .filter_map(|view| {
+                view.read_with(cx, |main, _| main.image_path_ref().map(PathBuf::from))
+            })
+            .collect()
+    });
+    opened.sort();
+    let mut expected = vec![a, b, c];
+    expected.sort();
+    assert_eq!(opened, expected, "every requested file must open a window");
+
+    // The close-path classification must see them as main windows.
+    let handles = cx.update(|cx| cx.windows());
+    assert_eq!(handles.len(), 3);
+    for handle in handles {
+        assert!(cx.update(|cx| picviewer::windows::is_main_window(handle, cx)));
+    }
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[gpui::test]
 async fn shared_decode_and_cached_neighbours_survive_multiple_windows(cx: &mut TestAppContext) {
     let dir = temp_dir("shared");

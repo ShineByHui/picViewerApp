@@ -676,17 +676,41 @@ pub fn open_main_window_task(
 }
 
 pub fn open_main_window(cx: &mut App, file: Option<PathBuf>) {
-    // Creation is a task, so the registry stays empty until it runs. Two
-    // requests in one tick (dock click plus Open Recent) would open two
-    // windows without this guard.
-    if cx.global::<AppState>().windows.main_opening {
-        return;
-    }
-    cx.global_mut::<AppState>().windows.main_opening = true;
+    // Creation is a task, so the registry stays empty until it runs. Requests
+    // arriving while one is being created are queued instead of dropped: a
+    // multi-file open calls this in a loop within one tick. Repeated empty
+    // "new window" / Dock requests join the pending window.
+    let should_start = {
+        let windows = &mut cx.global_mut::<AppState>().windows;
+        if windows.main_opening {
+            if let Some(path) = file {
+                windows.pending_main_files.push_back(path);
+            }
+            return;
+        }
+        windows.main_opening = true;
+        file
+    };
+    spawn_main_window(cx, should_start);
+}
+
+fn spawn_main_window(cx: &mut App, file: Option<PathBuf>) {
     let task = open_main_window_task(cx, file);
     cx.spawn(async move |cx| {
         let _ = task.await;
-        cx.update(|cx| cx.global_mut::<AppState>().windows.main_opening = false);
+        cx.update(|cx| {
+            let next = {
+                let windows = &mut cx.global_mut::<AppState>().windows;
+                let next = windows.pending_main_files.pop_front();
+                if next.is_none() {
+                    windows.main_opening = false;
+                }
+                next
+            };
+            if let Some(path) = next {
+                spawn_main_window(cx, Some(path));
+            }
+        });
     })
     .detach();
 }
