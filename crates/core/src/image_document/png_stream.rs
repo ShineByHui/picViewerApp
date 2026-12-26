@@ -13,6 +13,11 @@ use image::{ImageDecoder, ImageReader, metadata::Orientation};
 use super::DecodedFrame;
 use super::proxy::{budget_dimensions, proxy_is_worthwhile};
 
+/// Largest source row the streaming proxy will ask the PNG reader to buffer.
+/// Real panoramas are far smaller; a malformed huge-width header must not turn
+/// into a multi-gigabyte allocation.
+const MAX_SOURCE_ROW_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Decode a non-interlaced PNG straight to the proxy budget by box-averaging
 /// source rows into target pixels. `None` when the proxy would not shrink the
 /// image meaningfully or the file needs the normal path.
@@ -47,30 +52,55 @@ pub(super) fn decode_png_scaled(bytes: &[u8], budget: u64) -> Option<Vec<Decoded
         png::ColorType::Rgba => 4,
         png::ColorType::Indexed => return None,
     };
+    let expected_row_bytes = (full_width as u64).checked_mul(channels as u64)?;
+    if expected_row_bytes > MAX_SOURCE_ROW_BYTES {
+        return None;
+    }
+    // Guard the target buffers too: budget_dimensions keeps the pixel count
+    // near the budget for normal aspect ratios, but a malformed extreme-ratio
+    // header (width = 0x7fffffff, height = 1) would otherwise still produce a
+    // huge target side after rounding the short side up to 1.
+    let budget = budget.max(1);
+    if target_width as u64 > budget || target_height as u64 > budget {
+        return None;
+    }
+    let target_pixels = (target_width as u64).checked_mul(target_height as u64)?;
+    let tolerance = target_width.max(target_height) as u64 * 2;
+    if target_pixels > budget.saturating_add(tolerance) {
+        return None;
+    }
+    let output_bytes = usize::try_from(target_pixels.checked_mul(4)?).ok()?;
 
     // Source column -> target column partition (box widths differ by at most
-    // one, so the inverse of `x * tw / W` is not exact at the seams).
-    let mut col_target = vec![0usize; full_width as usize];
+    // one, so the inverse of `x * tw / W` is not exact at the seams). Mapped
+    // incrementally per row so no array proportional to full_width is allocated.
     let mut col_count = vec![0u64; target_width as usize];
     for (tx, count) in col_count.iter_mut().enumerate() {
         let x0 = (tx as u64 * full_width as u64 / target_width as u64) as usize;
         let x1 = ((tx as u64 + 1) * full_width as u64 / target_width as u64) as usize;
         *count = (x1 - x0) as u64;
-        col_target[x0..x1].fill(tx);
     }
 
-    let mut output = vec![0u8; target_width as usize * target_height as usize * 4];
+    let mut output = vec![0u8; output_bytes];
     let mut sums = vec![0u64; target_width as usize * 4];
     let mut ty = 0usize;
     let mut band_rows = 0u64;
     let mut y = 0u32;
     while let Some(row) = reader.next_row().ok()? {
         let data = row.data();
-        if data.len() != full_width as usize * channels {
+        if data.len() as u64 != expected_row_bytes {
             return None;
         }
+        let mut tx = 0usize;
+        let target_count = target_width as usize;
+        let mut next_boundary = (full_width as u64 / target_width as u64) as usize;
         for (x, pixel) in data.chunks_exact(channels).enumerate() {
-            let base = col_target[x] * 4;
+            while tx + 1 < target_count && x >= next_boundary {
+                tx += 1;
+                next_boundary =
+                    ((tx as u64 + 1) * full_width as u64 / target_width as u64) as usize;
+            }
+            let base = tx * 4;
             let (r, g, b, a) = match channels {
                 1 => (pixel[0], pixel[0], pixel[0], 255),
                 2 => (pixel[0], pixel[0], pixel[0], pixel[1]),
@@ -185,5 +215,41 @@ mod tests {
         let bytes = png_bytes(64, 64, [1, 2, 3, 255]);
         assert!(decode_png_scaled(&bytes[..bytes.len() / 2], 64).is_none());
         assert!(decode_png_scaled(b"not a png", 64).is_none());
+    }
+
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for &byte in bytes {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    let mask = 0u32.wrapping_sub(crc & 1);
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let mut ihdr = [0u8; 13];
+        ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+        ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+        ihdr[8] = 8; // bit depth
+        ihdr[9] = 2; // RGB
+        let mut chunk = b"IHDR".to_vec();
+        chunk.extend_from_slice(&ihdr);
+        out.extend_from_slice(&13u32.to_be_bytes());
+        out.extend_from_slice(&chunk);
+        out.extend_from_slice(&crc32(&chunk).to_be_bytes());
+        let iend = b"IEND";
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(iend);
+        out.extend_from_slice(&crc32(iend).to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn malformed_huge_width_png_is_rejected_before_allocating() {
+        let bytes = png_header(0x7fff_ffff, 1);
+        assert!(decode_png_scaled(&bytes, 4_000_000).is_none());
     }
 }

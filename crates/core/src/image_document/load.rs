@@ -332,7 +332,10 @@ impl ImageDocument {
             None => ImageMeta::read_with_bytes(path, bytes)?,
         };
         let decode_limit = max_decoded_bytes();
-        let exceeds_limit = meta.width as u64 * meta.height as u64 * 4 > decode_limit;
+        let exceeds_limit = (meta.width as u64)
+            .saturating_mul(meta.height as u64)
+            .saturating_mul(4)
+            > decode_limit;
         // JPEG proxies decode at a reduced DCT size, so they can safely handle a
         // source larger than the full-decode limit; the fallback below re-checks
         // when the scaled decode is not possible (CMYK/16-bit/corrupt).
