@@ -98,6 +98,16 @@ impl ResampleController {
         self.resampled.replace(value, cx);
     }
 
+    /// Invalidate a background resample that is still in flight.
+    ///
+    /// Early-return paths (`target_size` None, smooth magnify, cache key hit)
+    /// no longer spawn a replacement task, so they must bump the generation or
+    /// the old task would install its stale texture at the new zoom.
+    fn cancel_pending_task(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.task = None;
+    }
+
     /// Debounced entry point for zoom/viewport changes.
     pub(super) fn schedule_resample(&mut self, scale_factor: f32, cx: &mut Context<MainWindow>) {
         if self.debounce.is_some() {
@@ -139,6 +149,7 @@ impl ResampleController {
                 document.meta.frames.max(1),
             )
         }) else {
+            self.cancel_pending_task();
             return;
         };
         // A new document installs with `target == None`. Loads usually prescale
@@ -160,6 +171,7 @@ impl ResampleController {
             settings.scaling_two_enabled,
             zoom,
         ) else {
+            self.cancel_pending_task();
             self.set_resampled(None, cx);
             self.clear_animation_resamples(cx);
             self.target = None;
@@ -174,6 +186,7 @@ impl ResampleController {
         // already interpolates, so leave those to the GPU. Nearest resampling
         // is still worth it: it is what makes pixel art crisp past 100%.
         if width > image_width && height > image_height && smooth {
+            self.cancel_pending_task();
             self.set_resampled(None, cx);
             self.clear_animation_resamples(cx);
             self.target = None;
@@ -186,6 +199,7 @@ impl ResampleController {
             // Animations pre-resample current + lookahead in the background.
             // There is no single prescaled still texture to wait for; the
             // current frame paints full-resolution until its resample lands.
+            self.cancel_pending_task();
             self.awaiting_first = false;
             self.set_resampled(None, cx);
             self.prefetch_animation_resamples(document, playback, cx);
@@ -198,6 +212,7 @@ impl ResampleController {
             smooth,
         };
         if self.resampled.as_ref().map(|(cached, _)| *cached) == Some(key) {
+            self.cancel_pending_task();
             return;
         }
         // Built from the document's own pixels, always.
@@ -205,6 +220,7 @@ impl ResampleController {
             .and_then(|document| document.first_render())
             .map(|frame| gpu(&frame))
         else {
+            self.cancel_pending_task();
             return;
         };
         let resample = if smooth {
@@ -602,6 +618,15 @@ mod tests {
         assert!(resample.animation.is_empty());
         assert_eq!(resample.generation, 0);
         assert!(!resample.awaiting_first);
+    }
+
+    #[test]
+    fn cancelling_a_pending_resample_invalidates_its_generation() {
+        let mut resample = ResampleController::default();
+        resample.generation = 3;
+        resample.cancel_pending_task();
+        assert_eq!(resample.generation, 4);
+        assert!(resample.task.is_none());
     }
 
     #[test]
