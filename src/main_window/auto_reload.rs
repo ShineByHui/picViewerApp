@@ -138,6 +138,7 @@ struct AnchoredFile {
 
 enum Message {
     SetFile(Option<AnchoredFile>),
+    SetFileFromDisk(Option<PathBuf>),
     SetDir(Option<PathBuf>),
     SetVisible(bool),
     Notify(notify::Result<notify::Event>),
@@ -201,6 +202,12 @@ impl AutoReloadState {
 
     pub(super) fn clear_file(&mut self) {
         self.send(Message::SetFile(None));
+    }
+
+    /// Anchor a file that could not be loaded, sampling its stamp on the
+    /// watcher thread so the UI thread never stats a slow volume.
+    pub(super) fn set_file_path_from_disk(&mut self, path: &Path) {
+        self.send(Message::SetFileFromDisk(Some(path.to_path_buf())));
     }
 
     pub(super) fn set_dir(&mut self, dir: Option<PathBuf>) {
@@ -349,6 +356,17 @@ fn watcher_thread(
                     state.file_path = None;
                 }
             },
+            Message::SetFileFromDisk(path) => match path {
+                Some(path) => {
+                    let stamp = FileStamp::read(&path);
+                    state.file.anchor_optional(&path, stamp);
+                    state.file_path = Some(path);
+                }
+                None => {
+                    state.file.forget();
+                    state.file_path = None;
+                }
+            },
             Message::SetDir(dir) => {
                 if state.dir_path != dir {
                     if let (Some(watcher), Some(old)) =
@@ -392,9 +410,17 @@ impl MainWindow {
     pub(super) fn handle_auto_reload_action(&mut self, action: Action, cx: &mut Context<Self>) {
         match action {
             Action::ReloadFile(path) => {
-                if !self.session.is_loading() && self.session.file_path() == Some(path.as_path()) {
-                    self.auto_reload_file(&path, cx);
+                if self.session.file_path() != Some(path.as_path()) {
+                    return;
                 }
+                if self.session.is_loading() {
+                    // The watcher already advanced its baseline; replay the
+                    // reload once the in-flight load finishes instead of
+                    // leaving the viewer on stale content.
+                    self.session.pending_auto_reload = Some(path);
+                    return;
+                }
+                self.auto_reload_file(&path, cx);
             }
             Action::RescanFolder(dir) => {
                 let current_dir = self
@@ -411,6 +437,17 @@ impl MainWindow {
                     self.request_folder_scan(&probe, true, cx);
                 }
             }
+        }
+    }
+
+    /// Run an auto-reload that arrived during the previous load, now that the
+    /// new document is installed (or the load failed).
+    pub(super) fn drain_pending_auto_reload(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.session.pending_auto_reload.take() else {
+            return;
+        };
+        if self.session.file_path() == Some(path.as_path()) && !self.session.is_loading() {
+            self.auto_reload_file(&path, cx);
         }
     }
 }

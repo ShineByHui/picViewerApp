@@ -508,6 +508,46 @@ async fn rotation_during_prescale_is_queued_for_the_new_document(cx: &mut TestAp
 }
 
 #[gpui::test]
+async fn auto_reload_during_a_load_is_replayed_after_commit(cx: &mut TestAppContext) {
+    let dir = temp_dir("reload-queued");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(8, 6, Rgba([30u8, 60, 90, 255]))
+        .save(&path)
+        .unwrap();
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, path.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.update(|cx| view.update(cx, |main, _| main.enter_preparing_for_test()));
+    view.update(cx, |main, cx| {
+        main.deliver_auto_reload_for_test(path.clone(), cx)
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).pending_auto_reload_for_test()),
+        Some(path.clone()),
+        "a reload event arriving during a load must be queued"
+    );
+
+    view.update(cx, |main, cx| {
+        main.finish_preparing_for_test(cx);
+        main.drain_pending_auto_reload_for_test(cx);
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).pending_auto_reload_for_test()),
+        None,
+        "the queued reload should be consumed once the load is idle"
+    );
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     let dir = temp_dir("next");
     let a = dir.join("a.png");

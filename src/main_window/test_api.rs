@@ -226,4 +226,24 @@ impl MainWindow {
             self.start_transform_task(cx);
         }
     }
+
+    /// Test-only: deliver a watcher action without the OS watcher thread.
+    #[doc(hidden)]
+    pub fn deliver_auto_reload_for_test(
+        &mut self,
+        path: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_auto_reload_action(super::auto_reload::Action::ReloadFile(path), cx);
+    }
+
+    #[doc(hidden)]
+    pub fn pending_auto_reload_for_test(&self) -> Option<std::path::PathBuf> {
+        self.session.pending_auto_reload.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn drain_pending_auto_reload_for_test(&mut self, cx: &mut Context<Self>) {
+        self.drain_pending_auto_reload(cx);
+    }
 }

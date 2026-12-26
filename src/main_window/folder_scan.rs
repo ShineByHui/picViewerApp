@@ -33,6 +33,11 @@ impl MainWindow {
         let same_key = self.session.folder_scan.key.as_ref() == Some(&key);
 
         if same_key && self.session.folder_scan.is_scanning() {
+            if rescan {
+                // The watcher has already advanced its stamp; replay the
+                // rescan after this walk finishes instead of dropping it.
+                self.session.folder_scan.pending_rescan = Some(path.to_path_buf());
+            }
             return;
         }
         if same_key && !rescan && self.session.folder.is_some() {
@@ -40,6 +45,7 @@ impl MainWindow {
         }
 
         // A new scan supersedes the previous one; let it stop early.
+        self.session.folder_scan.pending_rescan = None;
         self.session.folder_scan.cancel();
 
         // Opening another file in the same directory should not re-walk a large
@@ -216,6 +222,9 @@ impl MainWindow {
                 this.publish_menu_state(cx);
                 this.schedule_preload(cx);
                 cx.notify();
+                if let Some(path) = this.session.folder_scan.pending_rescan.take() {
+                    this.request_folder_scan(&path, true, cx);
+                }
             })
             .ok();
         })
@@ -230,6 +239,7 @@ impl MainWindow {
             return;
         }
         crate::log_debug!("folder scan cancelled");
+        self.session.folder_scan.pending_rescan = None;
         self.session.folder_scan.cancel();
         self.publish_menu_state(cx);
         cx.notify();

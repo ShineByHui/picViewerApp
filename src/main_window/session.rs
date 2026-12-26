@@ -62,6 +62,8 @@ pub(super) struct FolderScanState {
     pub(super) generation: u64,
     /// Set by Reload so the next scan ignores the directory-mtime fast path.
     pub(super) force: bool,
+    /// A rescan requested while one was already running; replayed on finish.
+    pub(super) pending_rescan: Option<PathBuf>,
     /// Directory whose read failed, so the error dialog is shown once.
     pub(super) read_error_dir: Option<PathBuf>,
     phase: FolderScanPhase,
@@ -175,6 +177,8 @@ pub(super) struct DocumentSession {
     /// Rotate/mirror/flip requests waiting for the background transform task.
     pub(super) pending_transforms: VecDeque<ImageTransform>,
     pub(super) transform_task: Option<Task<()>>,
+    /// Auto-reload event that arrived while a load was already in flight.
+    pub(super) pending_auto_reload: Option<PathBuf>,
     pub(super) record_recents: bool,
     pub(super) deleted_files: Vec<DeletedFile>,
     /// Pending `Preferences` write. Recents and window geometry share one
@@ -221,6 +225,7 @@ impl Default for DocumentSession {
             document_generation: 0,
             pending_transforms: VecDeque::new(),
             transform_task: None,
+            pending_auto_reload: None,
             record_recents: true,
             deleted_files: Vec::new(),
             persist: PersistDebounce::default(),

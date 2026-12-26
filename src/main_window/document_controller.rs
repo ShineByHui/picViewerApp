@@ -689,6 +689,7 @@ impl MainWindow {
         if !self.session.pending_transforms.is_empty() {
             self.start_transform_task(cx);
         }
+        self.drain_pending_auto_reload(cx);
         cx.notify();
     }
 
@@ -727,6 +728,19 @@ impl MainWindow {
         crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();
         self.session.finish_load();
+        self.session.pending_auto_reload = None;
+        // A failed file still needs watching: once the writer finishes or the
+        // user replaces it, the same auto-reload path should retry the load.
+        if let Some(path) = self.session.file_path_owned() {
+            self.auto_reload.set_file_path_from_disk(&path);
+            let watch_dir = self
+                .session
+                .folder
+                .as_ref()
+                .map(|folder| folder.dir.clone())
+                .or_else(|| path.parent().map(Path::to_path_buf));
+            self.auto_reload.set_dir(watch_dir);
+        }
         // Nothing will paint the new document, so drop a resize still in
         // flight for it instead of letting it land after the error screen.
         self.teardown_displayed_document(cx);
