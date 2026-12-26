@@ -116,6 +116,43 @@ impl RectF {
             h,
         }
     }
+
+    /// Clamp into the image while preserving a locked aspect ratio. Width and
+    /// height are scaled together instead of being clipped independently.
+    pub(super) fn clamped_with_ratio(
+        self,
+        image_width: f32,
+        image_height: f32,
+        ratio: Option<f32>,
+    ) -> Self {
+        let Some(ratio) = ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0) else {
+            return self.clamped(image_width, image_height);
+        };
+        let max_w = image_width.max(1.0);
+        let max_h = image_height.max(1.0);
+        let mut w = self.w.max(1.0);
+        let mut h = w / ratio;
+        let fit = (max_w / w).min(max_h / h);
+        if fit < 1.0 {
+            w *= fit;
+            h *= fit;
+        }
+        let min_w = MIN_CROP_PX.min(max_w);
+        let min_h = MIN_CROP_PX.min(max_h);
+        if w < min_w || h < min_h {
+            let grow = (min_w / w).max(min_h / h);
+            let cap = (max_w / w).min(max_h / h);
+            let grow = grow.min(cap);
+            w *= grow;
+            h *= grow;
+        }
+        Self {
+            x: self.x.clamp(0.0, (max_w - w).max(0.0)),
+            y: self.y.clamp(0.0, (max_h - h).max(0.0)),
+            w,
+            h,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,7 +469,7 @@ impl CropSelection {
             }
             _ => resize_rect(drag, x, y),
         };
-        self.rect = rect.clamped(image_width, image_height);
+        self.rect = rect.clamped_with_ratio(image_width, image_height, drag.ratio);
     }
 
     pub(super) fn pointer_up(&mut self) {

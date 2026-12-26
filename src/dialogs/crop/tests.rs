@@ -257,6 +257,20 @@ fn dragging_a_corner_resizes_and_clamps() {
 }
 
 #[test]
+fn dragging_a_side_handle_at_the_edge_keeps_the_locked_ratio() {
+    let mut selection = CropSelection::default();
+    selection.start(1000, 500);
+    selection.set_ratio(CropRatio::OneOne, 1000.0, 500.0, 800.0, 400.0);
+    let (_, cy) = selection.rect.center();
+    selection.pointer_down(selection.rect.x, cy, 1.0, 1000.0, 500.0, Some(1.0));
+    selection.pointer_move(0.0, cy, 1000.0, 500.0);
+
+    assert!((selection.rect.w / selection.rect.h - 1.0).abs() < 0.01);
+    assert!(selection.rect.x >= 0.0 && selection.rect.right() <= 1000.0 + 0.01);
+    assert!(selection.rect.y >= 0.0 && selection.rect.bottom() <= 500.0 + 0.01);
+}
+
+#[test]
 fn clicking_empty_space_keeps_the_previous_selection() {
     let mut selection = CropSelection::default();
     selection.start(1000, 500);
