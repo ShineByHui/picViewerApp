@@ -184,6 +184,9 @@ impl ResampleController {
         self.clear_animation_resamples(cx);
         if frame_count > 1 {
             // Animations pre-resample current + lookahead in the background.
+            // There is no single prescaled still texture to wait for; the
+            // current frame paints full-resolution until its resample lands.
+            self.awaiting_first = false;
             self.set_resampled(None, cx);
             self.prefetch_animation_resamples(document, playback, cx);
             return;

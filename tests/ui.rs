@@ -15,7 +15,7 @@ use gpui_kit::{
     AppContext, Bounds, Entity, Point, WindowBounds, WindowHandle, WindowOptions, base::Root, px,
     size,
 };
-use image::{ImageBuffer, Rgba};
+use image::{Delay, Frame, ImageBuffer, Rgba, codecs::gif::GifEncoder};
 use picviewer::{main_window::MainWindow, ui::menu::MenuEntry};
 
 fn flatten_menu(entries: &[MenuEntry], out: &mut Vec<(String, bool)>) {
@@ -143,6 +143,25 @@ fn write_jpeg(path: &PathBuf, width: u32, height: u32) {
         .unwrap();
 }
 
+fn write_gif(path: &PathBuf, width: u32, height: u32) {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut bytes);
+        let frame = |color| {
+            Frame::from_parts(
+                ImageBuffer::from_pixel(width, height, Rgba(color)),
+                0,
+                0,
+                Delay::from_numer_denom_ms(100, 1),
+            )
+        };
+        encoder
+            .encode_frames(vec![frame([255, 0, 0, 255]), frame([0, 0, 255, 255])])
+            .unwrap();
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
 struct ProxyBudgetOverride;
 
 impl ProxyBudgetOverride {
@@ -264,6 +283,35 @@ async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
         "upgrade texture height {height}"
     );
     assert!(!cx.update(|cx| view.read(cx).awaiting_first_texture()));
+}
+
+#[gpui::test]
+async fn a_downscaled_animation_does_not_stay_on_the_loading_screen(cx: &mut TestAppContext) {
+    let dir = temp_dir("anim-loading");
+    // Larger than the 900x700 test window, so the fitted animation needs a
+    // display-sized resample (the path that used to leave `awaiting_first` set).
+    let path = dir.join("big.gif");
+    write_gif(&path, 1200, 900);
+
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, path).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+
+    assert!(
+        !cx.update(|cx| view.read(cx).awaiting_first_texture()),
+        "an animation with its own frame resampling must leave the loading state"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[gpui::test]
