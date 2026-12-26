@@ -17,12 +17,17 @@ impl MainWindow {
         } else {
             0
         };
+        let rotation = self.session.rotation;
         crate::windows::open_export_window(
             cx,
             document,
             self.session.file_path_owned(),
             frame,
-            self.session.rotation,
+            rotation,
+            crate::windows::SourceReplay {
+                rotation,
+                crop: None,
+            },
             None,
             None,
         );

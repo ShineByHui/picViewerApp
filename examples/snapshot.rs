@@ -294,7 +294,16 @@ fn main() {
         export_handle,
         export_view,
         move |this: &mut ExportDialog, _window: &mut Window, cx: &mut Context<ExportDialog>| {
-            this.reset(document, Some(export_source.clone()), 0, 0, None, None, cx);
+            this.reset(
+                document,
+                Some(export_source.clone()),
+                0,
+                0,
+                picviewer::windows::SourceReplay::default(),
+                None,
+                None,
+                cx,
+            );
         },
     );
     save(&mut cx, export_handle, "export.png", (400., 260.));

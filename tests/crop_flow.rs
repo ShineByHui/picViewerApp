@@ -662,6 +662,93 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Save As from the crop review must export the cropped region, including on
+/// the source-space re-decode path that keeps a wide-gamut profile intact.
+/// Regression: it used to re-decode the original file without replaying the
+/// rotation or the selection rectangle, writing the whole original image.
+#[gpui::test]
+async fn crop_save_as_exports_the_cropped_source_space_pixels(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("save-as-crop");
+    let path = dir.join("photo.png");
+    let icc = linear_icc();
+    let source = ImageBuffer::from_pixel(800, 600, Rgba([128u8, 128, 128, 255]));
+    let bytes = picviewer::exporter::encode_rgba(
+        &source,
+        picviewer::exporter::ExportOptions {
+            format: image::ImageFormat::Png,
+            icc: Some(icc.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("tagged PNG should encode");
+    std::fs::write(&path, &bytes).unwrap();
+    let _serial = init_app(cx, &dir);
+
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    cx.update(|cx| picviewer::windows::remember_dialog_directory(cx, &out_dir));
+    let target = out_dir.join("photo-cropped.png");
+
+    let (handle, view) = open_window(cx, path, (900., 700.)).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    // Rotation must be replayed on the clean source decode as well: the
+    // rotated 800x600 document displays as 600x800 and the default crop is
+    // 80% of that (480x640).
+    cx.dispatch_action(handle.into(), picviewer::actions::RotateRight);
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 90);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).image_size_for_test()),
+        (600, 800)
+    );
+
+    let (crop_handle, crop_view) = open_crop(cx, handle, &view);
+    draw(cx, crop_handle);
+    cx.update(|cx| crop_view.update(cx, |this, cx| this.preview_review(cx)));
+    cx.dispatch_action(crop_handle, picviewer::actions::SaveImageAs);
+    cx.run_until_parked();
+
+    let (export_handle, export_view) = cx.update(|cx| {
+        let state = cx.global::<AppState>();
+        (
+            state
+                .ui
+                .dialogs
+                .export
+                .window
+                .expect("Save Image As should open the export dialog"),
+            state
+                .ui
+                .dialogs
+                .export
+                .view
+                .clone()
+                .expect("the export view should be cached"),
+        )
+    });
+    draw(cx, export_handle);
+    cx.update_window(export_handle, |_, window, cx| {
+        export_view.update(cx, |dialog, cx| dialog.export_for_test(window, cx));
+    })
+    .unwrap();
+
+    wait_until(cx, |_| target.exists());
+    assert_eq!(
+        image::image_dimensions(&target).unwrap(),
+        (480, 640),
+        "Save As must write the selected crop, not the uncropped original"
+    );
+    assert_eq!(
+        picviewer::image_document::embedded_profile(&target),
+        Some(icc),
+        "the source profile should still travel with the cropped file"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[gpui::test]
 async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
     let _serial = serial();
@@ -678,7 +765,16 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
 
     let document = picviewer::image_document::ImageDocument::load(&path).unwrap();
     cx.update(|cx| {
-        picviewer::windows::open_export_window(cx, document, Some(path.clone()), 0, 0, None, None)
+        picviewer::windows::open_export_window(
+            cx,
+            document,
+            Some(path.clone()),
+            0,
+            0,
+            picviewer::windows::SourceReplay::default(),
+            None,
+            None,
+        )
     });
     cx.run_until_parked();
     let export_handle = cx.update(|cx| {
@@ -755,6 +851,7 @@ async fn export_keeps_the_source_colour_space(cx: &mut TestAppContext) {
                 ..Default::default()
             },
             0,
+            picviewer::windows::SourceReplay::default(),
             Some(path.clone()),
             None,
         );
@@ -811,6 +908,7 @@ async fn export_tags_an_untagged_file_as_srgb(cx: &mut TestAppContext) {
                 ..Default::default()
             },
             0,
+            picviewer::windows::SourceReplay::default(),
             Some(path.clone()),
             None,
         );

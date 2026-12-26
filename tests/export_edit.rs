@@ -31,6 +31,7 @@ async fn typed_scale_replaces_the_default_before_export(cx: &mut TestAppContext)
             Some(image_path.clone()),
             0,
             0,
+            picviewer::windows::SourceReplay::default(),
             None,
             None,
         );

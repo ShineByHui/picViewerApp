@@ -19,6 +19,8 @@ pub struct ExportDialog {
     document: Option<ImageDocument>,
     frame: usize,
     rotation: u16,
+    /// Replay for the source-space re-decode (viewer rotation + crop).
+    source_replay: crate::windows::SourceReplay,
     format_index: usize,
     quality: i32,
     scale: i32,
@@ -121,6 +123,7 @@ impl ExportDialog {
             document: None,
             frame: 0,
             rotation: 0,
+            source_replay: crate::windows::SourceReplay::default(),
             format_index: 0,
             quality: remembered_quality(cx),
             scale: 100,
@@ -144,6 +147,7 @@ impl ExportDialog {
         source: Option<PathBuf>,
         frame: usize,
         rotation: u16,
+        source_replay: crate::windows::SourceReplay,
         name_suffix: Option<&str>,
         after_export: Option<crate::windows::ExportCompletion>,
         cx: &mut Context<Self>,
@@ -163,6 +167,7 @@ impl ExportDialog {
         self.document = Some(document);
         self.frame = frame;
         self.rotation = rotation;
+        self.source_replay = source_replay;
         self.after_export = after_export;
         self.preparing = false;
         self.format_index = preferred_format_index(source.as_ref());
@@ -411,6 +416,7 @@ impl ExportDialog {
         let target = self.target_path(format);
         let frame = self.frame;
         let rotation = self.rotation;
+        let source_replay = self.source_replay;
         let source = self.source.clone();
         let after_export = self.after_export.take();
         crate::windows::remember_dialog_directory(cx, &target);
@@ -446,6 +452,7 @@ impl ExportDialog {
                             target,
                             options,
                             rotation,
+                            source_replay,
                             source,
                             after_export,
                         );
@@ -458,6 +465,7 @@ impl ExportDialog {
                         target,
                         options,
                         rotation,
+                        source_replay,
                         source,
                         after_export,
                     );

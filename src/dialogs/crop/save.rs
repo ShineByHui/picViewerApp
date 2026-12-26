@@ -62,6 +62,12 @@ impl CropWindow {
         let source = self.base_document.origin.file_path().map(PathBuf::from);
         let main = self.main.clone();
         let handle = window.window_handle();
+        // Focused Save As exports the cropped document; a source-space re-decode
+        // must replay the same rotation and selection rectangle.
+        let source_replay = crate::windows::SourceReplay {
+            rotation: self.rotation,
+            crop: self.applied_area,
+        };
         // Keep the review on screen until the export actually succeeds; a
         // cancelled or failed dialog leaves the user right where they were.
         crate::windows::open_export_window(
@@ -70,6 +76,7 @@ impl CropWindow {
             source,
             0,
             0,
+            source_replay,
             Some("-cropped"),
             Some(Box::new(
                 move |cx: &mut gpui_kit::App, saved: &std::path::Path| {

@@ -159,12 +159,14 @@ pub fn open_options_window(cx: &mut App) {
 ///
 /// `after_export` runs once the file is on disk, letting the crop window adopt
 /// the cropped document only after a successful save.
+#[allow(clippy::too_many_arguments)]
 pub fn open_export_window(
     cx: &mut App,
     document: crate::image_document::ImageDocument,
     source: Option<PathBuf>,
     frame: usize,
     rotation: u16,
+    source_replay: crate::windows::SourceReplay,
     name_suffix: Option<&'static str>,
     after_export: Option<crate::windows::ExportCompletion>,
 ) {
@@ -181,6 +183,7 @@ pub fn open_export_window(
                 source,
                 frame,
                 rotation,
+                source_replay,
                 name_suffix,
                 after_export,
                 cx,
@@ -207,6 +210,7 @@ pub fn open_export_window(
                     source,
                     frame,
                     rotation,
+                    source_replay,
                     name_suffix,
                     after_export,
                     cx,
