@@ -368,6 +368,59 @@ async fn corrupt_thumbnail_is_not_retried_every_frame(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn manual_navigation_reuses_the_preloaded_neighbour(cx: &mut TestAppContext) {
+    use picviewer::app_state::AppState;
+
+    let dir = temp_dir("preload-nav");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 0, 255, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, a.clone()).await;
+    cx.update(|cx| {
+        let state = cx.global_mut::<AppState>();
+        state.windows.main_windows.push(view.clone());
+        state
+            .windows
+            .window_entities
+            .insert(handle.window_id(), view.entity_id());
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_ready() && view.read(cx).folder_ready())
+    });
+    // Wait for the adjacent preload to decode b into the cache.
+    wait_until(cx, |cx| {
+        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&b) >= 1)
+    });
+    for _ in 0..10 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&b));
+
+    cx.simulate_keystrokes(handle.into(), "right");
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_path_ref().map(PathBuf::from) == Some(b.clone())
+                && view.read(cx).image_ready()
+        })
+    });
+    assert_eq!(
+        cx.update(|cx| cx.global::<AppState>().decode_completions_for_test(&b)),
+        before,
+        "stepping to a preloaded neighbour must reuse the cache instead of decoding it again"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     let dir = temp_dir("next");
     let a = dir.join("a.png");

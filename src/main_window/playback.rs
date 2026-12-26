@@ -178,6 +178,9 @@ impl MainWindow {
     }
 
     pub(super) fn stop_slideshow(&mut self, cx: &mut Context<Self>) {
+        if !self.playback.active {
+            return;
+        }
         self.playback.active = false;
         self.playback.task = None;
         // Slideshow steps are not recorded one by one (that rewrote settings
