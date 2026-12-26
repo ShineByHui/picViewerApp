@@ -132,6 +132,30 @@ pub fn rename(from: &Path, to: &Path) -> Result<(), FileOpError> {
         .map_err(|error| FileOpError::from(format!("could not rename file: {error}")))
 }
 
+/// Pick the newest Trash item for `original_path`.
+///
+/// Windows and Freedesktop Trash allow duplicate original paths ("twins");
+/// restore_all refuses to act when several match, so undo restores the most
+/// recently deleted copy instead.
+#[cfg(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+))]
+pub(super) fn newest_matching_trash_item(
+    items: Vec<trash::TrashItem>,
+    original_path: &Path,
+) -> Option<trash::TrashItem> {
+    items
+        .into_iter()
+        .filter(|item| item.original_path() == original_path)
+        .max_by_key(|item| item.time_deleted)
+}
+
 /// Shared Trash restoration: rename first, copy across filesystems as a
 /// fallback.
 pub fn restore_from_trash(trash_path: &Path, original_path: &Path) -> Result<(), FileOpError> {

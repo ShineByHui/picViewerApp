@@ -129,15 +129,11 @@ impl FileManager for WindowsPlatform {
     ) -> Result<(), FileOpError> {
         let items = trash::os_limited::list()
             .map_err(|error| format!("could not list the Recycle Bin: {error}"))?;
-        let matching: Vec<trash::TrashItem> = items
-            .into_iter()
-            .filter(|item| item.original_path() == original_path)
-            .collect();
-        if matching.is_empty() {
+        let Some(item) = super::common::newest_matching_trash_item(items, original_path) else {
             // Fall back to a plain move in case the item was restored elsewhere.
             return super::common::restore_from_trash(trash_path, original_path);
-        }
-        trash::os_limited::restore_all(matching).map_err(|error| {
+        };
+        trash::os_limited::restore_all(vec![item]).map_err(|error| {
             FileOpError::from(format!(
                 "could not restore file from the Recycle Bin: {error}"
             ))

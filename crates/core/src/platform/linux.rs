@@ -33,14 +33,10 @@ impl FileManager for LinuxPlatform {
     ) -> Result<(), FileOpError> {
         let items = trash::os_limited::list()
             .map_err(|error| format!("could not list the Trash: {error}"))?;
-        let matching: Vec<trash::TrashItem> = items
-            .into_iter()
-            .filter(|item| item.original_path() == original_path)
-            .collect();
-        if matching.is_empty() {
+        let Some(item) = super::common::newest_matching_trash_item(items, original_path) else {
             return super::common::restore_from_trash(trash_path, original_path);
-        }
-        trash::os_limited::restore_all(matching).map_err(|error| {
+        };
+        trash::os_limited::restore_all(vec![item]).map_err(|error| {
             FileOpError::from(format!("could not restore file from Trash: {error}"))
         })
     }
@@ -682,6 +678,39 @@ mod tests {
         assert!(
             payload.is_empty() && infos.is_empty(),
             "restore must clear both Trash folders"
+        );
+    }
+
+    #[test]
+    fn restore_picks_the_newest_duplicate_in_the_trash() {
+        let _lock = XDG_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let temp = TempTree::new("trash-twins");
+        let data_home = temp.join("data");
+        let work = temp.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let _env = EnvGuard::set("XDG_DATA_HOME", &data_home);
+
+        let photo = work.join("photo.png");
+        let platform = LinuxPlatform;
+        std::fs::write(&photo, b"older copy").unwrap();
+        platform.move_to_trash(&photo).unwrap();
+        std::fs::write(&photo, b"newer copy").unwrap();
+        platform.move_to_trash(&photo).unwrap();
+
+        platform
+            .restore_from_trash(&photo, &photo)
+            .expect("twins must not block restoring the newest copy");
+        assert_eq!(std::fs::read(&photo).unwrap(), b"newer copy");
+        let remaining: Vec<_> = std::fs::read_dir(data_home.join("Trash").join("files"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(
+            remaining.len(),
+            1,
+            "the older twin should stay in the Trash"
         );
     }
 }
