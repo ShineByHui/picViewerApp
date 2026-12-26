@@ -256,19 +256,7 @@ impl ResampleController {
             self.task = Some(cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.resample.generation != generation {
-                        return;
-                    }
-                    this.resample.task = None;
-                    this.resample.awaiting_first = false;
-                    if let Some(image) = result {
-                        this.resample.set_resampled(Some((key, image)), cx);
-                        // The display-sized texture is what `img()` paints from
-                        // now on; the document's full-resolution texture can leave
-                        // the sprite atlas until a zoom falls back to it.
-                        this.release_displayed_document_images(cx);
-                    }
-                    cx.notify();
+                    let _ = this.finish_still_resample(generation, key, result, cx);
                 });
             }));
             return;
@@ -300,19 +288,7 @@ impl ResampleController {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.resample.generation != generation {
-                    return;
-                }
-                this.resample.task = None;
-                this.resample.awaiting_first = false;
-                if let Some(image) = result {
-                    this.resample.set_resampled(Some((key, image)), cx);
-                    // The display-sized texture is what `img()` paints from
-                    // now on; the document's full-resolution texture can leave
-                    // the sprite atlas until a zoom falls back to it.
-                    this.release_displayed_document_images(cx);
-                }
-                cx.notify();
+                let _ = this.finish_still_resample(generation, key, result, cx);
             });
         }));
     }
@@ -598,6 +574,34 @@ impl ResampleController {
         // measurement from the previous one says nothing about the next.
         self.animation_resample_ms = None;
         release_images(images, cx);
+    }
+}
+
+impl MainWindow {
+    /// Install a finished still resample only when it still owns the current
+    /// generation. Early-return paths cancel the pending task by bumping the
+    /// generation, so a late completion cannot paint a stale texture.
+    pub(super) fn finish_still_resample(
+        &mut self,
+        generation: u64,
+        key: ResampleKey,
+        image: Option<Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.resample.generation != generation {
+            return false;
+        }
+        self.resample.task = None;
+        self.resample.awaiting_first = false;
+        if let Some(image) = image {
+            self.resample.set_resampled(Some((key, image)), cx);
+            // The display-sized texture is what `img()` paints from now on;
+            // the document's full-resolution texture can leave the sprite atlas
+            // until a zoom falls back to it.
+            self.release_displayed_document_images(cx);
+        }
+        cx.notify();
+        true
     }
 }
 

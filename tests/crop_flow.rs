@@ -994,3 +994,250 @@ async fn export_tags_an_untagged_file_as_srgb(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Per-pixel unique colours, so a dropped mirror/rotation cannot hide behind a
+/// solid source.
+fn gradient_source(width: u32, height: u32) -> image::RgbaImage {
+    image::ImageBuffer::from_fn(width, height, |x, y| {
+        let r = (x * 255 / (width - 1).max(1)) as u8;
+        let g = (y * 255 / (height - 1).max(1)) as u8;
+        let b = ((x + 2 * y) * 255 / (width + 2 * height).max(1)) as u8;
+        Rgba([r, g, b, 255])
+    })
+}
+
+fn write_tagged_png(path: &std::path::Path, source: &image::RgbaImage, icc: &[u8]) {
+    let bytes = picviewer::exporter::encode_rgba(
+        source,
+        picviewer::exporter::ExportOptions {
+            format: image::ImageFormat::Png,
+            icc: Some(icc.to_vec()),
+            ..Default::default()
+        },
+    )
+    .expect("tagged PNG should encode");
+    std::fs::write(path, &bytes).unwrap();
+}
+
+fn export_dialog(
+    cx: &mut TestAppContext,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<picviewer::dialogs::export::ExportDialog>,
+) {
+    cx.update(|cx| {
+        let state = cx.global::<AppState>();
+        (
+            state
+                .ui
+                .dialogs
+                .export
+                .window
+                .expect("the export dialog should open"),
+            state
+                .ui
+                .dialogs
+                .export
+                .view
+                .clone()
+                .expect("the export view should be cached"),
+        )
+    })
+}
+
+#[gpui::test]
+async fn crop_save_as_replays_mirror_orientation(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("save-as-mirror");
+    let path = dir.join("photo.png");
+    let icc = linear_icc();
+    let source = gradient_source(800, 600);
+    write_tagged_png(&path, &source, &icc);
+    let _serial = init_app(cx, &dir);
+
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    cx.update(|cx| picviewer::windows::remember_dialog_directory(cx, &out_dir));
+    let target = out_dir.join("photo-cropped.png");
+
+    let (handle, view) = open_window(cx, path, (900., 700.)).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::Mirror);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test().1)
+    });
+
+    let (crop_handle, crop_view) = open_crop(cx, handle, &view);
+    draw(cx, crop_handle);
+    cx.update(|cx| crop_view.update(cx, |this, cx| this.preview_review(cx)));
+    cx.dispatch_action(crop_handle, picviewer::actions::SaveImageAs);
+    cx.run_until_parked();
+
+    let (export_handle, export_view) = export_dialog(cx);
+    draw(cx, export_handle);
+    cx.update_window(export_handle, |_, window, cx| {
+        export_view.update(cx, |dialog, cx| dialog.export_for_test(window, cx));
+    })
+    .unwrap();
+    wait_until(cx, |_| target.exists());
+
+    // The default crop is the centred 80% of the 800x600 mirrored document:
+    // (80, 60, 640, 480) in mirrored coordinates.
+    let output = image::open(&target).unwrap().to_rgba8();
+    assert_eq!((output.width(), output.height()), (640, 480));
+    for (x, y, pixel) in output.enumerate_pixels() {
+        let expected = source.get_pixel(799 - (x + 80), y + 60).0;
+        assert_eq!(
+            pixel.0, expected,
+            "pixel ({x},{y}) must come from the mirrored source crop"
+        );
+    }
+    assert_eq!(
+        picviewer::image_document::embedded_profile(&target),
+        Some(icc),
+        "the source profile should still travel with the cropped file"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn crop_overwrite_replays_mirror_orientation(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("overwrite-mirror");
+    let path = dir.join("tagged.png");
+    let icc = linear_icc();
+    let source = gradient_source(800, 600);
+    write_tagged_png(&path, &source, &icc);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.)).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::Mirror);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test().1)
+    });
+
+    let (crop_handle, crop_view) = open_crop(cx, handle, &view);
+    draw(cx, crop_handle);
+    cx.update(|cx| crop_view.update(cx, |this, cx| this.preview_review(cx)));
+    draw(cx, crop_handle);
+
+    cx.update_window(crop_handle, |_, window, cx| {
+        crop_view.update(cx, |this, cx| this.overwrite_for_test(window, cx));
+    })
+    .unwrap();
+
+    let (message_handle, message_view) = {
+        wait_until(cx, |cx| {
+            cx.update(|cx| {
+                let state = cx.global::<AppState>();
+                state.ui.dialogs.message.view.is_some() && state.ui.dialogs.message.window.is_some()
+            })
+        });
+        cx.update(|cx| {
+            let state = cx.global::<AppState>();
+            (
+                state
+                    .ui
+                    .dialogs
+                    .message
+                    .window
+                    .expect("the overwrite confirmation should open"),
+                state
+                    .ui
+                    .dialogs
+                    .message
+                    .view
+                    .clone()
+                    .expect("the message view should be cached"),
+            )
+        })
+    };
+    draw(cx, message_handle);
+    cx.update_window(message_handle, |_, window, cx| {
+        message_view.update(cx, |dialog, cx| dialog.confirm_for_test(window, cx));
+    })
+    .unwrap();
+
+    wait_until(cx, |_| {
+        image::image_dimensions(&path)
+            .map(|size| size == (640, 480))
+            .unwrap_or(false)
+    });
+
+    let written = std::fs::read(&path).unwrap();
+    let pixels = image::load_from_memory_with_format(&written, image::ImageFormat::Png)
+        .expect("the rewritten PNG should decode")
+        .to_rgba8();
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        let expected = source.get_pixel(799 - (x + 80), y + 60).0;
+        assert_eq!(
+            pixel.0, expected,
+            "pixel ({x},{y}) must come from the mirrored source crop"
+        );
+    }
+    assert_eq!(
+        picviewer::image_document::embedded_profile(&path),
+        Some(icc),
+        "the overwrite must keep the source ICC profile"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn mirrored_save_image_as_exports_the_mirrored_source_space(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("save-as-main-mirror");
+    let path = dir.join("photo.png");
+    let icc = linear_icc();
+    let source = gradient_source(64, 48);
+    write_tagged_png(&path, &source, &icc);
+    let _serial = init_app(cx, &dir);
+
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    cx.update(|cx| picviewer::windows::remember_dialog_directory(cx, &out_dir));
+    let target = out_dir.join("photo.png");
+
+    let (handle, view) = open_window(cx, path, (900., 700.)).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::Mirror);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test().1)
+    });
+
+    cx.dispatch_action(handle.into(), picviewer::actions::SaveImageAs);
+    cx.run_until_parked();
+    let (export_handle, export_view) = export_dialog(cx);
+    draw(cx, export_handle);
+    cx.update_window(export_handle, |_, window, cx| {
+        export_view.update(cx, |dialog, cx| dialog.export_for_test(window, cx));
+    })
+    .unwrap();
+    wait_until(cx, |_| target.exists());
+
+    let output = image::open(&target).unwrap().to_rgba8();
+    assert_eq!((output.width(), output.height()), (64, 48));
+    for (x, y, pixel) in output.enumerate_pixels() {
+        let expected = source.get_pixel(63 - x, y).0;
+        assert_eq!(
+            pixel.0, expected,
+            "pixel ({x},{y}) must be the mirrored source value"
+        );
+    }
+    assert_eq!(
+        picviewer::image_document::embedded_profile(&target),
+        Some(icc),
+        "the source profile should still travel with the exported file"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

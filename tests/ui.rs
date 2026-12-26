@@ -137,6 +137,20 @@ fn write_png(path: &PathBuf, color: [u8; 4]) {
         .unwrap();
 }
 
+/// A 2x2 image whose four pixels are distinct, so any mirror or rotation is
+/// visible in the top-left pixel alone.
+fn write_pattern_png(path: &PathBuf) {
+    let pixels = [
+        [200u8, 10, 10, 255],
+        [20, 200, 20, 255],
+        [10, 20, 200, 255],
+        [240, 240, 20, 255],
+    ];
+    ImageBuffer::from_fn(2, 2, |x, y| Rgba(pixels[(y * 2 + x) as usize]))
+        .save(path)
+        .unwrap();
+}
+
 fn write_jpeg(path: &PathBuf, width: u32, height: u32) {
     image::RgbImage::from_pixel(width, height, image::Rgb([20, 40, 60]))
         .save(path)
@@ -1368,6 +1382,432 @@ async fn native_and_context_menus_agree_on_shared_commands(cx: &mut TestAppConte
             "the context menu is missing {action}"
         );
     }
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn mirrored_proxy_upgrade_keeps_the_mirror(cx: &mut TestAppContext) {
+    let dir = temp_dir("proxy-mirror");
+    let path = dir.join("split.jpg");
+    image::RgbImage::from_fn(6000, 4200, |x, _| {
+        if x < 3000 {
+            image::Rgb([230, 20, 20])
+        } else {
+            image::Rgb([20, 20, 230])
+        }
+    })
+    .save(&path)
+    .unwrap();
+
+    let _serial = init_app(cx, &dir);
+    let _budget = ProxyBudgetOverride::set(4_000_000);
+    let (handle, view) = open_window(cx, path).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).folder_ready()));
+    assert!(cx.update(|cx| view.read(cx).is_proxy()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::Mirror);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test().1)
+    });
+    let mirrored = cx
+        .update(|cx| view.read(cx).first_pixel_for_test())
+        .expect("the proxy should have a displayable frame");
+    assert!(
+        mirrored[2] > mirrored[0] + 80,
+        "the mirrored proxy should start on the blue half, got {mirrored:?}"
+    );
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.zoom_for_test(1.0, window, cx));
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| !cx.update(|cx| view.read(cx).is_proxy()));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).orientation_for_test()),
+        (0, true)
+    );
+    let upgraded = cx
+        .update(|cx| view.read(cx).first_pixel_for_test())
+        .expect("the upgraded document should have a frame");
+    assert!(
+        upgraded[2] > upgraded[0] + 80,
+        "the full-resolution upgrade must replay the mirror, got {upgraded:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn same_file_reload_keeps_a_transform_applied_while_decoding(cx: &mut TestAppContext) {
+    let dir = temp_dir("reload-orientation");
+    let path = dir.join("photo.png");
+    write_pattern_png(&path);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, path.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.dispatch_action(handle.into(), picviewer::actions::RotateRight);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test() == (90, false))
+    });
+
+    let rotation = cx
+        .update(|cx| view.update(cx, |main, cx| main.begin_same_file_reload_for_test(cx)))
+        .expect("the current file should start a reload");
+    assert_eq!(rotation, 90);
+
+    // A mirror arrives while the reload is still decoding.
+    cx.dispatch_action(handle.into(), picviewer::actions::Mirror);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test() == (270, true))
+    });
+    let expected_pixel = cx.update(|cx| view.read(cx).first_pixel_for_test());
+
+    let decoded = picviewer::image_document::ImageDocument::load(&path)
+        .unwrap()
+        .rotated(rotation)
+        .unwrap();
+    view.update(cx, |main, cx| {
+        main.finish_load_for_test(decoded, rotation, cx)
+    });
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_ready() && view.read(cx).orientation_for_test() == (270, true)
+        })
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).first_pixel_for_test()),
+        expected_pixel,
+        "the reload must keep the mirror applied while it was decoding"
+    );
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 90);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn flip_and_mirror_reload_is_not_cached_under_the_rotation_key(cx: &mut TestAppContext) {
+    let dir = temp_dir("reload-cache-orientation");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_pattern_png(&a);
+    write_png(&b, [0, 0, 255, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_ready() && view.read(cx).folder_ready())
+    });
+    let raw_pixel = cx
+        .update(|cx| view.read(cx).first_pixel_for_test())
+        .expect("the image should have a pixel");
+
+    // Flip + Mirror leaves a plain 180° orientation while session.rotation
+    // stays 0; reloading must not cache that document under rotation 0.
+    cx.dispatch_action(handle.into(), picviewer::actions::Flip);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test() == (180, true))
+    });
+    cx.dispatch_action(handle.into(), picviewer::actions::Mirror);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).orientation_for_test() == (180, false))
+    });
+
+    let rotation = cx
+        .update(|cx| view.update(cx, |main, cx| main.begin_same_file_reload_for_test(cx)))
+        .expect("the current file should start a reload");
+    let decoded = picviewer::image_document::ImageDocument::load(&a)
+        .unwrap()
+        .rotated(rotation)
+        .unwrap();
+    view.update(cx, |main, cx| {
+        main.finish_load_for_test(decoded, rotation, cx)
+    });
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_ready() && view.read(cx).orientation_for_test() == (180, false)
+        })
+    });
+
+    cx.dispatch_action(handle.into(), picviewer::actions::NextFile);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_path_ref().map(PathBuf::from) == Some(b.clone())
+                && view.read(cx).image_ready()
+        })
+    });
+    cx.dispatch_action(handle.into(), picviewer::actions::PreviousFile);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_path_ref().map(PathBuf::from) == Some(a.clone())
+                && view.read(cx).image_ready()
+        })
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).orientation_for_test()),
+        (0, false),
+        "returning to the file resets the per-image mirror"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).first_pixel_for_test()),
+        Some(raw_pixel),
+        "returning to the file must not reuse a wrongly rotated cached copy"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn auto_reload_queued_during_a_load_runs_after_commit(cx: &mut TestAppContext) {
+    let dir = temp_dir("reload-auto-commit");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(8, 6, Rgba([220u8, 40, 40, 255]))
+        .save(&path)
+        .unwrap();
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, path.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let rotation = cx
+        .update(|cx| view.update(cx, |main, cx| main.begin_same_file_reload_for_test(cx)))
+        .expect("the current file should start a reload");
+    let old_decoded = picviewer::image_document::ImageDocument::load(&path)
+        .unwrap()
+        .rotated(rotation)
+        .unwrap();
+    view.update(cx, |main, cx| {
+        main.deliver_auto_reload_for_test(path.clone(), cx)
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).pending_auto_reload_for_test()),
+        Some(path.clone()),
+        "a reload event arriving during the load must be queued"
+    );
+
+    ImageBuffer::from_pixel(10, 7, Rgba([240u8, 220, 20, 255]))
+        .save(&path)
+        .unwrap();
+    view.update(cx, |main, cx| {
+        main.finish_load_for_test(old_decoded, rotation, cx)
+    });
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_ready() && view.read(cx).image_size_for_test() == (10, 7)
+        })
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).pending_auto_reload_for_test()),
+        None,
+        "the queued reload should be consumed by the commit"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn failed_same_file_load_replays_the_queued_auto_reload(cx: &mut TestAppContext) {
+    let dir = temp_dir("reload-fail-queued");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(8, 6, Rgba([220u8, 40, 40, 255]))
+        .save(&path)
+        .unwrap();
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, path.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.update(|cx| {
+        view.update(cx, |main, cx| {
+            main.begin_same_file_reload_for_test(cx);
+        })
+    });
+    view.update(cx, |main, cx| {
+        main.deliver_auto_reload_for_test(path.clone(), cx)
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).pending_auto_reload_for_test()),
+        Some(path.clone())
+    );
+
+    ImageBuffer::from_pixel(10, 7, Rgba([30u8, 200, 120, 255]))
+        .save(&path)
+        .unwrap();
+    view.update(cx, |main, cx| main.fail_pending_load_for_test(cx));
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            !view.read(cx).image_failed_for_test()
+                && view.read(cx).image_ready()
+                && view.read(cx).image_size_for_test() == (10, 7)
+        })
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).pending_auto_reload_for_test()),
+        None
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn failed_new_file_load_adopts_the_path_for_later_auto_reload(cx: &mut TestAppContext) {
+    let dir = temp_dir("reload-fail-new");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [220, 40, 40, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    view.update(cx, |main, cx| {
+        main.begin_open_for_test(b.clone(), cx);
+        main.fail_pending_load_for_test(cx);
+    });
+    assert!(cx.update(|cx| view.read(cx).image_failed_for_test()));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from)),
+        Some(b.clone()),
+        "a failed load must leave the window pointing at the failed file"
+    );
+
+    ImageBuffer::from_pixel(10, 7, Rgba([20u8, 200, 230, 255]))
+        .save(&b)
+        .unwrap();
+    view.update(cx, |main, cx| {
+        main.deliver_auto_reload_for_test(b.clone(), cx)
+    });
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            !view.read(cx).image_failed_for_test()
+                && view.read(cx).image_ready()
+                && view.read(cx).image_size_for_test() == (10, 7)
+        })
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn folder_rescan_requested_during_a_scan_is_replayed(cx: &mut TestAppContext) {
+    let dir = temp_dir("folder-rescan");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_ready() && view.read(cx).folder_ready())
+    });
+    let before = cx.update(|cx| view.read(cx).folder_scan_generation_for_test());
+    let probe = dir.join(".picviewer-auto-reload-probe");
+
+    view.update(cx, |main, cx| {
+        main.request_folder_scan_for_test(&probe, true, cx);
+        main.request_folder_scan_for_test(&probe, true, cx);
+    });
+    assert!(
+        cx.update(|cx| view.read(cx).pending_folder_rescan_for_test()),
+        "a rescan requested while a scan runs must be queued"
+    );
+
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).folder_ready() && !view.read(cx).pending_folder_rescan_for_test()
+        })
+    });
+    let after = cx.update(|cx| view.read(cx).folder_scan_generation_for_test());
+    assert!(
+        after >= before + 4,
+        "the queued rescan should run as a second scan (before={before}, after={after})"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn cancelled_resample_ignores_a_late_completion(cx: &mut TestAppContext) {
+    let dir = temp_dir("resample-cancel");
+    let path = dir.join("big.png");
+    ImageBuffer::from_pixel(1600, 1200, Rgba([50u8, 100, 150, 255]))
+        .save(&path)
+        .unwrap();
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, path).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    let stale_generation = cx.update(|cx| view.read(cx).resample_generation_for_test());
+
+    // At 1:1 the image needs no scaling; the early-return path cancels any
+    // in-flight resample and clears the cached display texture.
+    cx.update(|cx| view.update(cx, |main, cx| main.request_resample_for_test(1.0, 1.0, cx)));
+    let current_generation = cx.update(|cx| view.read(cx).resample_generation_for_test());
+    assert!(
+        current_generation > stale_generation,
+        "the early-return path must invalidate the in-flight generation"
+    );
+    assert!(cx.update(|cx| view.read(cx).display_texture_size().is_none()));
+
+    let stale_installed = cx.update(|cx| {
+        view.update(cx, |main, cx| {
+            main.deliver_still_resample_for_test(stale_generation, 100, 100, cx)
+        })
+    });
+    assert!(
+        !stale_installed,
+        "a completion from the cancelled generation must be ignored"
+    );
+    assert!(
+        cx.update(|cx| view.read(cx).display_texture_size().is_none()),
+        "the stale texture must not be installed"
+    );
+
+    let current_installed = cx.update(|cx| {
+        view.update(cx, |main, cx| {
+            main.deliver_still_resample_for_test(current_generation, 100, 100, cx)
+        })
+    });
+    assert!(current_installed);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).display_texture_size()),
+        Some((100, 100))
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }

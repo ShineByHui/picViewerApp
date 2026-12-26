@@ -42,7 +42,7 @@ impl MainWindow {
         self.finish_load(path, token, rotation, result, cx);
     }
 
-    fn prepare_open(
+    pub(super) fn prepare_open(
         &mut self,
         path: PathBuf,
         rescan_folder: bool,
@@ -325,7 +325,7 @@ impl MainWindow {
         }));
     }
 
-    fn finish_load(
+    pub(super) fn finish_load(
         &mut self,
         path: PathBuf,
         token: u64,

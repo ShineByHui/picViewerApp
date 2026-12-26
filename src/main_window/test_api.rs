@@ -246,4 +246,140 @@ impl MainWindow {
     pub fn drain_pending_auto_reload_for_test(&mut self, cx: &mut Context<Self>) {
         self.drain_pending_auto_reload(cx);
     }
+
+    /// Top-left pixel of the displayed document as RGBA.
+    #[doc(hidden)]
+    pub fn first_pixel_for_test(&self) -> Option<[u8; 4]> {
+        let frame = self.session.document.as_ref()?.first_render()?;
+        let bgra = frame.bgra();
+        (bgra.len() >= 4).then(|| [bgra[2], bgra[1], bgra[0], bgra[3]])
+    }
+
+    /// Displayed orientation relative to the raw file: clockwise rotation and
+    /// whether the image is mirrored.
+    #[doc(hidden)]
+    pub fn orientation_for_test(&self) -> (u16, bool) {
+        (
+            self.session.orientation.rotation,
+            self.session.orientation.mirrored,
+        )
+    }
+
+    /// Start a same-file reload through the normal load bookkeeping, leaving
+    /// the background decode to the caller. Returns the rotation the job was
+    /// started with.
+    #[doc(hidden)]
+    pub fn begin_same_file_reload_for_test(&mut self, cx: &mut Context<Self>) -> Option<u16> {
+        let path = self.session.file_path_owned()?;
+        let rotation = self.session.rotation;
+        self.prepare_open(path, false, cx);
+        Some(rotation)
+    }
+
+    /// Start a foreground load of `path` through the normal bookkeeping
+    /// without spawning the background decode.
+    #[doc(hidden)]
+    pub fn begin_open_for_test(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.prepare_open(path, false, cx);
+    }
+
+    /// Deliver the decoded document for the load currently in flight.
+    #[doc(hidden)]
+    pub fn finish_load_for_test(
+        &mut self,
+        document: ImageDocument,
+        decoded_rotation: u16,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.session.pending_path.clone() else {
+            return;
+        };
+        let token = self.session.load_token;
+        self.finish_load(path, token, decoded_rotation, Ok(document), cx);
+    }
+
+    /// Fail the load currently in flight, as a decode error would.
+    #[doc(hidden)]
+    pub fn fail_pending_load_for_test(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.session.pending_path.clone() else {
+            return;
+        };
+        let token = self.session.load_token;
+        let rotation = self.session.rotation;
+        let error = crate::errors::ImageError::new(
+            crate::errors::ImageErrorKind::Decode,
+            "simulated decode failure",
+        );
+        self.finish_load(path, token, rotation, Err(error), cx);
+    }
+
+    #[doc(hidden)]
+    pub fn image_failed_for_test(&self) -> bool {
+        self.session.image_error.is_some()
+    }
+
+    /// Request a folder scan or rescan through the normal coalescing entry.
+    #[doc(hidden)]
+    pub fn request_folder_scan_for_test(
+        &mut self,
+        path: &std::path::Path,
+        rescan: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_folder_scan(path, rescan, cx);
+    }
+
+    #[doc(hidden)]
+    pub fn folder_scan_generation_for_test(&self) -> u64 {
+        self.session.folder_scan.generation
+    }
+
+    #[doc(hidden)]
+    pub fn pending_folder_rescan_for_test(&self) -> bool {
+        self.session.folder_scan.pending_rescan.is_some()
+    }
+
+    #[doc(hidden)]
+    pub fn resample_generation_for_test(&self) -> u64 {
+        self.resample.generation
+    }
+
+    /// Run the still-resample decision synchronously at an explicit zoom.
+    #[doc(hidden)]
+    pub fn request_resample_for_test(
+        &mut self,
+        zoom: f32,
+        scale_factor: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Self {
+            resample,
+            session,
+            playback,
+            ..
+        } = self;
+        resample.request_resample(scale_factor, zoom, session.document.as_ref(), playback, cx);
+    }
+
+    /// Deliver a completed still resample for `generation`, exercising the
+    /// same acceptance guard the background task callback uses.
+    #[doc(hidden)]
+    pub fn deliver_still_resample_for_test(
+        &mut self,
+        generation: u64,
+        width: u32,
+        height: u32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = super::ResampleKey {
+            frame: 0,
+            width,
+            height,
+            smooth: false,
+        };
+        let image = std::sync::Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])),
+        )]));
+        self.finish_still_resample(generation, key, Some(image), cx)
+    }
 }
