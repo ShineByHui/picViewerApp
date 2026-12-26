@@ -46,8 +46,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pin macos-15 instead of macos-latest: the latter now resolves to the
+          # smaller macos-26 pool and queued macOS jobs are dropped after ~15
+          # minutes without a runner, which fails the whole release. Both are
+          # arm64, so artifacts are unchanged.
           - platform: macos
-            os: macos-latest
+            os: macos-15
           - platform: linux
             os: ubuntu-latest
           - platform: windows
