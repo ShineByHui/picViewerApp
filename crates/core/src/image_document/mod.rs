@@ -455,6 +455,17 @@ impl ImageDocument {
         self.frames.frame(index)
     }
 
+    /// Frame for background resampling: never substitutes the nearest decoded
+    /// frame for a lazily decoded animation that has not caught up, so callers
+    /// cannot cache one frame's pixels under another frame's key.
+    pub fn frame_image_if_ready(&self, index: usize) -> Option<Arc<dyn FrameImage>> {
+        if self.is_lazily_decoded() && !self.frame_ready(index) {
+            self.prefetch_frame(index);
+            return None;
+        }
+        self.frame_image(index)
+    }
+
     /// Encode one frame as PNG.
     pub fn frame_png_bytes(&self, index: usize) -> Option<Vec<u8>> {
         let rgba = self.frame_rgba(index)?;

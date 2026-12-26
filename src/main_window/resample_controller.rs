@@ -435,7 +435,7 @@ impl ResampleController {
                 {
                     continue;
                 }
-                let Some(image) = document.frame_image(index) else {
+                let Some(image) = document.frame_image_if_ready(index) else {
                     // Lazy animations decode on demand; try again next frame.
                     document.prefetch_frame(index);
                     continue;
