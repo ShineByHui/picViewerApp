@@ -239,7 +239,9 @@
   用当前窗口大小铺满、窗口照常可缩放；勾选后才是上述固定引导窗。
 - 快捷键表：上游 36 条，本项目 38 条；多出的 `crop`（Picview 式裁剪窗口，默认 ⌘K）
   与 `find`（文件夹内查找，默认 ⌘F）
-  不属上游，其余 **key 完全相同**。
+  不属上游，其余 **key 完全相同**。上游 `flip` 默认 Ctrl+F（⌘F）与 `find` 冲突，
+  本项目默认改为 `Shift+F`（`F` 镜像 / `Shift+F` 垂直翻转）；旧配置里的同一默认组合由
+  schema v3→v4 迁移自动把 `flip` 让到 `Shift+F`，用户自定义的快捷键不动。
 - 动作库：上游 `actionmanager.cpp` 有 42 个 action；`about`/`welcome`/`clearrecents`/
   `openwithother`/`fullscreen`/`toggletitlebar` 在两边都只是菜单动作，不进可重绑定快捷键表。
   本项目另多 `ToggleAlwaysOnTop`（标题栏按钮 + View 菜单勾选项）、`Crop`

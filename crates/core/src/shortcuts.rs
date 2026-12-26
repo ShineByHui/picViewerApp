@@ -145,7 +145,9 @@ pub const DEFS: &[ShortcutDef] = &[
     ShortcutDef {
         key: "flip",
         readable: "Flip",
-        defaults: &["cmd-f"],
+        // qView uses Ctrl+F here, but Find File owns that chord (⌘F / Ctrl+F).
+        // Keep Flip in the mirror family (F) without a command modifier.
+        defaults: &["shift-f"],
     },
     ShortcutDef {
         key: "saveframeas",
@@ -312,5 +314,17 @@ mod tests {
         assert_eq!(group("flip"), "view");
         assert_eq!(group("pause"), "animation");
         assert_eq!(group("quit"), "window");
+    }
+
+    #[test]
+    fn default_shortcuts_do_not_collide() {
+        let mut seen = std::collections::BTreeMap::new();
+        for def in DEFS {
+            for value in def.defaults {
+                if let Some(other) = seen.insert(*value, def.key) {
+                    panic!("{value} is bound to both {other} and {}", def.key);
+                }
+            }
+        }
     }
 }

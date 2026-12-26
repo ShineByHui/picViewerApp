@@ -108,6 +108,34 @@ async fn finder_filters_by_name_and_jumps_to_the_match(cx: &mut TestAppContext) 
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The shipped default chord for Find File must not be shadowed by another
+/// action bound to the same chord (it used to collide with Flip).
+#[gpui::test]
+async fn the_default_find_shortcut_opens_the_finder(cx: &mut TestAppContext) {
+    let dir = temp_dir("shortcut");
+    let alpha = dir.join("alpha.png");
+    write_png(&alpha, [255, 0, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, alpha).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let chord = picviewer::shortcuts::defaults_for("find")
+        .into_iter()
+        .next()
+        .expect("Find File ships a default shortcut");
+    cx.simulate_keystrokes(handle.into(), &chord);
+    draw(cx, handle);
+    assert!(
+        cx.update(|cx| view.read(cx).finder_open_for_test()),
+        "{chord} must open Find File rather than trigger another action"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[gpui::test]
 async fn finder_arrow_keys_move_the_highlight_instead_of_stepping_the_folder(
     cx: &mut TestAppContext,

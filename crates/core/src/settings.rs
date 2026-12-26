@@ -28,7 +28,12 @@ const RECENT_LIMIT: usize = 10;
 /// Ordered schema migrations. `config_schema` is an index into this table;
 /// older files without the field are treated as schema 0.
 type Migration = fn(&mut Preferences);
-const MIGRATIONS: &[Migration] = &[migrate_v0_to_v1, migrate_v1_to_v2, migrate_v2_to_v3];
+const MIGRATIONS: &[Migration] = &[
+    migrate_v0_to_v1,
+    migrate_v1_to_v2,
+    migrate_v2_to_v3,
+    migrate_v3_to_v4,
+];
 
 fn migrate_v0_to_v1(prefs: &mut Preferences) {
     // v0 predates the numeric schema. Normalize the shortcut table before the
@@ -58,6 +63,28 @@ fn migrate_v2_to_v3(prefs: &mut Preferences) {
     // one-per-folder from the per-file list on every render. Seed the stored
     // list from the saved files so upgrading keeps the same folders visible.
     prefs.seed_folder_recents();
+}
+
+fn migrate_v3_to_v4(prefs: &mut Preferences) {
+    // Find File and Flip shipped with the same default chord (cmd-f / ctrl-f);
+    // Flip's later binding won, so Find never opened from its shortcut. Move an
+    // untouched legacy default to the new Flip chord; customized bindings stay.
+    let platform = crate::platform::current();
+    let legacy = platform.default_shortcut("cmd-f");
+    let replacement = platform.default_shortcut("shift-f");
+    let find_legacy = prefs
+        .shortcuts
+        .get("find")
+        .is_some_and(|values| values.len() == 1 && values[0] == legacy);
+    let flip_legacy = prefs
+        .shortcuts
+        .get("flip")
+        .is_some_and(|values| values.len() == 1 && values[0] == legacy);
+    if find_legacy && flip_legacy {
+        prefs
+            .shortcuts
+            .insert("flip".to_string(), vec![replacement]);
+    }
 }
 
 /// Folder that contains `path`; root-level paths group under an empty folder.
@@ -1038,6 +1065,45 @@ mod tests {
         let schema = prefs.config_schema;
         prefs.migrate();
         assert_eq!(prefs.config_schema, schema);
+    }
+
+    #[test]
+    fn migration_breaks_the_legacy_find_flip_default_collision() {
+        let platform = crate::platform::current();
+        let legacy = platform.default_shortcut("cmd-f");
+        let replacement = platform.default_shortcut("shift-f");
+        let mut prefs = Preferences {
+            config_schema: 3,
+            ..Default::default()
+        };
+        prefs.shortcuts.insert("find".into(), vec![legacy.clone()]);
+        prefs.shortcuts.insert("flip".into(), vec![legacy.clone()]);
+
+        prefs.migrate();
+
+        assert_eq!(prefs.shortcuts.get("find"), Some(&vec![legacy]));
+        assert_eq!(prefs.shortcuts.get("flip"), Some(&vec![replacement]));
+    }
+
+    #[test]
+    fn migration_keeps_a_customized_flip_shortcut() {
+        let platform = crate::platform::current();
+        let legacy = platform.default_shortcut("cmd-f");
+        let mut prefs = Preferences {
+            config_schema: 3,
+            ..Default::default()
+        };
+        prefs.shortcuts.insert("find".into(), vec![legacy]);
+        prefs
+            .shortcuts
+            .insert("flip".into(), vec!["cmd-alt-f".into()]);
+
+        prefs.migrate();
+
+        assert_eq!(
+            prefs.shortcuts.get("flip"),
+            Some(&vec!["cmd-alt-f".to_string()])
+        );
     }
 
     #[test]
