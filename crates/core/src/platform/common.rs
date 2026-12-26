@@ -153,7 +153,17 @@ pub(super) fn newest_matching_trash_item(
     items
         .into_iter()
         .filter(|item| item.original_path() == original_path)
-        .max_by_key(|item| item.time_deleted)
+        .max_by_key(|item| {
+            // Freedesktop DeletionDate only has second precision, so twins
+            // deleted in the same second tie; the .trashinfo file's own
+            // timestamp (sub-second on Linux) breaks the tie. On Windows `id`
+            // is a shell identifier rather than a path, so this yields None
+            // and time_deleted alone decides.
+            let info_modified = std::fs::metadata(std::path::Path::new(&item.id))
+                .ok()
+                .and_then(|meta| meta.modified().ok());
+            (item.time_deleted, info_modified)
+        })
 }
 
 /// Shared Trash restoration: rename first, copy across filesystems as a

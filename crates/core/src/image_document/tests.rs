@@ -694,12 +694,14 @@ fn large_animations_are_decoded_lazily() {
     let first_pixels = first.bgra();
     assert_eq!(&first_pixels[0..4], &[210, 40, 0, 255]);
 
-    // Frame 7 lies beyond the seed window; `frame_image` falls back to the
-    // nearest decoded frame while the real one is scheduled, but the
-    // resample-safe lookup must refuse to substitute it.
-    assert!(lazy.frame_image(7).is_some());
-    assert!(lazy.frame_image_if_ready(7).is_none());
+    // Frame 7 lies beyond the seed window; the resample-safe lookup must
+    // refuse to substitute the nearest decoded frame while it is scheduling
+    // the real one. Check the seeded frame first and query frame 7 before
+    // anything else requests it, so the background worker cannot race these
+    // assertions.
     assert!(lazy.frame_image_if_ready(0).is_some());
+    assert!(lazy.frame_image_if_ready(7).is_none());
+    assert!(lazy.frame_image(7).is_some());
 
     // Frame 7 lies beyond the seed window; `frame_rgba` blocks until the
     // worker has decoded it (this is the Save Frame As / Copy path).

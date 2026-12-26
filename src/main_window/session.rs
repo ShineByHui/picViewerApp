@@ -151,8 +151,9 @@ pub(super) struct DocumentSession {
     /// plus per-image mirror). Disk reloads replay this so mirror/flip and the
     /// rotations after them survive proxy upgrades, export and cropping.
     pub(super) orientation: ImageOrientation,
-    /// Orientation a same-file reload should restore after decoding.
-    pub(super) reload_orientation: Option<ImageOrientation>,
+    /// Orientation a same-file reload restores from the live session state
+    /// (including transforms applied while the reload was decoding).
+    pub(super) same_file_reload: bool,
     /// Orientation recorded by `finish_load` for the next `commit_document`.
     pub(super) pending_orientation: ImageOrientation,
     pub(super) folder: Option<Folder>,
@@ -212,7 +213,7 @@ impl Default for DocumentSession {
             document: None,
             rotation: 0,
             orientation: ImageOrientation::default(),
-            reload_orientation: None,
+            same_file_reload: false,
             pending_orientation: ImageOrientation::default(),
             folder: None,
             folder_scan: FolderScanState::default(),

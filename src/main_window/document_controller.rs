@@ -62,7 +62,7 @@ impl MainWindow {
         // rotation.
         let same_file =
             self.session.document.is_some() && self.session.file_path() == Some(path.as_path());
-        self.session.reload_orientation = same_file.then_some(self.session.orientation);
+        self.session.same_file_reload = same_file;
         self.session.pending_path = Some(path.clone());
         // A cache lease from a superseded open must not attach to this load.
         self.service.discard_pending_pin();
@@ -256,7 +256,7 @@ impl MainWindow {
         self.session.transform_task = None;
         self.service.discard_pending_pin();
         self.session.reset_proxy();
-        self.session.reload_orientation = None;
+        self.session.same_file_reload = false;
         self.session.pending_orientation = ImageOrientation::default();
         self.session.origin = Some(DocumentOrigin::Memory {
             name: name.clone(),
@@ -341,7 +341,7 @@ impl MainWindow {
         // `loading` stays set until the document is committed: the prescale
         // step may run first, and the viewer must not fall through to the guide
         // page while the first image is being sized.
-        let reload_orientation = self.session.reload_orientation.take();
+        let same_file_reload = std::mem::take(&mut self.session.same_file_reload);
         match result {
             Ok(document) => {
                 // The user may have rotated while the background load ran; the
@@ -349,12 +349,15 @@ impl MainWindow {
                 // difference before installing it.
                 let delta = (self.session.rotation + 360 - decoded_rotation % 360) % 360;
                 let loaded_rotation = self.session.rotation;
-                let target = reload_orientation
-                    .unwrap_or_else(|| ImageOrientation::from_rotation(loaded_rotation));
+                let target = load_target_orientation(
+                    same_file_reload,
+                    self.session.orientation,
+                    loaded_rotation,
+                );
                 let adjustment = target.delta_from_rotation(loaded_rotation);
                 // The cached pixels no longer match the displayed orientation;
                 // commit will insert the transformed document as a fresh entry.
-                if delta != 0 || !adjustment.is_identity() || target.mirrored {
+                if delta != 0 || !orientation_matches_rotation_key(target, loaded_rotation) {
                     self.service.discard_pending_pin();
                 }
                 let document = match document.rotated(delta).and_then(|document| {
@@ -612,9 +615,16 @@ impl MainWindow {
         self.session.orientation = self.session.pending_orientation;
         self.set_displayed_document(document.clone(), cx);
         let pin = self.service.take_pending_pin().or_else(|| {
-            // Mirrored documents are per-image; caching them under the
-            // rotation-only key would show the mirror to the next open.
-            if self.playback.active || self.session.orientation.mirrored {
+            // Mirror/flip and net rotations that differ from the inherited
+            // rotation counter are per-image; caching them under the
+            // rotation-only key would show the wrong orientation to the next
+            // open.
+            if self.playback.active
+                || !orientation_matches_rotation_key(
+                    self.session.orientation,
+                    self.session.rotation,
+                )
+            {
                 None
             } else {
                 self.service
@@ -728,7 +738,6 @@ impl MainWindow {
         crate::log_warn!("could not load {failed_path} ({:?}): {error}", error.kind());
         self.adopt_pending_path();
         self.session.finish_load();
-        self.session.pending_auto_reload = None;
         // A failed file still needs watching: once the writer finishes or the
         // user replaces it, the same auto-reload path should retry the load.
         if let Some(path) = self.session.file_path_owned() {
@@ -753,6 +762,10 @@ impl MainWindow {
         self.publish_menu_state(cx);
         self.refresh_file_info(cx);
         cx.notify();
+        // A reload event that arrived while this load was running was queued
+        // instead of dropped; replay it now that the load is no longer in
+        // flight, so a file finished mid-load is not left on the error screen.
+        self.drain_pending_auto_reload(cx);
     }
 
     fn should_resize_window(&self, cx: &Context<Self>) -> bool {
@@ -765,6 +778,29 @@ impl MainWindow {
             _ => false,
         }
     }
+}
+
+/// Orientation a freshly decoded document should end up at.
+///
+/// A same-file reload restores the orientation the viewer currently holds —
+/// including transforms the user applied while the reload was decoding — while
+/// another file inherits only the rotation counter and resets per-image mirror.
+fn load_target_orientation(
+    same_file_reload: bool,
+    current: ImageOrientation,
+    rotation: u16,
+) -> ImageOrientation {
+    if same_file_reload {
+        current
+    } else {
+        ImageOrientation::from_rotation(rotation)
+    }
+}
+
+/// Whether `orientation` is exactly the plain rotation the cache key names, so
+/// the document can be stored under `(path, rotation, mode)`.
+fn orientation_matches_rotation_key(orientation: ImageOrientation, rotation: u16) -> bool {
+    orientation == ImageOrientation::from_rotation(rotation)
 }
 
 /// Whether a cached document's file is still the one that was decoded.
@@ -780,7 +816,36 @@ fn file_matches(
 
 #[cfg(test)]
 mod tests {
-    use super::file_matches;
+    use super::{file_matches, load_target_orientation, orientation_matches_rotation_key};
+    use crate::image_document::{ImageOrientation, ImageTransform};
+
+    #[test]
+    fn orientation_cache_key_requires_the_plain_inherited_rotation() {
+        let rotated = ImageOrientation::from_rotation(90);
+        assert!(orientation_matches_rotation_key(rotated, 90));
+        // Flip then Mirror is a plain R(180) while the rotation counter stays 0.
+        let flipped_and_mirrored = ImageOrientation::default()
+            .after(ImageTransform::Flip)
+            .after(ImageTransform::Mirror);
+        assert_eq!(flipped_and_mirrored, ImageOrientation::from_rotation(180));
+        assert!(!orientation_matches_rotation_key(flipped_and_mirrored, 0));
+    }
+
+    #[test]
+    fn same_file_reload_keeps_the_live_orientation_after_slow_decode_transforms() {
+        let before = ImageOrientation::from_rotation(90);
+        let rotated_while_loading = before.after(ImageTransform::Rotate90);
+        assert_eq!(
+            load_target_orientation(true, rotated_while_loading, 180),
+            rotated_while_loading,
+            "a transform applied during the reload must survive its completion"
+        );
+        assert_eq!(
+            load_target_orientation(false, rotated_while_loading, 180),
+            ImageOrientation::from_rotation(180),
+            "another file inherits rotation only and resets the mirror"
+        );
+    }
 
     #[test]
     fn file_identity_requires_the_same_size_and_mtime() {
