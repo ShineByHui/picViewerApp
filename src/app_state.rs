@@ -265,7 +265,8 @@ pub fn init(cx: &mut App) {
             return;
         };
         let handled = view.update(cx, |main, cx| {
-            main.handle_finder_key(&event.keystroke, window, cx)
+            main.handle_zoom_edit_key(&event.keystroke, window, cx)
+                || main.handle_finder_key(&event.keystroke, window, cx)
                 || main.handle_menu_key(&event.keystroke, window, cx)
         });
         if handled {

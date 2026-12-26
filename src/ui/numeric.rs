@@ -1,6 +1,6 @@
 //! Text-editing state shared by numeric spin boxes.
 
-use gpui_kit::{ClipboardEntry, Context, FocusHandle, KeyDownEvent};
+use gpui_kit::{ClipboardEntry, Context, FocusHandle, KeyDownEvent, Keystroke};
 
 use super::widgets::floor_boundary;
 
@@ -23,8 +23,8 @@ fn next_boundary(text: &str, caret: usize) -> usize {
 /// The modifier that means "paste" on this platform. Each platform gets its own
 /// convention only: Command on macOS, Ctrl elsewhere. Treating both as paste
 /// made Win+V (the clipboard-history shortcut) paste into the field.
-fn is_paste_command(event: &KeyDownEvent) -> bool {
-    let modifiers = &event.keystroke.modifiers;
+fn is_paste_command(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
     if cfg!(target_os = "macos") {
         modifiers.platform
     } else {
@@ -185,14 +185,18 @@ impl NumericBuffer {
     }
 
     fn key(&mut self, event: &KeyDownEvent) -> NumericKey {
+        self.key_keystroke(&event.keystroke)
+    }
+
+    fn key_keystroke(&mut self, keystroke: &Keystroke) -> NumericKey {
         let Some(caret) = self.caret else {
             return NumericKey::Ignored;
         };
         // Every path below slices the text at the caret, so start from a
         // boundary even if the stored offset is stale.
         let mut caret = floor_boundary(&self.text, caret);
-        let key = event.keystroke.key.as_str();
-        let command = is_paste_command(event);
+        let key = keystroke.key.as_str();
+        let command = is_paste_command(keystroke);
         match key {
             "v" if command => NumericKey::Paste,
             "escape" => {
@@ -258,7 +262,7 @@ impl NumericBuffer {
                 if command {
                     return NumericKey::Ignored;
                 }
-                let Some(text) = &event.keystroke.key_char else {
+                let Some(text) = &keystroke.key_char else {
                     return NumericKey::Ignored;
                 };
                 let mut edited = false;
@@ -355,6 +359,10 @@ impl NumericEdit {
 
     pub fn key(&mut self, event: &KeyDownEvent) -> NumericKey {
         self.buffer.key(event)
+    }
+
+    pub fn key_keystroke(&mut self, keystroke: &Keystroke) -> NumericKey {
+        self.buffer.key_keystroke(keystroke)
     }
 }
 

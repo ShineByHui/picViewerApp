@@ -5,8 +5,8 @@
 //! no such features; its filmstrip button is the sidebar toggle.
 
 use gpui_kit::{
-    AnyElement, AppContext, Context, KeyDownEvent, MouseButton, MouseDownEvent, ScrollEvent,
-    SharedString, Window, div, px, rgb,
+    AnyElement, AppContext, Context, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
+    ScrollEvent, SharedString, Window, div, px, rgb,
 };
 
 use super::{
@@ -306,25 +306,73 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let action = self.zoom_edit.key(event);
-        match action {
-            NumericKey::Ignored => return,
-            NumericKey::Edited => {}
-            NumericKey::Commit => self.commit_zoom_percent(window, cx),
+        if self.zoom_percent_keystroke(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Handle a keystroke while the zoom percentage field is editing.
+    ///
+    /// Global viewer bindings resolve before the field's key-down listener, so
+    /// the app-level keystroke interceptor routes keys here first. Returns
+    /// whether the key belonged to the field.
+    pub(crate) fn handle_zoom_edit_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.zoom_edit.is_editing() {
+            return false;
+        }
+        self.zoom_percent_keystroke(keystroke, window, cx)
+    }
+
+    fn zoom_percent_keystroke(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.zoom_edit.key_keystroke(keystroke) {
+            NumericKey::Ignored => {
+                // Unmodified printable keys are typing noise to the numeric
+                // field; consume them so viewer shortcuts (r, o, f, p…) do not
+                // fire behind the editor. Global chords still pass through.
+                let modifiers = &keystroke.modifiers;
+                !(modifiers.platform || modifiers.control || modifiers.alt)
+                    && keystroke.key_char.is_some()
+            }
+            NumericKey::Edited => {
+                cx.notify();
+                true
+            }
+            NumericKey::Commit => {
+                self.commit_zoom_percent(window, cx);
+                true
+            }
             NumericKey::Cancel => {
                 self.zoom_edit.cancel();
                 window.focus(&self.focus_handle, cx);
+                cx.notify();
+                true
             }
-            NumericKey::StepUp => self.step_zoom_percent(1, window, cx),
-            NumericKey::StepDown => self.step_zoom_percent(-1, window, cx),
+            NumericKey::StepUp => {
+                self.step_zoom_percent(1, window, cx);
+                true
+            }
+            NumericKey::StepDown => {
+                self.step_zoom_percent(-1, window, cx);
+                true
+            }
             NumericKey::Paste => {
                 if let Some(text) = clipboard_number(cx) {
                     self.zoom_edit.paste(&text);
+                    cx.notify();
                 }
+                true
             }
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 
     fn commit_zoom_percent(&mut self, window: &mut Window, cx: &mut Context<Self>) {

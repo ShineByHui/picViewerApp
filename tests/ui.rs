@@ -421,6 +421,50 @@ async fn manual_navigation_reuses_the_preloaded_neighbour(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+async fn zoom_percent_editor_owns_viewer_shortcut_keys(cx: &mut TestAppContext) {
+    let dir = temp_dir("zoom-edit");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 0, 255, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, a.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_ready() && view.read(cx).folder_ready())
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |main, cx| main.begin_zoom_edit_for_test(window, cx));
+    })
+    .unwrap();
+    let before_scale = cx.update(|cx| view.read(cx).view_scale_for_test());
+
+    // Up/Down step the zoom instead of rotating the image.
+    cx.simulate_keystrokes(handle.into(), "up");
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 0);
+    assert!(
+        cx.update(|cx| view.read(cx).view_scale_for_test()) > before_scale,
+        "Up must step the zoom percentage while the editor is focused"
+    );
+    // Right moves the caret instead of opening the next file.
+    cx.simulate_keystrokes(handle.into(), "right");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).image_path_ref().map(PathBuf::from)),
+        Some(a.clone())
+    );
+    assert!(cx.update(|cx| view.read(cx).zoom_editing_for_test()));
+
+    cx.simulate_keystrokes(handle.into(), "escape");
+    assert!(!cx.update(|cx| view.read(cx).zoom_editing_for_test()));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     let dir = temp_dir("next");
     let a = dir.join("a.png");

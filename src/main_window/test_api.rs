@@ -187,4 +187,22 @@ impl MainWindow {
     pub fn crop_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_crop(window, cx);
     }
+
+    /// Test-only entry point that focuses the quick-bar zoom percent editor.
+    #[doc(hidden)]
+    pub fn begin_zoom_edit_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let percent = self
+            .viewport
+            .view
+            .zoom_percent(window.scale_factor())
+            .round() as i32;
+        self.zoom_edit.begin(format!("{percent}"), None);
+        window.focus(self.zoom_edit.focus_handle(), cx);
+        cx.notify();
+    }
+
+    #[doc(hidden)]
+    pub fn zoom_editing_for_test(&self) -> bool {
+        self.zoom_edit.is_editing()
+    }
 }
