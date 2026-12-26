@@ -622,8 +622,10 @@ mod tests {
 
     #[test]
     fn cancelling_a_pending_resample_invalidates_its_generation() {
-        let mut resample = ResampleController::default();
-        resample.generation = 3;
+        let mut resample = ResampleController {
+            generation: 3,
+            ..Default::default()
+        };
         resample.cancel_pending_task();
         assert_eq!(resample.generation, 4);
         assert!(resample.task.is_none());

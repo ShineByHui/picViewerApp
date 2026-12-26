@@ -206,7 +206,7 @@ impl ImageOrientation {
     }
 
     pub fn is_identity(self) -> bool {
-        self.rotation % 360 == 0 && !self.mirrored
+        self.rotation.is_multiple_of(360) && !self.mirrored
     }
 
     /// Orientation after applying `transform` to the currently displayed image.
