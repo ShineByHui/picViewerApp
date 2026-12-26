@@ -686,6 +686,9 @@ impl MainWindow {
         self.publish_menu_state(cx);
         self.schedule_preload(cx);
         self.refresh_file_info(cx);
+        if !self.session.pending_transforms.is_empty() {
+            self.start_transform_task(cx);
+        }
         cx.notify();
     }
 

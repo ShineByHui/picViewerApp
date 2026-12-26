@@ -5,7 +5,7 @@
 //! Requests are queued and drained by one background task; the previous image
 //! stays on screen until the transformed document is ready.
 
-use super::MainWindow;
+use super::{LoadPhase, MainWindow};
 use crate::errors::ImageError;
 use crate::image_document::{ImageDocument, ImageOrientation, ImageTransform};
 use crate::viewport::ViewState;
@@ -18,10 +18,16 @@ impl MainWindow {
             return;
         }
         self.session.pending_transforms.push_back(transform);
+        if self.session.load == LoadPhase::Preparing {
+            // The incoming document is being prescaled; hold the request for
+            // the new document instead of transforming the old one, which the
+            // prescale completion would overwrite (or which would race it).
+            return;
+        }
         self.start_transform_task(cx);
     }
 
-    fn start_transform_task(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_transform_task(&mut self, cx: &mut Context<Self>) {
         if self.session.transform_task.is_some() {
             return;
         }
@@ -37,6 +43,7 @@ impl MainWindow {
         let generation = self.session.document_generation;
         let start_rotation = self.session.rotation;
         let start_orientation = self.session.orientation;
+        let transforms_for_requeue = transforms.clone();
         let started = Instant::now();
         let task = cx
             .background_executor()
@@ -59,12 +66,25 @@ impl MainWindow {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.session.transform_task = None;
-                if this.session.load_token != token
-                    || this.session.document_generation != generation
-                {
-                    // The document changed while the pixels were being
-                    // transformed; applying the result would undo that swap.
+                if this.session.load_token != token {
+                    // Another navigation superseded this load; the transforms
+                    // belonged to the old document.
                     this.session.pending_transforms.clear();
+                    return;
+                }
+                let preempted = this.session.document_generation != generation
+                    || this.session.load == LoadPhase::Preparing;
+                if preempted {
+                    // The document changed while the pixels were transformed
+                    // (a new image installed or is being prescaled). Carry the
+                    // requests over to the new document instead of dropping
+                    // the keypress.
+                    let newer = std::mem::take(&mut this.session.pending_transforms);
+                    this.session.pending_transforms = transforms_for_requeue.into();
+                    this.session.pending_transforms.extend(newer);
+                    if this.session.load == LoadPhase::Idle && this.session.document.is_some() {
+                        this.start_transform_task(cx);
+                    }
                     return;
                 }
                 let more_pending = !this.session.pending_transforms.is_empty();

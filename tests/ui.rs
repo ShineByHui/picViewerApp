@@ -465,6 +465,49 @@ async fn zoom_percent_editor_owns_viewer_shortcut_keys(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+async fn rotation_during_prescale_is_queued_for_the_new_document(cx: &mut TestAppContext) {
+    let dir = temp_dir("prescale-rotate");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(8, 6, Rgba([30u8, 60, 90, 255]))
+        .save(&path)
+        .unwrap();
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, path).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.update(|cx| view.update(cx, |main, _| main.enter_preparing_for_test()));
+    cx.dispatch_action(handle.into(), picviewer::actions::RotateRight);
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).rotation_for_test()),
+        0,
+        "a transform must not be installed on the old document during prescale"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).pending_transforms_for_test()),
+        1,
+        "the transform should wait for the incoming document"
+    );
+
+    view.update(cx, |main, cx| main.finish_preparing_for_test(cx));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).rotation_for_test() == 90)
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).image_size_for_test()),
+        (6, 8),
+        "the queued rotate must apply to the committed document"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn keyboard_navigation_moves_to_the_next_image(cx: &mut TestAppContext) {
     let dir = temp_dir("next");
     let a = dir.join("a.png");

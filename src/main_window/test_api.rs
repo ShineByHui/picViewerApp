@@ -205,4 +205,25 @@ impl MainWindow {
     pub fn zoom_editing_for_test(&self) -> bool {
         self.zoom_edit.is_editing()
     }
+
+    /// Test-only: pretend a prescale is in flight so transforms can be checked
+    /// while the incoming document has not committed yet.
+    #[doc(hidden)]
+    pub fn enter_preparing_for_test(&mut self) {
+        self.session.load = super::LoadPhase::Preparing;
+    }
+
+    #[doc(hidden)]
+    pub fn pending_transforms_for_test(&self) -> usize {
+        self.session.pending_transforms.len()
+    }
+
+    /// Test-only: finish the fake prescale, matching commit_document's drain.
+    #[doc(hidden)]
+    pub fn finish_preparing_for_test(&mut self, cx: &mut Context<Self>) {
+        self.session.finish_load();
+        if !self.session.pending_transforms.is_empty() {
+            self.start_transform_task(cx);
+        }
+    }
 }
