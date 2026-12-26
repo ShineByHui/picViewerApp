@@ -679,12 +679,24 @@ pub fn sync_dialog_title_with(
 /// "Quit on last window closed". Windows must not be destroyed (see the
 /// module docs), so a close that does not end the app hides the window.
 pub fn close_main_window(window: &mut Window, cx: &mut gpui_kit::App) {
-    let windows = cx
-        .global::<crate::app_state::AppState>()
-        .windows
-        .main_windows
-        .clone();
-    for view in windows {
+    let closing = window.window_handle().window_id();
+    let closing_view = {
+        let state = cx.global::<crate::app_state::AppState>();
+        state
+            .windows
+            .window_entities
+            .get(&closing)
+            .copied()
+            .and_then(|id| {
+                state
+                    .windows
+                    .main_windows
+                    .iter()
+                    .find(|view| view.entity_id() == id)
+                    .cloned()
+            })
+    };
+    if let Some(view) = closing_view {
         view.update(cx, |main, cx| main.stop_slideshow_on_close(cx));
     }
     cx.global_mut::<crate::app_state::AppState>().save();
@@ -703,30 +715,34 @@ pub fn close_main_window(window: &mut Window, cx: &mut gpui_kit::App) {
     }
 }
 
+/// Whether a sibling window counts as another open main window.
+#[cfg(target_os = "macos")]
+fn is_other_open_main_window(
+    closing: gpui_kit::WindowId,
+    candidate: gpui_kit::WindowId,
+    is_main: bool,
+    is_open: bool,
+) -> bool {
+    candidate != closing && is_main && is_open
+}
+
 /// macOS keeps closed windows alive, so a previously hidden window would
 /// still look present; ask AppKit whether each other main window is open.
 #[cfg(target_os = "macos")]
 fn other_main_window_open(window: &Window, cx: &mut gpui_kit::App) -> bool {
     let closing = window.window_handle().window_id();
-    // Match the registry's entity ids (see `main_window_handles`) instead of
-    // the root type name, which is only a string comparison.
-    let ids: Vec<gpui_kit::EntityId> = cx
-        .global::<crate::app_state::AppState>()
-        .windows
-        .main_windows
-        .iter()
-        .map(|view| view.entity_id())
-        .collect();
-    cx.windows()
-        .into_iter()
-        .filter(|handle| handle.window_id() != closing)
-        .any(|handle| {
-            handle
-                .update(cx, |view, window, _| {
-                    ids.contains(&view.entity_id()) && platform::is_open(window)
-                })
-                .unwrap_or(false)
-        })
+    for handle in cx.windows() {
+        // `AnyWindowHandle::update` exposes the Root wrapper, not the
+        // MainWindow entity, so classify through the registry mapping instead.
+        let is_main = crate::windows::is_main_window(handle, cx);
+        let is_open = handle
+            .update(cx, |_, window, _| platform::is_open(window))
+            .unwrap_or(false);
+        if is_other_open_main_window(closing, handle.window_id(), is_main, is_open) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Main-window close behavior: honor "Quit on last window closed", otherwise
@@ -739,4 +755,20 @@ pub fn install_main_window_close(window: &mut Window, cx: &App) {
     });
     #[cfg(not(target_os = "macos"))]
     let _ = (window, cx);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::is_other_open_main_window;
+    use gpui_kit::WindowId;
+
+    #[test]
+    fn only_another_open_main_window_keeps_the_app_alive() {
+        let closing = WindowId::from(1);
+        let other = WindowId::from(2);
+        assert!(!is_other_open_main_window(closing, closing, true, true));
+        assert!(!is_other_open_main_window(closing, other, false, true));
+        assert!(!is_other_open_main_window(closing, other, true, false));
+        assert!(is_other_open_main_window(closing, other, true, true));
+    }
 }
