@@ -976,6 +976,22 @@ fn decodes_svg_to_a_render_image() {
 }
 
 #[test]
+fn svg_rasterisation_is_not_a_proxy_to_upgrade() {
+    let path = temp_path("svg");
+    fs::write(
+        &path,
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    let document = ImageDocument::load(&path).unwrap();
+    // The viewer rasterises SVGs at a fixed target that differs from the
+    // intrinsic size, but it is not a downscaled proxy with a fuller source.
+    assert!(!document.is_proxy());
+    assert!(!document.needs_full_resolution(8.0, 2.0));
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn decodes_the_bundled_demo_jpeg() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg");
     let document = ImageDocument::load(&path).unwrap();
@@ -1861,7 +1877,10 @@ fn full_resolution_replays_mirror_and_composed_rotation() {
     image.save(&path).unwrap();
 
     let proxy = ImageDocument::load(&path).unwrap();
-    assert!(proxy.is_proxy(), "the test budget must force a proxy decode");
+    assert!(
+        proxy.is_proxy(),
+        "the test budget must force a proxy decode"
+    );
     let raw = ImageDocument::load_full(&path, ColorSpaceMode::Disabled).unwrap();
     let mut orientation = ImageOrientation::default();
     let mut expected = raw.clone();

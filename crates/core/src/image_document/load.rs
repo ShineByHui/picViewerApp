@@ -427,7 +427,10 @@ impl ImageDocument {
                 vec![0],
                 mode,
             );
-            document.is_proxy = frame_dimensions != full_dimensions;
+            // Thumbnails are scaled stand-ins; the viewer's fixed SVG
+            // rasterisation is its final quality, so it must not be marked a
+            // proxy (an upgrade would re-rasterise at the same target forever).
+            document.is_proxy = thumbnail_pixels.is_some() && frame_dimensions != full_dimensions;
             return Ok(document);
         }
 
