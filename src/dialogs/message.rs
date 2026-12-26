@@ -94,6 +94,23 @@ impl MessageDialog {
         self.delete_action = Some((path, permanent));
     }
 
+    /// Whether this dialog is already asking about deleting `path`.
+    pub fn is_delete_for(&self, path: &std::path::Path, permanent: bool) -> bool {
+        matches!(
+            &self.delete_action,
+            Some((current, current_permanent))
+                if current == path && *current_permanent == permanent
+        )
+    }
+
+    /// Test-only view of the pending delete target.
+    #[doc(hidden)]
+    pub fn delete_target_for_test(&self) -> Option<(&std::path::Path, bool)> {
+        self.delete_action
+            .as_ref()
+            .map(|(path, permanent)| (path.as_path(), *permanent))
+    }
+
     pub fn set_confirm_action(&mut self, action: impl FnOnce(&mut gpui_kit::App) + 'static) {
         self.confirm_action = Some(Box::new(action));
     }

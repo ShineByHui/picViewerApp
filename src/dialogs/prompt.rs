@@ -101,6 +101,21 @@ impl PromptDialog {
         cx.notify();
     }
 
+    /// Whether this prompt is already renaming `path`.
+    pub fn is_rename_for(&self, path: &std::path::Path) -> bool {
+        matches!(&self.kind, PromptKind::Rename { path: current, .. } if current == path)
+    }
+
+    pub fn is_open_url(&self) -> bool {
+        matches!(self.kind, PromptKind::OpenUrl)
+    }
+
+    /// Test-only view of the current prompt target.
+    #[doc(hidden)]
+    pub fn kind_for_test(&self) -> &PromptKind {
+        &self.kind
+    }
+
     fn title(&self) -> &'static str {
         match self.kind {
             PromptKind::Rename { .. } => "Rename...",

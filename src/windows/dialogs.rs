@@ -419,7 +419,8 @@ pub fn open_crop_window(
 
 pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.prompt) {
-        if !dialog.visible {
+        let already_targeting = dialog.visible && dialog.view.read(cx).is_rename_for(&path);
+        if !already_targeting {
             let file_name = file_name.clone();
             let path = path.clone();
             dialog
@@ -442,7 +443,8 @@ pub fn open_rename_window(cx: &mut App, path: PathBuf, file_name: String) {
 }
 pub fn open_open_url_window(cx: &mut App) {
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.prompt) {
-        if !dialog.visible {
+        let already_open_url = dialog.visible && dialog.view.read(cx).is_open_url();
+        if !already_open_url {
             dialog.view.update(cx, |this, cx| this.reset_open_url(cx));
         }
         defer_show(dialog.window, cx);
@@ -462,11 +464,8 @@ pub fn open_open_url_window(cx: &mut App) {
 pub fn open_open_with_window(cx: &mut App, path: PathBuf) {
     let apps = crate::platform::current().list_open_with_apps(&path, None);
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.open_with) {
-        // Do not reset a window the user is already choosing from; only refresh
-        // it when it was dismissed and is being reopened for another file. This
-        // dialog does not block the viewer, so a second Open With on a different
-        // window is easy to trigger.
-        if !dialog.visible {
+        let already_targeting = dialog.visible && dialog.view.read(cx).is_for_path(&path);
+        if !already_targeting {
             let apps = apps.clone();
             let path = path.clone();
             dialog
@@ -509,7 +508,9 @@ pub fn open_delete_confirmation(cx: &mut App, path: PathBuf, file_name: String, 
     };
 
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.message) {
-        if dialog.visible {
+        let already_targeting =
+            dialog.visible && dialog.view.read(cx).is_delete_for(&path, permanent);
+        if already_targeting {
             defer_show(dialog.window, cx);
             return;
         }

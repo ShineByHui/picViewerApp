@@ -89,3 +89,65 @@ async fn settings_window_reopens_after_being_dismissed(cx: &mut TestAppContext) 
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn shared_dialogs_retarget_when_already_visible(cx: &mut TestAppContext) {
+    use picviewer::dialogs::prompt::PromptKind;
+
+    let dir = temp_dir("dialog-retarget");
+    let _serial = init_app(cx, &dir);
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+
+    cx.update(|cx| picviewer::windows::open_rename_window(cx, a.clone(), "a.png".into()));
+    cx.run_until_parked();
+    let (window, view) = cx.update(|cx| {
+        let slot = &cx.global::<AppState>().ui.dialogs.prompt;
+        (
+            slot.window.expect("rename window"),
+            slot.view.clone().expect("rename view"),
+        )
+    });
+    assert!(
+        window
+            .update(cx, |_, window, _| window.is_visible())
+            .unwrap(),
+        "the test harness must report the opened dialog as visible"
+    );
+
+    cx.update(|cx| picviewer::windows::open_rename_window(cx, b.clone(), "b.png".into()));
+    cx.run_until_parked();
+    assert!(matches!(
+        cx.update(|cx| view.read(cx).kind_for_test().clone()),
+        PromptKind::Rename { path, .. } if path == b
+    ));
+
+    cx.update(picviewer::windows::open_open_url_window);
+    cx.run_until_parked();
+    assert!(matches!(
+        cx.update(|cx| view.read(cx).kind_for_test().clone()),
+        PromptKind::OpenUrl
+    ));
+
+    cx.update(|cx| {
+        picviewer::windows::open_delete_confirmation(cx, a.clone(), "a.png".into(), false)
+    });
+    cx.run_until_parked();
+    let message = cx
+        .update(|cx| cx.global::<AppState>().ui.dialogs.message.view.clone())
+        .expect("delete confirmation view");
+    cx.update(|cx| {
+        picviewer::windows::open_delete_confirmation(cx, b.clone(), "b.png".into(), false)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| message
+            .read(cx)
+            .delete_target_for_test()
+            .map(|(path, _)| path.to_path_buf())),
+        Some(b),
+        "a second delete request must retarget the shared confirmation"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

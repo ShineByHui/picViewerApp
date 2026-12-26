@@ -35,6 +35,11 @@ impl OpenWithDialog {
         cx.notify();
     }
 
+    /// Whether this picker is already listing apps for `path`.
+    pub fn is_for_path(&self, path: &std::path::Path) -> bool {
+        self.target.as_deref() == Some(path)
+    }
+
     pub fn new(apps: Vec<OpenWithApp>, target: PathBuf, cx: &mut Context<Self>) -> Self {
         let icons = icons_for(&apps);
         Self {
