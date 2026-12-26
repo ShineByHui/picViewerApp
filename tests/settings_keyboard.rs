@@ -306,6 +306,36 @@ async fn arrow_keys_step_a_focused_segmented_control(cx: &mut TestAppContext) {
     cleanup(cx, &dir);
 }
 
+/// Press a key with a redraw between key-down and key-up, matching real event
+/// timing where the re-rendered closure sees the post-key-down state.
+fn press_across_redraw(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, key: &str) {
+    let keystroke =
+        cx.update(|cx| gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+    cx.update_window(handle, |_, window, cx| {
+        let _ = window.draw(cx);
+        window.dispatch_event(
+            gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let _ = window.draw(cx);
+        window.dispatch_event(
+            gpui::KeyUpEvent {
+                keystroke: keystroke.clone(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let _ = window.draw(cx);
+    })
+    .expect("dispatch keys to the Settings window");
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 async fn combo_popup_picks_with_arrow_keys_and_enter(cx: &mut TestAppContext) {
     let (_serial, dir, handle, view) = open_settings(cx, "kbd-combo");
@@ -319,6 +349,27 @@ async fn combo_popup_picks_with_arrow_keys_and_enter(cx: &mut TestAppContext) {
     view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
     let after = cx.update(|cx| cx.global::<AppState>().settings().scroll_zoom);
     assert_eq!(after, (before + 1) % 3, "Down + Enter picks the next mode");
+
+    cleanup(cx, &dir);
+}
+
+#[gpui::test]
+async fn combo_enter_pick_with_a_redraw_does_not_reopen_the_popup(cx: &mut TestAppContext) {
+    let (_serial, dir, handle, view) = open_settings(cx, "kbd-combo-redraw");
+    focus_next(cx, handle, 9);
+    let before = cx.update(|cx| cx.global::<AppState>().settings().scroll_zoom);
+    press(cx, handle, "enter");
+    press(cx, handle, "down");
+    // The popup closes on key-down; the key-up synthesized click lands on the
+    // redrawn (closed) combo and used to reopen it.
+    press_across_redraw(cx, handle, "enter");
+    assert!(
+        !cx.update(|cx| view.read(cx).select_popup_open_for_test()),
+        "the key-up synthesized click must not reopen the combo popup"
+    );
+    view.update(cx, |dialog, cx| dialog.apply_for_test(cx));
+    let after_pick = cx.update(|cx| cx.global::<AppState>().settings().scroll_zoom);
+    assert_eq!(after_pick, (before + 1) % 3);
 
     cleanup(cx, &dir);
 }

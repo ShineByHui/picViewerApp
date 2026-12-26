@@ -740,6 +740,12 @@ impl OptionsDialog {
         self.apply(cx);
     }
 
+    /// Test-only: whether a combo popup is currently open.
+    #[doc(hidden)]
+    pub fn select_popup_open_for_test(&self) -> bool {
+        self.open_select.is_some()
+    }
+
     /// Used by the UI test harness to toggle Force dark mode without clicking.
     #[doc(hidden)]
     pub fn preview_set_force_dark_mode(&mut self, dark: bool, cx: &mut Context<Self>) {

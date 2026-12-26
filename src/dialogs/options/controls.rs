@@ -763,7 +763,10 @@ impl super::OptionsDialog {
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        // A fresh pointer press must never be swallowed by a
+                        // stale keyboard-activation guard.
+                        this.skip_select_click = false;
                         mark_pointer_nav();
                         window.focus(&focus_for_mouse, cx);
                     }),
@@ -819,8 +822,10 @@ impl super::OptionsDialog {
                         }
                         "enter" | "space" => {
                             if let Some(index) = this.select_highlight.take() {
-                                this.skip_select_click = true;
                                 this.apply_select(select_id, index, cx);
+                                // apply_select clears the flag; arm it after so
+                                // the key-up synthesized click is swallowed.
+                                this.skip_select_click = true;
                             }
                             cx.stop_propagation();
                         }
