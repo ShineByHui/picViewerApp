@@ -157,6 +157,21 @@ pub fn shortcut_string(keystroke: &Keystroke) -> String {
     parts.join("-")
 }
 
+/// Whether two stored shortcuts represent the same chord.
+///
+/// Recorded shortcuts use the canonical modifier order (`shift-cmd-o`), while
+/// shipped defaults keep qView's spelling (`cmd-shift-o`). GPUI parses both
+/// into the same modifiers, so comparing raw strings misses conflicts.
+pub fn shortcuts_match(a: &str, b: &str, os: OperatingSystem) -> bool {
+    match (
+        Keystroke::parse_with_os(a, os),
+        Keystroke::parse_with_os(b, os),
+    ) {
+        (Ok(a), Ok(b)) => shortcut_string(&a) == shortcut_string(&b),
+        _ => a.trim() == b.trim(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +219,27 @@ mod tests {
                     "default shortcut {value} should parse"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn shortcut_matching_ignores_modifier_order() {
+        for (os, a, b, different) in [
+            (
+                OperatingSystem::Mac,
+                "cmd-shift-o",
+                "shift-cmd-o",
+                "cmd-alt-o",
+            ),
+            (
+                OperatingSystem::Windows,
+                "ctrl-shift-o",
+                "shift-ctrl-o",
+                "ctrl-alt-o",
+            ),
+        ] {
+            assert!(shortcuts_match(a, b, os), "{a} and {b} are the same chord");
+            assert!(!shortcuts_match(a, different, os));
         }
     }
 }

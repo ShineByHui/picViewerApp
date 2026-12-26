@@ -401,6 +401,19 @@ pub fn is_gray_profile(icc: &[u8]) -> bool {
     icc.get(16..20) == Some(b"GRAY")
 }
 
+/// Whether an embedded profile is present but cannot be used, so the pixels
+/// are displayed untagged. Disabled mode ignores profiles intentionally, and
+/// non-RGB profiles do not describe the decoded RGBA bytes.
+pub(super) fn profile_was_unusable(icc: &[u8], mode: ColorSpaceMode) -> bool {
+    if mode == ColorSpaceMode::Disabled {
+        return false;
+    }
+    if is_gray_profile(icc) {
+        return gray_lut_for(Some(icc), mode).is_none();
+    }
+    is_rgb_profile(icc) && profile_from_icc(icc).is_none()
+}
+
 /// Whether a file's own encoding can be written back on save/export.
 ///
 /// Untagged files qualify: their bytes are still the source values, so writing

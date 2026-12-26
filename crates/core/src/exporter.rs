@@ -239,16 +239,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             "the file is read-only",
         ));
     }
-    let name = path.file_name().ok_or_else(|| {
+    path.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
     })?;
     let directory = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
+    // Keep the temp name short: embedding the target's name made a legal
+    // near-NAME_MAX file impossible to save (`.{name}.{pid}.{n}.tmp` > 255).
     let temp = directory.join(format!(
-        ".{}.{}.{}.tmp",
-        name.to_string_lossy(),
+        ".picviewer-{}-{}.tmp",
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
@@ -576,6 +577,27 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
 
         std::fs::set_permissions(&path, original).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn atomic_write_handles_names_near_the_name_max_limit() {
+        let dir = temp_dir("atomic-long-name");
+        // 248 bytes is a legal file name on APFS/ext4/NTFS (255-byte limit);
+        // embedding it in the old temp name pushed the temp path over the cap.
+        let name = format!("{}.png", "a".repeat(244));
+        assert_eq!(name.len(), 248);
+        let path = dir.join(&name);
+        std::fs::write(&path, b"old").unwrap();
+
+        write_atomic(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from(&name)]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

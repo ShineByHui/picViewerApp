@@ -737,7 +737,7 @@ pub fn key_capture_field<T: 'static>(
             on_key_down(this, event, window, cx);
         }))
         .child(if value.is_empty() {
-            "Type a shortcut".to_string()
+            i18n::t("Type a shortcut").to_string()
         } else {
             value.to_string()
         })

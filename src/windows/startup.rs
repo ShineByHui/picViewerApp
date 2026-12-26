@@ -185,24 +185,50 @@ fn handle_open_urls(cx: &mut App, urls: Vec<String>) {
     open_paths(cx, paths);
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ForwardedArg {
+    Settings,
+    Welcome,
+    About,
+    Url(String),
+    Path(String),
+    Flag,
+}
+
+fn classify_forwarded_arg(arg: String) -> ForwardedArg {
+    match arg.as_str() {
+        "--settings" => ForwardedArg::Settings,
+        "--welcome" => ForwardedArg::Welcome,
+        "--about" => ForwardedArg::About,
+        _ if arg.starts_with("http://") || arg.starts_with("https://") => ForwardedArg::Url(arg),
+        _ if arg.starts_with('-') => ForwardedArg::Flag,
+        _ => ForwardedArg::Path(arg),
+    }
+}
+
 /// A forwarded launch from another process (single instance on Windows, Linux
 /// and macOS): reconstruct the behaviour a fresh start would give the same
 /// arguments.
 fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
     let mut paths = Vec::new();
+    let mut urls = Vec::new();
     let mut open_settings = false;
     let mut open_welcome = false;
     let mut open_about = false;
     for arg in args {
-        match arg.as_str() {
-            "--settings" => open_settings = true,
-            "--welcome" => open_welcome = true,
-            "--about" => open_about = true,
-            _ if arg.starts_with('-') => {}
-            _ => paths.push(PathBuf::from(arg)),
+        match classify_forwarded_arg(arg) {
+            ForwardedArg::Settings => open_settings = true,
+            ForwardedArg::Welcome => open_welcome = true,
+            ForwardedArg::About => open_about = true,
+            ForwardedArg::Url(url) => urls.push(url),
+            ForwardedArg::Path(path) => paths.push(PathBuf::from(path)),
+            ForwardedArg::Flag => {}
         }
     }
-    let had_paths = !paths.is_empty();
+    let had_content = !paths.is_empty() || !urls.is_empty();
+    for url in urls {
+        open_url(cx, url);
+    }
     open_paths(cx, paths);
     if open_settings {
         open_options_window(cx);
@@ -216,7 +242,7 @@ fn handle_forwarded_args(cx: &mut App, args: Vec<String>) {
     // A bare relaunch (`picViewerApp` with no arguments) forwards an empty
     // batch. Without this the user only sees the app activate and nothing
     // else, even when the existing window is hidden or buried.
-    if !had_paths && !open_settings && !open_welcome && !open_about {
+    if !had_content && !open_settings && !open_welcome && !open_about {
         reopen_main_window(cx);
     }
     cx.activate(true);
@@ -289,4 +315,38 @@ fn show_cli_text(text: &str) {
     crate::platform::message_box("picViewerApp", text);
     #[cfg(not(all(windows, not(debug_assertions))))]
     println!("{text}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForwardedArg, classify_forwarded_arg};
+
+    #[test]
+    fn forwarded_urls_are_not_treated_as_file_paths() {
+        assert_eq!(
+            classify_forwarded_arg("https://example.com/a.png".into()),
+            ForwardedArg::Url("https://example.com/a.png".into())
+        );
+        assert_eq!(
+            classify_forwarded_arg("http://example.com/a.png".into()),
+            ForwardedArg::Url("http://example.com/a.png".into())
+        );
+        assert_eq!(
+            classify_forwarded_arg("/tmp/a.png".into()),
+            ForwardedArg::Path("/tmp/a.png".into())
+        );
+        assert_eq!(
+            classify_forwarded_arg("--settings".into()),
+            ForwardedArg::Settings
+        );
+        assert_eq!(
+            classify_forwarded_arg("--welcome".into()),
+            ForwardedArg::Welcome
+        );
+        assert_eq!(
+            classify_forwarded_arg("--about".into()),
+            ForwardedArg::About
+        );
+        assert_eq!(classify_forwarded_arg("-h".into()), ForwardedArg::Flag);
+    }
 }

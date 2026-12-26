@@ -352,6 +352,10 @@ impl ImageDocument {
         let scaled_budget = thumbnail_pixels.unwrap_or_else(proxy_pixel_budget);
         if is_heic(path) {
             let (mut frames, icc) = decode_heic(bytes)?;
+            meta.color_profile_unapplied |= color == ColorHandling::Convert
+                && icc
+                    .as_deref()
+                    .is_some_and(|icc| profile_was_unusable(icc, mode));
             let icc = readable_icc(icc);
             let plan = color_plan(icc.as_deref(), mode, color)?;
             apply_color_plan(&mut frames, &plan, &mut meta)?;
@@ -367,6 +371,10 @@ impl ImageDocument {
         }
         if is_avif(path) {
             let (mut frames, icc) = decode_avif(bytes)?;
+            meta.color_profile_unapplied |= color == ColorHandling::Convert
+                && icc
+                    .as_deref()
+                    .is_some_and(|icc| profile_was_unusable(icc, mode));
             let icc = readable_icc(icc);
             let plan = color_plan(icc.as_deref(), mode, color)?;
             apply_color_plan(&mut frames, &plan, &mut meta)?;
@@ -384,6 +392,10 @@ impl ImageDocument {
             // Both decoders expose the container ICC through the `image`
             // decoder trait; JXL always returns one (its rendered profile).
             let (mut frames, icc) = decode_hooked(bytes)?;
+            meta.color_profile_unapplied |= color == ColorHandling::Convert
+                && icc
+                    .as_deref()
+                    .is_some_and(|icc| profile_was_unusable(icc, mode));
             let icc = readable_icc(icc);
             let plan = color_plan(icc.as_deref(), mode, color)?;
             apply_color_plan(&mut frames, &plan, &mut meta)?;
@@ -422,6 +434,10 @@ impl ImageDocument {
         let format =
             image::guess_format(bytes).map_err(|err| format!("unrecognized image data: {err}"))?;
         let icc = embedded_icc(bytes, format);
+        meta.color_profile_unapplied |= color == ColorHandling::Convert
+            && icc
+                .as_deref()
+                .is_some_and(|icc| profile_was_unusable(icc, mode));
         let plan = color_plan(icc.as_deref(), mode, color)?;
 
         // Large JPEGs can decode at a reduced DCT size; this avoids the peak

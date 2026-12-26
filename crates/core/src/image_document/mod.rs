@@ -34,7 +34,7 @@ use apng::{PNG_SIGNATURE, compose_apng_frame, is_apng, parse_apng};
 use apng::{png_chunks, push_png_chunk};
 use color::{
     ColorPipeline, PipelineStep, apply_color_pipeline_decoded, apply_gray_lut, embedded_icc,
-    gray_lut_for, make_frame_processor, readable_icc, resolve_color_pipeline,
+    gray_lut_for, make_frame_processor, profile_was_unusable, readable_icc, resolve_color_pipeline,
 };
 pub use color::{
     ColorProfile, ColorSpaceMode, apply_color_conversion, can_preserve_source_space,

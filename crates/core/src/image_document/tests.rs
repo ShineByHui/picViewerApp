@@ -321,6 +321,39 @@ fn decodes_animated_apng_with_delays() {
 }
 
 #[test]
+fn apng_zero_delay_denominator_means_one_hundred() {
+    use_srgb_working_space();
+    let mut apng = apng_bytes(
+        (4, 3),
+        &[ApngTestFrame {
+            pixels: solid_rgba(4, 3, [255, 0, 0, 255]),
+            width: 4,
+            height: 3,
+            x: 0,
+            y: 0,
+            delay_ms: 100,
+            dispose: 0,
+            blend: 0,
+        }],
+    );
+    // Zero the fcTL delay_den field (chunk data offset 22).
+    let den_at = png_chunks(&apng)
+        .unwrap()
+        .iter()
+        .find(|chunk| &chunk.kind == b"fcTL")
+        .map(|chunk| chunk.start + 22)
+        .expect("an APNG fixture has a frame control chunk");
+    apng[den_at..den_at + 2].fill(0);
+    let path = temp_path("png");
+    fs::write(&path, &apng).unwrap();
+    let document = ImageDocument::load(&path).unwrap();
+
+    // delay_num = 100, delay_den = 0 (treated as 100) => 1000 ms.
+    assert_eq!(document.delays, vec![1000]);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn composites_apng_subframes_with_over_blend() {
     use_srgb_working_space();
     // A full red canvas, then a half-transparent green 2x2 patch at (1,1).
@@ -916,6 +949,17 @@ fn parses_svg_dimensions() {
 }
 
 #[test]
+fn huge_svg_scales_down_to_the_requested_longest_side() {
+    let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="5000" height="5000"><rect width="5000" height="5000" fill="red"/></svg>"#;
+    let frame = super::svg::decode_svg_scaled(bytes, 10.0).expect("SVG should rasterize");
+    assert_eq!(
+        frame.dimensions(),
+        (10, 10),
+        "a large SVG must shrink to the requested target instead of being clamped to 1%"
+    );
+}
+
+#[test]
 fn color_mode_maps_setting_values() {
     assert_eq!(ColorSpaceMode::from_setting(0), ColorSpaceMode::Disabled);
     assert_eq!(ColorSpaceMode::from_setting(1), ColorSpaceMode::AutoDetect);
@@ -1335,11 +1379,21 @@ fn unreadable_icc_degrades_to_untagged_instead_of_failing_the_load() {
     let document = ImageDocument::load_with(&path, ColorSpaceMode::AutoDetect)
         .expect("a corrupt profile must not make the image unopenable");
     let pixel = document.frame_image(0).expect("one frame").bgra()[2];
+    let ignored = ImageDocument::load_with(&path, ColorSpaceMode::Disabled)
+        .expect("Disabled still opens the file");
     let _ = fs::remove_file(path);
 
     assert_eq!(
         pixel, 90,
         "an unreadable profile must be treated as untagged"
+    );
+    assert!(
+        document.meta.color_profile_unapplied,
+        "File Info must flag a profile that could not be parsed"
+    );
+    assert!(
+        !ignored.meta.color_profile_unapplied,
+        "Disabled ignores the profile on purpose, not as a degradation"
     );
 }
 

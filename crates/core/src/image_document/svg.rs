@@ -42,7 +42,7 @@ pub(crate) fn decode_svg_scaled(
     let width = svg_size.width().round().max(1.0) as u32;
     let height = svg_size.height().round().max(1.0) as u32;
     let longest = width.max(height) as f32;
-    let scale = (longest_side.max(1.0) / longest).clamp(0.01, SVG_MAX_UPSCALE);
+    let scale = (longest_side.max(1.0) / longest).min(SVG_MAX_UPSCALE);
     let target_width = ((width as f32 * scale).round() as u32).max(1);
     let target_height = ((height as f32 * scale).round() as u32).max(1);
 

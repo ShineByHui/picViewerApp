@@ -204,7 +204,11 @@ pub(super) fn parse_apng(bytes: &[u8]) -> Result<ApngSource, ImageError> {
                 // fcTL layout: seq(4) width(4) height(4) x(4) y(4)
                 // delay_num(2) delay_den(2) dispose(1) blend(1).
                 let delay_num = be_u16(&chunk.data[20..22]) as u32;
-                let delay_den = be_u16(&chunk.data[22..24]).max(1) as u32;
+                // APNG spec: a zero denominator means 100 (centisecond-like).
+                let delay_den = match be_u16(&chunk.data[22..24]) {
+                    0 => 100,
+                    value => value as u32,
+                };
                 frames.push(ApngFrameControl {
                     width: be_u32(&chunk.data[4..8]),
                     height: be_u32(&chunk.data[8..12]),

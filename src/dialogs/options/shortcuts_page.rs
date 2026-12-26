@@ -53,7 +53,12 @@ impl super::OptionsDialog {
                 continue;
             };
             for value in values {
-                if !value.is_empty() && other.contains(value) {
+                if !value.is_empty()
+                    && other.iter().any(|other| {
+                        !other.is_empty()
+                            && crate::shortcut_format::shortcuts_match(value, other, os)
+                    })
+                {
                     let shortcut = crate::shortcut_format::readable_shortcut(value, os);
                     let action = shortcuts::readable_name(def.key);
                     return Some(

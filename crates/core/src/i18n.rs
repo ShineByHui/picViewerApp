@@ -153,7 +153,36 @@ pub fn system_language() -> String {
             }
         }
     }
+    #[cfg(windows)]
+    {
+        if let Some(code) = windows_system_language() {
+            return code;
+        }
+    }
     "en".to_string()
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetUserDefaultLocaleName(locale_name: *mut u16, cch_locale_name: i32) -> i32;
+}
+
+/// Windows GUI processes launched from Explorer have no `LANG`/`LC_ALL`, so
+/// ask the user's default locale (BCP-47, for example `zh-CN`).
+#[cfg(windows)]
+fn windows_system_language() -> Option<String> {
+    use std::os::windows::ffi::OsStringExt;
+
+    const LOCALE_NAME_MAX_LENGTH: usize = 85;
+    let mut buffer = [0u16; LOCALE_NAME_MAX_LENGTH];
+    // SAFETY: `buffer` is a valid out-buffer of `LOCALE_NAME_MAX_LENGTH` UTF-16 units.
+    let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    if length <= 1 {
+        return None;
+    }
+    let name = std::ffi::OsString::from_wide(&buffer[..length as usize - 1]);
+    locale_to_code(&name.to_string_lossy())
 }
 
 fn locale_to_code(locale: &str) -> Option<String> {
@@ -218,5 +247,10 @@ mod tests {
         assert_eq!(locale_to_code("zh-TW").as_deref(), Some("zh_Hant"));
         assert_eq!(locale_to_code("de_DE.UTF-8").as_deref(), Some("de"));
         assert_eq!(locale_to_code("pt_BR").as_deref(), Some("pt_BR"));
+        // Windows reports BCP-47 locale names from GetUserDefaultLocaleName.
+        assert_eq!(locale_to_code("zh-CN").as_deref(), Some("zh_Hans"));
+        assert_eq!(locale_to_code("zh-Hant-TW").as_deref(), Some("zh_Hant"));
+        assert_eq!(locale_to_code("pt-BR").as_deref(), Some("pt_BR"));
+        assert_eq!(locale_to_code("ja-JP").as_deref(), Some("ja"));
     }
 }
