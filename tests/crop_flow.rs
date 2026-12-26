@@ -802,6 +802,73 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[gpui::test]
+async fn successful_export_re_enables_viewer_commands(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let dir = temp_dir("export-success-menu");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(64, 48, Rgba([30u8, 60, 90, 255]))
+        .save(&path)
+        .unwrap();
+    let _serial = init_app(cx, &dir);
+
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    cx.update(|cx| picviewer::windows::remember_dialog_directory(cx, &out_dir));
+    let target = out_dir.join("photo.png");
+
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.)).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let document = picviewer::image_document::ImageDocument::load(&path).unwrap();
+    cx.update(|cx| {
+        picviewer::windows::open_export_window(
+            cx,
+            document,
+            Some(path.clone()),
+            0,
+            picviewer::windows::SourceReplay::default(),
+            None,
+            None,
+        )
+    });
+    cx.run_until_parked();
+    let (export_handle, export_view) = cx.update(|cx| {
+        let state = cx.global::<AppState>();
+        (
+            state
+                .ui
+                .dialogs
+                .export
+                .window
+                .expect("the export dialog should open"),
+            state
+                .ui
+                .dialogs
+                .export
+                .view
+                .clone()
+                .expect("the export view should be cached"),
+        )
+    });
+    draw(cx, export_handle);
+    assert_eq!(app_menu_disabled(cx, "RotateRight"), Some(true));
+    cx.update_window(export_handle, |_, window, cx| {
+        export_view.update(cx, |dialog, cx| dialog.export_for_test(window, cx));
+    })
+    .unwrap();
+    wait_until(cx, |_| target.exists());
+    cx.run_until_parked();
+    assert_eq!(
+        app_menu_disabled(cx, "RotateRight"),
+        Some(false),
+        "a successful export must clear the dialog blocker even when the window is hidden"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// An export must keep the source file's own colour space, the same way
 /// save-in-place does. The working-space pixels were already clipped during
 /// decode, so writing them back would permanently narrow a wide-gamut file even

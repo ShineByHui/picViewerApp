@@ -437,6 +437,7 @@ impl ExportDialog {
                     );
                     return;
                 }
+                crate::windows::mark_dialog_blocker(cx, handle.window_id(), false);
                 let _ = handle.update(cx, |_, window, _| crate::ui::window::hide_window(window));
                 if target_exists {
                     crate::windows::open_replace_confirmation(cx, target.clone(), move |cx| {
