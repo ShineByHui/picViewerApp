@@ -188,6 +188,82 @@ impl ImageTransform {
     }
 }
 
+/// Full display orientation relative to the decoded file: a clockwise rotation
+/// plus an optional horizontal mirror. Canonical form applies the mirror first
+/// and then the rotation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ImageOrientation {
+    pub rotation: u16,
+    pub mirrored: bool,
+}
+
+impl ImageOrientation {
+    pub fn from_rotation(rotation: u16) -> Self {
+        Self {
+            rotation: rotation % 360,
+            mirrored: false,
+        }
+    }
+
+    pub fn is_identity(self) -> bool {
+        self.rotation % 360 == 0 && !self.mirrored
+    }
+
+    /// Orientation after applying `transform` to the currently displayed image.
+    pub fn after(self, transform: ImageTransform) -> Self {
+        let rotation = self.rotation % 360;
+        match transform {
+            ImageTransform::Rotate90 => Self {
+                rotation: (rotation + 90) % 360,
+                mirrored: self.mirrored,
+            },
+            ImageTransform::Rotate180 => Self {
+                rotation: (rotation + 180) % 360,
+                mirrored: self.mirrored,
+            },
+            ImageTransform::Rotate270 => Self {
+                rotation: (rotation + 270) % 360,
+                mirrored: self.mirrored,
+            },
+            // M * R(r) = R(-r) * M
+            ImageTransform::Mirror => Self {
+                rotation: (360 - rotation) % 360,
+                mirrored: !self.mirrored,
+            },
+            // Flip = Rotate180 * Mirror
+            ImageTransform::Flip => Self {
+                rotation: (180 + 360 - rotation) % 360,
+                mirrored: !self.mirrored,
+            },
+        }
+    }
+
+    /// Orientation delta that turns a document already at `R(loaded_rotation)`
+    /// into this orientation.
+    pub fn delta_from_rotation(self, loaded_rotation: u16) -> Self {
+        let loaded = loaded_rotation % 360;
+        if self.mirrored {
+            Self {
+                rotation: (self.rotation % 360 + loaded) % 360,
+                mirrored: true,
+            }
+        } else {
+            Self {
+                rotation: (self.rotation % 360 + 360 - loaded) % 360,
+                mirrored: false,
+            }
+        }
+    }
+
+    /// Apply this orientation to a document decoded from the raw file.
+    pub fn apply(self, mut document: ImageDocument) -> Result<ImageDocument, ImageError> {
+        if self.mirrored {
+            document = document.transformed(ImageTransform::Mirror)?;
+        }
+        document.rotated(self.rotation % 360)
+    }
+}
+
 impl ImageDocument {
     /// Single owner of the document layout, so every decode path produces the
     /// same shape (and future fields only have to be added here).
@@ -270,14 +346,14 @@ impl ImageDocument {
     /// Reload the original file at full resolution. Used by export, copy and
     /// the zoom-triggered upgrade; returns the document unchanged when it is
     /// not a proxy.
-    pub fn full_resolution(&self, rotation: u16) -> Result<Self, ImageError> {
+    pub fn full_resolution(&self, orientation: ImageOrientation) -> Result<Self, ImageError> {
         if !self.is_proxy {
             return Ok(self.clone());
         }
         let Some(path) = self.origin.file_path() else {
             return Ok(self.clone());
         };
-        Self::load_full(path, self.color_mode)?.rotated(rotation)
+        orientation.apply(Self::load_full(path, self.color_mode)?)
     }
 
     /// The frame handed to `img()` for still images.

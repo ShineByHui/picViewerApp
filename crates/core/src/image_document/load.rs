@@ -102,7 +102,7 @@ pub(super) fn source_redecode_worthwhile(icc: Option<&[u8]>, working_is_srgb: bo
     !(icc.is_none_or(is_srgb_profile) && working_is_srgb)
 }
 
-/// Re-decode `path` untouched, with `rotation` replayed, for write-back paths
+/// Re-decode `path` untouched, with `orientation` replayed, for write-back paths
 /// (Save Image As and the crop overwrite).
 ///
 /// The viewer stores pixels in the window working space, so saving them
@@ -114,17 +114,17 @@ pub(super) fn source_redecode_worthwhile(icc: Option<&[u8]>, working_is_srgb: bo
 /// `None` means there is nothing to preserve and the caller should keep the
 /// working-space pixels it already has. That covers grayscale/CMYK sources,
 /// sRGB/untagged files when the working space is also sRGB (a second decode
-/// would only cost time), and any decode or rotation failure.
+/// would only cost time), and any decode or transform failure.
 pub fn load_preserved_source(
     path: &Path,
-    rotation: u16,
+    orientation: ImageOrientation,
 ) -> Option<(ImageDocument, Option<Vec<u8>>)> {
     let icc = embedded_profile(path);
     if !source_redecode_worthwhile(icc.as_deref(), working_profile().name == "sRGB") {
         return None;
     }
     let document = ImageDocument::load_source_space(path).ok()?;
-    let document = document.rotated(rotation).ok()?;
+    let document = orientation.apply(document).ok()?;
     // An untagged source is sRGB by convention; its encoded values were not
     // converted, so tag them sRGB explicitly. Using the working-space profile
     // instead would label them Display P3 on macOS and change how other

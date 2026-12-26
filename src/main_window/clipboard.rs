@@ -16,7 +16,7 @@ impl MainWindow {
         } else {
             0
         };
-        let rotation = self.session.rotation;
+        let orientation = self.session.orientation;
         // Put the path on the clipboard immediately so paste-as-file works
         // before the PNG finishes encoding; the bitmap is added afterwards.
         // Memory images have no file path, so only the bitmap is written.
@@ -30,7 +30,7 @@ impl MainWindow {
         self.session.clipboard_generation = self.session.clipboard_generation.wrapping_add(1);
         let generation = self.session.clipboard_generation;
         let task = cx.background_executor().spawn(async move {
-            let document = document.full_resolution(rotation).ok()?;
+            let document = document.full_resolution(orientation).ok()?;
             // One RGBA copy feeds both representations: encoding PNG from the
             // same buffer avoids decoding (and copying) the frame twice, which
             // matters at 40 MP.

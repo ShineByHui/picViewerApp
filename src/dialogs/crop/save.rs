@@ -34,7 +34,7 @@ enum OverwriteError {
 /// The review document holds pixels in the window working space (sRGB on
 /// Windows/Linux, Display P3 on macOS). Writing those back would retag the file
 /// and, on a wide-gamut source, clip everything outside the working space. This
-/// re-decodes the file untouched and replays the same rotation and crop
+/// re-decodes the file untouched and replays the same orientation and crop
 /// rectangle, so the encoded values stay as the original.
 ///
 /// Returns `None` when there is nothing to preserve (the policy lives in
@@ -43,13 +43,13 @@ enum OverwriteError {
 /// working-space pixels it already holds.
 fn source_space_crop(
     path: &std::path::Path,
-    rotation: u16,
+    orientation: crate::image_document::ImageOrientation,
     area: Option<crate::image_document::CropArea>,
 ) -> Option<(image::RgbaImage, Option<Vec<u8>>)> {
     // Check the rectangle first: an unknown selection must not pay for a
     // second decode.
     let area = area?;
-    let (document, icc) = crate::image_document::load_preserved_source(path, rotation)?;
+    let (document, icc) = crate::image_document::load_preserved_source(path, orientation)?;
     Some((document.cropped(area).ok()?.frame_rgba(0)?, icc))
 }
 
@@ -63,9 +63,9 @@ impl CropWindow {
         let main = self.main.clone();
         let handle = window.window_handle();
         // Focused Save As exports the cropped document; a source-space re-decode
-        // must replay the same rotation and selection rectangle.
+        // must replay the same orientation and selection rectangle.
         let source_replay = crate::windows::SourceReplay {
-            rotation: self.rotation,
+            orientation: self.orientation,
             crop: self.applied_area,
         };
         // Keep the review on screen until the export actually succeeds; a
@@ -74,7 +74,6 @@ impl CropWindow {
             cx,
             document,
             source,
-            0,
             0,
             source_replay,
             Some("-cropped"),
@@ -107,7 +106,7 @@ impl CropWindow {
         };
         let document = self.document.clone();
         let area = self.applied_area;
-        let rotation = self.rotation;
+        let orientation = self.orientation;
         let handle = window.window_handle();
         // Encode first so the confirmation can show the real resulting size.
         let working_icc = crate::image_document::working_space_icc();
@@ -142,7 +141,7 @@ impl CropWindow {
                 let is_symlink = std::fs::symlink_metadata(&path)
                     .map(|metadata| metadata.file_type().is_symlink())
                     .unwrap_or(false);
-                let (rgba, icc) = match source_space_crop(&path, rotation, area) {
+                let (rgba, icc) = match source_space_crop(&path, orientation, area) {
                     Some((rgba, icc)) => (rgba, icc),
                     None => (
                         document

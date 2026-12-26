@@ -117,6 +117,56 @@ fn transforms_swap_dimensions_for_quarter_turns() {
 }
 
 #[test]
+fn orientation_composition_matches_pixel_transforms() {
+    let path = temp_path("png");
+    let image = ImageBuffer::from_fn(3, 2, |x, y| {
+        Rgba([(x * 40 + y * 10) as u8, (x * 5 + y * 60) as u8, 100, 255])
+    });
+    image.save(&path).unwrap();
+    let raw = ImageDocument::load(&path).unwrap();
+
+    let sequences = [
+        vec![ImageTransform::Mirror],
+        vec![ImageTransform::Flip],
+        vec![ImageTransform::Rotate90, ImageTransform::Mirror],
+        vec![ImageTransform::Mirror, ImageTransform::Rotate90],
+        vec![ImageTransform::Mirror, ImageTransform::Flip],
+        vec![
+            ImageTransform::Rotate90,
+            ImageTransform::Mirror,
+            ImageTransform::Flip,
+            ImageTransform::Rotate270,
+        ],
+    ];
+    for sequence in sequences {
+        let mut expected = raw.clone();
+        let mut orientation = ImageOrientation::default();
+        for transform in &sequence {
+            expected = expected.transformed(*transform).unwrap();
+            orientation = orientation.after(*transform);
+        }
+        let actual = orientation.apply(raw.clone()).unwrap();
+        assert_eq!(
+            actual.frame_rgba(0).unwrap(),
+            expected.frame_rgba(0).unwrap(),
+            "orientation {orientation:?} from {sequence:?}"
+        );
+        // Same result when starting from an already rotated document.
+        for loaded in [0u16, 90, 180, 270] {
+            let base = raw.clone().rotated(loaded).unwrap();
+            let delta = orientation.delta_from_rotation(loaded);
+            let via_delta = delta.apply(base).unwrap();
+            assert_eq!(
+                via_delta.frame_rgba(0).unwrap(),
+                actual.frame_rgba(0).unwrap(),
+                "delta from rotation {loaded}"
+            );
+        }
+    }
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn gif_frame_delays_are_interpreted_as_milliseconds() {
     use image::{Delay, Frame, ImageBuffer, Rgba};
 
@@ -1793,8 +1843,44 @@ fn huge_jpegs_use_scaled_decoding() {
     assert!(document.is_proxy());
     assert_eq!((document.meta.width, document.meta.height), (6000, 5000));
     assert!(document.decoded_width as u64 * document.decoded_height as u64 <= 4_000_000 + 2 * 7000);
-    let full = document.full_resolution(0).unwrap();
+    let full = document
+        .full_resolution(ImageOrientation::default())
+        .unwrap();
     assert!(!full.is_proxy());
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn full_resolution_replays_mirror_and_composed_rotation() {
+    let _lock = PROXY_BUDGET_LOCK.lock().unwrap();
+    let _budget = ProxyBudgetTest::new(64);
+    let path = temp_path("png");
+    let image = ImageBuffer::from_fn(32, 32, |x, y| {
+        Rgba([(x * 8) as u8, (y * 8) as u8, 100, 255])
+    });
+    image.save(&path).unwrap();
+
+    let proxy = ImageDocument::load(&path).unwrap();
+    assert!(proxy.is_proxy(), "the test budget must force a proxy decode");
+    let raw = ImageDocument::load_full(&path, ColorSpaceMode::Disabled).unwrap();
+    let mut orientation = ImageOrientation::default();
+    let mut expected = raw.clone();
+    for transform in [
+        ImageTransform::Mirror,
+        ImageTransform::Rotate90,
+        ImageTransform::Flip,
+    ] {
+        orientation = orientation.after(transform);
+        expected = expected.transformed(transform).unwrap();
+    }
+
+    let full = proxy.full_resolution(orientation).unwrap();
+    assert!(!full.is_proxy());
+    assert_eq!(
+        full.frame_rgba(0).unwrap(),
+        expected.frame_rgba(0).unwrap(),
+        "the full-resolution reload must replay mirror/flip and rotations"
+    );
     let _ = fs::remove_file(path);
 }
 
@@ -1887,7 +1973,9 @@ fn proxy_documents_upgrade_and_transform() {
     );
     assert_eq!((rotated.meta.width, rotated.meta.height), (3000, 4000));
 
-    let full = document.full_resolution(0).unwrap();
+    let full = document
+        .full_resolution(ImageOrientation::default())
+        .unwrap();
     assert!(!full.is_proxy());
     assert_eq!((full.meta.width, full.meta.height), (4, 3));
     let _ = fs::remove_file(path);
@@ -1927,7 +2015,9 @@ fn huge_stills_are_downscaled_to_a_proxy() {
     assert_eq!((document.meta.width, document.meta.height), (6000, 5000));
     assert!(document.decoded_width as u64 * document.decoded_height as u64 <= 4_000_000 + 2 * 6000);
 
-    let full = document.full_resolution(0).unwrap();
+    let full = document
+        .full_resolution(ImageOrientation::default())
+        .unwrap();
     assert!(!full.is_proxy());
     assert_eq!((full.meta.width, full.meta.height), (6000, 5000));
     let _ = fs::remove_file(path);

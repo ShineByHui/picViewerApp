@@ -13,7 +13,7 @@ use std::{
 
 use gpui_kit::{Bounds, Context, FocusHandle, Pixels, RenderImage, Task, WeakEntity, Window};
 
-use crate::image_document::{CropArea, ImageDocument};
+use crate::image_document::{CropArea, ImageDocument, ImageOrientation};
 use crate::main_window::MainWindow;
 
 mod geometry;
@@ -95,7 +95,7 @@ pub struct CropWindow {
     /// document cannot replace the current one.
     upgrade_generation: u64,
     upgrade_attempts: u64,
-    rotation: u16,
+    orientation: ImageOrientation,
     layout: CropLayout,
     area: (f32, f32),
     fit: (f32, f32),
@@ -141,7 +141,7 @@ impl CropWindow {
         main: WeakEntity<MainWindow>,
         document: ImageDocument,
         token: u64,
-        rotation: u16,
+        orientation: ImageOrientation,
         scale_factor: f32,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -161,7 +161,7 @@ impl CropWindow {
             apply_generation: 0,
             upgrade_generation: 0,
             upgrade_attempts: 0,
-            rotation,
+            orientation,
             layout,
             area,
             fit,
@@ -195,14 +195,14 @@ impl CropWindow {
         main: WeakEntity<MainWindow>,
         document: ImageDocument,
         token: u64,
-        rotation: u16,
+        orientation: ImageOrientation,
         scale_factor: f32,
         cx: &mut Context<Self>,
     ) {
         self.drop_preview(cx);
         self.main = main;
         self.token = token;
-        self.rotation = rotation;
+        self.orientation = orientation;
         self.layout = crop_layout(&document);
         self.area = (self.layout.area_width, self.layout.area_height);
         self.fit = (self.layout.fit_width, self.layout.fit_height);
@@ -306,12 +306,11 @@ impl CropWindow {
         let generation = self.upgrade_generation;
         self.full_preview = FullPreview::Loading;
         self.upgrade_attempts = self.upgrade_attempts.wrapping_add(1);
-        let rotation = self.rotation;
+        let orientation = self.orientation;
         let color_mode = self.base_document.color_mode;
-        let task = cx.background_executor().spawn(async move {
-            ImageDocument::load_full(&path, color_mode)
-                .and_then(|document| document.rotated(rotation))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { orientation.apply(ImageDocument::load_full(&path, color_mode)?) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -376,7 +375,7 @@ impl CropWindow {
             return;
         };
         let document = self.document.clone();
-        let rotation = self.rotation;
+        let orientation = self.orientation;
         let color_mode = document.color_mode;
         let path = document.origin.file_path().map(PathBuf::from);
         let needs_full = document.is_proxy();
@@ -388,7 +387,7 @@ impl CropWindow {
                 .spawn_with_priority(gpui_kit::Priority::High, async move {
                     let base = match (needs_full, path) {
                         (true, Some(path)) => {
-                            ImageDocument::load_full(&path, color_mode)?.rotated(rotation)?
+                            orientation.apply(ImageDocument::load_full(&path, color_mode)?)?
                         }
                         // Memory images have no file to reload; crop the decode we have.
                         _ => document,

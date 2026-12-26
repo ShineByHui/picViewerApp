@@ -4,7 +4,7 @@ use super::{
 use crate::app_state;
 use crate::errors::{ImageError, ImageErrorKind};
 use crate::frame_bridge::{GpuFrame, gpu};
-use crate::image_document::{DocumentOrigin, ImageDocument, MemorySource};
+use crate::image_document::{DocumentOrigin, ImageDocument, ImageOrientation, MemorySource};
 use crate::viewport::ViewState;
 use gpui_kit::{Context, Priority, RenderImage, Window};
 use std::path::{Path, PathBuf};
@@ -57,6 +57,12 @@ impl MainWindow {
         // (`waitingOnLoad`); the title, dimensions and view state only change
         // once the new document is installed. Do the same here: only clear the
         // viewer when it has nothing to show in the first place.
+        // A reload of the same file keeps its per-image orientation (mirror);
+        // opening another file starts unmirrored with only the inherited
+        // rotation.
+        let same_file =
+            self.session.document.is_some() && self.session.file_path() == Some(path.as_path());
+        self.session.reload_orientation = same_file.then_some(self.session.orientation);
         self.session.pending_path = Some(path.clone());
         // A cache lease from a superseded open must not attach to this load.
         self.service.discard_pending_pin();
@@ -158,14 +164,14 @@ impl MainWindow {
         }
         let document = document.clone();
         let token = self.session.load_token;
-        let rotation = self.session.rotation;
+        let orientation = self.session.orientation;
         let main = cx.entity().downgrade();
         crate::windows::open_crop_window(
             cx,
             main,
             document,
             token,
-            rotation,
+            orientation,
             window.scale_factor(),
         );
     }
@@ -175,6 +181,7 @@ impl MainWindow {
     /// loads from rotating the baked file a second time.
     pub(crate) fn open_baked_crop(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.session.rotation = 0;
+        self.session.orientation = ImageOrientation::default();
         self.open_path(path, true, cx);
     }
 
@@ -249,6 +256,8 @@ impl MainWindow {
         self.session.transform_task = None;
         self.service.discard_pending_pin();
         self.session.reset_proxy();
+        self.session.reload_orientation = None;
+        self.session.pending_orientation = ImageOrientation::default();
         self.session.origin = Some(DocumentOrigin::Memory {
             name: name.clone(),
             source,
@@ -332,24 +341,36 @@ impl MainWindow {
         // `loading` stays set until the document is committed: the prescale
         // step may run first, and the viewer must not fall through to the guide
         // page while the first image is being sized.
+        let reload_orientation = self.session.reload_orientation.take();
         match result {
             Ok(document) => {
                 // The user may have rotated while the background load ran; the
                 // document was decoded with `decoded_rotation`, so apply the
                 // difference before installing it.
                 let delta = (self.session.rotation + 360 - decoded_rotation % 360) % 360;
-                // The cached pixels no longer match the displayed rotation;
-                // commit will insert the rotated document as a fresh entry.
-                if delta != 0 {
+                let loaded_rotation = self.session.rotation;
+                let target = reload_orientation
+                    .unwrap_or_else(|| ImageOrientation::from_rotation(loaded_rotation));
+                let adjustment = target.delta_from_rotation(loaded_rotation);
+                // The cached pixels no longer match the displayed orientation;
+                // commit will insert the transformed document as a fresh entry.
+                if delta != 0 || !adjustment.is_identity() || target.mirrored {
                     self.service.discard_pending_pin();
                 }
-                let document = match document.rotated(delta) {
+                let document = match document.rotated(delta).and_then(|document| {
+                    if adjustment.is_identity() {
+                        Ok(document)
+                    } else {
+                        adjustment.apply(document)
+                    }
+                }) {
                     Ok(document) => document,
                     Err(error) => {
                         self.install_error(error, cx);
                         return;
                     }
                 };
+                self.session.pending_orientation = target;
                 self.install_document(document, cx);
             }
             Err(error) => self.install_error(error, cx),
@@ -588,9 +609,12 @@ impl MainWindow {
         self.session.image_height = document.meta.height;
         self.session.image_size_bytes = document.meta.file_size;
         self.session.image_error = None;
+        self.session.orientation = self.session.pending_orientation;
         self.set_displayed_document(document.clone(), cx);
         let pin = self.service.take_pending_pin().or_else(|| {
-            if self.playback.active {
+            // Mirrored documents are per-image; caching them under the
+            // rotation-only key would show the mirror to the next open.
+            if self.playback.active || self.session.orientation.mirrored {
                 None
             } else {
                 self.service

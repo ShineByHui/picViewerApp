@@ -770,7 +770,6 @@ async fn export_dialog_disables_viewer_commands(cx: &mut TestAppContext) {
             document,
             Some(path.clone()),
             0,
-            0,
             picviewer::windows::SourceReplay::default(),
             None,
             None,
@@ -850,7 +849,6 @@ async fn export_keeps_the_source_colour_space(cx: &mut TestAppContext) {
                 icc: picviewer::image_document::working_space_icc(),
                 ..Default::default()
             },
-            0,
             picviewer::windows::SourceReplay::default(),
             Some(path.clone()),
             None,
@@ -907,7 +905,6 @@ async fn export_tags_an_untagged_file_as_srgb(cx: &mut TestAppContext) {
                 icc: picviewer::image_document::working_space_icc(),
                 ..Default::default()
             },
-            0,
             picviewer::windows::SourceReplay::default(),
             Some(path.clone()),
             None,

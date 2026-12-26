@@ -1,7 +1,7 @@
 use super::{DeletedFile, FolderScanKey};
 use crate::errors::ImageError;
 use crate::folder::Folder;
-use crate::image_document::{DocumentOrigin, ImageDocument, ImageTransform};
+use crate::image_document::{DocumentOrigin, ImageDocument, ImageOrientation, ImageTransform};
 use gpui_kit::{SharedString, Task};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -33,8 +33,11 @@ impl LoadPhase {
 pub(super) enum ProxyMigration {
     #[default]
     Idle,
-    /// Full-resolution decode/prescale is in flight for `token`/`rotation`.
-    Upgrading { token: u64, rotation: u16 },
+    /// Full-resolution decode/prescale is in flight for `token`/`orientation`.
+    Upgrading {
+        token: u64,
+        orientation: ImageOrientation,
+    },
     /// The proxy texture is being scaled before swapping back.
     Downgrading { token: u64 },
     /// Full-resolution reload failed; do not retry until another image opens.
@@ -142,6 +145,14 @@ pub(super) struct DocumentSession {
     /// Accumulated rotation in degrees, applied to every newly loaded image so
     /// the orientation carries over while browsing (qView's `currentRotation`).
     pub(super) rotation: u16,
+    /// Orientation of the displayed image relative to its raw file (rotation
+    /// plus per-image mirror). Disk reloads replay this so mirror/flip and the
+    /// rotations after them survive proxy upgrades, export and cropping.
+    pub(super) orientation: ImageOrientation,
+    /// Orientation a same-file reload should restore after decoding.
+    pub(super) reload_orientation: Option<ImageOrientation>,
+    /// Orientation recorded by `finish_load` for the next `commit_document`.
+    pub(super) pending_orientation: ImageOrientation,
     pub(super) folder: Option<Folder>,
     /// Key, generation and phase of the installed/running folder scan.
     pub(super) folder_scan: FolderScanState,
@@ -196,6 +207,9 @@ impl Default for DocumentSession {
             image_error: None,
             document: None,
             rotation: 0,
+            orientation: ImageOrientation::default(),
+            reload_orientation: None,
+            pending_orientation: ImageOrientation::default(),
             folder: None,
             folder_scan: FolderScanState::default(),
             proxy: ProxyMigration::Idle,
@@ -243,13 +257,17 @@ impl DocumentSession {
         self.proxy = ProxyMigration::Idle;
     }
 
-    pub(super) fn begin_proxy_upgrade(&mut self, token: u64, rotation: u16) {
-        self.proxy = ProxyMigration::Upgrading { token, rotation };
+    pub(super) fn begin_proxy_upgrade(&mut self, token: u64, orientation: ImageOrientation) {
+        self.proxy = ProxyMigration::Upgrading { token, orientation };
     }
 
-    /// Clear the upgrading state only when `token`/`rotation` still own it.
-    pub(super) fn finish_proxy_upgrade(&mut self, token: u64, rotation: u16) -> bool {
-        if self.proxy == (ProxyMigration::Upgrading { token, rotation }) {
+    /// Clear the upgrading state only when `token`/`orientation` still own it.
+    pub(super) fn finish_proxy_upgrade(
+        &mut self,
+        token: u64,
+        orientation: ImageOrientation,
+    ) -> bool {
+        if self.proxy == (ProxyMigration::Upgrading { token, orientation }) {
             self.proxy = ProxyMigration::Idle;
             true
         } else {
@@ -352,11 +370,12 @@ mod tests {
     #[test]
     fn stale_proxy_callbacks_do_not_clear_a_newer_migration() {
         let mut session = DocumentSession::default();
-        session.begin_proxy_upgrade(7, 90);
+        let orientation = ImageOrientation::from_rotation(90);
+        session.begin_proxy_upgrade(7, orientation);
         assert!(session.proxy.is_upgrading());
-        assert!(!session.finish_proxy_upgrade(6, 90));
+        assert!(!session.finish_proxy_upgrade(6, orientation));
         assert!(session.proxy.is_upgrading());
-        assert!(session.finish_proxy_upgrade(7, 90));
+        assert!(session.finish_proxy_upgrade(7, orientation));
 
         session.begin_proxy_downgrade(8);
         assert!(session.proxy.is_downgrading());

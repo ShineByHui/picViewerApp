@@ -7,7 +7,7 @@
 
 use super::MainWindow;
 use crate::errors::ImageError;
-use crate::image_document::{ImageDocument, ImageTransform};
+use crate::image_document::{ImageDocument, ImageOrientation, ImageTransform};
 use crate::viewport::ViewState;
 use gpui_kit::{Context, Priority};
 use std::time::Instant;
@@ -36,6 +36,7 @@ impl MainWindow {
         let token = self.session.load_token;
         let generation = self.session.document_generation;
         let start_rotation = self.session.rotation;
+        let start_orientation = self.session.orientation;
         let started = Instant::now();
         let task = cx
             .background_executor()
@@ -43,14 +44,16 @@ impl MainWindow {
                 let mut document = document;
                 let mut backup = backup;
                 let mut rotation = start_rotation;
+                let mut orientation = start_orientation;
                 for transform in transforms {
                     document = document.transformed(transform)?;
                     rotation = rotation_after(rotation, transform);
+                    orientation = orientation.after(transform);
                     if let Some(current) = backup.take() {
                         backup = current.transformed(transform).ok();
                     }
                 }
-                Ok::<_, ImageError>((document, backup, rotation))
+                Ok::<_, ImageError>((document, backup, rotation, orientation))
             });
         self.session.transform_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -66,9 +69,9 @@ impl MainWindow {
                 }
                 let more_pending = !this.session.pending_transforms.is_empty();
                 match result {
-                    Ok((document, backup, rotation)) => {
+                    Ok((document, backup, rotation, orientation)) => {
                         crate::log_debug!("transform batch took {:?}", started.elapsed());
-                        this.install_transformed(document, backup, rotation, cx);
+                        this.install_transformed(document, backup, rotation, orientation, cx);
                         if more_pending {
                             this.start_transform_task(cx);
                         }
@@ -90,10 +93,12 @@ impl MainWindow {
         document: ImageDocument,
         backup: Option<ImageDocument>,
         rotation: u16,
+        orientation: ImageOrientation,
         cx: &mut Context<Self>,
     ) {
         let rotation_changed = rotation != self.session.rotation;
         self.session.rotation = rotation;
+        self.session.orientation = orientation;
         if rotation_changed {
             // Cached neighbours were decoded with the old orientation.
             self.service.clear_cache();

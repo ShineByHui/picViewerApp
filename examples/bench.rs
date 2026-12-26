@@ -192,7 +192,9 @@ fn large_jpeg(dir: &Path) {
 
     let mut upgraded_mib = 0.0;
     let elapsed = measure(|| {
-        let upgraded = proxy.full_resolution(0).unwrap();
+        let upgraded = proxy
+            .full_resolution(picviewer::image_document::ImageOrientation::default())
+            .unwrap();
         upgraded_mib = upgraded.memory_estimate() as f64 / (1024.0 * 1024.0);
     });
     println!(

@@ -1,7 +1,7 @@
 //! "Save Image As" entry point and animation frame export.
 
 use super::MainWindow;
-use crate::image_document::ImageDocument;
+use crate::image_document::{ImageDocument, ImageOrientation};
 use gpui_kit::Context;
 use std::path::{Path, PathBuf};
 
@@ -17,15 +17,13 @@ impl MainWindow {
         } else {
             0
         };
-        let rotation = self.session.rotation;
         crate::windows::open_export_window(
             cx,
             document,
             self.session.file_path_owned(),
             frame,
-            rotation,
             crate::windows::SourceReplay {
-                rotation,
+                orientation: self.session.orientation,
                 crop: None,
             },
             None,
@@ -43,7 +41,7 @@ impl MainWindow {
             return;
         }
         let frame = self.playback.animation_frame % document.meta.frames.max(1) as usize;
-        let rotation = self.session.rotation;
+        let orientation = self.session.orientation;
         let directory = crate::windows::save_dialog_directory(cx);
         let stem = self
             .session
@@ -58,7 +56,7 @@ impl MainWindow {
                 if let Ok(Some(path)) = receiver.await {
                     cx.update(|cx| {
                         crate::windows::remember_dialog_directory(cx, &path);
-                        save_frame_to(document, frame, path, rotation, cx);
+                        save_frame_to(document, frame, path, orientation, cx);
                     });
                 }
             })
@@ -70,7 +68,7 @@ impl MainWindow {
             Ok(Ok(Some(path))) => {
                 cx.update(|cx| {
                     crate::windows::remember_dialog_directory(cx, &path);
-                    save_frame_to(document, frame, path, rotation, cx);
+                    save_frame_to(document, frame, path, orientation, cx);
                 });
             }
             Ok(Err(error)) => {
@@ -92,12 +90,12 @@ fn save_frame_to(
     document: ImageDocument,
     frame: usize,
     path: PathBuf,
-    rotation: u16,
+    orientation: ImageOrientation,
     cx: &mut gpui_kit::App,
 ) {
     let task = cx.background_executor().spawn(async move {
         let document = document
-            .full_resolution(rotation)
+            .full_resolution(orientation)
             .map_err(|error| error.to_string())?;
         // Same encoder and colour tagging as "Save Image As": the frame is in
         // the working space (Display P3 on macOS), so a bare PNG would be read

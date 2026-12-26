@@ -165,7 +165,6 @@ pub fn open_export_window(
     document: crate::image_document::ImageDocument,
     source: Option<PathBuf>,
     frame: usize,
-    rotation: u16,
     source_replay: crate::windows::SourceReplay,
     name_suffix: Option<&'static str>,
     after_export: Option<crate::windows::ExportCompletion>,
@@ -182,7 +181,6 @@ pub fn open_export_window(
                 document,
                 source,
                 frame,
-                rotation,
                 source_replay,
                 name_suffix,
                 after_export,
@@ -209,7 +207,6 @@ pub fn open_export_window(
                     document,
                     source,
                     frame,
-                    rotation,
                     source_replay,
                     name_suffix,
                     after_export,
@@ -381,7 +378,7 @@ pub fn open_crop_window(
     main: gpui_kit::WeakEntity<MainWindow>,
     document: crate::image_document::ImageDocument,
     token: u64,
-    rotation: u16,
+    orientation: crate::image_document::ImageOrientation,
     scale_factor: f32,
 ) {
     if let Some(dialog) = reuse_dialog(cx, |state| &mut state.ui.dialogs.crop) {
@@ -400,7 +397,7 @@ pub fn open_crop_window(
             return;
         }
         dialog.view.update(cx, |this, cx| {
-            this.reset(main, document, token, rotation, scale_factor, cx)
+            this.reset(main, document, token, orientation, scale_factor, cx)
         });
         defer_show_maximized(dialog.window, cx);
         return;
@@ -415,7 +412,7 @@ pub fn open_crop_window(
         false,
         true,
         move |_, cx| {
-            cx.new(move |cx| CropWindow::new(main, document, token, rotation, scale_factor, cx))
+            cx.new(move |cx| CropWindow::new(main, document, token, orientation, scale_factor, cx))
         },
     );
 }

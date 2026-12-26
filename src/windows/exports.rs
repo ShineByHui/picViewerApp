@@ -6,22 +6,20 @@ use std::path::PathBuf;
 
 use crate::{
     exporter::ExportOptions,
-    image_document::{CropArea, ImageDocument},
+    image_document::{CropArea, ImageDocument, ImageOrientation},
 };
 
 /// Callback run on the UI thread once an export has been written to disk,
 /// with the final path (the extension is chosen at write time).
 pub type ExportCompletion = Box<dyn FnOnce(&mut App, &std::path::Path)>;
 
-/// What a clean source-file decode must replay for an export.
+/// How a clean source-file decode maps onto the exported image.
 ///
-/// `rotation` is the viewer rotation baked into the displayed document; `crop`
-/// is the selection rectangle in those rotated pixels. The working-space
-/// fallback uses the document's own pixels, so this only affects the
-/// source-space re-decode path.
+/// `orientation` is the viewer orientation baked into the displayed document;
+/// `crop` is the selection rectangle in those oriented pixels.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SourceReplay {
-    pub rotation: u16,
+    pub orientation: ImageOrientation,
     pub crop: Option<CropArea>,
 }
 
@@ -40,7 +38,6 @@ pub struct SourceReplay {
 fn export_pixels(
     document: &ImageDocument,
     frame: usize,
-    rotation: u16,
     scale_percent: u32,
     replay: SourceReplay,
 ) -> Result<(image::RgbaImage, Option<Vec<u8>>), String> {
@@ -51,7 +48,7 @@ fn export_pixels(
         return Ok((rgba, icc));
     }
     let document = document
-        .full_resolution(rotation)
+        .full_resolution(replay.orientation)
         .map_err(|error| error.to_string())?;
     let rgba = document
         .frame_rgba(frame)
@@ -60,8 +57,8 @@ fn export_pixels(
     Ok((rgba, crate::image_document::working_space_icc()))
 }
 
-/// Re-decode `path` untouched, replay the source rotation and crop, scale, and
-/// return the encoded values together with the profile that describes them.
+/// Re-decode `path` untouched, replay the source orientation and crop, scale,
+/// and return the encoded values together with the profile that describes them.
 ///
 /// `None` means there is nothing to preserve; the caller keeps the
 /// working-space pixels it already has.
@@ -70,7 +67,8 @@ fn source_space_pixels(
     replay: SourceReplay,
     scale_percent: u32,
 ) -> Option<(image::RgbaImage, Option<Vec<u8>>)> {
-    let (mut document, icc) = crate::image_document::load_preserved_source(path, replay.rotation)?;
+    let (mut document, icc) =
+        crate::image_document::load_preserved_source(path, replay.orientation)?;
     if let Some(area) = replay.crop {
         document = document.cropped(area).ok()?;
     }
@@ -86,7 +84,6 @@ pub fn start_export(
     frame: usize,
     path: PathBuf,
     mut options: ExportOptions,
-    rotation: u16,
     source_replay: SourceReplay,
     inherit_metadata_from: Option<PathBuf>,
     after_export: Option<ExportCompletion>,
@@ -96,13 +93,7 @@ pub fn start_export(
     let task = cx.background_executor().spawn(async move {
         // Probe on the worker: a network share can stall on `exists`.
         let target_existed = path.exists();
-        let (rgba, icc) = export_pixels(
-            &document,
-            frame,
-            rotation,
-            options.scale_percent,
-            source_replay,
-        )?;
+        let (rgba, icc) = export_pixels(&document, frame, options.scale_percent, source_replay)?;
         // The dialog passes the working-space profile as a fallback; the pixels
         // above may instead be the source's own encoding.
         options.icc = icc;

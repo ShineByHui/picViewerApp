@@ -43,7 +43,7 @@ impl MainWindow {
             return;
         };
         let mode = document.color_mode;
-        let rotation = self.session.rotation;
+        let orientation = self.session.orientation;
         let token = self.session.load_token;
         // Build the display-sized texture at the current zoom in the same
         // background task, so the proxy stays on screen until the sharp frame
@@ -54,15 +54,15 @@ impl MainWindow {
             self.chrome.last_scale_factor,
             cx,
         );
-        self.session.begin_proxy_upgrade(token, rotation);
+        self.session.begin_proxy_upgrade(token, orientation);
 
         let started = Instant::now();
         let background_path = path.clone();
         let task = cx
             .background_executor()
             .spawn_with_priority(Priority::High, async move {
-                let document = ImageDocument::load_full(&background_path, mode)
-                    .and_then(|document| document.rotated(rotation))?;
+                let document =
+                    orientation.apply(ImageDocument::load_full(&background_path, mode)?)?;
                 let prescaled = plan.and_then(|plan| {
                     let frame = document.first_render()?;
                     let resample = if plan.target.2 {
@@ -89,13 +89,13 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let loaded = task.await;
             this.update(cx, |this, cx| {
-                if !this.session.finish_proxy_upgrade(token, rotation) {
+                if !this.session.finish_proxy_upgrade(token, orientation) {
                     return;
                 }
                 match loaded {
                     Ok((document, mut prescaled)) => {
                         if this.session.load_token != token
-                            || this.session.rotation != rotation
+                            || this.session.orientation != orientation
                             || this.session.document.as_ref().is_none_or(|current| {
                                 !current.is_proxy()
                                     || current.origin.file_path() != Some(path.as_path())
