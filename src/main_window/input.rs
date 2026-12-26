@@ -5,7 +5,9 @@
 //! lists what is wired; the bodies live here so the element tree reads as
 //! layout instead of a hundred lines of event code.
 
-use super::{DragState, InputSettings, MainWindow, self_focus, viewer_size};
+use super::{
+    DragState, InputSettings, MainWindow, self_focus, viewer_anchor, viewer_inset, viewer_size,
+};
 use crate::app_state;
 use gpui_kit::{
     Context, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -163,8 +165,11 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let factor = (1.0 + event.delta).max(0.05);
-        let cursor_zoom = app_state::state(cx).settings().cursor_zoom;
-        let anchor = cursor_zoom.then_some((event.position.x.as_f32(), event.position.y.as_f32()));
+        let input = InputSettings::from_settings(app_state::state(cx).settings());
+        let anchor = input.cursor_zoom.then(|| {
+            let inset = viewer_inset(window, input.menu_bar_enabled, input.hide_titlebar);
+            viewer_anchor(event.position.x.as_f32(), event.position.y.as_f32(), inset)
+        });
         let target = self.viewport.view.scale * factor;
         self.zoom_to_scale(target, anchor, window, cx);
         cx.stop_propagation();

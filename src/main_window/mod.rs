@@ -631,9 +631,10 @@ impl MainWindow {
                 1.0 / (1.0 + step)
             };
             let target = self.viewport.view.scale * factor;
-            let anchor = input
-                .cursor_zoom
-                .then_some((event.position.x.as_f32(), event.position.y.as_f32()));
+            let anchor = input.cursor_zoom.then(|| {
+                let inset = viewer_inset(window, input.menu_bar_enabled, input.hide_titlebar);
+                viewer_anchor(event.position.x.as_f32(), event.position.y.as_f32(), inset)
+            });
             self.zoom_to_scale(target, anchor, window, cx);
         }
         cx.notify();
@@ -915,6 +916,16 @@ fn self_focus(window: &mut Window, this: &MainWindow, cx: &mut Context<MainWindo
 /// height.
 fn viewer_size(menu_bar_enabled: bool, hide_titlebar: bool, window: &Window) -> Size<Pixels> {
     let viewport = window.viewport_size();
+    let inset = px(viewer_inset(window, menu_bar_enabled, hide_titlebar));
+    if viewport.height.as_f32() <= inset.as_f32() {
+        return viewport;
+    }
+    size(viewport.width, viewport.height - inset)
+}
+
+/// Vertical space between the window top and the viewer area (title bar when
+/// drawn in flow, plus the menu bar).
+fn viewer_inset(window: &Window, menu_bar_enabled: bool, hide_titlebar: bool) -> f32 {
     // In glass mode the image runs full-bleed under the floating bar so its
     // colours show through the tint.
     let bar_inset = if crate::ui::title_bar::glass_enabled(window, hide_titlebar) {
@@ -922,11 +933,12 @@ fn viewer_size(menu_bar_enabled: bool, hide_titlebar: bool, window: &Window) -> 
     } else {
         crate::ui::title_bar::main_inset(window, hide_titlebar)
     };
-    let inset = px(menu_bar::inset(menu_bar_enabled) + bar_inset);
-    if viewport.height.as_f32() <= inset.as_f32() {
-        return viewport;
-    }
-    size(viewport.width, viewport.height - inset)
+    menu_bar::inset(menu_bar_enabled) + bar_inset
+}
+
+/// Convert a window-relative pointer position into viewer coordinates.
+fn viewer_anchor(x: f32, y: f32, inset: f32) -> (f32, f32) {
+    (x, y - inset)
 }
 
 /// Current color conversion mode from the settings.
@@ -1115,5 +1127,16 @@ mod frame_timing_tests {
         // reporting one frame over three seconds.
         timings.record(Duration::from_millis(5), start + Duration::from_secs(3));
         assert_eq!(timings.frames, 1);
+    }
+}
+
+#[cfg(test)]
+mod viewer_anchor_tests {
+    use super::viewer_anchor;
+
+    #[test]
+    fn pointer_anchor_is_relative_to_the_viewer_area() {
+        assert_eq!(viewer_anchor(120.0, 240.0, 60.0), (120.0, 180.0));
+        assert_eq!(viewer_anchor(10.0, 20.0, 0.0), (10.0, 20.0));
     }
 }
