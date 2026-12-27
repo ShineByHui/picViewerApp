@@ -103,13 +103,13 @@ pub(super) type PipelineStep = (PipelineProfile, PipelineProfile);
 /// This is the out-of-place executor rather than `create_in_place_transform`:
 /// the in-place one only accepts matrix-shaper profiles, so a LUT-based
 /// scanner/camera profile would fail to build and that file would lose its
-/// conversion. The block-sized scratch buffer keeps the extra copy in L2.
+/// conversion. The block-sized buffers keep the extra copy in L2.
 type StepExecutor = Arc<moxcms::Transform8BitExecutor>;
 
 /// Bytes per block handed to one transform call.
 ///
-/// Blocks stay in L2 so the out-of-place transform's copy back into the frame
-/// is cheap; a whole 40 MP buffer at once would triple peak memory.
+/// Blocks stay in L2 so the fused load / transform / store working set never
+/// leaves the cache; a whole 40 MP buffer at once would triple peak memory.
 const BLOCK_BYTES: usize = 64 * 1024;
 
 /// A validated chain of ICC transforms ready to run over frames.
@@ -156,14 +156,15 @@ impl ColorPipeline {
     /// Convert one BGRA buffer into its target space.
     ///
     /// The red/blue swap is what bridges GPUI's byte order and `moxcms`' RGBA
-    /// layout. It is done once around the whole chain rather than per step.
+    /// layout. It is fused into the block loop instead of running as two
+    /// extra passes over the whole frame: each block is swapped into scratch
+    /// as it is loaded, the chain alternates between two block-sized buffers,
+    /// and the result is swapped back as it is written to the frame.
     pub(super) fn apply(&self, buffer: &mut [u8]) {
         if self.is_empty() || buffer.is_empty() {
             return;
         }
-        swap_rgba_to_bgra_bytes(buffer);
-        let result = run_chain(&self.steps, buffer);
-        swap_rgba_to_bgra_bytes(buffer);
+        let result = run_chain_in_parallel(&self.steps, buffer, run_chain_blocks_swapped);
         if let Err(error) = result {
             // The transforms were validated when the chain was built, so this
             // only fires for a buffer whose length is not whole pixels.
@@ -174,6 +175,16 @@ impl ColorPipeline {
 
 /// Run one transform chain over a buffer that is already in RGBA order.
 fn run_chain(steps: &[StepExecutor], buffer: &mut [u8]) -> Result<(), CmsError> {
+    run_chain_in_parallel(steps, buffer, run_chain_blocks)
+}
+
+/// Run one transform chain over a buffer, splitting large frames across up to
+/// eight workers. `blocks` processes one contiguous chunk.
+fn run_chain_in_parallel(
+    steps: &[StepExecutor],
+    buffer: &mut [u8],
+    blocks: fn(&[StepExecutor], &mut [u8]) -> Result<(), CmsError>,
+) -> Result<(), CmsError> {
     if steps.is_empty() || buffer.is_empty() {
         return Ok(());
     }
@@ -183,7 +194,7 @@ fn run_chain(steps: &[StepExecutor], buffer: &mut [u8]) -> Result<(), CmsError> 
         .unwrap_or(1)
         .min(8);
     if threads <= 1 || buffer.len() < PARALLEL_THRESHOLD {
-        return run_chain_blocks(steps, buffer);
+        return blocks(steps, buffer);
     }
     // Chunks must contain whole pixels: every supported layout is 4 bytes per
     // pixel here (RGBA8).
@@ -196,7 +207,7 @@ fn run_chain(steps: &[StepExecutor], buffer: &mut [u8]) -> Result<(), CmsError> 
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
         for chunk in buffer.chunks_mut(chunk_len) {
-            handles.push(scope.spawn(move || run_chain_blocks(steps, chunk)));
+            handles.push(scope.spawn(move || blocks(steps, chunk)));
         }
         let mut failure: Option<CmsError> = None;
         for handle in handles {
@@ -225,6 +236,57 @@ fn run_chain_blocks(steps: &[StepExecutor], buffer: &mut [u8]) -> Result<(), Cms
         for step in steps {
             step.transform(block, &mut scratch[..block.len()])?;
             block.copy_from_slice(&scratch[..block.len()]);
+        }
+    }
+    Ok(())
+}
+
+/// Apply the chain to one BGRA chunk, swapping R/B on load and on write-back.
+///
+/// One frame-sized buffer is never swapped as a whole: each block is loaded
+/// into the first scratch buffer in RGBA order, the steps alternate between
+/// the two block-sized buffers, and the result is written back to the frame
+/// in BGRA order. Every block stays in L2 and the two full-frame swap passes
+/// disappear.
+fn run_chain_blocks_swapped(steps: &[StepExecutor], buffer: &mut [u8]) -> Result<(), CmsError> {
+    if steps.is_empty() {
+        return Ok(());
+    }
+    let initial = BLOCK_BYTES.min(buffer.len()).max(4);
+    let mut first = vec![0u8; initial];
+    let mut second = vec![0u8; initial];
+    for block in buffer.chunks_mut(BLOCK_BYTES) {
+        let len = block.len();
+        if first.len() < len {
+            first.resize(len, 0);
+            second.resize(len, 0);
+        }
+        let first = &mut first[..len];
+        let second = &mut second[..len];
+        // Load the block in `moxcms`' RGBA order.
+        for (dst, src) in first.chunks_exact_mut(4).zip(block.chunks_exact(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+        }
+        // Steps alternate buffers so no step needs a copy-back.
+        let mut in_first = true;
+        for step in steps {
+            if in_first {
+                step.transform(&*first, second)?;
+            } else {
+                step.transform(&*second, first)?;
+            }
+            in_first = !in_first;
+        }
+        let result: &[u8] = if in_first { &*first } else { &*second };
+        // Store the result back in GPUI's BGRA order.
+        for (dst, src) in block.chunks_exact_mut(4).zip(result.chunks_exact(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
         }
     }
     Ok(())
@@ -855,6 +917,66 @@ mod tests {
             let mut batch = [color];
             convert_ui_colors(&mut batch);
             assert_eq!(convert_ui_color(color), batch[0], "color {color:#08X}");
+        }
+    }
+
+    /// The fused block loop must match converting each pixel through the raw
+    /// executors, including a short trailing block and multi-step chains that
+    /// alternate the two scratch buffers.
+    #[test]
+    fn fused_block_pipeline_matches_per_pixel_conversion() {
+        let srgb = srgb_profile();
+        let p3 = profile_from_icc(
+            &moxcms::ColorProfile::new_display_p3()
+                .encode()
+                .expect("Display P3 must encode"),
+        )
+        .expect("Display P3 must parse");
+        let one_step = ColorPipeline::new(&[(srgb.clone(), p3.clone())]).expect("one-step chain");
+        let two_step =
+            ColorPipeline::new(&[(srgb.clone(), p3.clone()), (p3, srgb)]).expect("two-step chain");
+
+        // Samples are BGRA, the byte order frames use.
+        let samples: [[u8; 4]; 3] = [[10, 20, 30, 255], [250, 100, 0, 128], [64, 128, 192, 255]];
+        let reference = |chain: &ColorPipeline| -> Vec<[u8; 4]> {
+            samples
+                .iter()
+                .map(|bgra| {
+                    let mut src = [bgra[2], bgra[1], bgra[0], bgra[3]];
+                    let mut dst = [0u8; 4];
+                    for step in &chain.steps {
+                        step.transform(&src, &mut dst)
+                            .expect("a step converts one pixel");
+                        src = dst;
+                    }
+                    [src[2], src[1], src[0], src[3]]
+                })
+                .collect()
+        };
+
+        let pixels = (BLOCK_BYTES / 4) * 2 + 3;
+        let mut frame = vec![0u8; pixels * 4];
+        for (index, pixel) in frame.chunks_exact_mut(4).enumerate() {
+            pixel.copy_from_slice(&samples[index % samples.len()]);
+        }
+
+        for (chain, must_change) in [(&one_step, true), (&two_step, false)] {
+            let expected = reference(chain);
+            let mut converted = frame.clone();
+            chain.apply(&mut converted);
+            for (index, pixel) in converted.chunks_exact(4).enumerate() {
+                assert_eq!(
+                    pixel,
+                    expected[index % expected.len()],
+                    "pixel {index} must match the per-pixel conversion"
+                );
+            }
+            if must_change {
+                assert_ne!(
+                    converted, frame,
+                    "the chain must change at least one sample"
+                );
+            }
         }
     }
 }

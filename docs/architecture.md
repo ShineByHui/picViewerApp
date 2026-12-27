@@ -270,7 +270,8 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   「内嵌 profile →（`Srgb` 模式下先裁剪到 sRGB）→ 工作色域」组成 moxcms 变换链；profile 解析成
   `Arc<moxcms::ColorProfile>` 后一次性构建 `ColorPipeline`（8-bit RGBA 执行器，`Send + Sync`），
   大图按 2 MiB 阈值分块并行、块内再按 64 KiB 流式转换。GPUI 帧是 BGRA，而 moxcms 只认 RGBA，
-  所以整条链前后各做一次 R/B 交换。UI 调色板（`theme::working_palette`）、查看器背景色、
+  R/B 交换融合在 64 KiB 块上：读入 scratch 时换序成 RGBA，变换链在两个块级缓冲间交替，
+  结果换序写回帧，整帧不再有前后两次额外的交换遍历。UI 调色板（`theme::working_palette`）、查看器背景色、
   系统文件/应用图标也统一转工作色域；无头渲染（snapshot 与像素测试）调用
   `use_srgb_working_space()` 退回 sRGB。
   **不要**只给 CAMetalLayer 标记却不转换像素，或转换后不标记：两次转换会让照片发灰、发暗。
@@ -303,8 +304,8 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
     （profile 带 CICP 时优先用 CICP 传递函数，与旧 CMS 不完全等价）、
     `prefer_fixed_point = true`。
   - 执行器选 out-of-place（`create_transform_8bit`），不用 `in_place`：后者只支持
-    matrix-shaper，LUT 型扫描仪/相机 profile 会直接建不出来；代价是每 64 KiB 块多一次
-    缓存内回拷。
+    matrix-shaper，LUT 型扫描仪/相机 profile 会直接建不出来；代价是块级缓冲承接输出
+    （`run_chain_blocks_swapped` 用双缓冲交替，不再每步把整块回拷）。
   - RGBA→RGBA 由 moxcms 的 `CopyAlphaStage` 复制 alpha，透明 PNG/APNG 不会丢 alpha。
   - 变换链按「每次解码一次」构建；懒动画是每个 worker 各建一次（tone curve 表在构建时烘焙）。
   - 容器格式（JXL/JP2/AVIF/HEIC）的 profile 先过 `readable_icc` 过滤，PNG/JPEG 在
