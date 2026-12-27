@@ -8,15 +8,19 @@
 - 测试细节与平台限制 → [docs/development.md](docs/development.md)
 - [README.md](README.md) 只是项目门面
 
-**开工顺序**：本文件 → `qview-parity.md` → `architecture.md`。改行为前先查本地 qView 源码
-（§9），不要凭记忆猜上游语义。
+**开工顺序**：本文件 → `qview-parity.md` → `architecture.md`。
+
+> **阶段说明（2026-12-27 定案）**：对 qView 的功能对齐已经完成，项目进入自主演进阶段。
+> 后续新增功能、行为取舍与缺陷修复都以本项目自己的判断和用户需求为准，**不再参考 qView 的
+> 源码、行为或上游语义**；§9 的本地源码路径只作为历史交接资料保留，不参与新决策。
 
 ---
 
 ## 1. 项目速览
 
-- **是什么**：用 Rust + GPUI 复刻 [qView](https://github.com/jurplel/qView)（Qt 图片查看器）的
-  界面与交互，基线是上游 `main` 分支而不是某个旧版本。
+- **是什么**：用 Rust + GPUI 实现的图片查看器，界面与交互最初按
+  [qView](https://github.com/jurplel/qView)（Qt 图片查看器）对齐，基线是上游 `main` 分支；
+  对齐阶段已于 2026-12-27 完成，此后按本项目自己的判断独立演进。
 - **技术栈**：Rust 2024；`gpui-kit` 1.0.0（其 `gpui-pre` feature 自 1.0 起指向官方
   `gpui =0.3.0` / `gpui_platform =0.3.0`，**精确锁定**；需要 stable ≥ 1.100）；
   `image` 0.25 + `moxcms` + `usvg` + JXL/HEIF/AVIF 解码。
@@ -118,6 +122,7 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 6. **保持 GPLv3 与上游致谢**：LICENSE、`THIRD_PARTY_NOTICES.md`、README 的 qView 归属不要删。
    About 页按既定决定只做产品介绍，不放 qView 文案与链接。
 7. **不要修改本地 qView 参考仓库**（它有独立 `.git`），也不要把 C++ 代码直接翻译进来。
+   对齐阶段已结束（2026-12-27）：它只作历史资料，新功能与修复不再对照其实现。
 8. **不做导出格式扩展**：WebP 输出已从「另存为」和裁剪覆盖保存中移除（提交 `4bf18f0`），
    WebP 源回退 PNG，由 `overwrite_formats_exclude_webp` 与 `preferred_format_index` 锁定。
    这是产品决策，不要当成缺口补回来。
@@ -207,7 +212,12 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
   若真是代码警告，console 里会有 lint 正文。
 - `target/` 可达 10 GB 量级，`cargo clean` 后首次构建很慢，属正常。
 
-## 9. 对照上游 qView（行为对齐的第一手资料）
+## 9. 上游 qView 参考源码（历史资料，不再作为行为依据）
+
+> **2026-12-27 定案**：功能对齐已完成，后续不再参考 qView。以下路径、基线信息与对照命令
+> 仅保留用于查阅历史行为（例如核对某个设置键或文案的出处），不参与新功能、修复或取舍；
+> 一切以本项目文档、代码现状与用户需求为准。硬约束 6/7（GPLv3、上游致谢、不修改本地克隆）
+> 仍然有效。
 
 | 环境 | 本地 qView 源码 |
 | --- | --- |

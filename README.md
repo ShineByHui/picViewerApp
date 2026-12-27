@@ -1,12 +1,13 @@
 # picViewerApp / qView UI 复刻（Rust + GPUI）
 
-用 **Rust 2024 + GPUI** 复刻 [qView](https://github.com/jurplel/qView)（对照上游 `main` 分支）
-的图片查看器，功能面已基本追平上游。默认界面语言简体中文。
+用 **Rust 2024 + GPUI** 写成的图片查看器：界面与交互最初对齐
+[qView](https://github.com/jurplel/qView)（`main` 分支），功能对齐已基本追平；2026-12-27 起
+进入自主演进阶段，后续功能与取舍以本项目自身为准，不再参照上游。默认界面语言简体中文。
 
 - 程序名 / Cargo 包名 / 二进制：`picViewerApp`；lib crate：`picviewer`
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；Windows/Linux 功能面已追平，Windows 已真机走查，Linux 验证仍在补
 - 技术栈：`gpui-kit 1.0.0`（官方 GPUI 0.3.0）、Rust edition 2024；Cargo workspace（界面 crate + `crates/core` 纯逻辑 crate）
-- 上游参考源码与基线对照方法见 [AGENTS.md](AGENTS.md) §9
+- 上游参考源码与基线信息见 [AGENTS.md](AGENTS.md) §9（仅作历史资料，新改动不再对照）
 
 > 接手开发请先读 [AGENTS.md](AGENTS.md)（操作手册）；深度文档见下方「文档」。
 
