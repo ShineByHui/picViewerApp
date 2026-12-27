@@ -21,7 +21,11 @@ pub(crate) static PLATFORM: WindowsPlatform = WindowsPlatform;
 
 pub(crate) struct WindowsPlatform;
 
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
 const DRIVE_REMOTE: u32 = 4;
+const DRIVE_CDROM: u32 = 5;
+const DRIVE_RAMDISK: u32 = 6;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -109,6 +113,37 @@ fn spawn_explorer_select(path: &Path) -> Result<(), FileOpError> {
         .map_err(|error| FileOpError::from(format!("could not reveal file in Explorer: {error}")))
 }
 
+/// Whether `path` lies on a local volume the in-process shell handoff can
+/// resolve without network I/O.
+///
+/// The Windows shell API needs an `ITEMIDLIST` for the file
+/// (`ILCreateFromPathW`). Resolving a path on a network volume walks the shell
+/// namespace over SMB inside the calling process: with a sleeping or
+/// unreachable share it was measured blocking for 40+ seconds and then
+/// returning null, so Explorer was only asked to open the window long after
+/// the click. Network paths therefore skip the shell API and go straight to
+/// `explorer.exe`, which returns as soon as the process is created and waits
+/// for the share inside its own window.
+fn is_local_volume_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            let root = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
+            // SAFETY: `root` is a NUL-terminated drive-root path.
+            let drive_type = unsafe { GetDriveTypeW(root.as_ptr()) };
+            matches!(
+                drive_type,
+                DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_CDROM | DRIVE_RAMDISK
+            )
+        }
+        _ => false,
+    }
+}
+
 impl FileManager for WindowsPlatform {
     fn crash_reports_dir(&self) -> Option<PathBuf> {
         std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("CrashDumps"))
@@ -142,14 +177,20 @@ impl FileManager for WindowsPlatform {
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError> {
         use std::os::windows::ffi::OsStrExt;
 
+        // Network shares bypass the in-process shell handoff; see
+        // `is_local_volume_path`.
+        if !is_local_volume_path(path) {
+            return spawn_explorer_select(path);
+        }
         let wide: Vec<u16> = path
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        // Prefer the shell API: it asks the already-running desktop shell to
-        // open the window and select the item in-process, instead of spawning
-        // a new `explorer.exe` (which can take seconds on its first launch).
+        // Prefer the shell API on local volumes: it asks the already-running
+        // desktop shell to open the window and select the item in-process,
+        // instead of spawning a new `explorer.exe` (which can take seconds on
+        // its first launch).
         // SAFETY: null reserved pointer and a valid COINIT flag.
         let com = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
         // SAFETY: `wide` is NUL-terminated UTF-16.
@@ -159,6 +200,10 @@ impl FileManager for WindowsPlatform {
                 // SAFETY: balances the successful CoInitializeEx above.
                 unsafe { CoUninitialize() };
             }
+            crate::log_warn!(
+                "reveal: could not build a shell item for {}; using explorer.exe",
+                path.display()
+            );
             return spawn_explorer_select(path);
         }
         // SAFETY: `pidl` is a live absolute ITEMIDLIST; selecting it itself
@@ -171,6 +216,10 @@ impl FileManager for WindowsPlatform {
             unsafe { CoUninitialize() };
         }
         if hr < 0 {
+            crate::log_warn!(
+                "reveal: SHOpenFolderAndSelectItems failed (0x{:08X}); using explorer.exe",
+                hr as u32
+            );
             return spawn_explorer_select(path);
         }
         Ok(())
@@ -260,7 +309,10 @@ impl FileManager for WindowsPlatform {
         match prefix.kind() {
             Prefix::UNC(..) | Prefix::VerbatimUNC(..) => true,
             Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
-                let root = [u16::from(letter), b'\\' as u16, 0];
+                // `GetDriveTypeW` wants a full root path like `C:\`; without
+                // the colon it returns DRIVE_NO_ROOT_DIR and mapped network
+                // drives were never recognised.
+                let root = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
                 // SAFETY: `root` is a NUL-terminated drive-root path.
                 unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
             }
@@ -587,5 +639,30 @@ pub fn amend_image_clipboard(path: Option<&Path>, dib: Option<&[u8]>) {
             set_bytes(&drop, CF_HDROP);
         }
         CloseClipboard();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_paths_skip_the_in_process_shell_handoff() {
+        assert!(!is_local_volume_path(Path::new(
+            r"\\192.168.5.13\Public\5\pic\demo.jpg"
+        )));
+        assert!(!is_local_volume_path(Path::new(
+            r"\\?\UNC\192.168.5.13\Public\5\pic\demo.jpg"
+        )));
+    }
+
+    #[test]
+    fn local_drive_paths_use_the_in_process_shell_handoff() {
+        let local = std::env::temp_dir();
+        assert!(
+            is_local_volume_path(&local),
+            "the temp directory should live on a local volume: {}",
+            local.display()
+        );
     }
 }

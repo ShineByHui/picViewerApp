@@ -150,6 +150,26 @@ fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
         _ => false,
     }
 }
+
+/// Reveal `path` in the system file manager without blocking the caller.
+///
+/// Runs on a short-lived dedicated thread rather than the background executor:
+/// the reveal must not queue behind the executor's long blocking decodes and
+/// resamples, and a fresh thread starts in the COM apartment state the
+/// Windows shell handoff initializes (STA) instead of inheriting whatever a
+/// pooled worker last left behind.
+pub fn reveal_in_file_manager(path: PathBuf) {
+    let spawned = std::thread::Builder::new()
+        .name("picviewer-reveal".into())
+        .spawn(move || {
+            if let Err(error) = crate::platform::current().reveal_in_file_manager(&path) {
+                crate::log_warn!("{error}");
+            }
+        });
+    if let Err(error) = spawned {
+        crate::log_warn!("could not start the reveal thread: {error}");
+    }
+}
 /// Show the native multi-file picker and route the selection into windows.
 pub fn open_file_dialog(cx: &mut App) {
     // macOS gets an NSOpenPanel restricted to image extensions; other platforms

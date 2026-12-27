@@ -215,15 +215,13 @@ pub fn register_global_actions(cx: &mut App) {
     cx.on_action(|_: &actions::OpenLogFolder, _cx| {
         if let Some(dir) = crate::crash::log_dir() {
             let _ = std::fs::create_dir_all(&dir);
-            let _ = crate::platform::current().reveal_in_file_manager(&dir);
+            crate::windows::reveal_in_file_manager(dir);
         }
     });
     cx.on_action(|_: &actions::OpenCrashReports, cx| {
         let platform = crate::platform::current();
         match platform.crash_reports_dir() {
-            Some(dir) if dir.is_dir() => {
-                let _ = platform.reveal_in_file_manager(&dir);
-            }
+            Some(dir) if dir.is_dir() => crate::windows::reveal_in_file_manager(dir),
             // Linux keeps coredumps in a system directory the user usually
             // cannot read, and Windows only writes dumps when LocalDumps is
             // enabled; say so instead of opening a path that is not there.

@@ -365,6 +365,11 @@
   栅格化为显示代理，放大到该栅格密度 ×1.1 以上时后台重栅格为 4096 px 全量（缩回后恢复代理），
   极小 SVG 触到 32× 上限时与全量尺寸相同、不标代理；导出/复制仍取全量栅格。
 - 单次解码上限按物理内存的 1/4 动态计算（512 MiB–4 GiB，未知平台 2 GiB）。
+- Windows「打开文件夹」（Open Containing Folder）：入口在专用短线程 `picviewer-reveal` 上执行，
+  不占 GPUI 后台线程池；本地卷走 `SHOpenFolderAndSelectItems`（进程内 shell API，复用已运行的
+  资源管理器，避免新起 `explorer.exe` 的首启耗时）。网络路径（UNC 与网络映射盘）直接走
+  `explorer.exe /select`：`ILCreateFromPathW` 会在调用进程内解析 shell 命名空间，共享休眠或
+  不可达时会阻塞到 SMB 超时（实测 42 秒）才把请求交给资源管理器；shell API 失败回退时记 warning。
 - 显示纹理：加载时先在后台把新图缩到显示尺寸，落地后才换图（`install_document` 的 prescale），
   因此切换、幻灯片与缓存命中的加载不会阻塞渲染线程，也不会闪 Loading；只有窗口尺寸未知或中途变化时
   才退回「首帧后台缩放 + Loading」的兜底路径（`awaiting_first`）。代理升级/降级同样先预缩放再换

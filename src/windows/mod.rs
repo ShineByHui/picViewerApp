@@ -33,6 +33,7 @@ pub use file_ops::choose_open_with_app;
 pub use file_ops::open_file_dialog;
 pub use file_ops::perform_delete;
 pub use file_ops::perform_rename;
+pub use file_ops::reveal_in_file_manager;
 pub use global_actions::rebind_keys;
 pub use global_actions::register_global_actions;
 pub use main_windows::active_main_view;

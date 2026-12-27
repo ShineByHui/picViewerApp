@@ -184,20 +184,14 @@ impl MainWindow {
 
     /// Reveal the current file in the system file manager.
     ///
-    /// The platform call is a process spawn and has been observed to block
-    /// for seconds on Windows, so run it off the UI thread: the click must
-    /// not freeze the window and leave the hover cursor stuck.
-    pub(super) fn reveal_in_finder(&mut self, cx: &mut Context<Self>) {
+    /// The platform call opens (or selects in) an Explorer window and can take
+    /// a while, so it runs on a dedicated thread; see
+    /// [`crate::windows::reveal_in_file_manager`].
+    pub(super) fn reveal_in_finder(&mut self) {
         let Some(path) = self.session.file_path_owned() else {
             return;
         };
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(error) = crate::platform::current().reveal_in_file_manager(&path) {
-                    crate::log_warn!("{error}");
-                }
-            })
-            .detach();
+        crate::windows::reveal_in_file_manager(path);
     }
 
     pub(super) fn rename_file(&mut self, cx: &mut Context<Self>) {
