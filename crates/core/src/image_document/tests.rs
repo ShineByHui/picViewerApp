@@ -985,7 +985,7 @@ fn decodes_svg_to_a_render_image() {
 }
 
 #[test]
-fn svg_rasterisation_is_not_a_proxy_to_upgrade() {
+fn svg_viewer_load_starts_at_display_proxy_and_upgrades_to_the_full_raster() {
     let path = temp_path("svg");
     fs::write(
         &path,
@@ -993,10 +993,40 @@ fn svg_rasterisation_is_not_a_proxy_to_upgrade() {
     )
     .unwrap();
     let document = ImageDocument::load(&path).unwrap();
-    // The viewer rasterises SVGs at a fixed target that differs from the
-    // intrinsic size, but it is not a downscaled proxy with a fuller source.
-    assert!(!document.is_proxy());
+    // The viewer opens with a 1024 px display raster (16x the 64 px source)
+    // instead of rendering the 4096 px target up front.
+    let (width, height) = document.first_render().unwrap().size();
+    assert_eq!((width, height), (1024, 512));
+    assert!(document.is_proxy());
+    assert!((document.proxy_scale() - 16.0).abs() < f32::EPSILON);
     assert!(!document.needs_full_resolution(8.0, 2.0));
+    assert!(document.needs_full_resolution(10.0, 2.0));
+
+    let full = document
+        .full_resolution(ImageOrientation::default())
+        .unwrap();
+    assert!(!full.is_proxy());
+    // The 32x upscale cap keeps the full raster at 2048x1024.
+    let (width, height) = full.first_render().unwrap().size();
+    assert_eq!((width, height), (2048, 1024));
+    assert!((full.proxy_scale() - 32.0).abs() < f32::EPSILON);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn tiny_svg_proxy_already_reaches_the_full_raster() {
+    let path = temp_path("svg");
+    fs::write(
+        &path,
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    // 8 px upscaled by the 32x cap is 256 px: the display proxy already is
+    // the full raster, so there is nothing for an upgrade to add.
+    let document = ImageDocument::load(&path).unwrap();
+    assert_eq!(document.first_render().unwrap().size(), (256, 256));
+    assert!(!document.is_proxy());
+    assert!(!document.needs_full_resolution(64.0, 2.0));
     let _ = fs::remove_file(path);
 }
 

@@ -413,13 +413,17 @@ impl ImageDocument {
             );
         }
         if meta.is_svg {
-            // A thumbnail rasterises at its tile budget; the viewer keeps the
-            // fixed 4096 px target.
+            // A thumbnail rasterises at its tile budget. The viewer opens with
+            // a display-sized proxy and upgrades to the 4096 px target on
+            // demand, so a small icon does not allocate and render sixteen
+            // megapixels before it is on screen.
+            let full_dimensions = (meta.width, meta.height);
+            let full_raster = full_raster_dimensions(meta.width, meta.height);
             let frame = match thumbnail_pixels {
                 Some(budget) => decode_svg_scaled(bytes, (budget as f64).sqrt() as f32)?,
+                None if allow_proxy => decode_svg_scaled(bytes, SVG_PROXY_LONGEST_SIDE)?,
                 None => decode_svg(bytes)?,
             };
-            let full_dimensions = (meta.width, meta.height);
             let frame_dimensions = frame.dimensions();
             meta.frames = 1;
             let mut document = Self::from_parts(
@@ -430,10 +434,14 @@ impl ImageDocument {
                 vec![0],
                 mode,
             );
-            // Thumbnails are scaled stand-ins; the viewer's fixed SVG
-            // rasterisation is its final quality, so it must not be marked a
-            // proxy (an upgrade would re-rasterise at the same target forever).
-            document.is_proxy = thumbnail_pixels.is_some() && frame_dimensions != full_dimensions;
+            document.is_proxy = match thumbnail_pixels {
+                // Thumbnails are scaled stand-ins by definition.
+                Some(_) => frame_dimensions != full_dimensions,
+                // The viewer raster is a proxy unless it already reaches the
+                // full target (tiny SVGs stop at the 32x upscale cap), in
+                // which case an upgrade would redraw the same pixels.
+                None => allow_proxy && frame_dimensions != full_raster,
+            };
             return Ok(document);
         }
 

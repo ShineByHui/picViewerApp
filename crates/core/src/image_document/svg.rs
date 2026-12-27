@@ -5,6 +5,12 @@ use std::sync::OnceLock;
 /// dimension; 4096 px is a close, memory-bounded approximation. Small SVGs are
 /// upscaled at most 32x so icons do not allocate huge textures.
 pub(crate) const SVG_TARGET_LONGEST_SIDE: f32 = 4096.0;
+/// Longest side of the display-sized raster the viewer opens an SVG with.
+///
+/// Small enough that an icon paints almost immediately instead of rendering
+/// sixteen megapixels first; the zoom check upgrades it to the 4096 px target
+/// when the view actually needs more detail.
+pub(crate) const SVG_PROXY_LONGEST_SIDE: f32 = 1024.0;
 pub(crate) const SVG_MAX_UPSCALE: f32 = 32.0;
 
 /// System fonts for SVG text, loaded once. resvg rasterizes directly (usvg +
@@ -25,6 +31,25 @@ pub(crate) fn decode_svg(bytes: &[u8]) -> Result<DecodedFrame, ImageError> {
     decode_svg_scaled(bytes, SVG_TARGET_LONGEST_SIDE)
 }
 
+/// Pixel dimensions of an SVG with intrinsic size `width`×`height` rasterised
+/// at `longest_side`, honouring the 32x upscale cap.
+fn raster_dimensions(width: u32, height: u32, longest_side: f32) -> (u32, u32) {
+    let longest = width.max(height).max(1) as f32;
+    let scale = (longest_side.max(1.0) / longest).min(SVG_MAX_UPSCALE);
+    (
+        ((width as f32 * scale).round() as u32).max(1),
+        ((height as f32 * scale).round() as u32).max(1),
+    )
+}
+
+/// Raster size of the viewer's full-quality SVG target.
+///
+/// A viewer load that already reaches these dimensions (tiny SVGs stop at the
+/// 32x cap) is not a proxy: an upgrade would rasterise the same pixels again.
+pub(crate) fn full_raster_dimensions(width: u32, height: u32) -> (u32, u32) {
+    raster_dimensions(width, height, SVG_TARGET_LONGEST_SIDE)
+}
+
 /// Rasterise an SVG with an explicit longest side. Thumbnails pass their tile
 /// budget instead of the viewer's 4096 px, which for a strip of icons is the
 /// difference between a few hundred kilopixels and sixteen megapixels.
@@ -41,10 +66,7 @@ pub(crate) fn decode_svg_scaled(
     let svg_size = tree.size();
     let width = svg_size.width().round().max(1.0) as u32;
     let height = svg_size.height().round().max(1.0) as u32;
-    let longest = width.max(height) as f32;
-    let scale = (longest_side.max(1.0) / longest).min(SVG_MAX_UPSCALE);
-    let target_width = ((width as f32 * scale).round() as u32).max(1);
-    let target_height = ((height as f32 * scale).round() as u32).max(1);
+    let (target_width, target_height) = raster_dimensions(width, height, longest_side);
 
     let mut pixmap = resvg::tiny_skia::Pixmap::new(target_width, target_height)
         .ok_or_else(|| ImageError::from("could not allocate the SVG pixmap"))?;

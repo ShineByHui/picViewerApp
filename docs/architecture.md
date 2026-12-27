@@ -329,7 +329,7 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   预算由 `thumbnail_budget(device_edge)` 给出（4× 边长，给 Cover 裁切留余量；40 px 磁贴
   在 2x 屏上是 320×320）。JPEG 走 DCT 缩放、非隔行 PNG 走行流式，和不存在的「整图解码再缩到
   40 px」相比少了两个数量级的像素；GIF/WebP/APNG 只解第一帧，不进动画/懒解码机制；SVG 按预算
-  边长栅格化（不是查看器的 4096 px）。其它格式仍整帧解码后缩到预算（上游缺缩放 API），
+  边长栅格化（不是查看器先显示栅格再升级 4096 px 的路径）。其它格式仍整帧解码后缩到预算（上游缺缩放 API），
   但落地的文档只有磁贴大小。缓存采用「命中即信任」：本地目录只在窗口重新聚焦或 2 秒定时器
   触发时批量校验 mtime，网络卷跳过定时校验（由 Reload 兜底），新进入可视范围的项也要校验一次；
   稳定浏览/动画播放时每帧零系统调用。侧边栏与引导页共用进程级
@@ -388,6 +388,7 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
 | JPEG | `jpeg-decoder` DCT 1/8–1/2 缩放 | 代理级 |
 | PNG（非隔行、无 EXIF 旋转） | `png` crate 行流式 + 整数 box 平均 | 一行 + 累加器 + 代理 |
 | PNG 隔行/带旋转 | 回退全图解码 | 全图 + 代理，受 `max_decoded_bytes` 约束 |
+| SVG | 按最长边 1024 px 栅格化为显示代理（32× 上采样上限），放大后重栅格 4096 px | 代理级 |
 | WebP/TIFF/BMP 等 | 不接：image 仅 BMP/farbfeld 实现 `ImageDecoderRect`，大图少见 | 全图 + 代理 |
 | JXL/HEIC/AVIF | 上游无缩放/行级 API | 全图 + 代理 |
 
@@ -405,7 +406,7 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
 
 1. 解码在后台线程；切图靠 `load_token` 丢弃旧结果，不要去掉 token 检查。
 2. `RenderImage` 全程 BGRA；重采样直接对 BGRA 做，不要来回转 RGBA。
-3. SVG 固定 4096px/32× 栅格化，极限放大仍会糊。
+3. SVG 先按最长边 1024px（32× 上采样上限）栅格化为显示代理，放大后升级到 4096px 全量栅格；极限放大仍会糊。
 4. 自动窗口尺寸依赖 `window.display(cx)`；headless 截图必须 `suppress_window_resize()`。
 5. 窗口注册表会清理失效 entity；幻灯片状态属于各窗口的 `SlideshowController`。
 6. Window 菜单窗口列表由本项目生成；GPUI 只在菜单标题字面为 "Window" 时把它注册成
