@@ -23,13 +23,29 @@ pub fn view_for_image_path(cx: &App, path: &std::path::Path) -> Option<Entity<Ma
                 .unwrap_or(false)
         })
 }
+/// Remembered dialog directory, skipped without a stat when it lives on a
+/// network volume.
+///
+/// Local folders are still checked with a cheap `is_dir`; a network path is
+/// returned as-is because `is_dir` there performs SMB I/O and was measured
+/// blocking for seconds to tens of seconds while the share was asleep. The
+/// platform dialog layer probes network directories on its worker thread with
+/// a short timeout before handing one to the dialog.
+fn remembered_dialog_dir(dir: Option<&str>) -> Option<&str> {
+    let dir = dir?;
+    let path = std::path::Path::new(dir);
+    if crate::platform::current().is_network_path(path) || path.is_dir() {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
 /// Directory to start file dialogs in: the last used one, else the current
 /// image's folder, else the home directory.
 pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf {
     let state = cx.global::<AppState>();
-    if let Some(dir) = state.prefs.last_file_dialog_dir.as_ref()
-        && std::path::Path::new(dir).is_dir()
-    {
+    if let Some(dir) = remembered_dialog_dir(state.prefs.last_file_dialog_dir.as_deref()) {
         return PathBuf::from(dir);
     }
     if let Some(dir) = fallback
@@ -38,6 +54,7 @@ pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf
         return parent.to_path_buf();
     }
     std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
@@ -46,9 +63,7 @@ pub fn dialog_directory(cx: &App, fallback: Option<&std::path::Path>) -> PathBuf
 /// the platform Downloads folder on first use.
 pub fn save_dialog_directory(cx: &App) -> PathBuf {
     let state = cx.global::<AppState>();
-    if let Some(dir) = state.prefs.last_file_dialog_dir.as_ref()
-        && std::path::Path::new(dir).is_dir()
-    {
+    if let Some(dir) = remembered_dialog_dir(state.prefs.last_file_dialog_dir.as_deref()) {
         return PathBuf::from(dir);
     }
     crate::platform::current()

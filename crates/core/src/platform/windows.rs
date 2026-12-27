@@ -389,6 +389,57 @@ impl Locale for WindowsPlatform {}
 impl Shortcuts for WindowsPlatform {}
 impl SettingsVisibility for WindowsPlatform {}
 
+/// How long a remembered network directory may take to answer before the
+/// dialog starts in a local folder instead.
+const DIALOG_DIRECTORY_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Local directory a dialog starts in when the remembered one is missing or
+/// does not answer.
+fn local_dialog_fallback() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Resolve the directory a file dialog should open in, on the worker thread
+/// that creates the dialog.
+///
+/// Local folders are checked with a cheap `is_dir`. A network folder is probed
+/// on a helper thread with a short deadline: `is_dir` there performs SMB I/O
+/// and was measured blocking for 3.7–42 s on a sleeping or unreachable share,
+/// which would hold the dialog itself back for that long. A probe that misses
+/// the deadline (or a missing folder) falls back to `fallback`, so the dialog
+/// always appears promptly and never inherits the dead share as its own
+/// last-used folder.
+fn usable_dialog_directory(directory: Option<&Path>, fallback: PathBuf) -> PathBuf {
+    let Some(directory) = directory else {
+        return fallback;
+    };
+    if !WindowsPlatform.is_network_path(directory) {
+        return if directory.is_dir() {
+            directory.to_path_buf()
+        } else {
+            fallback
+        };
+    }
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel();
+    let probe_path = directory.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("picviewer-dir-probe".into())
+        .spawn(move || {
+            let _ = probe_tx.send(probe_path.is_dir());
+        });
+    if spawned.is_err() {
+        return fallback;
+    }
+    match probe_rx.recv_timeout(DIALOG_DIRECTORY_PROBE_TIMEOUT) {
+        Ok(true) => directory.to_path_buf(),
+        _ => fallback,
+    }
+}
+
 impl super::FileDialogs for WindowsPlatform {
     fn pick_image_files(
         &self,
@@ -398,10 +449,11 @@ impl super::FileDialogs for WindowsPlatform {
         let directory = directory.map(Path::to_path_buf);
         let (sender, receiver) = oneshot::channel();
         std::thread::spawn(move || {
+            let directory = usable_dialog_directory(directory.as_deref(), local_dialog_fallback());
             let result = super::windows_dialogs::open_files(
                 super::IMAGE_EXTENSIONS,
                 multiple,
-                directory.as_deref(),
+                Some(&directory),
             );
             let _ = sender.send(result);
         });
@@ -415,6 +467,7 @@ impl super::FileDialogs for WindowsPlatform {
         extensions: &[&str],
     ) -> Option<oneshot::Receiver<Option<PathBuf>>> {
         let directory = directory.to_path_buf();
+        let fallback = self.downloads_dir().unwrap_or_else(local_dialog_fallback);
         let suggested_name = suggested_name.to_string();
         let extensions: Vec<String> = extensions
             .iter()
@@ -422,6 +475,7 @@ impl super::FileDialogs for WindowsPlatform {
             .collect();
         let (sender, receiver) = oneshot::channel();
         std::thread::spawn(move || {
+            let directory = usable_dialog_directory(Some(&directory), fallback);
             let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
             let result =
                 super::windows_dialogs::save_file(&directory, &suggested_name, &extensions);
@@ -663,6 +717,30 @@ mod tests {
             is_local_volume_path(&local),
             "the temp directory should live on a local volume: {}",
             local.display()
+        );
+    }
+
+    #[test]
+    fn dialog_directories_check_local_folders_and_fall_back_when_missing() {
+        let local = std::env::temp_dir();
+        let missing = local.join("picviewer-missing-dialog-dir");
+        assert_eq!(usable_dialog_directory(Some(&local), local.clone()), local);
+        assert_eq!(
+            usable_dialog_directory(Some(&missing), local.clone()),
+            local
+        );
+        assert_eq!(usable_dialog_directory(None, local.clone()), local);
+    }
+
+    #[test]
+    fn unreachable_network_dialog_directories_fall_back_to_the_local_folder() {
+        let local = std::env::temp_dir();
+        // TEST-NET-1 address: never answers, so only the probe deadline can
+        // decide; the dialog must start in the local fallback.
+        let unreachable = Path::new(r"\\192.0.2.1\share\pics");
+        assert_eq!(
+            usable_dialog_directory(Some(unreachable), local.clone()),
+            local
         );
     }
 }

@@ -544,6 +544,20 @@ impl Preferences {
         self.folder_recents.truncate(RECENT_LIMIT);
     }
 
+    /// Forget every trace of recently opened files.
+    ///
+    /// The dialog's remembered folder is history in everything but name: it
+    /// is the folder of the last file picked in a dialog (or the folder last
+    /// saved to). Clearing recents has to drop it too, otherwise the next
+    /// dialog still starts in — and probes — a folder the user just cleared,
+    /// typically a sleeping network share. qView keeps `lastFileDialogDir`
+    /// when its Clear Menu runs; this is a deliberate deviation.
+    pub fn clear_recents(&mut self) {
+        self.recents.clear();
+        self.folder_recents.clear();
+        self.last_file_dialog_dir = None;
+    }
+
     /// Fill the per-folder list from the per-file list when it is still empty.
     /// The qView import only carries `recents`.
     pub(crate) fn seed_folder_recents(&mut self) {
@@ -1149,6 +1163,24 @@ mod tests {
             .map(|recent| recent.path.as_str())
             .collect();
         assert_eq!(paths, ["/a/14.png", "/b/cover.png"]);
+    }
+
+    #[test]
+    fn clearing_recents_also_forgets_the_remembered_dialog_directory() {
+        let mut prefs = Preferences {
+            last_file_dialog_dir: Some(r"\\192.168.5.13\Public\5\pic".to_string()),
+            ..Default::default()
+        };
+        prefs.add_recent("/tmp/a/1.png");
+        prefs.add_recent("/tmp/b/2.png");
+        assert_eq!(prefs.recents.len(), 2);
+        assert_eq!(prefs.folder_recents.len(), 2);
+
+        prefs.clear_recents();
+
+        assert!(prefs.recents.is_empty());
+        assert!(prefs.folder_recents.is_empty());
+        assert_eq!(prefs.last_file_dialog_dir, None);
     }
 
     #[test]
