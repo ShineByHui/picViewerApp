@@ -264,7 +264,8 @@ impl HistogramChart {
 pub struct Inspector {
     pub open: bool,
     pub info: FileInfo,
-    /// Folded chart columns for the first frame; refreshed with the document.
+    /// Folded chart columns for the first frame; cleared while a new
+    /// document's sample runs so a stale chart never sits beside new metadata.
     chart: Option<HistogramChart>,
     /// Discards a background metadata refresh whose image has already been
     /// replaced.
@@ -307,6 +308,15 @@ impl Inspector {
     pub fn set_histogram(&mut self, histogram: Option<Histogram>) {
         self.chart = histogram.as_ref().map(HistogramChart::new);
     }
+
+    /// Start a background histogram refresh: invalidate any sample still in
+    /// flight, drop the previous document's chart, and return the generation
+    /// the new sample must carry.
+    fn begin_histogram_refresh(&mut self) -> u64 {
+        self.histogram_generation = self.histogram_generation.wrapping_add(1);
+        self.chart = None;
+        self.histogram_generation
+    }
 }
 
 impl MainWindow {
@@ -328,19 +338,23 @@ impl MainWindow {
     /// Recompute the inspector's histogram on the background executor.
     ///
     /// Sampling a 40 MP frame touches tens of thousands of strided cache
-    /// lines, so the sample runs off the UI thread. The generation guard
-    /// drops a result whose document has already been replaced, and the panel
-    /// repaints once the folded chart lands.
+    /// lines, so the sample runs off the UI thread. The previous document's
+    /// chart is dropped up front rather than left on screen until the new
+    /// sample lands; the generation guard discards a result whose document
+    /// has since been replaced, and the panel repaints once the folded chart
+    /// arrives.
     pub(super) fn refresh_histogram(&mut self, cx: &mut Context<Self>) {
-        self.inspector.histogram_generation = self.inspector.histogram_generation.wrapping_add(1);
-        let generation = self.inspector.histogram_generation;
+        let had_chart = self.inspector.chart.is_some();
+        let generation = self.inspector.begin_histogram_refresh();
+        if had_chart && self.inspector.open {
+            cx.notify();
+        }
         let Some(frame) = self
             .session
             .document
             .as_ref()
             .and_then(|document| document.first_render())
         else {
-            self.inspector.set_histogram(None);
             return;
         };
         let task = cx
@@ -850,6 +864,23 @@ mod tests {
         assert_eq!(chart.peak, 5.0);
 
         inspector.set_histogram(None);
+        assert!(inspector.chart.is_none());
+    }
+
+    #[test]
+    fn begin_histogram_refresh_drops_the_previous_chart_and_bumps_the_generation() {
+        let mut counts = Histogram::default();
+        counts.red[0] = 2;
+        counts.sampled = 2;
+
+        let mut inspector = Inspector::default();
+        inspector.set_histogram(Some(counts));
+        assert!(inspector.chart.is_some());
+
+        let first = inspector.begin_histogram_refresh();
+        assert!(inspector.chart.is_none());
+        let second = inspector.begin_histogram_refresh();
+        assert_eq!(second, first.wrapping_add(1));
         assert!(inspector.chart.is_none());
     }
 }

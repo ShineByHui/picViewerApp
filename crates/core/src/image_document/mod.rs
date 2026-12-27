@@ -328,10 +328,12 @@ impl ImageDocument {
         self.is_proxy
     }
 
-    /// Decoded samples per source pixel (1.0 for full-resolution documents).
+    /// Decoded samples per source pixel; 1.0 for a full-resolution raster
+    /// document.
     ///
-    /// SVG rasters can exceed 1.0: the artwork is vector, so a 1024 px raster
-    /// of a 64 px wide SVG holds 16 samples per source pixel.
+    /// SVG rasters can exceed 1.0, even at full resolution: the artwork is
+    /// vector, so a 1024 px raster of a 64 px wide SVG holds 16 samples per
+    /// source pixel and the 4096 px target (capped at 32x) holds up to 32.
     pub fn proxy_scale(&self) -> f32 {
         if self.meta.width == 0 {
             return 1.0;

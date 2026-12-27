@@ -238,6 +238,10 @@ pub(crate) fn resize_bytes(
 /// Two-stage smooth downscale for high shrink ratios: box-average down to
 /// twice the target, then Lanczos3 to the final size.
 ///
+/// Both stages average the four channels alike on straight-alpha frames, the
+/// same treatment the single-stage Lanczos3 path gives them; the box prefilter
+/// is compact and non-negative, so it does not widen edge bleeding.
+///
 /// Only called when both axes shrink by more than [`TWO_STAGE_RATIO`], so the
 /// intermediate image is strictly larger than the target and smaller than the
 /// source; returns `None` if either step fails or the intermediate size would

@@ -10,8 +10,8 @@ use crate::frame::FrameImage;
 /// Bins per channel.
 pub const BINS: usize = 256;
 
-/// Pixels sampled per frame: enough for a stable shape, cheap enough to run
-/// synchronously on the UI thread even for a 40 MP original (about 65k reads).
+/// Pixels sampled per frame: enough for a stable shape, cheap enough to run on
+/// the background executor even for a 40 MP original (about 65k reads).
 const TARGET_SAMPLES: u64 = 65_536;
 
 /// Counts for the three colour channels plus Rec.709 luma.
