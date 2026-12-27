@@ -207,10 +207,10 @@ pub(crate) fn resize_bytes(
                     )
                 } else {
                     let mut destination = Image::new(width, height, PixelType::U8x4);
-                    resizer
-                        .resize(&source_view, &mut destination, &options)
-                        .ok()
-                        .map(Image::into_vec)
+                    match resizer.resize(&source_view, &mut destination, &options) {
+                        Ok(()) => Some(destination.into_vec()),
+                        Err(_) => None,
+                    }
                 };
                 // Hand back scratch that is bigger than the reuse is worth: one
                 // full-resolution resize leaves a frame-sized buffer behind, and

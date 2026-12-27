@@ -65,9 +65,7 @@ use proxy::{
     proxy_pixel_budget, scaled_proxy_skips_limit,
 };
 pub use render::render_image_from_rgba;
-pub(crate) use render::{
-    DecodedFrame, render_decoded_frames, render_frames, swap_rgba_to_bgra, swap_rgba_to_bgra_bytes,
-};
+pub(crate) use render::{DecodedFrame, render_decoded_frames, render_frames, swap_rgba_to_bgra};
 pub(crate) use static_decode::*;
 pub(crate) use svg::*;
 

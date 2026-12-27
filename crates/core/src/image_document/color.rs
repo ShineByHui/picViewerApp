@@ -264,7 +264,12 @@ fn run_chain_blocks_swapped(steps: &[StepExecutor], buffer: &mut [u8]) -> Result
         let first = &mut first[..len];
         let second = &mut second[..len];
         // Load the block in `moxcms`' RGBA order.
-        for (dst, src) in first.chunks_exact_mut(4).zip(block.chunks_exact(4)) {
+        for (dst, src) in first
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(block.as_chunks::<4>().0)
+        {
             dst[0] = src[2];
             dst[1] = src[1];
             dst[2] = src[0];
@@ -274,15 +279,20 @@ fn run_chain_blocks_swapped(steps: &[StepExecutor], buffer: &mut [u8]) -> Result
         let mut in_first = true;
         for step in steps {
             if in_first {
-                step.transform(&*first, second)?;
+                step.transform(first, second)?;
             } else {
-                step.transform(&*second, first)?;
+                step.transform(second, first)?;
             }
             in_first = !in_first;
         }
-        let result: &[u8] = if in_first { &*first } else { &*second };
+        let result: &[u8] = if in_first { first } else { second };
         // Store the result back in GPUI's BGRA order.
-        for (dst, src) in block.chunks_exact_mut(4).zip(result.chunks_exact(4)) {
+        for (dst, src) in block
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(result.as_chunks::<4>().0)
+        {
             dst[0] = src[2];
             dst[1] = src[1];
             dst[2] = src[0];
