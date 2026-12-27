@@ -41,6 +41,17 @@ thread_local! {
 #[cfg(feature = "fast-resize")]
 const MAX_CACHED_SCRATCH: usize = 8 << 20;
 
+/// Shrink ratios (per axis) above which a smooth downscale runs in two stages.
+///
+/// A direct Lanczos3 convolution stretches its kernel support to `3 × ratio`
+/// source pixels per axis: a 40 MP frame fitted to a 1600 px viewport is about
+/// 7×, i.e. ±21 source pixels evaluated per output pixel. Averaging the excess
+/// away with a box pass down to twice the target first leaves the Lanczos
+/// stage with a 2× ratio, which cuts the convolution work substantially while
+/// preserving detail and the image's overall colour.
+#[cfg(feature = "fast-resize")]
+const TWO_STAGE_RATIO: f32 = 3.0;
+
 /// Which kernel to use. Mirrors qView's `filteringenabled`: smooth vs nearest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resample {
@@ -174,26 +185,42 @@ pub(crate) fn resize_bytes(
 
         let source_view =
             ImageRef::new(source_width, source_height, source, PixelType::U8x4).ok()?;
-        let mut destination = Image::new(width, height, PixelType::U8x4);
         let algorithm = match resample {
             Resample::Smooth => ResizeAlg::Convolution(FilterType::Lanczos3),
             Resample::Nearest => ResizeAlg::Nearest,
         };
         let options = ResizeOptions::new().resize_alg(algorithm);
+        let scale_x = source_width as f32 / width as f32;
+        let scale_y = source_height as f32 / height as f32;
+        let two_stage = matches!(resample, Resample::Smooth)
+            && scale_x > TWO_STAGE_RATIO
+            && scale_y > TWO_STAGE_RATIO;
         RESIZER
             .with(|resizer| {
                 let mut resizer = resizer.borrow_mut();
-                let result = resizer.resize(&source_view, &mut destination, &options);
+                let pixels = if two_stage {
+                    resize_two_stage(
+                        &mut resizer,
+                        &source_view,
+                        (source_width, source_height),
+                        (width, height),
+                    )
+                } else {
+                    let mut destination = Image::new(width, height, PixelType::U8x4);
+                    resizer
+                        .resize(&source_view, &mut destination, &options)
+                        .ok()
+                        .map(Image::into_vec)
+                };
                 // Hand back scratch that is bigger than the reuse is worth: one
                 // full-resolution resize leaves a frame-sized buffer behind, and
                 // the thread-local keeps it alive until the process exits.
                 if resizer.size_of_internal_buffers() > MAX_CACHED_SCRATCH {
                     resizer.reset_internal_buffers();
                 }
-                result
+                pixels
             })
-            .ok()?;
-        RgbaImage::from_raw(width, height, destination.into_vec())
+            .and_then(|pixels| RgbaImage::from_raw(width, height, pixels))
     }
 
     #[cfg(not(feature = "fast-resize"))]
@@ -206,6 +233,46 @@ pub(crate) fn resize_bytes(
         let resized = image::imageops::resize(&source, width, height, filter);
         Some(resized)
     }
+}
+
+/// Two-stage smooth downscale for high shrink ratios: box-average down to
+/// twice the target, then Lanczos3 to the final size.
+///
+/// Only called when both axes shrink by more than [`TWO_STAGE_RATIO`], so the
+/// intermediate image is strictly larger than the target and smaller than the
+/// source; returns `None` if either step fails or the intermediate size would
+/// not be strictly larger.
+#[cfg(feature = "fast-resize")]
+fn resize_two_stage(
+    resizer: &mut fast_image_resize::Resizer,
+    source: &fast_image_resize::images::ImageRef<'_>,
+    source_size: (u32, u32),
+    target: (u32, u32),
+) -> Option<Vec<u8>> {
+    use fast_image_resize::{
+        FilterType, PixelType, ResizeAlg, ResizeOptions,
+        images::{Image, ImageRef},
+    };
+
+    let (source_width, source_height) = source_size;
+    let (width, height) = target;
+    let mid_width = width.saturating_mul(2).min(source_width);
+    let mid_height = height.saturating_mul(2).min(source_height);
+    if mid_width <= width || mid_height <= height {
+        return None;
+    }
+    let mut middle = Image::new(mid_width, mid_height, PixelType::U8x4);
+    let prefilter = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Box));
+    resizer.resize(source, &mut middle, &prefilter).ok()?;
+
+    let middle_view =
+        ImageRef::new(mid_width, mid_height, middle.buffer(), PixelType::U8x4).ok()?;
+    let mut destination = Image::new(width, height, PixelType::U8x4);
+    let finish = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    resizer
+        .resize(&middle_view, &mut destination, &finish)
+        .ok()?;
+    Some(destination.into_vec())
 }
 
 /// Convenience for tests and callers that only have raw bytes.
@@ -294,5 +361,48 @@ mod tests {
     fn resampling_rejects_empty_frames() {
         let source = frame::wrap(Frame::new(RgbaImage::new(0, 0)));
         assert!(resize_frame_image(&*source, 2, 2, Resample::Nearest).is_none());
+    }
+
+    #[cfg(feature = "fast-resize")]
+    #[test]
+    fn smooth_high_ratio_downscale_keeps_solid_colour_and_size() {
+        // A 16x shrink on both axes takes the two-stage box + Lanczos3 path.
+        let source = solid(512, 512, [10, 20, 30, 255]);
+        let resized = resize_rgba(&source, 32, 32, Resample::Smooth).unwrap();
+        assert_eq!(resized.dimensions(), (32, 32));
+        assert!(
+            resized
+                .pixels()
+                .all(|pixel| *pixel == Rgba([10, 20, 30, 255])),
+            "a solid colour must survive both stages unchanged"
+        );
+    }
+
+    #[cfg(feature = "fast-resize")]
+    #[test]
+    fn smooth_two_stage_downscale_preserves_the_mean() {
+        let mut source = RgbaImage::new(256, 256);
+        for (x, y, pixel) in source.enumerate_pixels_mut() {
+            let value = ((x * 7 + y * 13 + (x * y) / 11) % 256) as u8;
+            *pixel = Rgba([value, 255 - value, value / 2, 255]);
+        }
+        let channel_mean = |image: &RgbaImage, channel: usize| -> f64 {
+            image
+                .pixels()
+                .map(|pixel| f64::from(pixel.0[channel]))
+                .sum::<f64>()
+                / (image.width() * image.height()) as f64
+        };
+        // A 32x shrink on both axes runs the box prefilter then Lanczos3.
+        let resized = resize_rgba(&source, 8, 8, Resample::Smooth).unwrap();
+        assert_eq!(resized.dimensions(), (8, 8));
+        for channel in 0..3 {
+            let before = channel_mean(&source, channel);
+            let after = channel_mean(&resized, channel);
+            assert!(
+                (before - after).abs() < 2.0,
+                "channel {channel} mean drifted from {before:.2} to {after:.2}"
+            );
+        }
     }
 }

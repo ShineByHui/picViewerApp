@@ -352,7 +352,9 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   窗口中途关闭不会让某个缩略图被永久跳过，同窗口或跨窗口的迟到旧请求也不会清掉/覆盖新请求。
   缓存内部用 `Rc<RefCell>` 共享，渲染不再每帧深拷贝 `PathBuf`。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
-  `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。编排统一在
+  `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。平滑缩小在两轴倍率都
+  超过 3× 时分两段：先 Box 面积平均降到目标的 2 倍，再用 Lanczos3 收尾，避免大支撑域
+  卷积（40MP→1600 px 直接 Lanczos3 每输出像素要评估 ±21 源像素）。编排统一在
   `ResampleController`（静图与动画两路径、50ms debounce、generation 防竞态）；
   新文档先在后台把首帧缩到显示尺寸（`install_document` 的 prescale），落地后才换图，
   因此切换与幻灯片不会阻塞渲染线程；窗口尺寸未知或中途变化时退回后台首帧缩放

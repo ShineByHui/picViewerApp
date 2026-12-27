@@ -35,6 +35,8 @@
   输入框沿用项目现有的直接按键路径，中文等需要输入法组合的名字请用 `⌘V` 粘贴。
 - **缩放画质**：`filteringenabled` 选择 Lanczos3 / Nearest，CPU 侧重采样
   （`fast_image_resize` SIMD，关闭 feature 时 `image::imageops::resize` 保底）；
+  两轴倍率都超过 3× 的平滑缩小分两段：先 Box 面积预降到 2× 目标再用 Lanczos3，
+  削减大倍率卷积的支撑域；
   50ms debounce、3× 上限、接近原尺寸时跳过；动画帧使用同一套重采样，
   当前帧和下一帧在后台预缩放（4MP/帧预算，4 帧缓存），渲染线程不阻塞。
 - **裁剪**：Picview 式独立裁剪窗口（⌘K / View → Crop），默认最大化打开：框选 + 8 个手柄 +
