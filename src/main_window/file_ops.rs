@@ -292,9 +292,9 @@ impl MainWindow {
             return;
         }
         // The chart follows the decoded pixels, so a switch, rotation or reload
-        // refreshes it together with the metadata rows.
-        self.inspector
-            .sync_histogram(self.session.document.as_ref());
+        // refreshes it together with the metadata rows; sampling runs on the
+        // background executor and repaints the panel when it lands.
+        self.refresh_histogram(cx);
         let Some(path) = self.session.file_path_owned() else {
             // Memory-backed images have no filesystem snapshot to read.
             self.inspector.set_info(self.current_file_info());

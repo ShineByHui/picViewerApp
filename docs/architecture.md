@@ -369,6 +369,9 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   i18n 表存 `Arc<str>`，core 的 `t()` 返回 `Arc<str>`，应用侧 `src/i18n.rs` 包装成 GPUI
   `SharedString`（同一套 SmolStr 转换，无额外每帧分配）；词表整体放在 `RwLock<Option<Arc<Catalog>>>`，
   读取短暂持读锁克隆 `Arc`，切换语言后旧词表随引用计数回收（不再永久泄漏）。
+  属性面板的直方图在后台 executor 上采样（65,536 个跨步像素对 40MP 帧是数万次 cache miss），
+  回填前按代际丢弃过期文档的结果；256 档折叠成的 64 列与峰值缓存在 `Inspector` 里，
+  直方图变化时才重建，重绘只读缓存。
 - **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、
   目录扫描和拖放目录扫描用 `Priority::Low`，大目录扫描不会把当前图的解码与缩放挤到后面。
 - **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、

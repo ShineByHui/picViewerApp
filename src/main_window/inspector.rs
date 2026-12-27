@@ -4,7 +4,7 @@
 //! its shortcut. The panel overlays the right edge of the viewer and refreshes
 //! whenever the document changes.
 
-use std::{path::Path, rc::Rc, sync::Arc, time::SystemTime};
+use std::{path::Path, rc::Rc, time::SystemTime};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 
@@ -16,8 +16,8 @@ use crate::histogram::{self, Histogram};
 use crate::image_document::{DocumentOrigin, ImageDocument, ImageMeta, PhotoMeta};
 use crate::ui::format::format_bytes;
 use gpui_kit::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ScrollEvent, SharedString, Window, div, px,
-    rgb,
+    AnyElement, Context, MouseButton, MouseDownEvent, Priority, ScrollEvent, SharedString, Window,
+    div, px, rgb,
 };
 
 /// Inspector width in logical pixels, matching Picview's panel.
@@ -234,16 +234,44 @@ impl FileInfo {
     }
 }
 
+/// Chart-ready histogram: the channel bins folded into chart columns plus
+/// the normalisation peak.
+///
+/// Built once when the histogram arrives so repaints — slideshow ticks,
+/// animation frames, hover — paint these cached columns instead of folding
+/// three 256-bin arrays and allocating a vector on every frame.
+struct HistogramChart {
+    red: Vec<u32>,
+    green: Vec<u32>,
+    blue: Vec<u32>,
+    peak: f32,
+}
+
+impl HistogramChart {
+    fn new(counts: &Histogram) -> Self {
+        Self {
+            red: histogram::fold(&counts.red, HISTOGRAM_BUCKETS),
+            green: histogram::fold(&counts.green, HISTOGRAM_BUCKETS),
+            blue: histogram::fold(&counts.blue, HISTOGRAM_BUCKETS),
+            peak: counts.peak().max(1) as f32,
+        }
+    }
+}
+
 /// File Info state for one window. `open` is session-only, like Picview's
 /// inspector toggle.
 #[derive(Default)]
 pub struct Inspector {
     pub open: bool,
     pub info: FileInfo,
-    /// Channel counts for the first frame; refreshed with the document.
-    pub histogram: Option<Arc<Histogram>>,
-    /// Discards a background refresh whose image has already been replaced.
+    /// Folded chart columns for the first frame; refreshed with the document.
+    chart: Option<HistogramChart>,
+    /// Discards a background metadata refresh whose image has already been
+    /// replaced.
     pub(super) generation: u64,
+    /// Discards a background histogram sample that belongs to an older
+    /// document.
+    histogram_generation: u64,
     /// Picview rows built from `info`, reused across frames. Values are
     /// `SharedString`s so a repaint clones a refcount instead of formatting
     /// every row again — animations repaint continuously while the panel is
@@ -274,12 +302,10 @@ impl Inspector {
         if self.open { INSPECTOR_WIDTH } else { 0. }
     }
 
-    /// Recompute the chart from the document's first frame. Called when the
-    /// panel opens and whenever the document changes (switch, rotate, reload).
-    pub fn sync_histogram(&mut self, document: Option<&ImageDocument>) {
-        self.histogram = document
-            .and_then(|document| document.first_render())
-            .map(|frame| Arc::new(histogram::histogram(frame.as_ref())));
+    /// Replace the chart with `histogram`, folding the channel bins into
+    /// chart columns once. `None` clears it.
+    pub fn set_histogram(&mut self, histogram: Option<Histogram>) {
+        self.chart = histogram.as_ref().map(HistogramChart::new);
     }
 }
 
@@ -288,10 +314,53 @@ impl MainWindow {
     #[cfg(feature = "snapshot")]
     pub fn preview_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector.set_info(self.current_file_info());
-        self.inspector
-            .sync_histogram(self.session.document.as_ref());
+        let histogram = self
+            .session
+            .document
+            .as_ref()
+            .and_then(|document| document.first_render())
+            .map(|frame| histogram::histogram(frame.as_ref()));
+        self.inspector.set_histogram(histogram);
         self.inspector.open = true;
         cx.notify();
+    }
+
+    /// Recompute the inspector's histogram on the background executor.
+    ///
+    /// Sampling a 40 MP frame touches tens of thousands of strided cache
+    /// lines, so the sample runs off the UI thread. The generation guard
+    /// drops a result whose document has already been replaced, and the panel
+    /// repaints once the folded chart lands.
+    pub(super) fn refresh_histogram(&mut self, cx: &mut Context<Self>) {
+        self.inspector.histogram_generation = self.inspector.histogram_generation.wrapping_add(1);
+        let generation = self.inspector.histogram_generation;
+        let Some(frame) = self
+            .session
+            .document
+            .as_ref()
+            .and_then(|document| document.first_render())
+        else {
+            self.inspector.set_histogram(None);
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                histogram::histogram(frame.as_ref())
+            });
+        cx.spawn(async move |this, cx| {
+            let histogram = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.inspector.histogram_generation != generation {
+                    return;
+                }
+                this.inspector.set_histogram(Some(histogram));
+                if this.inspector.open {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The right-side metadata panel, or None while it is closed/empty.
@@ -330,8 +399,8 @@ impl MainWindow {
         };
 
         let mut rows = div().flex().flex_col();
-        if let Some(histogram) = &self.inspector.histogram {
-            rows = rows.child(histogram_chart(histogram));
+        if let Some(chart) = &self.inspector.chart {
+            rows = rows.child(histogram_chart(chart));
             rows = rows.child(div().h(px(10.)));
         }
         let info_rows = self.inspector.rows();
@@ -390,8 +459,8 @@ fn translucent_tint(base: u32, background: u32, alpha: f32) -> u32 {
 
 /// Three translucent channel fills stacked in one well; overlaps read as the
 /// familiar grey where all channels agree.
-fn histogram_chart(counts: &Histogram) -> AnyElement {
-    let peak = counts.peak().max(1) as f32;
+fn histogram_chart(counts: &HistogramChart) -> AnyElement {
+    let peak = counts.peak;
     let width = INSPECTOR_WIDTH - SIDE_PADDING * 2.0;
     let bucket_width = width / HISTOGRAM_BUCKETS as f32;
     let mut chart = div()
@@ -401,15 +470,12 @@ fn histogram_chart(counts: &Histogram) -> AnyElement {
         .rounded(px(3.))
         .bg(gpui_kit::rgba(0x00000026))
         .overflow_hidden();
-    for (bins, color) in [
+    for (columns, color) in [
         (&counts.red, 0xFF6B6BB4),
         (&counts.green, 0x5FD97AB4),
         (&counts.blue, 0x6E9BFFB4),
     ] {
-        for (index, count) in histogram::fold(bins, HISTOGRAM_BUCKETS)
-            .into_iter()
-            .enumerate()
-        {
+        for (index, count) in columns.iter().copied().enumerate() {
             if count == 0 {
                 continue;
             }
@@ -761,5 +827,29 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(inspector.rows()[0].1.to_string(), "other");
+    }
+
+    #[test]
+    fn set_histogram_folds_chart_columns_once() {
+        let mut counts = Histogram::default();
+        counts.red[0] = 1;
+        counts.red[3] = 2;
+        counts.red[255] = 5;
+        counts.blue[128] = 4;
+        counts.sampled = 12;
+
+        let mut inspector = Inspector::default();
+        inspector.set_histogram(Some(counts));
+        let chart = inspector.chart.as_ref().expect("chart stored");
+        assert_eq!(chart.red.len(), HISTOGRAM_BUCKETS);
+        // 64 chart columns over 256 bins: bins 0..=3 fold into column 0 and
+        // bin 255 lands in the last column.
+        assert_eq!(chart.red[0], 3);
+        assert_eq!(chart.red[HISTOGRAM_BUCKETS - 1], 5);
+        assert_eq!(chart.blue[128 * HISTOGRAM_BUCKETS / histogram::BINS], 4);
+        assert_eq!(chart.peak, 5.0);
+
+        inspector.set_histogram(None);
+        assert!(inspector.chart.is_none());
     }
 }
