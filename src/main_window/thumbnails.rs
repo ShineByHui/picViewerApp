@@ -14,9 +14,16 @@
 use super::{MainWindow, release_images};
 use crate::image_document::ColorSpaceMode;
 use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache, decode_cover};
-use gpui_kit::{Context, Priority, Task};
-use std::path::PathBuf;
+use gpui_kit::{Context, Priority, RenderImage, Task};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+
+/// mtime recorded in the in-memory cache for a guide-page tile served by the
+/// path-keyed network disk cache. The entry does not know (and must not stat
+/// the share to learn) when the file changed; the five-day disk entry owns
+/// staleness.
+const NETWORK_TILE_MTIME: SystemTime = SystemTime::UNIX_EPOCH;
 
 /// How often cached tiles are re-checked against the filesystem. Between ticks
 /// (and while the window is inactive) a cache hit needs no `stat`, so the
@@ -247,4 +254,110 @@ impl MainWindow {
         })
         .detach();
     }
+
+    /// Refresh the guide page's network tiles through the path-keyed disk
+    /// cache instead of the `stat` batch.
+    ///
+    /// A fresh five-day entry is served without touching the share at all;
+    /// only a missing or expired entry stats the file and decodes it (then
+    /// writes both disk entries). Requests are claimed before the batch starts
+    /// so the next frame sees them as trusted and does not queue them again.
+    pub(super) fn spawn_guide_network_thumbs(
+        &mut self,
+        keys: Vec<ThumbKey>,
+        request: ThumbRequest,
+        cx: &mut Context<Self>,
+    ) {
+        if keys.is_empty() {
+            return;
+        }
+        let batch = &mut self.empty_state.network_batch;
+        if batch.task.is_some() {
+            return;
+        }
+        let thumbs = self.empty_state.thumbs.clone();
+        let mut jobs = Vec::new();
+        for key in keys {
+            if let Some(token) = thumbs.request(request.owner, &key, NETWORK_TILE_MTIME) {
+                jobs.push((key, token));
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        batch.generation = batch.generation.wrapping_add(1);
+        let generation = batch.generation;
+        let task = cx
+            .background_executor()
+            .spawn_with_priority(Priority::Low, async move {
+                let mut results = Vec::with_capacity(jobs.len());
+                for (key, token) in jobs {
+                    let image = resolve_network_tile(&key.path, request).await;
+                    results.push((key, token, image));
+                }
+                results
+            });
+        let spawned = cx.spawn(async move |this, cx| {
+            let results = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let batch = &mut this.empty_state.network_batch;
+                if batch.generation != generation {
+                    return;
+                }
+                batch.task = None;
+                let current_mode = this.empty_state.mode == Some(request.mode);
+                for (key, token, image) in results {
+                    if !current_mode {
+                        thumbs.fail(request.owner, token, key, None);
+                        continue;
+                    }
+                    let released = match image {
+                        Some(image) => {
+                            thumbs.complete(request.owner, token, key, NETWORK_TILE_MTIME, image)
+                        }
+                        None => {
+                            thumbs.fail(request.owner, token, key, None);
+                            None
+                        }
+                    };
+                    if let Some(released) = released {
+                        for image in released {
+                            cx.drop_image(image, None);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.empty_state.network_batch.task = Some(spawned);
+    }
+}
+
+/// Resolve one recent-strip tile on a network folder.
+///
+/// Order: path-keyed five-day entry (no share traffic), the usual mtime-keyed
+/// entry, then one stat plus decode. Every hit or decode (re)writes the
+/// path-keyed entry, so the next visit stays local for five days.
+async fn resolve_network_tile(path: &Path, request: ThumbRequest) -> Option<Arc<RenderImage>> {
+    if let Some(image) = crate::thumbnail_disk::load_recent(path, request.device, request.mode) {
+        return Some(image);
+    }
+    let modified = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+    if let Some(image) = crate::thumbnail_disk::load(path, modified, request.device, request.mode) {
+        crate::thumbnail_disk::store_recent(path, request.device, request.mode, &image);
+        return Some(image);
+    }
+    let image = decode_cover(
+        path.to_path_buf(),
+        request.mode,
+        request.thumb_pixels,
+        request.device,
+        request.device,
+    )
+    .await?;
+    crate::thumbnail_disk::store(path, modified, request.device, request.mode, &image);
+    crate::thumbnail_disk::store_recent(path, request.device, request.mode, &image);
+    Some(image)
 }

@@ -36,7 +36,7 @@ const RECENT_LIMIT: usize = 10;
 /// Recent-file thumbnail cache for the empty state.
 #[derive(Default)]
 pub(super) struct EmptyStateController {
-    thumbs: ThumbnailCache,
+    pub(super) thumbs: ThumbnailCache,
     owner: ThumbOwner,
     /// Per-folder recents seen on the previous sync; a change resets failures
     /// and rebuilds the strip.
@@ -52,6 +52,10 @@ pub(super) struct EmptyStateController {
     /// frame.
     keys: Rc<Vec<ThumbKey>>,
     open_paths: Rc<Vec<PathBuf>>,
+    /// Whether each path lives on a network volume, checked once per key
+    /// rebuild. Network tiles go through the path-keyed five-day disk cache
+    /// instead of being `stat`ed whenever the guide page comes up.
+    network: Rc<Vec<bool>>,
     key_mode: Option<ColorSpaceMode>,
     key_device: u32,
     /// Last time cached mtimes were checked against the filesystem.
@@ -59,9 +63,12 @@ pub(super) struct EmptyStateController {
     /// Whether the window was active on the previous sync.
     was_active: bool,
     /// Color mode the cached tiles were decoded with; a change drops them.
-    mode: Option<ColorSpaceMode>,
+    pub(super) mode: Option<ColorSpaceMode>,
     /// Background mtime checks for the strip; see `spawn_thumb_stats`.
     pub(super) batch: ThumbBatch,
+    /// Network tiles resolving through the path-keyed disk cache; separate
+    /// from `batch` so a slow share lookup does not hold up local stat checks.
+    pub(super) network_batch: ThumbBatch,
 }
 
 impl EmptyStateController {
@@ -89,6 +96,12 @@ impl EmptyStateController {
             self.paths
                 .iter()
                 .map(|path| ThumbKey::new(path, mode, device, device))
+                .collect(),
+        );
+        self.network = Rc::new(
+            self.paths
+                .iter()
+                .map(|path| crate::thumbnail_disk::network_directory(path))
                 .collect(),
         );
         self.open_paths = Rc::new(self.paths.clone());
@@ -150,6 +163,7 @@ impl MainWindow {
             self.empty_state.paths.clear();
             self.empty_state.invalidate_keys();
             self.empty_state.batch.reset();
+            self.empty_state.network_batch.reset();
             return;
         }
         // Compare before cloning: this runs every frame while the guide page
@@ -193,8 +207,22 @@ impl MainWindow {
         let thumbs = self.empty_state.thumbs.clone();
         let keys = self.empty_state.keys.clone();
         let mut paths = Vec::new();
-        for key in keys.iter() {
-            if revalidate || !thumbs.trust_without_stat(owner, key) {
+        let mut network_keys = Vec::new();
+        for (index, key) in keys.iter().enumerate() {
+            let network = self
+                .empty_state
+                .network
+                .get(index)
+                .copied()
+                .unwrap_or(false);
+            if network {
+                // Network history has its own five-day path-keyed disk cache:
+                // never `stat` it on revalidation or focus, only resolve the
+                // tiles the in-memory cache does not hold yet.
+                if !thumbs.trust_without_stat(owner, key) {
+                    network_keys.push(key.clone());
+                }
+            } else if revalidate || !thumbs.trust_without_stat(owner, key) {
                 paths.push(key.path.clone());
             }
         }
@@ -214,6 +242,7 @@ impl MainWindow {
                 }
             },
         );
+        self.spawn_guide_network_thumbs(network_keys, request, cx);
     }
 
     /// The guide page filling the viewer while no image is open.

@@ -45,7 +45,7 @@ src/
   i18n.rs            应用侧翻译包装：core 的 Arc<str> → GPUI SharedString
   frame_bridge.rs    GpuFrame 零拷贝桥：core 帧 → RenderImage（img()/drop_image），app_state::init 注入
   thumbnail_cache.rs 进程级缩略图缓存（path + 色彩模式 + 尺寸，LRU 与失败记忆）
-  thumbnail_disk.rs  网络卷缩略图的落盘缓存（原始像素 + 短 TTL，仅后台读写）
+  thumbnail_disk.rs  网络卷缩略图的落盘缓存（原始像素 + 5 天 TTL，仅后台读写；首页最近条另按路径缓存）
   shortcut_format.rs GPUI Keystroke 格式化/捕获（快捷键表数据在 core）
   main_window/       编排（mod.rs）、元素树（view.rs）、根元素输入处理（input.rs）、动作注册（actions.rs）；
                      session/service/document_controller/folder_scan/proxy/transform/viewport/resample/playback/chrome 控制器；
@@ -342,8 +342,12 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   `cache_dir()/picViewerApp/thumbs-v1`（12 字节头 + 像素，不做 PNG 也不重跑色彩管线——
   像素已是工作色域），同 key 命中直接构造纹理、省掉一次共享盘往返；本地目录不入盘
   （重解码比读缓存文件更便宜，也避免磨损 SSD）。文件名是 path+mtime+设备边长+色彩模式的
-  FNV 哈希；**12 小时未使用即过期**（命中会刷新 mtime），另设 48 MiB / 4096 条上限，
-  启动后首次写入时后台清理一次，之后每 128 次写入清理一次。每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
+  FNV 哈希；**5 天未使用即过期**（命中会刷新 mtime），另设 48 MiB / 4096 条上限，
+  启动后首次写入时后台清理一次，之后每 128 次写入清理一次。首页最近条（`guide`）的
+  网络磁贴另按 **path+设备边长+色彩模式**（不含 mtime）存一份带 `r` 前缀的条目：
+  进入首页时先读这份 5 天缓存，命中就完全不访问共享盘（不 `stat`、不读原图），
+  只有缺失或过期才由独立的后台批次 `stat` + 解码并回写两份缓存；侧边栏的网络卷磁贴
+  仍走上面的 mtime 键缓存与既有校验逻辑。每个条目记录多个感兴趣 owner（窗口 + sidebar/guide 表面）：
   两个窗口看同一目录可复用缩略图，侧边栏清目录只移除 sidebar 引用，不会清掉首页最近文件磁贴；
   全局有 512 条 / 64 MiB 的 LRU 上限（按 last_used 访问顺序淘汰，命中会刷新），
   失败记录按 owner 隔离（A 窗口解码失败不会阻塞 B 窗口重试同一磁贴，任一 owner 成功解码

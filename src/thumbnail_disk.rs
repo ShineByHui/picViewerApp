@@ -2,16 +2,20 @@
 //!
 //! Local folders re-decode a tile in microseconds (JPEG DCT or PNG row
 //! streaming), so they stay fully in-process; writing them here would only wear
-//! the SSD. A network tile costs a full round trip, so the last half day of
-//! decoded tiles is kept on disk: scrolling back, or reopening a share seen
-//! earlier today, skips the transfer.
+//! the SSD. A network tile costs a full round trip, so a decoded tile stays on
+//! disk for five days: scrolling back, or reopening a share seen earlier in the
+//! week, skips the transfer. The guide page's recent strip goes one step
+//! further and stores its tile under a key without the mtime
+//! ([`load_recent`] / [`store_recent`]), so coming back to the guide page
+//! serves the icon from disk without even a `stat` on the share until the
+//! five-day entry expires.
 //!
 //! Entries are raw pixels, not PNG: the decoded bytes already live in the
 //! window's working colour space (Display P3 on macOS), and feeding a PNG back
 //! through the decode pipeline would convert them a second time. Raw bytes keep
 //! the round trip lossless and turn a hit into one file read.
 //!
-//! Disk use is bounded twice — a short TTL and a byte cap — and both are
+//! Disk use is bounded twice — the five-day TTL and a byte cap — and both are
 //! enforced by a sweep that only ever runs on a background thread.
 
 use std::collections::HashMap;
@@ -26,9 +30,10 @@ use image::{Frame, RgbaImage};
 use crate::image_document::ColorSpaceMode;
 use crate::platform;
 
-/// How long an unused tile stays on disk. Short on purpose: the cache exists so
-/// a share is not re-read twice in a session or a day, not to mirror it.
-const TTL: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long an unused tile stays on disk: five days. Long enough that the
+/// guide page's recent strip does not touch a share every time the app opens,
+/// short enough that edited or removed files are eventually refreshed.
+const TTL: Duration = Duration::from_secs(5 * 24 * 60 * 60);
 /// Hard cap for the whole directory; the sweep evicts the oldest entries.
 const MAX_BYTES: u64 = 48 * 1024 * 1024;
 /// Entry cap so a folder of tiny tiles cannot exhaust inodes.
@@ -54,6 +59,23 @@ pub(super) fn load(
     }
     let dir = cache_dir()?;
     load_from(&dir, &key(path, modified, device, mode))
+}
+
+/// Load the guide page's recent-strip tile for a network file.
+///
+/// This entry is keyed by path alone (no mtime), so a hit needs no `stat` on
+/// the share and no knowledge of when the file last changed. It is still
+/// subject to the five-day [`TTL`], and a hit refreshes that deadline.
+pub(crate) fn load_recent(
+    path: &Path,
+    device: u32,
+    mode: ColorSpaceMode,
+) -> Option<Arc<RenderImage>> {
+    if !network_directory(path) {
+        return None;
+    }
+    let dir = cache_dir()?;
+    load_from(&dir, &path_key(path, device, mode))
 }
 
 /// The filesystem half of [`load`], separated so it can be tested against a
@@ -101,6 +123,23 @@ pub(super) fn store(
     }
 }
 
+/// Keep the guide page's recent-strip tile for a network file under the
+/// path-only key (five-day TTL, same as any other network tile).
+pub(crate) fn store_recent(path: &Path, device: u32, mode: ColorSpaceMode, image: &RenderImage) {
+    if !network_directory(path) {
+        return;
+    }
+    let Some(dir) = cache_dir() else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if store_into(&dir, &path_key(path, device, mode), image) {
+        maybe_sweep(&dir);
+    }
+}
+
 /// The filesystem half of [`store`]; `false` when nothing was written.
 fn store_into(dir: &Path, key: &str, image: &RenderImage) -> bool {
     let Some(pixels) = image.as_bytes(0) else {
@@ -132,7 +171,7 @@ fn cache_dir() -> Option<PathBuf> {
 /// `Platform::is_network_path` can read the mount table on Linux, so it must
 /// not run once per visible tile; a directory's answer does not change while
 /// the app runs.
-fn network_directory(path: &Path) -> bool {
+pub(crate) fn network_directory(path: &Path) -> bool {
     static DIRS: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
     let Some(dir) = path.parent() else {
         return false;
@@ -173,6 +212,24 @@ fn key(path: &Path, modified: SystemTime, device: u32, mode: ColorSpaceMode) -> 
     feed(&device.to_le_bytes());
     feed(&[mode as u8]);
     format!("{hash:016x}.pvth")
+}
+
+/// File name for the guide page's recent-strip entry. Same hash inputs as
+/// [`key`] except the mtime is deliberately left out, so a fresh entry can be
+/// found by path without first statting the file on the share. The `r` prefix
+/// keeps the two namespaces apart and makes the files recognisable on disk.
+fn path_key(path: &Path, device: u32, mode: ColorSpaceMode) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    feed(path.as_os_str().as_encoded_bytes());
+    feed(&device.to_le_bytes());
+    feed(&[mode as u8]);
+    format!("r{hash:016x}.pvth")
 }
 
 fn encode(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
@@ -289,6 +346,54 @@ mod tests {
         );
         assert_ne!(base, key(path, stamp(1_000), 80, ColorSpaceMode::Srgb));
         assert!(base.ends_with(".pvth"));
+    }
+
+    #[test]
+    fn recent_path_key_ignores_mtime_and_distinguishes_every_input() {
+        let path = Path::new("/mnt/share/a.jpg");
+        let base = path_key(path, 80, ColorSpaceMode::AutoDetect);
+        assert_eq!(
+            base,
+            path_key(path, 80, ColorSpaceMode::AutoDetect),
+            "the key must be stable"
+        );
+        assert_ne!(
+            base,
+            path_key(
+                Path::new("/mnt/share/b.jpg"),
+                80,
+                ColorSpaceMode::AutoDetect
+            )
+        );
+        assert_ne!(base, path_key(path, 128, ColorSpaceMode::AutoDetect));
+        assert_ne!(base, path_key(path, 80, ColorSpaceMode::Srgb));
+        assert!(base.starts_with('r'));
+        assert!(base.ends_with(".pvth"));
+        // A stat-free recent tile and an mtime-keyed tile never collide.
+        assert_ne!(
+            base,
+            key(path, stamp(1_000), 80, ColorSpaceMode::AutoDetect)
+        );
+    }
+
+    #[test]
+    fn a_recent_tile_round_trips_without_an_mtime() {
+        let dir = scratch("recent");
+        let image = tile();
+        let entry = path_key(
+            Path::new("/mnt/share/a.jpg"),
+            80,
+            ColorSpaceMode::AutoDetect,
+        );
+        assert!(store_into(&dir, &entry, &image));
+        let loaded = load_from(&dir, &entry).expect("cache hit");
+        assert_eq!(loaded.as_bytes(0).unwrap(), image.as_bytes(0).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn network_tile_ttl_is_five_days() {
+        assert_eq!(TTL, Duration::from_secs(5 * 24 * 60 * 60));
     }
 
     #[test]
