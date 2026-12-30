@@ -16,8 +16,9 @@ use crate::histogram::{self, Histogram};
 use crate::image_document::{DocumentOrigin, ImageDocument, ImageMeta, PhotoMeta};
 use crate::ui::format::format_bytes;
 use gpui_kit::{
-    AnyElement, Context, MouseButton, MouseDownEvent, Priority, ScrollEvent, SharedString, Window,
-    div, px, rgb,
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, PathBuilder, Pixels, Priority,
+    ScrollEvent, SharedString, Window, canvas, div, linear_color_stop, linear_gradient, point, px,
+    rgb, rgba,
 };
 
 /// Inspector width in logical pixels, matching Picview's panel.
@@ -30,8 +31,12 @@ const TOP_PADDING: f32 = 12.;
 /// the image and over the bare window background gives alpha ≈ 0.5.
 const PANEL_ALPHA: f32 = 0.5;
 /// Chart height and column count inside the 236 px panel.
-const HISTOGRAM_HEIGHT: f32 = 64.;
+const HISTOGRAM_HEIGHT: f32 = 72.;
 const HISTOGRAM_BUCKETS: usize = 64;
+/// Inset of the plot inside the rounded chart card, so curves never touch the
+/// card's rounded corners.
+const HISTOGRAM_PAD_X: f32 = 8.;
+const HISTOGRAM_PAD_Y: f32 = 7.;
 
 #[derive(Debug, Clone, Default)]
 pub struct FileInfo {
@@ -239,21 +244,39 @@ impl FileInfo {
 ///
 /// Built once when the histogram arrives so repaints — slideshow ticks,
 /// animation frames, hover — paint these cached columns instead of folding
-/// three 256-bin arrays and allocating a vector on every frame.
+/// four 256-bin arrays and allocating a vector on every frame. The cached
+/// chart is shared with the paint closure through an `Rc`.
 struct HistogramChart {
     red: Vec<u32>,
     green: Vec<u32>,
     blue: Vec<u32>,
+    /// Rec.709 luminance, painted as the neutral silhouette behind the colour
+    /// channels so the overall tonal shape reads even where channels overlap.
+    luma: Vec<u32>,
     peak: f32,
 }
 
 impl HistogramChart {
     fn new(counts: &Histogram) -> Self {
+        let red = histogram::fold(&counts.red, HISTOGRAM_BUCKETS);
+        let green = histogram::fold(&counts.green, HISTOGRAM_BUCKETS);
+        let blue = histogram::fold(&counts.blue, HISTOGRAM_BUCKETS);
+        let luma = histogram::fold(&counts.luma, HISTOGRAM_BUCKETS);
+        let peak = red
+            .iter()
+            .chain(&green)
+            .chain(&blue)
+            .chain(&luma)
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .max(1) as f32;
         Self {
-            red: histogram::fold(&counts.red, HISTOGRAM_BUCKETS),
-            green: histogram::fold(&counts.green, HISTOGRAM_BUCKETS),
-            blue: histogram::fold(&counts.blue, HISTOGRAM_BUCKETS),
-            peak: counts.peak().max(1) as f32,
+            red,
+            green,
+            blue,
+            luma,
+            peak,
         }
     }
 }
@@ -266,7 +289,7 @@ pub struct Inspector {
     pub info: FileInfo,
     /// Folded chart columns for the first frame; cleared while a new
     /// document's sample runs so a stale chart never sits beside new metadata.
-    chart: Option<HistogramChart>,
+    chart: Option<Rc<HistogramChart>>,
     /// Discards a background metadata refresh whose image has already been
     /// replaced.
     pub(super) generation: u64,
@@ -306,7 +329,9 @@ impl Inspector {
     /// Replace the chart with `histogram`, folding the channel bins into
     /// chart columns once. `None` clears it.
     pub fn set_histogram(&mut self, histogram: Option<Histogram>) {
-        self.chart = histogram.as_ref().map(HistogramChart::new);
+        self.chart = histogram
+            .as_ref()
+            .map(|counts| Rc::new(HistogramChart::new(counts)));
     }
 
     /// Start a background histogram refresh: invalidate any sample still in
@@ -414,7 +439,7 @@ impl MainWindow {
 
         let mut rows = div().flex().flex_col();
         if let Some(chart) = &self.inspector.chart {
-            rows = rows.child(histogram_chart(chart));
+            rows = rows.child(histogram_chart(chart.clone()));
             rows = rows.child(div().h(px(10.)));
         }
         let info_rows = self.inspector.rows();
@@ -471,41 +496,167 @@ fn translucent_tint(base: u32, background: u32, alpha: f32) -> u32 {
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
-/// Three translucent channel fills stacked in one well; overlaps read as the
-/// familiar grey where all channels agree.
-fn histogram_chart(counts: &HistogramChart) -> AnyElement {
-    let peak = counts.peak;
-    let width = INSPECTOR_WIDTH - SIDE_PADDING * 2.0;
-    let bucket_width = width / HISTOGRAM_BUCKETS as f32;
-    let mut chart = div()
-        .relative()
+/// Modern histogram card: a dark rounded well with a subtle quarter grid, a
+/// neutral luminance silhouette and three smooth channel curves (soft gradient
+/// area plus a bright hairline) painted on a canvas.
+fn histogram_chart(counts: Rc<HistogramChart>) -> AnyElement {
+    let well = div()
         .w_full()
         .h(px(HISTOGRAM_HEIGHT))
-        .rounded(px(3.))
-        .bg(gpui_kit::rgba(0x00000026))
-        .overflow_hidden();
-    for (columns, color) in [
-        (&counts.red, 0xFF6B6BB4),
-        (&counts.green, 0x5FD97AB4),
-        (&counts.blue, 0x6E9BFFB4),
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgba(0xFFFFFF26))
+        .overflow_hidden()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(rgba(0x1C1C24D9), 0.),
+            linear_color_stop(rgba(0x0D0D12F0), 1.),
+        ));
+    let chart = counts;
+    let plot = canvas(
+        move |_, _, _| {},
+        move |bounds, _, window, _| paint_histogram(bounds, &chart, window),
+    )
+    .size_full();
+    well.child(plot).into_any_element()
+}
+
+/// Paint the grid, luminance silhouette and colour channels into `bounds`.
+fn paint_histogram(bounds: Bounds<Pixels>, counts: &HistogramChart, window: &mut Window) {
+    let left = bounds.origin.x.as_f32() + HISTOGRAM_PAD_X;
+    let right = bounds.origin.x.as_f32() + bounds.size.width.as_f32() - HISTOGRAM_PAD_X;
+    let top = bounds.origin.y.as_f32() + HISTOGRAM_PAD_Y;
+    let baseline = bounds.origin.y.as_f32() + bounds.size.height.as_f32() - HISTOGRAM_PAD_Y;
+    let plot_width = (right - left).max(1.0);
+    let plot_height = (baseline - top).max(1.0);
+
+    // Subtle quarter grid and baseline.
+    let mut grid = PathBuilder::stroke(px(1.));
+    for step in 1..4 {
+        let fraction = step as f32 / 4.0;
+        let x = left + plot_width * fraction;
+        grid.move_to(point(px(x), px(top)));
+        grid.line_to(point(px(x), px(baseline)));
+        let y = top + plot_height * fraction;
+        grid.move_to(point(px(left), px(y)));
+        grid.line_to(point(px(right), px(y)));
+    }
+    if let Ok(path) = grid.build() {
+        window.paint_path(path, rgba(0xFFFFFF14));
+    }
+    let mut base = PathBuilder::stroke(px(1.));
+    base.move_to(point(px(left), px(baseline)));
+    base.line_to(point(px(right), px(baseline)));
+    if let Ok(path) = base.build() {
+        window.paint_path(path, rgba(0xFFFFFF2E));
+    }
+
+    // Luminance silhouette first, then the channels from cool to warm so the
+    // overlap reads like an additive RGB mix.
+    let plot = HistogramPlot {
+        left,
+        baseline,
+        width: plot_width,
+        height: plot_height,
+    };
+    paint_series(
+        window,
+        &counts.luma,
+        counts.peak,
+        plot,
+        (0xFFFFFF38, 0xFFFFFF08),
+        Some(0xFFFFFF47),
+    );
+    for (columns, fill, line) in [
+        (&counts.blue, (0x4FA8FF59, 0x4FA8FF0A), 0x8CC4FFF2),
+        (&counts.green, (0x35D07F59, 0x35D07F0A), 0x7DE8ABF2),
+        (&counts.red, (0xFF636359, 0xFF63630A), 0xFF8E8EF2),
     ] {
-        for (index, count) in columns.iter().copied().enumerate() {
-            if count == 0 {
-                continue;
-            }
-            let height = (count as f32 / peak * HISTOGRAM_HEIGHT).min(HISTOGRAM_HEIGHT);
-            chart = chart.child(
-                div()
-                    .absolute()
-                    .bottom(px(0.))
-                    .left(px(index as f32 * bucket_width))
-                    .w(px(bucket_width + 0.5))
-                    .h(px(height.max(1.0)))
-                    .bg(gpui_kit::rgba(color)),
+        paint_series(window, columns, counts.peak, plot, fill, Some(line));
+    }
+}
+
+/// Geometry of the histogram plot area inside the chart card.
+#[derive(Clone, Copy)]
+struct HistogramPlot {
+    left: f32,
+    baseline: f32,
+    width: f32,
+    height: f32,
+}
+
+/// Paint one histogram series as a smooth area (quadratic midpoint curves
+/// through the folded columns) with a vertical gradient, plus an optional
+/// hairline along the top.
+fn paint_series(
+    window: &mut Window,
+    columns: &[u32],
+    peak: f32,
+    plot: HistogramPlot,
+    fill: (u32, u32),
+    line: Option<u32>,
+) {
+    if columns.len() < 2 || columns.iter().all(|count| *count == 0) {
+        return;
+    }
+    let step = plot.width / (columns.len() - 1) as f32;
+    let point_at = |index: usize| -> (f32, f32) {
+        let x = plot.left + index as f32 * step;
+        let count = columns[index];
+        if count == 0 {
+            return (x, plot.baseline);
+        }
+        let fraction = (count as f32 / peak).clamp(0.0, 1.0);
+        (
+            x,
+            (plot.baseline - fraction * plot.height).min(plot.baseline - 1.0),
+        )
+    };
+    let last = columns.len() - 1;
+    let (first_x, first_y) = point_at(0);
+
+    let mut area = PathBuilder::fill();
+    area.move_to(point(px(first_x), px(plot.baseline)));
+    area.line_to(point(px(first_x), px(first_y)));
+    for index in 1..last {
+        let (x, y) = point_at(index);
+        let (next_x, next_y) = point_at(index + 1);
+        area.curve_to(
+            point(px((x + next_x) / 2.0), px((y + next_y) / 2.0)),
+            point(px(x), px(y)),
+        );
+    }
+    let (last_x, last_y) = point_at(last);
+    area.line_to(point(px(last_x), px(last_y)));
+    area.line_to(point(px(last_x), px(plot.baseline)));
+    area.close();
+    if let Ok(path) = area.build() {
+        window.paint_path(
+            path,
+            linear_gradient(
+                180.,
+                linear_color_stop(rgba(fill.0), 0.),
+                linear_color_stop(rgba(fill.1), 1.),
+            ),
+        );
+    }
+
+    if let Some(color) = line {
+        let mut stroke = PathBuilder::stroke(px(1.25));
+        stroke.move_to(point(px(first_x), px(first_y)));
+        for index in 1..last {
+            let (x, y) = point_at(index);
+            let (next_x, next_y) = point_at(index + 1);
+            stroke.curve_to(
+                point(px((x + next_x) / 2.0), px((y + next_y) / 2.0)),
+                point(px(x), px(y)),
             );
         }
+        stroke.line_to(point(px(last_x), px(last_y)));
+        if let Ok(path) = stroke.build() {
+            window.paint_path(path, rgba(color));
+        }
     }
-    chart.into_any_element()
 }
 
 fn inspector_row(label: &'static str, value: SharedString, text: u32) -> AnyElement {
@@ -850,6 +1001,7 @@ mod tests {
         counts.red[3] = 2;
         counts.red[255] = 5;
         counts.blue[128] = 4;
+        counts.luma[200] = 6;
         counts.sampled = 12;
 
         let mut inspector = Inspector::default();
@@ -861,7 +1013,9 @@ mod tests {
         assert_eq!(chart.red[0], 3);
         assert_eq!(chart.red[HISTOGRAM_BUCKETS - 1], 5);
         assert_eq!(chart.blue[128 * HISTOGRAM_BUCKETS / histogram::BINS], 4);
-        assert_eq!(chart.peak, 5.0);
+        assert_eq!(chart.luma[200 * HISTOGRAM_BUCKETS / histogram::BINS], 6);
+        // The luminance silhouette takes part in the shared normalisation.
+        assert_eq!(chart.peak, 6.0);
 
         inspector.set_histogram(None);
         assert!(inspector.chart.is_none());
