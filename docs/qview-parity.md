@@ -377,6 +377,7 @@
   资源管理器，避免新起 `explorer.exe` 的首启耗时）。网络路径（UNC 与网络映射盘）直接走
   `explorer.exe /select`：`ILCreateFromPathW` 会在调用进程内解析 shell 命名空间，共享休眠或
   不可达时会阻塞到 SMB 超时（实测 42 秒）才把请求交给资源管理器；shell API 失败回退时记 warning。
+  `PICVIEWER_LOG=debug` 会打印实际走的通路（shell API / `explorer.exe /select`）。
 - 文件对话框起始目录：记忆的目录若位于网络卷，不在 UI 线程做 `is_dir`（共享休眠/不可达时实测阻塞
   3.7–42 秒，对话框迟迟不出现）；改由对话框工作线程在 500ms 限时内探测该网络目录，超时或不可达
   时显式回退到本地用户目录（保存对话框回退下载目录），保证对话框立即出现，也不会让通用对话框

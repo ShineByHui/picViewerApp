@@ -180,6 +180,10 @@ impl FileManager for WindowsPlatform {
         // Network shares bypass the in-process shell handoff; see
         // `is_local_volume_path`.
         if !is_local_volume_path(path) {
+            crate::log_debug!(
+                "reveal: {} is not on a local volume; using explorer.exe /select",
+                path.display()
+            );
             return spawn_explorer_select(path);
         }
         let wide: Vec<u16> = path
@@ -222,6 +226,10 @@ impl FileManager for WindowsPlatform {
             );
             return spawn_explorer_select(path);
         }
+        crate::log_debug!(
+            "reveal: {} opened via the shell API (SHOpenFolderAndSelectItems)",
+            path.display()
+        );
         Ok(())
     }
     fn is_valid_file_name(&self, name: &str) -> bool {
