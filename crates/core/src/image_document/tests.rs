@@ -1031,6 +1031,85 @@ fn tiny_svg_proxy_already_reaches_the_full_raster() {
 }
 
 #[test]
+#[ignore = "manual perf probe"]
+fn bench_svg_proxy_vs_full_raster() {
+    use std::time::Instant;
+    let mut svg = String::from(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" fill="#f4f1ea"/>"##,
+    );
+    for index in 0..1_500 {
+        let x = (index * 37) % 480;
+        let y = (index * 53) % 480;
+        let radius = 6 + (index % 45);
+        let hue = (index * 53) % 360;
+        svg.push_str(&format!(
+            r##"<circle cx="{x}" cy="{y}" r="{radius}" fill="hsl({hue}, 70%, 55%)" fill-opacity="0.55" stroke="#1b1b1f" stroke-width="0.6"/>"##
+        ));
+    }
+    svg.push_str(
+        r##"<text x="30" y="490" font-family="sans-serif" font-size="28" fill="#111">SVG stress fixture 512</text></svg>"##,
+    );
+    let path = temp_path("svg");
+    fs::write(&path, &svg).unwrap();
+
+    let mut proxy_times = Vec::new();
+    let mut proxy = None;
+    for _ in 0..5 {
+        let started = Instant::now();
+        let document = ImageDocument::load(&path).unwrap();
+        proxy_times.push(started.elapsed());
+        proxy = Some(document);
+    }
+    let proxy = proxy.unwrap();
+    let mut full_times = Vec::new();
+    let mut full = None;
+    for _ in 0..5 {
+        let started = Instant::now();
+        let document = ImageDocument::load_full(&path, ColorSpaceMode::Disabled).unwrap();
+        full_times.push(started.elapsed());
+        full = Some(document);
+    }
+    let full = full.unwrap();
+    proxy_times.sort();
+    full_times.sort();
+    let proxy_mib = proxy.memory_estimate() as f64 / (1024.0 * 1024.0);
+    let full_mib = full.memory_estimate() as f64 / (1024.0 * 1024.0);
+    let proxy_size = proxy.first_render().unwrap().size();
+    let full_size = full.first_render().unwrap().size();
+    println!("SVG 512x512 (1500 circles + text):");
+    println!(
+        "  viewer load (1024 px proxy): {:?}  raster {}x{}  {:.1} MiB  is_proxy={} proxy_scale={:.1}",
+        proxy_times[2],
+        proxy_size.0,
+        proxy_size.1,
+        proxy_mib,
+        proxy.is_proxy(),
+        proxy.proxy_scale()
+    );
+    println!(
+        "  load_full (4096 px target):  {:?}  raster {}x{}  {:.1} MiB  is_proxy={} proxy_scale={:.1}",
+        full_times[2],
+        full_size.0,
+        full_size.1,
+        full_mib,
+        full.is_proxy(),
+        full.proxy_scale()
+    );
+    println!(
+        "  first-frame speedup {:.1}x, memory {:.1}x lower",
+        full_times[2].as_secs_f64() / proxy_times[2].as_secs_f64(),
+        full_mib / proxy_mib
+    );
+    for (zoom, pixel_ratio) in [(1.0f32, 1.0f32), (2.0, 1.0), (2.3, 1.0), (1.0, 2.0)] {
+        println!(
+            "  needs_full_resolution(zoom={zoom}, pixel_ratio={pixel_ratio}) = {}",
+            proxy.needs_full_resolution(zoom, pixel_ratio)
+        );
+    }
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn decodes_the_bundled_demo_jpeg() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg");
     let document = ImageDocument::load(&path).unwrap();

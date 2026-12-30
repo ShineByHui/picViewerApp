@@ -357,8 +357,10 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   缓存内部用 `Rc<RefCell>` 共享，渲染不再每帧深拷贝 `PathBuf`。
 - **重采样**：`resample::target_size()` 是纯函数（3× 上限、1px 容差、保持宽高比）；
   `fast-resize` feature 走 SIMD，否则 `image::imageops::resize`。平滑缩小在两轴倍率都
-  超过 3× 时分两段：先 Box 面积平均降到目标的 2 倍，再用 Lanczos3 收尾，避免大支撑域
-  卷积（40MP→1600 px 直接 Lanczos3 每输出像素要评估 ±21 源像素）。编排统一在
+  超过 **10×** 时分两段：先 Box 面积平均降到目标的 2 倍，再用 Lanczos3 收尾。
+  实测（40MP，i7-13620H，单线程 `fast_image_resize`）两段在 4×/5× 反而比单段
+  Lanczos3 慢 41%/18%，7× 持平，8–10× 快 7%–17%，20× 耗时降至 0.56×，因此阈值从
+  3× 上调到 10×（常见的适配窗口缩小约 4–7× 走单段）；编排统一在
   `ResampleController`（静图与动画两路径、50ms debounce、generation 防竞态）；
   新文档先在后台把首帧缩到显示尺寸（`install_document` 的 prescale），落地后才换图，
   因此切换与幻灯片不会阻塞渲染线程；窗口尺寸未知或中途变化时退回后台首帧缩放

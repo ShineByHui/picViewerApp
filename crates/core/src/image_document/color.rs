@@ -989,4 +989,75 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    #[ignore = "manual perf probe"]
+    fn bench_fused_apply_vs_whole_frame_swaps() {
+        use std::time::Instant;
+        let icc = moxcms::ColorProfile::new_pro_photo_rgb()
+            .encode()
+            .expect("ProPhoto must encode");
+        let source = profile_from_icc(&icc).expect("ProPhoto must parse");
+        let steps = vec![(source, srgb_profile())];
+        let pipeline = ColorPipeline::new(&steps).expect("pipeline");
+
+        let (width, height) = (8_000u32, 5_000u32);
+        let mut base = vec![0u8; width as usize * height as usize * 4];
+        for (index, pixel) in base.chunks_exact_mut(4).enumerate() {
+            let value = (index.wrapping_mul(2_654_435_761) >> 24) as u8;
+            pixel[0] = value;
+            pixel[1] = value.rotate_left(3);
+            pixel[2] = value.rotate_left(5);
+            pixel[3] = 255;
+        }
+
+        // 1.0.63 path: swap the whole frame to RGBA, run the chain, swap back.
+        fn swap_red_blue(buffer: &mut [u8]) {
+            for pixel in buffer.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+        }
+        fn old_apply(pipeline: &ColorPipeline, buffer: &mut [u8]) {
+            swap_red_blue(buffer);
+            run_chain(&pipeline.steps, buffer).expect("chain");
+            swap_red_blue(buffer);
+        }
+
+        let mut old_out = base.clone();
+        old_apply(&pipeline, &mut old_out);
+        let mut new_out = base.clone();
+        pipeline.apply(&mut new_out);
+        assert_eq!(
+            old_out, new_out,
+            "the fused path must produce the same bytes as the old two-swap path"
+        );
+
+        let mut old_times = Vec::new();
+        let mut new_times = Vec::new();
+        for _ in 0..9 {
+            let mut buffer = base.clone();
+            let started = Instant::now();
+            old_apply(&pipeline, &mut buffer);
+            old_times.push(started.elapsed());
+            std::hint::black_box(&buffer);
+
+            let mut buffer = base.clone();
+            let started = Instant::now();
+            pipeline.apply(&mut buffer);
+            new_times.push(started.elapsed());
+            std::hint::black_box(&buffer);
+        }
+        old_times.sort();
+        new_times.sort();
+        let old = old_times[4];
+        let new = new_times[4];
+        println!("color 40MP (ProPhoto -> sRGB, 8 workers):");
+        println!("  old (2 whole-frame R/B swaps + RGBA chain): {:?}", old);
+        println!("  fused (R/B inside 64 KiB blocks):            {:?}", new);
+        println!(
+            "  saved {:?} ({:.1}% of old)",
+            old.saturating_sub(new),
+            (old.as_secs_f64() - new.as_secs_f64()) / old.as_secs_f64() * 100.0
+        );
+    }
 }

@@ -177,4 +177,56 @@ mod tests {
         };
         assert_eq!(histogram(&frame), Histogram::default());
     }
+
+    #[test]
+    #[ignore = "manual perf probe"]
+    fn bench_histogram_sampling_and_folds() {
+        use std::time::Instant;
+        let (width, height) = (8_000u32, 5_000u32);
+        let mut pixels = vec![0u8; width as usize * height as usize * 4];
+        for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+            let value = (index.wrapping_mul(2_654_435_761) >> 24) as u8;
+            pixel[0] = value;
+            pixel[1] = value.rotate_left(3);
+            pixel[2] = value.rotate_left(5);
+            pixel[3] = 255;
+        }
+        let frame = TestFrame {
+            pixels,
+            width,
+            height,
+        };
+        let mut samples: Vec<std::time::Duration> = (0..9)
+            .map(|_| {
+                let started = Instant::now();
+                let histogram = histogram(&frame);
+                std::hint::black_box(histogram);
+                started.elapsed()
+            })
+            .collect();
+        samples.sort();
+        println!(
+            "histogram 40MP: median {:?} (min {:?} max {:?})",
+            samples[4], samples[0], samples[8]
+        );
+
+        let histogram = histogram(&frame);
+        let mut folds: Vec<std::time::Duration> = (0..1001)
+            .map(|_| {
+                let started = Instant::now();
+                let peak = histogram.peak();
+                let red = fold(&histogram.red, 64);
+                let green = fold(&histogram.green, 64);
+                let blue = fold(&histogram.blue, 64);
+                std::hint::black_box((peak, red, green, blue));
+                started.elapsed()
+            })
+            .collect();
+        folds.sort();
+        println!(
+            "old per-frame chart work (peak + 3 folds + 3 Vec allocations): median {:?} ({} ns)",
+            folds[500],
+            folds[500].as_nanos()
+        );
+    }
 }

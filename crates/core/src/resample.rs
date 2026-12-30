@@ -44,13 +44,15 @@ const MAX_CACHED_SCRATCH: usize = 8 << 20;
 /// Shrink ratios (per axis) above which a smooth downscale runs in two stages.
 ///
 /// A direct Lanczos3 convolution stretches its kernel support to `3 × ratio`
-/// source pixels per axis: a 40 MP frame fitted to a 1600 px viewport is about
-/// 7×, i.e. ±21 source pixels evaluated per output pixel. Averaging the excess
-/// away with a box pass down to twice the target first leaves the Lanczos
-/// stage with a 2× ratio, which cuts the convolution work substantially while
-/// preserving detail and the image's overall colour.
+/// source pixels per axis, so very large shrinks get expensive. Measured on a
+/// 40 MP frame (8000×5000, i7-13620H, single-threaded `fast_image_resize`):
+/// the two-stage box + Lanczos3 path is 1.41× slower than direct Lanczos3 at
+/// 4×, 1.18× at 5×, ~equal at 7×, then 0.93× at 8×, 0.83× at 10× and 0.56×
+/// at 20× — the box prefilter and its intermediate buffer only pay off clearly
+/// from about 10×. Typical fit-to-window shrinks (40 MP into a ~1200 px
+/// viewport is about 6.7×) therefore stay on the single-pass path.
 #[cfg(feature = "fast-resize")]
-const TWO_STAGE_RATIO: f32 = 3.0;
+const TWO_STAGE_RATIO: f32 = 10.0;
 
 /// Which kernel to use. Mirrors qView's `filteringenabled`: smooth vs nearest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,5 +410,258 @@ mod tests {
                 "channel {channel} mean drifted from {before:.2} to {after:.2}"
             );
         }
+    }
+
+    #[cfg(feature = "fast-resize")]
+    #[test]
+    #[ignore = "manual perf probe"]
+    fn bench_two_stage_vs_single_pass() {
+        use fast_image_resize::{
+            FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+            images::{Image, ImageRef},
+        };
+        use std::time::Instant;
+
+        let (source_width, source_height) = (8_000u32, 5_000u32);
+        let (width, height) = (1_600u32, 1_000u32);
+        let source = resample_fixture(source_width, source_height);
+        let source_view =
+            ImageRef::new(source_width, source_height, &source, PixelType::U8x4).unwrap();
+        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+
+        // 1.0.64 path: one direct Lanczos3 convolution from 8000 px to 1600 px.
+        let mut single_resizer = Resizer::new();
+        let single_once = |resizer: &mut Resizer| -> Vec<u8> {
+            let mut destination = Image::new(width, height, PixelType::U8x4);
+            resizer
+                .resize(&source_view, &mut destination, &options)
+                .unwrap();
+            if resizer.size_of_internal_buffers() > MAX_CACHED_SCRATCH {
+                resizer.reset_internal_buffers();
+            }
+            destination.into_vec()
+        };
+        // The two-stage algorithm itself, called explicitly so this probe
+        // keeps comparing the algorithms regardless of TWO_STAGE_RATIO.
+        let mut stage_resizer = Resizer::new();
+        let two_once = |resizer: &mut Resizer| -> Vec<u8> {
+            let out = resize_two_stage(
+                resizer,
+                &source_view,
+                (source_width, source_height),
+                (width, height),
+            )
+            .unwrap();
+            if resizer.size_of_internal_buffers() > MAX_CACHED_SCRATCH {
+                resizer.reset_internal_buffers();
+            }
+            out
+        };
+
+        let single_warm = single_once(&mut single_resizer);
+        let mut single_times: Vec<std::time::Duration> = (0..7)
+            .map(|_| {
+                let started = Instant::now();
+                let out = single_once(&mut single_resizer);
+                std::hint::black_box(&out);
+                started.elapsed()
+            })
+            .collect();
+        single_times.sort();
+
+        let two_warm = two_once(&mut stage_resizer);
+        let mut two_times: Vec<std::time::Duration> = (0..7)
+            .map(|_| {
+                let started = Instant::now();
+                let out = two_once(&mut stage_resizer);
+                std::hint::black_box(&out);
+                started.elapsed()
+            })
+            .collect();
+        two_times.sort();
+
+        println!(
+            "resample 40MP -> 1.6MP (5x both axes): single-pass Lanczos3 {:?}, two-stage {:?} ({:.1}% slower)",
+            single_times[3],
+            two_times[3],
+            (two_times[3].as_secs_f64() - single_times[3].as_secs_f64())
+                / single_times[3].as_secs_f64()
+                * 100.0
+        );
+
+        // Quality: per-channel MAE / PSNR and distribution of differences.
+        let mut sum = 0u64;
+        let mut squared = 0u64;
+        let mut max_diff = 0u8;
+        let mut over_4 = 0u64;
+        let mut count = 0u64;
+        for (a, b) in single_warm.chunks_exact(4).zip(two_warm.chunks_exact(4)) {
+            for (left, right) in a.iter().zip(b) {
+                let diff = left.abs_diff(*right);
+                sum += u64::from(diff);
+                squared += u64::from(diff) * u64::from(diff);
+                max_diff = max_diff.max(diff);
+                if diff > 4 {
+                    over_4 += 1;
+                }
+                count += 1;
+            }
+        }
+        let mae = sum as f64 / count as f64;
+        let mse = squared as f64 / count as f64;
+        let psnr = if mse > 0.0 {
+            10.0 * (255.0f64 * 255.0 / mse).log10()
+        } else {
+            f64::INFINITY
+        };
+        println!(
+            "  quality vs single-pass: MAE {:.2}/255, PSNR {:.2} dB, max diff {}, samples >4 steps: {:.2}%",
+            mae,
+            psnr,
+            max_diff,
+            over_4 as f64 / count as f64 * 100.0
+        );
+
+        // Save the two outputs and a 3-panel crop (single | two-stage | 8x diff)
+        // under target/opt-bench for visual inspection.
+        let out_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/opt-bench");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let single = RgbaImage::from_raw(width, height, single_warm).unwrap();
+        let two_stage = RgbaImage::from_raw(width, height, two_warm).unwrap();
+        single
+            .save(out_dir.join("resample-single-lanczos3.png"))
+            .unwrap();
+        two_stage
+            .save(out_dir.join("resample-two-stage.png"))
+            .unwrap();
+        let crop_x = 600u32;
+        let crop_y = 350u32;
+        let (crop_w, crop_h) = (400u32, 300u32);
+        let mut compare = RgbaImage::new(crop_w * 3 + 8, crop_h);
+        for y in 0..crop_h {
+            for x in 0..crop_w {
+                let left = single.get_pixel(crop_x + x, crop_y + y);
+                let right = two_stage.get_pixel(crop_x + x, crop_y + y);
+                compare.put_pixel(x, y, *left);
+                compare.put_pixel(crop_w + 4 + x, y, *right);
+                let diff = Rgba([
+                    left[0].abs_diff(right[0]).saturating_mul(8),
+                    left[1].abs_diff(right[1]).saturating_mul(8),
+                    left[2].abs_diff(right[2]).saturating_mul(8),
+                    255,
+                ]);
+                compare.put_pixel(crop_w * 2 + 8 + x, y, diff);
+            }
+        }
+        compare.save(out_dir.join("resample-compare.png")).unwrap();
+        println!("  images: {}", out_dir.display());
+    }
+
+    #[cfg(feature = "fast-resize")]
+    #[test]
+    #[ignore = "manual perf probe"]
+    fn bench_resample_ratio_sweep() {
+        use fast_image_resize::{
+            FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+            images::{Image, ImageRef},
+        };
+        use std::time::Instant;
+        let (source_width, source_height) = (8_000u32, 5_000u32);
+        let source = resample_fixture(source_width, source_height);
+        let source_view =
+            ImageRef::new(source_width, source_height, &source, PixelType::U8x4).unwrap();
+        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+        let mut single_resizer = Resizer::new();
+        let mut stage_resizer = Resizer::new();
+        for (width, height) in [
+            (2_000u32, 1_250u32),
+            (1_600, 1_000),
+            (1_143, 714),
+            (1_000, 625),
+            (889, 556),
+            (800, 500),
+            (667, 417),
+            (400, 250),
+        ] {
+            let mut single_times = Vec::new();
+            let mut two_times = Vec::new();
+            let mut production_times = Vec::new();
+            for _ in 0..5 {
+                let started = Instant::now();
+                let mut dest = Image::new(width, height, PixelType::U8x4);
+                single_resizer
+                    .resize(&source_view, &mut dest, &options)
+                    .unwrap();
+                std::hint::black_box(&dest);
+                single_times.push(started.elapsed());
+                if single_resizer.size_of_internal_buffers() > MAX_CACHED_SCRATCH {
+                    single_resizer.reset_internal_buffers();
+                }
+
+                let started = Instant::now();
+                let out = resize_two_stage(
+                    &mut stage_resizer,
+                    &source_view,
+                    (source_width, source_height),
+                    (width, height),
+                )
+                .unwrap();
+                std::hint::black_box(&out);
+                two_times.push(started.elapsed());
+                if stage_resizer.size_of_internal_buffers() > MAX_CACHED_SCRATCH {
+                    stage_resizer.reset_internal_buffers();
+                }
+
+                let started = Instant::now();
+                let out = resize_bytes(
+                    source_width,
+                    source_height,
+                    &source,
+                    width,
+                    height,
+                    Resample::Smooth,
+                )
+                .unwrap();
+                std::hint::black_box(&out);
+                production_times.push(started.elapsed());
+            }
+            single_times.sort();
+            two_times.sort();
+            production_times.sort();
+            let ratio = source_width as f32 / width as f32;
+            println!(
+                "ratio {:>4.1}x -> {}x{}: single {:?}, two-stage {:?} ({:.2}x), production {:?}",
+                ratio,
+                width,
+                height,
+                single_times[2],
+                two_times[2],
+                two_times[2].as_secs_f64() / single_times[2].as_secs_f64(),
+                production_times[2]
+            );
+        }
+    }
+
+    #[cfg(feature = "fast-resize")]
+    fn resample_fixture(width: u32, height: u32) -> Vec<u8> {
+        let mut source = vec![0u8; width as usize * height as usize * 4];
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let offset = (y * width as usize + x) * 4;
+                let base_r = (x * 255 / width as usize) as u8;
+                let base_g = (y * 255 / height as usize) as u8;
+                // Fine 3 px stripes and deterministic noise: more high
+                // frequency than a typical photo, so filter differences show.
+                let stripes = if (x / 3 + y / 3) % 2 == 0 { 36u8 } else { 0 };
+                let hash = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) as u32;
+                let noise = ((hash >> 24) & 0x1f) as u8;
+                source[offset] = base_r.wrapping_add(stripes).wrapping_add(noise);
+                source[offset + 1] = base_g.wrapping_add(stripes).wrapping_add(noise);
+                source[offset + 2] = base_r.wrapping_add(base_g) / 2;
+                source[offset + 3] = 255;
+            }
+        }
+        source
     }
 }
