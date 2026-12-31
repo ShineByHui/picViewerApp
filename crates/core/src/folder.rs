@@ -27,6 +27,10 @@ pub struct Folder {
     /// Set when the directory itself could not be read; the folder then only
     /// contains the file that was opened.
     read_error: Option<FolderReadError>,
+    /// Whether the scanned directory lives on a network volume. Sampled on the
+    /// scan thread so callers on the UI/render path can reuse the answer
+    /// instead of probing the path again.
+    network: bool,
 }
 
 /// A directory read failure, keeping the OS error kind so the UI can offer
@@ -82,15 +86,13 @@ impl Folder {
         let current = std::path::absolute(current).unwrap_or_else(|_| current.to_path_buf());
 
         let platform = platform::current();
+        let network = platform.is_network_path(&dir);
         // Date/size sorting needs `stat` for its key. Hidden detection needs it
         // too, but on a network share one round-trip per entry costs
         // milliseconds and large folders take seconds, so there the platform
         // flag check falls back to the file name.
-        let needs_metadata = scan_needs_metadata(
-            settings,
-            platform.hidden_needs_metadata(),
-            platform.is_network_path(&dir),
-        );
+        let needs_metadata =
+            scan_needs_metadata(settings, platform.hidden_needs_metadata(), network);
         let mut read_error: Option<FolderReadError> = None;
         let mut candidates: Vec<ScanCandidate> = Vec::new();
         match fs::read_dir(&dir) {
@@ -219,6 +221,7 @@ impl Folder {
             index,
             dir_modified,
             read_error,
+            network,
         })
     }
 
@@ -254,6 +257,12 @@ impl Folder {
     /// Directory mtime captured by the scan, when the platform exposes it.
     pub fn dir_modified(&self) -> Option<SystemTime> {
         self.dir_modified
+    }
+
+    /// Whether the scanned directory lives on a network volume, as sampled by
+    /// `Platform::is_network_path` on the scan thread.
+    pub fn is_network(&self) -> bool {
+        self.network
     }
 
     /// The directory read error, when the scan could only keep the opened

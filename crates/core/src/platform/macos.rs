@@ -149,26 +149,58 @@ impl FileManager for MacPlatform {
     }
 
     fn is_network_path(&self, path: &Path) -> bool {
-        use objc2::rc::{Retained, autoreleasepool};
-        use objc2::runtime::AnyObject;
-        use objc2_foundation::{NSNumber, NSString, NSURL, NSURLVolumeIsLocalKey};
-
-        let ns_path = NSString::from_str(&path.to_string_lossy());
-        let url = NSURL::fileURLWithPath(&ns_path);
-        autoreleasepool(|_| {
-            let mut value: Option<Retained<AnyObject>> = None;
-            // SAFETY: `volumeIsLocal` is documented as an NSNumber value.
-            let key = unsafe { NSURLVolumeIsLocalKey };
-            let ok = unsafe { url.getResourceValue_forKey_error(&mut value, key) }.is_ok();
-            if !ok {
-                return false;
-            }
-            value
-                .and_then(|value| value.downcast::<NSNumber>().ok())
-                .map(|number| !number.boolValue())
-                .unwrap_or(false)
-        })
+        // `getfsstat(MNT_NOWAIT)` reads the kernel's cached mount table, so a
+        // sleeping or unreachable share can neither block the caller nor make
+        // the lookup fail (an NSURL volume query returned false on error,
+        // hiding the network guidance exactly when the share was gone).
+        let Some(absolute) = super::mountinfo::normalized_absolute(path) else {
+            return false;
+        };
+        // SAFETY: a null buffer with size 0 asks for the entry count only.
+        let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+        if count <= 0 {
+            return false;
+        }
+        let count = count as usize;
+        let mut mounts: Vec<libc::statfs> = Vec::with_capacity(count);
+        mounts.resize_with(count, || unsafe {
+            // SAFETY: `libc::statfs` is a plain-data C struct, so all-zero bytes
+            // are a valid initial value.
+            std::mem::zeroed::<libc::statfs>()
+        });
+        let Some(size) = mounts
+            .len()
+            .checked_mul(std::mem::size_of::<libc::statfs>())
+            .and_then(|bytes| i32::try_from(bytes).ok())
+        else {
+            return false;
+        };
+        // SAFETY: `mounts` is writable for `size` bytes and suitably aligned;
+        // getfsstat fills at most `count` entries.
+        let filled = unsafe { libc::getfsstat(mounts.as_mut_ptr(), size, libc::MNT_NOWAIT) };
+        if filled <= 0 {
+            return false;
+        }
+        let filled = (filled as usize).min(mounts.len());
+        let entries = mounts[..filled].iter().filter_map(|fs| {
+            let mount_point = macos_c_field(&fs.f_mntonname);
+            let fs_type = macos_c_field(&fs.f_fstypename);
+            (!mount_point.is_empty() && !fs_type.is_empty())
+                .then(|| (PathBuf::from(mount_point), fs_type))
+        });
+        super::mountinfo::mount_is_network(&absolute, entries)
     }
+}
+
+/// Decode a NUL-terminated `statfs` name field (mount point or filesystem
+/// type) into a string.
+fn macos_c_field(field: &[libc::c_char]) -> String {
+    let bytes: Vec<u8> = field
+        .iter()
+        .take_while(|&&byte| byte != 0)
+        .map(|&byte| byte as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 impl OpenWithService for MacPlatform {

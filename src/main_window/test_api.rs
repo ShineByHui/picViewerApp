@@ -384,6 +384,27 @@ impl MainWindow {
         self.session.load_on_network = on_network;
     }
 
+    /// Test-only: deliver a background network-path probe result for `path`
+    /// and `token`, the way the late probe in `start_load` does. A token that
+    /// no longer owns the session, or a path the session no longer holds,
+    /// must be ignored.
+    #[doc(hidden)]
+    pub fn deliver_network_probe_for_test(
+        &mut self,
+        token: u64,
+        path: std::path::PathBuf,
+        on_network: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_network_probe(token, &path, on_network, cx);
+    }
+
+    /// Test-only: the current foreground load token.
+    #[doc(hidden)]
+    pub fn load_token_for_test(&self) -> u64 {
+        self.session.load.token()
+    }
+
     /// The one-line error summary the error page shows for the current
     /// failure, including the network-guidance choice. Delegates to the
     /// render path's own accessor. Used by UI tests.

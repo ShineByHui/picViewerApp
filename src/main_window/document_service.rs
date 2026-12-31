@@ -521,7 +521,9 @@ impl DocumentService {
         // A new navigation ends the post-slideshow hold and resumes preloading.
         self.preload_suppressed = false;
         let distance = if settings.preloading_mode >= 2 { 4 } else { 1 };
-        let network = crate::platform::current().is_network_path(&folder.dir);
+        // The folder scan already sampled whether this directory is remote;
+        // reusing it keeps the UI thread out of `is_network_path`.
+        let network = folder.is_network();
         let plan = cx
             .global_mut::<AppState>()
             .services

@@ -99,10 +99,14 @@ pub(super) struct DocumentSession {
     pub(super) image_size_bytes: u64,
     pub(super) image_error: Option<ImageError>,
     /// Whether the file behind the current (or most recent) load lives on a
-    /// network volume. Sampled on a worker thread when the load starts (never
-    /// on the UI or render thread), so a probe that blocks on an asleep share
-    /// cannot stall the window and the error page still shows share-specific
-    /// guidance after the share becomes unreachable.
+    /// network volume. Never probed on the UI or render thread: the probe
+    /// spawned by `start_load` fills it in when it lands (a stale probe is
+    /// ignored by token), the cached-document check samples it in the same
+    /// background stat, and the slideshow fast path reuses the flag the folder
+    /// scan sampled on its worker thread. A probe that blocks on an asleep
+    /// share therefore neither stalls the window nor holds back the loaded
+    /// image or error page; if the error page is already showing, it repaints
+    /// once the flag arrives. Starts as `false` on every open.
     pub(super) load_on_network: bool,
     pub(super) document: Option<ImageDocument>,
     /// Accumulated rotation in degrees, applied to every newly loaded image so

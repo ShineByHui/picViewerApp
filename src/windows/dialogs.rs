@@ -588,7 +588,7 @@ pub fn open_overwrite_confirmation(
 ) {
     let file_name = file_name_of(&path);
     let mut message = crate::i18n::tf(
-        "Overwrite {}? The image will be re-encoded (EXIF metadata is not kept) and this can't be undone.",
+        "Overwrite {}? The image will be re-encoded and this can't be undone.",
         &[&file_name],
     );
     if changed_on_disk {

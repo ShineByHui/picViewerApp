@@ -117,13 +117,8 @@ impl FileManager for LinuxPlatform {
     fn is_network_path(&self, path: &Path) -> bool {
         // `statfs` cannot distinguish several FUSE filesystems, so read the
         // mount table and use the filesystem type of the longest mount point.
-        let absolute = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            match std::env::current_dir() {
-                Ok(dir) => dir.join(path),
-                Err(_) => return false,
-            }
+        let Some(absolute) = super::mountinfo::normalized_absolute(path) else {
+            return false;
         };
         let Some(mountinfo) = super::mountinfo::mount_table() else {
             return false;

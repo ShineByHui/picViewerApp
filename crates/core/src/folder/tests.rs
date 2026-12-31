@@ -52,6 +52,19 @@ fn scan_preserves_symlink_paths() {
 }
 
 #[test]
+fn scan_records_the_volume_network_flag() {
+    let dir = TempDir::new();
+    dir.touch("a.png", b"x");
+    let expected = crate::platform::current().is_network_path(dir.path());
+    let folder = Folder::scan_directory(dir.path(), &Settings::default()).unwrap();
+    assert_eq!(
+        folder.is_network(),
+        expected,
+        "the folder must carry the scan-time platform answer for its directory"
+    );
+}
+
+#[test]
 fn select_moves_the_cursor_to_an_existing_entry() {
     let dir = TempDir::new();
     let a = dir.touch("a.png", b"x");

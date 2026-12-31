@@ -1124,6 +1124,7 @@ async fn export_keeps_the_source_exif_metadata(cx: &mut TestAppContext) {
     );
 
     let out = dir.join("out.png");
+    let exif = document.meta.exif.clone();
     cx.update(|cx| {
         picviewer::windows::start_export(
             cx,
@@ -1133,6 +1134,7 @@ async fn export_keeps_the_source_exif_metadata(cx: &mut TestAppContext) {
             picviewer::exporter::ExportOptions {
                 format: image::ImageFormat::Png,
                 icc: picviewer::image_document::working_space_icc(),
+                exif,
                 ..Default::default()
             },
             picviewer::windows::SourceReplay::default(),
@@ -1165,6 +1167,108 @@ async fn export_keeps_the_source_exif_metadata(cx: &mut TestAppContext) {
         image::image_dimensions(&out).unwrap(),
         (6, 8),
         "the exported pixels follow the source orientation"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The export dialog offers an EXIF checkbox only when the source has EXIF,
+/// starts checked, and strips the metadata when the user unchecks it.
+#[gpui::test]
+async fn export_dialog_exif_checkbox_defaults_on_and_can_strip_metadata(cx: &mut TestAppContext) {
+    use image::{ImageDecoder as _, ImageEncoder as _};
+
+    let _serial = serial();
+    let dir = temp_dir("export-exif-toggle");
+    let path = dir.join("camera.jpg");
+    // Portrait shot stored sideways; the source carries EXIF to show the box.
+    let rgb = image::RgbImage::from_pixel(8, 6, image::Rgb([10, 20, 30]));
+    let mut source = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut source, 90);
+    encoder
+        .set_exif_metadata(exif_with_orientation(6))
+        .expect("the JPEG encoder accepts EXIF");
+    encoder
+        .write_image(rgb.as_raw(), 8, 6, image::ExtendedColorType::Rgb8)
+        .expect("the source JPEG should encode");
+    std::fs::write(&path, &source).unwrap();
+    let _serial = init_app(cx, &dir);
+
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    cx.update(|cx| picviewer::windows::remember_dialog_directory(cx, &out_dir));
+    let target = out_dir.join("camera.jpg");
+
+    let (handle, view) = open_window(cx, path.clone(), (900., 700.)).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let document = picviewer::image_document::ImageDocument::load(&path).unwrap();
+    cx.update(|cx| {
+        picviewer::windows::open_export_window(
+            cx,
+            document,
+            Some(path.clone()),
+            0,
+            picviewer::windows::SourceReplay::default(),
+            None,
+            None,
+        )
+    });
+    cx.run_until_parked();
+    let (export_handle, export_view) = export_dialog(cx);
+    draw(cx, export_handle);
+    assert!(
+        cx.update(|cx| export_view.read(cx).keep_exif_for_test()),
+        "the EXIF checkbox must default to checked when the source carries EXIF"
+    );
+
+    // Unchecking drops the metadata from the written file.
+    cx.update(|cx| export_view.update(cx, |dialog, cx| dialog.set_keep_exif_for_test(false, cx)));
+    cx.update_window(export_handle, |_, window, cx| {
+        export_view.update(cx, |dialog, cx| dialog.export_for_test(window, cx));
+    })
+    .unwrap();
+    wait_until(cx, |_| target.exists());
+    cx.run_until_parked();
+
+    let mut decoder = image::ImageReader::open(&target)
+        .expect("the export should open")
+        .with_guessed_format()
+        .expect("the export format should be detected")
+        .into_decoder()
+        .expect("the export should decode");
+    assert!(
+        decoder
+            .exif_metadata()
+            .expect("metadata should be readable")
+            .is_none(),
+        "unchecking the EXIF box must drop the source metadata"
+    );
+    assert_eq!(
+        image::image_dimensions(&target).unwrap(),
+        (6, 8),
+        "the un-EXIF'd export still follows the source orientation"
+    );
+
+    // Reopening the dialog starts with the box checked again.
+    let document = picviewer::image_document::ImageDocument::load(&path).unwrap();
+    cx.update(|cx| {
+        picviewer::windows::open_export_window(
+            cx,
+            document,
+            Some(path.clone()),
+            0,
+            picviewer::windows::SourceReplay::default(),
+            None,
+            None,
+        )
+    });
+    cx.run_until_parked();
+    let (_, reopened) = export_dialog(cx);
+    assert!(
+        cx.update(|cx| reopened.read(cx).keep_exif_for_test()),
+        "each open must reset the EXIF checkbox to checked"
     );
 
     let _ = std::fs::remove_dir_all(dir);

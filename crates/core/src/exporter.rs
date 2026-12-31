@@ -123,7 +123,8 @@ const JPEG_EXIF_LIMIT: usize = 65_527;
 /// a prefix left on by some decoder is stripped first. The payload is then
 /// matched to the exported pixels: the Orientation tag is reset to 1 (they
 /// already went through orientation, rotation and crop), the IFD1 thumbnail
-/// detached and the pixel dimensions updated to `width`×`height`.
+/// detached (and trimmed off when it sits at the payload tail) and the pixel
+/// dimensions updated to `width`×`height`.
 fn normalize_exif(source: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let payload = source.strip_prefix(b"Exif\0\0").unwrap_or(source);
     if !(payload.starts_with(b"II*\0") || payload.starts_with(b"MM\0*")) {
@@ -681,10 +682,15 @@ mod tests {
                 0,
                 "{format:?}: the IFD1 thumbnail must be detached"
             );
-            assert_eq!(
-                embedded.len(),
-                source.len(),
-                "{format:?}: the rewrite must stay in place"
+            assert!(
+                embedded.len() < source.len(),
+                "{format:?}: the trailing IFD1 thumbnail must be trimmed"
+            );
+            assert!(
+                !embedded
+                    .windows(4)
+                    .any(|window| window == b"\xFF\xD8\xFF\xD9"),
+                "{format:?}: the stale thumbnail bytes must be gone"
             );
             // The Exif IFD dimensions follow the exported pixels (3x2).
             assert_eq!(

@@ -92,6 +92,11 @@ pub(super) struct SidebarController {
 }
 
 impl SidebarController {
+    /// Late-arriving load flag for a single-file view (no folder to ask).
+    pub(super) fn set_network(&mut self, network: bool) {
+        self.network = network;
+    }
+
     /// Test-only: make the periodic mtime revalidation look freshly done so a
     /// steady-repaint test cannot cross the 2 s tick on a slow runner.
     #[cfg(debug_assertions)]
@@ -257,11 +262,13 @@ impl MainWindow {
             self.sidebar.invalidate_keys();
             self.sidebar.thumbs.clear_failures_owner(self.sidebar.owner);
             self.sidebar.dir = dir.map(Path::to_path_buf);
-            self.sidebar.network = self
-                .sidebar
-                .dir
-                .as_ref()
-                .is_some_and(|dir| crate::platform::current().is_network_path(dir));
+            // Reuse the folder scan's answer; a single-file view without a
+            // folder falls back to the current load's sampled flag, so the
+            // render path never calls `is_network_path`.
+            self.sidebar.network = match folder {
+                Some(folder) if !folder.is_empty() => folder.is_network(),
+                _ => self.session.load_on_network,
+            };
             self.sidebar.generation = generation;
             self.sidebar.last_index = None;
             self.sidebar.last_range = None;

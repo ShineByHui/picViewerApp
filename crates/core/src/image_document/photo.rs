@@ -1,4 +1,5 @@
-//! A small EXIF/ICC reader for the File Info dialog.
+//! A small EXIF/ICC reader for the File Info dialog, plus the export-time
+//! EXIF rewrite that drops stale thumbnails.
 //!
 //! Only the tags the dialog shows are pulled out, so the core stays free of a
 //! full metadata crate. Everything is bounds-checked because the bytes come
@@ -335,20 +336,21 @@ impl<'a> Tiff<'a> {
 /// The caller resets the Orientation tag; this handles the rest of what the
 /// edit invalidates:
 ///
-/// - detaches IFD1 by zeroing IFD0's next-IFD pointer. IFD1 holds a thumbnail
-///   of the unedited source, which would otherwise keep showing (or leaking)
-///   cropped-away content. Its bytes stay in the payload, unreferenced,
-///   because rewriting the TIFF blob to drop them would need every offset
-///   fixed up;
+/// - drops IFD1 by zeroing IFD0's next-IFD pointer. IFD1 holds a thumbnail of
+///   the unedited source, which would otherwise keep showing (or leaking)
+///   cropped-away content. When IFD1 and that thumbnail sit at the tail after
+///   every byte the live IFD0/Exif/GPS/Interop data references, the payload is
+///   truncated to that live end so the stale thumbnail bytes are gone too; a
+///   layout that cannot be trimmed safely keeps them detached but present;
 /// - rewrites `PixelXDimension` / `PixelYDimension` in the Exif IFD to the
 ///   exported size when present (SHORT or LONG, count 1).
 ///
 /// Offsets are verified before every write; malformed payloads are left as-is.
-pub(crate) fn rewrite_export_exif(payload: &mut [u8], width: u32, height: u32) {
+pub(crate) fn rewrite_export_exif(payload: &mut Vec<u8>, width: u32, height: u32) {
     if !(payload.starts_with(b"II*\0") || payload.starts_with(b"MM\0*")) {
         return;
     }
-    let patches = {
+    let (patches, trim_to) = {
         let Some(tiff) = Tiff::parse(payload) else {
             return;
         };
@@ -357,6 +359,7 @@ pub(crate) fn rewrite_export_exif(payload: &mut [u8], width: u32, height: u32) {
         };
         let mut patches: Vec<(usize, Vec<u8>)> = Vec::new();
         // The next-IFD pointer sits right after IFD0's entry list.
+        let mut has_ifd1 = false;
         if let Some(count) = tiff.u16(tiff.ifd0) {
             let next = tiff
                 .ifd0
@@ -365,6 +368,7 @@ pub(crate) fn rewrite_export_exif(payload: &mut [u8], width: u32, height: u32) {
             if let Some(next) = next
                 && next.checked_add(4).is_some_and(|end| end <= payload.len())
             {
+                has_ifd1 = tiff.u32(next).is_some_and(|offset| offset != 0);
                 patches.push((next, vec![0; 4]));
             }
         }
@@ -410,11 +414,156 @@ pub(crate) fn rewrite_export_exif(payload: &mut [u8], width: u32, height: u32) {
                 }
             }
         }
-        patches
+        let trim_to = trim_export_exif_tail(payload, &tiff, &ifd0);
+        if has_ifd1 && trim_to.is_none() {
+            crate::log_debug!(
+                "EXIF thumbnail bytes could not be trimmed safely; leaving them detached"
+            );
+        }
+        (patches, trim_to)
     };
     for (at, bytes) in patches {
         payload[at..at + bytes.len()].copy_from_slice(&bytes);
     }
+    if let Some(len) = trim_to {
+        payload.truncate(len);
+    }
+}
+
+/// Byte size of one TIFF value of type `kind`, for the types EXIF writers use.
+/// `None` makes the tail trim give up instead of guessing offsets.
+fn tiff_value_size(kind: u16) -> Option<usize> {
+    Some(match kind {
+        1 | 2 | 6 | 7 => 1,
+        3 | 8 => 2,
+        4 | 9 | 11 | 13 => 4,
+        5 | 10 | 12 => 8,
+        _ => return None,
+    })
+}
+
+/// Tags whose payload is stored out of line but is not a metadata IFD this
+/// walk follows. Image-data pointers would need their own range accounting, so
+/// their presence simply keeps the payload from being trimmed.
+const UNSUPPORTED_OFFSET_TAGS: [u16; 9] = [
+    0x0111, // StripOffsets
+    0x0117, // StripByteCounts
+    0x0120, // FreeOffsets
+    0x0121, // FreeByteCounts
+    0x0144, // TileOffsets
+    0x0145, // TileByteCounts
+    0x014A, // SubIFDs
+    0x0201, // JPEGInterchangeFormat (belongs in IFD1, not the live IFDs)
+    0x0202, // JPEGInterchangeFormatLength
+];
+
+fn entry_integer(tiff: &Tiff<'_>, entry: &Entry) -> Option<u32> {
+    if entry.count != 1 {
+        return None;
+    }
+    match entry.kind {
+        3 => tiff.first_short(entry).map(u32::from),
+        4 => tiff.first_long(entry),
+        _ => None,
+    }
+}
+
+/// If IFD1 and its JPEG thumbnail occupy the tail after every byte the live
+/// IFDs (IFD0, Exif, GPS, Interop) reference, return the payload length that
+/// keeps all live data and drops the stale thumbnail; otherwise `None`.
+fn trim_export_exif_tail(payload: &[u8], tiff: &Tiff<'_>, ifd0: &[Entry]) -> Option<usize> {
+    let next_at = tiff
+        .ifd0
+        .checked_add(2)?
+        .checked_add(ifd0.len().checked_mul(12)?)?;
+    let ifd1 = tiff.u32(next_at)? as usize;
+    if ifd1 == 0 {
+        return None;
+    }
+
+    // Walk the live metadata IFDs and record the end of the last byte they
+    // reference: their tables, out-of-line values, and nested Exif/GPS/Interop
+    // pointers. IFD0's next-IFD link (IFD1) is deliberately not followed.
+    let mut live_end = 8usize;
+    let mut pending = vec![(tiff.ifd0, true)];
+    let mut visited = Vec::new();
+    while let Some((offset, root)) = pending.pop() {
+        if visited.contains(&offset) {
+            return None;
+        }
+        visited.push(offset);
+        let entries = tiff.entries(offset)?;
+        let table_end = offset
+            .checked_add(2)?
+            .checked_add(entries.len().checked_mul(12)?)?
+            .checked_add(4)?;
+        if table_end > payload.len() || (!root && tiff.u32(table_end - 4)? != 0) {
+            return None;
+        }
+        live_end = live_end.max(table_end);
+        for entry in &entries {
+            if UNSUPPORTED_OFFSET_TAGS.contains(&entry.tag) {
+                return None;
+            }
+            match entry.tag {
+                0x8769 | 0x8825 | 0xA005 => {
+                    if entry.kind != 4 || entry.count != 1 {
+                        return None;
+                    }
+                    pending.push((tiff.first_long(entry)? as usize, false));
+                    continue;
+                }
+                _ => {}
+            }
+            let size = usize::try_from(entry.count)
+                .ok()?
+                .checked_mul(tiff_value_size(entry.kind)?)?;
+            if size <= 4 {
+                continue;
+            }
+            let end = (tiff.u32(entry.value)? as usize).checked_add(size)?;
+            if end > payload.len() {
+                return None;
+            }
+            live_end = live_end.max(end);
+        }
+    }
+
+    // IFD1 and its thumbnail must both lie past every live byte; a writer that
+    // interleaves them with live values would need offsets relocated.
+    if ifd1 < live_end {
+        return None;
+    }
+    let entries = tiff.entries(ifd1)?;
+    let table_end = ifd1
+        .checked_add(2)?
+        .checked_add(entries.len().checked_mul(12)?)?
+        .checked_add(4)?;
+    if table_end > payload.len() || tiff.u32(table_end - 4)? != 0 {
+        return None;
+    }
+    let mut thumb_start = None;
+    let mut thumb_len = None;
+    for entry in &entries {
+        match entry.tag {
+            0x0201 => thumb_start = Some(entry_integer(tiff, entry)? as usize),
+            0x0202 => thumb_len = Some(entry_integer(tiff, entry)? as usize),
+            _ => {}
+        }
+    }
+    if let Some(start) = thumb_start {
+        if start < live_end {
+            return None;
+        }
+        if let Some(length) = thumb_len
+            && start.checked_add(length)? > payload.len()
+        {
+            return None;
+        }
+    } else if thumb_len.is_some() {
+        return None;
+    }
+    (live_end < payload.len()).then_some(live_end)
 }
 
 #[cfg(test)]
@@ -556,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn export_rewrite_handles_big_endian_and_detaches_ifd1() {
+    fn export_rewrite_handles_big_endian_and_trims_the_tail_thumbnail() {
         let mut data = Vec::new();
         data.extend_from_slice(b"MM");
         data.extend_from_slice(&42u16.to_be_bytes());
@@ -580,14 +729,19 @@ mod tests {
         data.extend_from_slice(&1u32.to_be_bytes());
         data.extend_from_slice(&6u32.to_be_bytes());
         data.extend_from_slice(&0u32.to_be_bytes());
-        // IFD1 at 56.
-        data.extend_from_slice(&1u16.to_be_bytes());
+        // IFD1 at 56: thumbnail at 86 (4 bytes) after the directory.
+        data.extend_from_slice(&2u16.to_be_bytes());
         data.extend_from_slice(&0x0201u16.to_be_bytes());
         data.extend_from_slice(&4u16.to_be_bytes());
         data.extend_from_slice(&1u32.to_be_bytes());
-        data.extend_from_slice(&74u32.to_be_bytes());
+        data.extend_from_slice(&86u32.to_be_bytes());
+        data.extend_from_slice(&0x0202u16.to_be_bytes());
+        data.extend_from_slice(&4u16.to_be_bytes());
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&4u32.to_be_bytes());
         data.extend_from_slice(&0u32.to_be_bytes());
-        let ifd1 = data[56..].to_vec();
+        data.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(data.len(), 90);
 
         rewrite_export_exif(&mut data, 4, 3);
 
@@ -602,6 +756,89 @@ mod tests {
             3,
             "PixelYDimension (LONG) follows the export"
         );
-        assert_eq!(&data[56..], ifd1.as_slice(), "IFD1 bytes are left in place");
+        assert_eq!(
+            data.len(),
+            56,
+            "IFD1 and its trailing thumbnail are trimmed off"
+        );
+        assert!(
+            !data.windows(4).any(|window| window == b"\xDE\xAD\xBE\xEF"),
+            "the thumbnail bytes must not survive"
+        );
+    }
+
+    #[test]
+    fn export_rewrite_trims_a_little_endian_tail_thumbnail_and_keeps_live_tags() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"II");
+        push_u16(&mut data, 42);
+        push_u32(&mut data, 8);
+        // IFD0 at 8: Make (value at 38) + Exif IFD pointer (44); next = IFD1 (62).
+        push_u16(&mut data, 2);
+        push_entry(&mut data, 0x010F, 2, 5, 38); // Make -> "Test\0"
+        push_entry(&mut data, 0x8769, 4, 1, 44);
+        push_u32(&mut data, 62);
+        data.extend_from_slice(b"Test\0"); // 38..43
+        data.push(0); // keeps the Exif IFD on an even offset
+        // Exif IFD at 44: PixelXDimension (SHORT, inline) + next pointer.
+        push_u16(&mut data, 1);
+        push_entry(&mut data, 0xA002, 3, 1, 8);
+        push_u32(&mut data, 0);
+        // IFD1 at 62: thumbnail at 92, length 4; then the fake JPEG bytes.
+        push_u16(&mut data, 2);
+        push_entry(&mut data, 0x0201, 4, 1, 92);
+        push_entry(&mut data, 0x0202, 4, 1, 4);
+        push_u32(&mut data, 0);
+        data.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xD9]);
+        assert_eq!(data.len(), 96);
+
+        rewrite_export_exif(&mut data, 4, 3);
+
+        assert_eq!(data.len(), 62, "the live IFDs end before IFD1");
+        assert_eq!(&data[34..38], &[0, 0, 0, 0], "IFD0 next pointer cleared");
+        assert_eq!(
+            u16::from_le_bytes(data[54..56].try_into().unwrap()),
+            4,
+            "PixelXDimension follows the export"
+        );
+        assert!(
+            data.windows(5).any(|window| window == b"Test\0"),
+            "live out-of-line values must survive the trim"
+        );
+        assert!(
+            !data.windows(4).any(|window| window == b"\xFF\xD8\xFF\xD9"),
+            "the thumbnail JPEG must be dropped with the trailing IFD1"
+        );
+    }
+
+    #[test]
+    fn export_rewrite_keeps_thumbnail_bytes_when_live_data_follows_ifd1() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"II");
+        push_u16(&mut data, 42);
+        push_u32(&mut data, 8);
+        // IFD0 at 8: Make stored after IFD1 (at 60), next IFD = 38.
+        push_u16(&mut data, 2);
+        push_entry(&mut data, 0x010F, 2, 5, 60);
+        push_entry(&mut data, 0x0112, 3, 1, 1); // Orientation, inline
+        push_u32(&mut data, 38);
+        // IFD1 at 38: thumbnail at 56 (4 bytes); directory ends at 56.
+        push_u16(&mut data, 1);
+        push_entry(&mut data, 0x0201, 4, 1, 56);
+        push_u32(&mut data, 0);
+        data.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xD9]); // 56..60
+        data.extend_from_slice(b"Test\0"); // 60..65, live Make value
+        assert_eq!(data.len(), 65);
+
+        rewrite_export_exif(&mut data, 4, 3);
+
+        assert_eq!(data.len(), 65, "live data after IFD1 blocks trimming");
+        assert_eq!(&data[34..38], &[0, 0, 0, 0], "IFD1 is still detached");
+        assert_eq!(
+            &data[56..60],
+            b"\xFF\xD8\xFF\xD9",
+            "without a safe trim the thumbnail bytes stay in place"
+        );
+        assert!(data.windows(5).any(|window| window == b"Test\0"));
     }
 }

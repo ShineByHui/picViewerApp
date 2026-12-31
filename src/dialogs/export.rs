@@ -1,4 +1,4 @@
-//! "Save Image As" options: format, JPEG quality and export scale.
+//! "Save Image As" options: format, JPEG quality, export scale and EXIF.
 
 use std::path::PathBuf;
 
@@ -23,6 +23,9 @@ pub struct ExportDialog {
     format_index: usize,
     quality: i32,
     scale: i32,
+    /// Whether the source EXIF travels with the exported file. Shown as a
+    /// checkbox only when the document has EXIF; defaults to on each open.
+    keep_exif: bool,
     /// Folder the image will be written to, shown in the dialog.
     directory: PathBuf,
     /// Base name; the format extension is appended at export time.
@@ -125,6 +128,7 @@ impl ExportDialog {
             format_index: 0,
             quality: remembered_quality(cx),
             scale: 100,
+            keep_exif: true,
             directory: crate::windows::save_dialog_directory(cx),
             stem: "image".to_string(),
             source: None,
@@ -169,6 +173,7 @@ impl ExportDialog {
         self.format_index = preferred_format_index(source.as_ref());
         self.quality = remembered_quality(cx);
         self.scale = 100;
+        self.keep_exif = true;
         self.quality_edit.reset();
         self.scale_edit.reset();
         cx.notify();
@@ -369,6 +374,19 @@ impl ExportDialog {
         self.commit_number(ExportNumber::Scale);
     }
 
+    /// Used by the UI test harness to read the EXIF checkbox state.
+    #[doc(hidden)]
+    pub fn keep_exif_for_test(&self) -> bool {
+        self.keep_exif
+    }
+
+    /// Used by the UI test harness to toggle the EXIF checkbox like a click.
+    #[doc(hidden)]
+    pub fn set_keep_exif_for_test(&mut self, keep: bool, cx: &mut Context<Self>) {
+        self.keep_exif = keep;
+        cx.notify();
+    }
+
     /// Used by the UI test harness to read the committed scale.
     #[doc(hidden)]
     pub fn scale_for_test(&self) -> i32 {
@@ -401,6 +419,7 @@ impl ExportDialog {
             state.save();
         }
         let format = self.format();
+        let exif = self.keep_exif.then(|| document.meta.exif.clone()).flatten();
         let options = ExportOptions {
             format,
             quality,
@@ -408,9 +427,9 @@ impl ExportDialog {
             // Fallback tag for working-space pixels; `start_export` replaces
             // this when it can keep the source file's own colour space.
             icc: crate::image_document::working_space_icc(),
-            // Filled from the document by `start_export`, which owns the
-            // source metadata.
-            exif: None,
+            // Chosen by the dialog's EXIF checkbox (only shown when the
+            // document has EXIF; on by default).
+            exif,
         };
         let target = self.target_path(format);
         let frame = self.frame;
@@ -539,6 +558,26 @@ impl gpui_kit::Render for ExportDialog {
             90.,
             !self.preparing,
         );
+        // Only offer the choice when there is metadata to keep; the checkbox
+        // defaults to on and resets whenever the dialog opens.
+        let has_exif = self
+            .document
+            .as_ref()
+            .is_some_and(|document| document.meta.exif.is_some());
+        let exif_option = has_exif.then(|| {
+            widgets::form_row_control(widgets::checkbox(
+                cx,
+                "export-keep-exif",
+                "Preserve EXIF metadata",
+                self.keep_exif,
+                !self.preparing,
+                palette,
+                |this, _window, cx| {
+                    this.keep_exif = !this.keep_exif;
+                    cx.notify();
+                },
+            ))
+        });
 
         crate::ui::title_bar::wrap_with_close(
             window,
@@ -564,6 +603,7 @@ impl gpui_kit::Render for ExportDialog {
                 ))
                 .child(widgets::form_row("Quality:", quality, palette))
                 .child(widgets::form_row("Scale:", scale, palette))
+                .when_some(exif_option, |this, row| this.child(row))
                 .child(widgets::form_row(
                     "Save to:",
                     div()

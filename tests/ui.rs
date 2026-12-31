@@ -1845,7 +1845,7 @@ async fn network_guidance_is_chosen_from_the_flag_sampled_at_open(cx: &mut TestA
             cx,
         );
     });
-    assert_eq!(summary(cx, &view), Some(generic));
+    assert_eq!(summary(cx, &view), Some(generic.clone()));
 
     // A load that started on a share records the flag when it starts (sampled
     // on a worker thread, never on the UI thread). The error page reads it
@@ -1860,7 +1860,7 @@ async fn network_guidance_is_chosen_from_the_flag_sampled_at_open(cx: &mut TestA
             cx,
         );
     });
-    assert_eq!(summary(cx, &view), Some(network));
+    assert_eq!(summary(cx, &view), Some(network.clone()));
 
     // Decode failures on a share keep their own summary.
     view.update(cx, |main, cx| {
@@ -1876,6 +1876,60 @@ async fn network_guidance_is_chosen_from_the_flag_sampled_at_open(cx: &mut TestA
         summary(cx, &view),
         Some(picviewer::i18n::t("The image data could not be decoded.").to_string())
     );
+
+    // A probe that lands after the error page is already up fills the flag in
+    // and repaints, switching the summary to the share guidance.
+    let late = dir.join("late.png");
+    view.update(cx, |main, cx| {
+        main.begin_open_for_test(late.clone(), cx);
+        main.fail_pending_load_with_kind_for_test(
+            picviewer::errors::ImageErrorKind::Io,
+            "network path not found",
+            cx,
+        );
+    });
+    assert_eq!(summary(cx, &view), Some(generic.clone()));
+    let token = cx.update(|cx| view.read(cx).load_token_for_test());
+    view.update(cx, |main, cx| {
+        main.deliver_network_probe_for_test(token, late.clone(), true, cx)
+    });
+    assert_eq!(summary(cx, &view), Some(network.clone()));
+
+    // A newer load owns the session: the old probe result must be ignored,
+    // while the newer token's probe still applies.
+    let gone_again = dir.join("gone-again.png");
+    view.update(cx, |main, cx| {
+        main.begin_open_for_test(gone_again.clone(), cx);
+        main.fail_pending_load_with_kind_for_test(
+            picviewer::errors::ImageErrorKind::Io,
+            "no such file",
+            cx,
+        );
+    });
+    assert_eq!(summary(cx, &view), Some(generic.clone()));
+    let newer = cx.update(|cx| view.read(cx).load_token_for_test());
+    assert_ne!(newer, token);
+    view.update(cx, |main, cx| {
+        main.deliver_network_probe_for_test(token, late.clone(), true, cx)
+    });
+    assert_eq!(
+        summary(cx, &view),
+        Some(generic.clone()),
+        "a stale probe must not change the newer load's error page"
+    );
+    // Same token, but the session no longer owns the probed path: ignored too.
+    view.update(cx, |main, cx| {
+        main.deliver_network_probe_for_test(newer, late, true, cx)
+    });
+    assert_eq!(
+        summary(cx, &view),
+        Some(generic),
+        "a probe for another path must not touch the current error page"
+    );
+    view.update(cx, |main, cx| {
+        main.deliver_network_probe_for_test(newer, gone_again, true, cx)
+    });
+    assert_eq!(summary(cx, &view), Some(network));
 
     let _ = std::fs::remove_dir_all(dir);
 }

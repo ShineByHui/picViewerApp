@@ -97,10 +97,8 @@ pub fn start_export(
         // The dialog passes the working-space profile as a fallback; the pixels
         // above may instead be the source's own encoding.
         options.icc = icc;
-        // Carry the source photo's EXIF onto the re-encoded pixels; the
-        // encoder normalises the Orientation tag because these pixels are
-        // already upright.
-        options.exif = document.meta.exif.clone();
+        // The caller decides whether EXIF travels with the pixels (the export
+        // dialog's checkbox, on unless the user turns it off).
         let bytes = crate::exporter::encode_rgba(&rgba, options)?;
         crate::exporter::write_atomic(&path, &bytes)
             .map_err(|error| crate::i18n::tf("Could not save image: {}", &[&error.to_string()]))?;

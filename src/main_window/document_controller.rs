@@ -52,10 +52,11 @@ impl MainWindow {
         // renaming must affect the link the user opened, not its target, and
         // folder navigation must stay in the link's directory (like qView).
         let path = std::path::absolute(&path).unwrap_or(path);
-        // Cleared here and sampled off the UI thread once the load actually
-        // starts (`start_load` and the cached-document check): probing a
-        // network path on the UI thread could block on an asleep share, and
-        // the error page reads this flag instead of probing during render.
+        // Cleared here; the real value is sampled off the UI thread once the
+        // load starts (`start_load` and the cached-document check, while the
+        // slideshow fast path reuses the folder scan's flag): probing a network
+        // path could block on an asleep share, and the error page reads this
+        // flag instead of probing during render.
         self.session.load_on_network = false;
         let settings = app_state::state(cx).settings().clone();
         // qView keeps the loaded pixmap on screen while the next file decodes
@@ -193,6 +194,15 @@ impl MainWindow {
     pub(super) fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, rescan_folder, cx);
         let token = self.session.load.token();
+        // The folder scan already sampled whether this directory is remote.
+        // Reuse it whenever the folder still covers the opened path so the
+        // platform probe runs once per folder rather than once per load.
+        let folder_network = self
+            .session
+            .folder
+            .as_ref()
+            .filter(|folder| path.parent() == Some(folder.dir.as_path()))
+            .map(|folder| folder.is_network());
 
         let rotation = self.session.rotation;
         let mode = color_mode(cx);
@@ -207,16 +217,21 @@ impl MainWindow {
             // volume the stat is microseconds, so run it inline; network shares
             // keep the asynchronous check, where a stat can block for seconds.
             if self.playback.active {
-                let network = crate::platform::current().is_network_path(&path);
-                self.session.load_on_network = network;
-                if !network {
-                    if file_matches(&path, expected_size, expected_modified) {
-                        self.finish_load(path, token, rotation, Ok(document), cx);
-                    } else {
-                        self.service.discard_pending_entry();
-                        self.start_load(path, token, rotation, cx);
+                // A slideshow step stays inside the current folder, so reuse
+                // the flag its scan already sampled on the worker thread
+                // instead of probing the path on the UI thread. No matching
+                // folder falls through to the asynchronous check below.
+                if let Some(network) = folder_network {
+                    self.session.load_on_network = network;
+                    if !network {
+                        if file_matches(&path, expected_size, expected_modified) {
+                            self.finish_load(path, token, rotation, Ok(document), cx);
+                        } else {
+                            self.service.discard_pending_entry();
+                            self.start_load(path, token, rotation, Some(false), cx);
+                        }
+                        return;
                     }
-                    return;
                 }
             }
             let background_path = path.clone();
@@ -228,8 +243,10 @@ impl MainWindow {
                 let (unchanged, on_network) = cx
                     .background_executor()
                     .spawn(async move {
-                        let on_network =
-                            crate::platform::current().is_network_path(&background_path);
+                        let on_network = match folder_network {
+                            Some(network) => network,
+                            None => crate::platform::current().is_network_path(&background_path),
+                        };
                         (
                             file_matches(&background_path, expected_size, expected_modified),
                             on_network,
@@ -245,7 +262,7 @@ impl MainWindow {
                         this.finish_load(path, token, rotation, Ok(document), cx);
                     } else {
                         this.service.discard_pending_entry();
-                        this.start_load(path, token, rotation, cx);
+                        this.start_load(path, token, rotation, Some(on_network), cx);
                     }
                 })
                 .ok();
@@ -254,7 +271,7 @@ impl MainWindow {
             return;
         }
 
-        self.start_load(path, token, rotation, cx);
+        self.start_load(path, token, rotation, folder_network, cx);
     }
 
     /// Decode an image that has no file backing (clipboard or downloaded
@@ -312,7 +329,17 @@ impl MainWindow {
     }
 
     /// Start a foreground decode and install it when the token is still current.
-    fn start_load(&mut self, path: PathBuf, token: u64, rotation: u16, cx: &mut Context<Self>) {
+    ///
+    /// `known_network` is the folder scan's already-sampled answer when it
+    /// covers `path`; only an unknown location spawns the background probe.
+    fn start_load(
+        &mut self,
+        path: PathBuf,
+        token: u64,
+        rotation: u16,
+        known_network: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
         let mode = color_mode(cx);
         let current = self.session.file_path_owned();
         let Some(receiver) = self.service.start_load_job(
@@ -326,13 +353,28 @@ impl MainWindow {
         ) else {
             return;
         };
-        // Sample the network location off the UI thread while the decode job
-        // runs: a probe that blocks on an asleep share must not stall the
-        // window, and the flag still reflects the state when the load started.
-        let probe_path = path.clone();
-        let network_probe = cx
-            .background_executor()
-            .spawn(async move { crate::platform::current().is_network_path(&probe_path) });
+        if let Some(on_network) = known_network {
+            self.session.load_on_network = on_network;
+        } else {
+            // Sample the network location off the UI thread, but do not make
+            // the decode result wait for it: a probe that blocks on an asleep
+            // share must neither stall the window nor delay showing the image
+            // or error page. The flag is filled in when the probe lands, as
+            // long as this load still owns the session and the path.
+            let probe_path = path.clone();
+            let probed_path = probe_path.clone();
+            let network_probe = cx
+                .background_executor()
+                .spawn(async move { crate::platform::current().is_network_path(&probe_path) });
+            cx.spawn(async move |this, cx| {
+                let on_network = network_probe.await;
+                this.update(cx, |this, cx| {
+                    this.apply_network_probe(token, &probed_path, on_network, cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
         self.session.load_task = Some(cx.spawn(async move |this, cx| {
             let result = receiver.await.unwrap_or_else(|_| {
                 Err(ImageError::new(
@@ -340,15 +382,52 @@ impl MainWindow {
                     "image load was cancelled",
                 ))
             });
-            let on_network = network_probe.await;
             this.update(cx, |this, cx| {
                 if this.session.load.token() == token {
-                    this.session.load_on_network = on_network;
                     this.finish_load(path, token, rotation, result, cx);
                 }
             })
             .ok();
         }));
+    }
+
+    /// Record a network-path probe result once its worker finishes. A stale
+    /// probe (the session has moved on to a newer load, or no longer owns
+    /// `path`) is ignored. When the flag changes, a single-file sidebar
+    /// follows it, and if the error page is already up it repaints so its
+    /// summary switches to the share-specific guidance the flag selects.
+    pub(super) fn apply_network_probe(
+        &mut self,
+        token: u64,
+        path: &Path,
+        on_network: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.load.token() != token {
+            return;
+        }
+        // The session still owns `path` while the load is in flight, after it
+        // failed (the error page adopted it) and after it succeeded. A cleared
+        // viewer owns no path, so a probe landing after "clear" is ignored.
+        let owns_path = self.session.pending_path.as_deref() == Some(path)
+            || self.session.file_path() == Some(path);
+        if !owns_path || self.session.load_on_network == on_network {
+            return;
+        }
+        self.session.load_on_network = on_network;
+        // Without a folder the sidebar falls back to this flag to skip its
+        // periodic mtime checks; keep it in sync when the probe lands late.
+        if self
+            .session
+            .folder
+            .as_ref()
+            .is_none_or(|folder| folder.is_empty())
+        {
+            self.sidebar.set_network(on_network);
+        }
+        if self.session.image_error.is_some() {
+            cx.notify();
+        }
     }
 
     pub(super) fn finish_load(

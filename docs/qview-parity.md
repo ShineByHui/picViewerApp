@@ -59,7 +59,8 @@
   符号链接按目标写入、只读文件拒绝覆盖；xattr 与 ACL 在 macOS/Linux 上保留（Windows 不保留）），
   另存为/覆盖成功后查看器切到写出的文件（继承旋转清零、目录重扫），覆盖保存仅支持 png / jpg，WebP 文件裁剪后只能另存为 PNG/JPEG（**有意排除**：`image` 只提供无损 WebP 编码，重编码后体积不可控，见提交 4bf18f0 与 `overwrite_formats_exclude_webp` 测试），
   JPEG 质量沿用最近一次导出选择；重编码保留源文件 EXIF（方向标签重置为 1，`PixelXDimension` /
-  `PixelYDimension` 更新为输出尺寸，IFD1 内嵌缩略图解除引用、其字节留在载荷内但不再被读取，
+  `PixelYDimension` 更新为输出尺寸，IFD1 内嵌缩略图解除引用，且当 IFD1 与缩略图位于有效数据尾部时
+  整段截断、不再保留编辑前的缩略图字节；布局无法安全截断时仅解除引用、其字节留在载荷内但不再被读取；
   其余标签原样写回，`MakerNote` / `SubjectArea` 等不随编辑修正；解码器读不出 EXIF 的格式如
   HEIC/AVIF/JXL/TIFF 不保留）；
   覆盖保存**保持原文件的色彩空间**：
@@ -94,10 +95,12 @@
   导出文件不再依赖「无标签即 sRGB」的惯例。
   EXIF 随导出一并写回：PNG 写 `eXIf`、JPEG 写 APP1，Orientation 重置为 1（写出的像素已经按源方向
   校正/旋转/镜像/裁剪过，保留原值会被二次旋转），`PixelXDimension` / `PixelYDimension` 更新为
-  输出尺寸，IFD1 内嵌缩略图（仍是编辑前的原图）解除引用；源文件 EXIF 超过 JPEG APP1 上限
+  输出尺寸，IFD1 内嵌缩略图（仍是编辑前的原图）解除引用，位于尾部时与目录一并从载荷截断；源文件 EXIF 超过 JPEG APP1 上限
   （65,527 字节）时跳过并记 warning，编码器不支持 EXIF 时同样告警跳过而不让导出失败；
-  HEIC/AVIF/JXL/TIFF/SVG 等解码器不提供 EXIF 的来源不写。裁剪覆盖同样保留 EXIF。
-  导出保留源文件的完整 EXIF（含 GPS 与设备信息），不再自动脱敏，需要脱敏请另行处理。
+  HEIC/AVIF/JXL/TIFF/SVG 等解码器不提供 EXIF 的来源不写。导出对话框在源文件带 EXIF 时显示
+  「保留 EXIF 元数据」勾选框（每次打开默认勾选，取消勾选则导出文件不写 EXIF；支持另存为与裁剪另存为）；
+  裁剪覆盖不走该对话框、始终保留 EXIF；Save Frame As 使用原生保存面板、仍写回 EXIF。
+  保留的 EXIF 含 GPS 与设备信息，不自动脱敏。
   Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；
@@ -349,7 +352,7 @@
   复用同一机制（`windows::export_pixels` 优先 `load_source_space`），区别是导出还要重放缩放百分比，
   且动画图统一回退工作色域以免逐帧重解码。
 - i18n：简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 共十种词表已与英文源文案全量同步
-  （各 478 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游
+  （各 479 条，含菜单、设置、裁剪窗口、属性面板、错误提示与快捷键短名）；其余语言沿用上游
   qView 的 `.ts` 翻译，覆盖率随上游完成度（多数 37%–50%，vi 仅 3%），缺词条回退英文；
   上游 `qview_sl.ts` 的 279 条全部标记为未翻译，`sl` 已从语言列表移除，避免出现
   「可选中但整个界面是英文」的选项；
@@ -364,9 +367,12 @@
   窗口尺寸）；恢复的几何若与所有显示器可见区域的重叠不足，会按主屏可见区域居中并收缩。
 - 网络卷扫描：按文件名排序时不为隐藏标记逐条 `stat`（网络卷上隐藏判断退化为文件名），
   避免 SMB/NFS 冷缓存下每项数毫秒、大目录累计数秒的延迟；日期/大小排序仍读取元数据。
-  网络卷判定：macOS 用 `NSURLVolumeIsLocalKey`、Windows 用 UNC 前缀与 `GetDriveTypeW`、
-  Linux 读 `/proc/self/mountinfo` 的最长挂载点文件系统类型（nfs/cifs/9p/fuse.sshfs 等），
-  表内容进程内缓存 10 秒（读取失败保留上一份），幻灯片与连续导航不再逐次读盘；
+  网络卷判定：macOS 读 `getfsstat(MNT_NOWAIT)` 的内核缓存挂载表（按 `f_fstypename` 分类，
+  不经网络查询，共享休眠或不可达也不会阻塞或回落为本地）、Windows 用 UNC 前缀与
+  `GetDriveTypeW`、Linux 读 `/proc/self/mountinfo` 的最长挂载点文件系统类型
+  （nfs/cifs/9p/fuse.sshfs/fuse.gvfsd-fuse 等）；三平台共用同一份远程文件系统类型名单与
+  最长挂载点匹配，路径匹配前做词法归一（`..`/`.`，不解析符号链接）；
+  Linux 表内容进程内缓存 10 秒（读取失败保留上一份），幻灯片与连续导航不再逐次读盘；
   另有运行时退避：侧边栏一次后台校验超过 2 秒即暂停定时校验，直到换目录、Reload 或窗口重新聚焦。
   扫描期间标题显示「Scanning...（已完成/总数）」，Esc 可取消；同目录再次打开且目录 mtime
   未变时复用现有列表；Reload 强制重扫；文件名定位在精确匹配失败时按大小写不敏感回退；
@@ -397,7 +403,8 @@
   `recentFiles`，`lastFileDialogDir` 会留下（有意偏离，避免清空后下次对话框仍回到刚清掉的网络共享）。
 - 网络文件打开失败提示：网络卷上的文件若以 I/O 错误失败（共享离线、休眠或不可达），错误页的
   摘要改为网络文件夹专属说明（提示检查共享可达后重试，保留 Reload 按钮与底层错误码），不再显示
-  通用的「文件可能已被移动或删除」；解码/格式错误即使在网络卷也仍用原摘要。
+  通用的「文件可能已被移动或删除」；解码/格式错误即使在网络卷也仍用原摘要。网络属性在目录扫描
+  或后台探测时采样并缓存，不在 UI/render 线程探测；探测晚于错误页落地时回填标记并重绘摘要。
 - 显示纹理：加载时先在后台把新图缩到显示尺寸，落地后才换图（`install_document` 的 prescale），
   因此切换、幻灯片与缓存命中的加载不会阻塞渲染线程，也不会闪 Loading；只有窗口尺寸未知或中途变化时
   才退回「首帧后台缩放 + Loading」的兜底路径（`awaiting_first`）。代理升级/降级同样先预缩放再换
@@ -438,7 +445,7 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（478 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护）。扫描器同时识别跨行的 `t(\n"…")` 调用 |
+| i18n 细节 | 简/繁中文与 de/fr/ja/es/ru/pt_BR/it/ko 十种词表与英文源文案**逐键一致**（479 条），由 `tests/i18n.rs` 的 `fully_translated_catalogues_cover_the_source_catalogue`（不缺词条）与 `fully_translated_catalogues_carry_no_extra_strings`（不多出已改名/删除的词条）从两个方向守护；新增或改名界面文案需同步这十份词表。其余语言按上游 qView `.ts` 的完成度（37%–50%，vi 3%）回退英文，允许是其子集；MIME 类型与 Open With 应用名按 qView 保留原文；上游 `sl` 全部未翻译，不列入语言选项（`every_offered_language_has_a_non_empty_catalogue` 守护）。扫描器同时识别跨行的 `t(\n"…")` 调用 |
 | CI/CD | 已落地：`ci.yml` 与 `check-cross.yml` 在 push `main` / PR 上跑检查，`release.yml` 在 `v<version>` 标签构建三平台产物并发布 GitHub Release（`workflow_dispatch` 仅打包验证）；不做签名/公证 |
 | 缓存 | 解码邻图缓存由所有窗口共享（按预加载窗口的模式预算 + 32 条上限裁剪），另有 2 GiB 全局上限；当前显示的大图也计入全局上限；像素数至少是自适应预算（约 12–48MP）两倍的静态图才使用代理并在放大时重载全图（JPEG 解码峰值已避免，其他格式仍为全图）；预加载缓存允许单个文档用满窗口预算，避免大图预加载后立即被丢弃、反复重解码 |
 | 解码峰值 | 单次解码上限按物理内存动态计算；JPEG 用 `jpeg-decoder` DCT 缩放、PNG（非隔行）用行流式 box 平均直接产出代理，均避免全图峰值；缩略图（侧边栏、引导页最近文件）按磁贴预算解码，不再整图解码；隔行/旋转 PNG 与 WebP/TIFF/JXL/HEIC/AVIF 的主图仍全图（后三者无缩放 API），受上限约束 |
