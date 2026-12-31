@@ -23,3 +23,4 @@ pub mod resample;
 pub mod settings;
 pub mod shortcuts;
 pub mod viewport;
+pub mod workflow;

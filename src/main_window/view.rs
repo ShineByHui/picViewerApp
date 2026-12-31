@@ -280,16 +280,37 @@ impl MainWindow {
             viewport = viewport.child(navigator);
         }
 
-        if let Some(sidebar) = self.render_sidebar(&settings, window, cx) {
+        let profile_panels = crate::logging::enabled(crate::logging::Level::Debug);
+        let mut panel_time = std::time::Duration::ZERO;
+
+        let started = profile_panels.then(std::time::Instant::now);
+        let sidebar = self.render_sidebar(&settings, window, cx);
+        if let Some(started) = started {
+            panel_time += started.elapsed();
+        }
+        if let Some(sidebar) = sidebar {
             viewport = viewport.child(sidebar);
         }
 
-        if let Some(inspector) = self.render_inspector(&settings, window, cx) {
+        let started = profile_panels.then(std::time::Instant::now);
+        let inspector = self.render_inspector(&settings, window, cx);
+        if let Some(started) = started {
+            panel_time += started.elapsed();
+        }
+        if let Some(inspector) = inspector {
             viewport = viewport.child(inspector);
         }
 
-        if let Some(tool_bar) = self.render_tool_bar(&settings, &overlay, window, cx) {
+        let started = profile_panels.then(std::time::Instant::now);
+        let tool_bar = self.render_tool_bar(&settings, &overlay, window, cx);
+        if let Some(started) = started {
+            panel_time += started.elapsed();
+        }
+        if let Some(tool_bar) = tool_bar {
             viewport = viewport.child(tool_bar);
+        }
+        if profile_panels {
+            self.frame_timings.panels_pending += panel_time;
         }
 
         let bar = if title_bar_visible {

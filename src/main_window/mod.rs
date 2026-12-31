@@ -298,44 +298,93 @@ struct FrameTimings {
     frames: u32,
     total: std::time::Duration,
     worst: std::time::Duration,
+    /// Time spent in `sync_window_state` and in the panel builders (sidebar,
+    /// inspector, quick bar) during the current one-second sample.
+    sync_total: std::time::Duration,
+    panels_total: std::time::Duration,
+    /// Panel time accumulated by `render_root` for the frame being built;
+    /// folded into `panels_total` when the frame is recorded.
+    panels_pending: std::time::Duration,
     /// Start of the current one-second sample.
     since: Option<std::time::Instant>,
     last_frame: Option<std::time::Instant>,
 }
 
 impl FrameTimings {
-    fn record(&mut self, elapsed: std::time::Duration, now: std::time::Instant) {
+    fn record(
+        &mut self,
+        elapsed: std::time::Duration,
+        sync: std::time::Duration,
+        panels: std::time::Duration,
+        now: std::time::Instant,
+    ) {
         // A gap longer than a second means the window simply was not repainting;
         // keeping that time in the sample would report a frame rate that has
         // nothing to do with drawing cost.
         if let Some(last) = self.last_frame
             && now.duration_since(last) > std::time::Duration::from_secs(1)
         {
-            self.frames = 0;
-            self.total = std::time::Duration::ZERO;
-            self.worst = std::time::Duration::ZERO;
-            self.since = Some(now);
+            self.reset_sample(now);
         }
         let since = *self.since.get_or_insert(now);
         self.frames = self.frames.saturating_add(1);
         self.total += elapsed;
         self.worst = self.worst.max(elapsed);
+        self.sync_total += sync;
+        self.panels_total += panels;
         self.last_frame = Some(now);
         let window = now.duration_since(since);
         if window < std::time::Duration::from_secs(1) || self.frames == 0 {
             return;
         }
+        let frames = f64::from(self.frames);
         crate::log_debug!(
-            "render: {:.0} frame/s, avg {:.2} ms, worst {:.2} ms",
-            self.frames as f64 / window.as_secs_f64(),
-            self.total.as_secs_f64() * 1000.0 / self.frames as f64,
+            "render: {:.0} frame/s, avg {:.2} ms (sync {:.2}, panels {:.2}), worst {:.2} ms",
+            frames / window.as_secs_f64(),
+            self.total.as_secs_f64() * 1000.0 / frames,
+            self.sync_total.as_secs_f64() * 1000.0 / frames,
+            self.panels_total.as_secs_f64() * 1000.0 / frames,
             self.worst.as_secs_f64() * 1000.0,
         );
+        self.reset_sample(now);
+    }
+
+    fn reset_sample(&mut self, now: std::time::Instant) {
         self.frames = 0;
         self.total = std::time::Duration::ZERO;
         self.worst = std::time::Duration::ZERO;
+        self.sync_total = std::time::Duration::ZERO;
+        self.panels_total = std::time::Duration::ZERO;
+        self.panels_pending = std::time::Duration::ZERO;
         self.since = Some(now);
     }
+}
+
+/// Debug counters for side effects triggered by the render/sync path.
+///
+/// A steady repaint must only build elements: UI tests snapshot these counts
+/// across frames and assert they do not move. Legit triggers (zoom changes,
+/// slideshow steps, new visible thumbnail ranges, a 2 s revalidation tick)
+/// are allowed to bump them.
+#[cfg(debug_assertions)]
+#[derive(Default)]
+pub(super) struct RenderEffectCounters {
+    pub(super) proxy_tasks: u64,
+    pub(super) navigator_tasks: u64,
+    pub(super) thumb_batches: u64,
+    pub(super) texture_releases: u64,
+}
+
+/// Public snapshot of the render side-effect counters, for UI tests.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderSideEffects {
+    pub resample_tasks: u64,
+    pub proxy_tasks: u64,
+    pub navigator_tasks: u64,
+    pub thumb_batches: u64,
+    pub texture_releases: u64,
 }
 
 pub struct MainWindow {
@@ -367,6 +416,8 @@ pub struct MainWindow {
     always_on_top: bool,
     chrome: WindowChrome,
     frame_timings: FrameTimings,
+    #[cfg(debug_assertions)]
+    render_effects: RenderEffectCounters,
 }
 
 impl MainWindow {
@@ -447,6 +498,8 @@ impl MainWindow {
             always_on_top: false,
             chrome,
             frame_timings: FrameTimings::default(),
+            #[cfg(debug_assertions)]
+            render_effects: RenderEffectCounters::default(),
         }
     }
 
@@ -890,15 +943,27 @@ impl MainWindow {
 
 impl gpui_kit::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        flush_atlas_releases(window, cx);
+        let released = flush_atlas_releases(window, cx);
+        #[cfg(debug_assertions)]
+        {
+            self.render_effects.texture_releases += released as u64;
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = released;
         // Only pay for the clock reads when the numbers will actually be printed.
         let started =
             crate::logging::enabled(crate::logging::Level::Debug).then(std::time::Instant::now);
         let (settings, fullscreen) = self.sync_window_state(window, cx);
+        let sync = started
+            .as_ref()
+            .map(std::time::Instant::elapsed)
+            .unwrap_or_default();
         let root = self.render_root(settings, fullscreen, window, cx);
         if let Some(started) = started {
+            let total = started.elapsed();
+            let panels = std::mem::take(&mut self.frame_timings.panels_pending);
             self.frame_timings
-                .record(started.elapsed(), std::time::Instant::now());
+                .record(total, sync, panels, std::time::Instant::now());
         }
         root
     }
@@ -1008,8 +1073,9 @@ fn queue_atlas_releases(images: Vec<Arc<RenderImage>>) {
 /// drop_image` sweeps the rest; the current window has to be handled through
 /// the `&mut Window` in hand because it is leased out of `App::windows` for
 /// the whole update.
-fn flush_atlas_releases(window: &mut Window, cx: &mut App) {
+fn flush_atlas_releases(window: &mut Window, cx: &mut App) -> usize {
     let images = PENDING_ATLAS_RELEASES.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
+    let released = images.len();
     for image in images {
         // Current window first; removing an absent key is a no-op.
         _ = window.drop_image(image.clone());
@@ -1021,6 +1087,7 @@ fn flush_atlas_releases(window: &mut Window, cx: &mut App) {
         // detected and the CPU pixels handed back.
         crate::frame_bridge::discard_pages_if_last(&image);
     }
+    released
 }
 
 /// One heap release may already be queued; a burst of releases must not pile up
@@ -1109,6 +1176,8 @@ mod frame_timing_tests {
         for index in 0..=100 {
             timings.record(
                 Duration::from_millis(5),
+                Duration::from_millis(1),
+                Duration::from_millis(2),
                 start + Duration::from_millis(index * 10),
             );
         }
@@ -1122,10 +1191,20 @@ mod frame_timing_tests {
     fn an_idle_gap_does_not_dilute_the_frame_rate() {
         let mut timings = FrameTimings::default();
         let start = Instant::now();
-        timings.record(Duration::from_millis(5), start);
+        timings.record(
+            Duration::from_millis(5),
+            Duration::ZERO,
+            Duration::ZERO,
+            start,
+        );
         // Three idle seconds, then one frame: the sample restarts instead of
         // reporting one frame over three seconds.
-        timings.record(Duration::from_millis(5), start + Duration::from_secs(3));
+        timings.record(
+            Duration::from_millis(5),
+            Duration::ZERO,
+            Duration::ZERO,
+            start + Duration::from_secs(3),
+        );
         assert_eq!(timings.frames, 1);
     }
 }

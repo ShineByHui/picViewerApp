@@ -164,6 +164,20 @@ impl MainWindow {
         self.resample.prescaled_installs
     }
 
+    /// Side effects the render path has triggered so far. Steady repaints must
+    /// leave these unchanged; see the render guard UI test.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn render_side_effects_for_test(&self) -> super::RenderSideEffects {
+        super::RenderSideEffects {
+            resample_tasks: self.resample.tasks_spawned,
+            proxy_tasks: self.render_effects.proxy_tasks,
+            navigator_tasks: self.render_effects.navigator_tasks,
+            thumb_batches: self.render_effects.thumb_batches,
+            texture_releases: self.render_effects.texture_releases,
+        }
+    }
+
     /// Test-only observers for the transform orchestration.
     #[doc(hidden)]
     pub fn rotation_for_test(&self) -> u16 {
@@ -210,7 +224,7 @@ impl MainWindow {
     /// while the incoming document has not committed yet.
     #[doc(hidden)]
     pub fn enter_preparing_for_test(&mut self) {
-        self.session.load = super::LoadPhase::Preparing;
+        self.session.load.begin_install();
     }
 
     #[doc(hidden)]
@@ -294,7 +308,7 @@ impl MainWindow {
         let Some(path) = self.session.pending_path.clone() else {
             return;
         };
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         self.finish_load(path, token, decoded_rotation, Ok(document), cx);
     }
 
@@ -304,7 +318,7 @@ impl MainWindow {
         let Some(path) = self.session.pending_path.clone() else {
             return;
         };
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         let rotation = self.session.rotation;
         let error = crate::errors::ImageError::new(
             crate::errors::ImageErrorKind::Decode,

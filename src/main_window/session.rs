@@ -7,52 +7,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Where a file/memory load is in its decode → prescale → install pipeline.
-///
-/// `Decoding` and `Preparing` both count as "loading": the viewer keeps the
-/// previous document on screen and waits for the replacement to be paintable.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum LoadPhase {
-    #[default]
-    Idle,
-    /// A decode job is in flight; the previous document stays visible.
-    Decoding,
-    /// Pixels are ready and the display-sized texture is being built before
-    /// the document is installed.
-    Preparing,
-}
-
-impl LoadPhase {
-    pub(super) fn is_loading(self) -> bool {
-        !matches!(self, Self::Idle)
-    }
-}
-
-/// Proxy ↔ full-resolution migration for a document that started as a proxy.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ProxyMigration {
-    #[default]
-    Idle,
-    /// Full-resolution decode/prescale is in flight for `token`/`orientation`.
-    Upgrading {
-        token: u64,
-        orientation: ImageOrientation,
-    },
-    /// The proxy texture is being scaled before swapping back.
-    Downgrading { token: u64 },
-    /// Full-resolution reload failed; do not retry until another image opens.
-    Failed,
-}
-
-impl ProxyMigration {
-    pub(super) fn is_upgrading(self) -> bool {
-        matches!(self, Self::Upgrading { .. })
-    }
-
-    pub(super) fn is_downgrading(self) -> bool {
-        matches!(self, Self::Downgrading { .. })
-    }
-}
+pub(super) use crate::workflow::{LoadPhase, LoadState, ProxyMigration};
 
 /// Folder scan bookkeeping: key of the installed/running scan, its generation,
 /// a one-shot force flag and the current phase.
@@ -165,8 +120,7 @@ pub(super) struct DocumentSession {
     /// Proxy document kept while the full-resolution version is displayed, so
     /// zooming back out can release the full pixels without another decode.
     pub(super) proxy_backup: Option<ImageDocument>,
-    pub(super) load: LoadPhase,
-    pub(super) load_token: u64,
+    pub(super) load: LoadState,
     pub(super) load_task: Option<Task<()>>,
     /// Background resize that prepares the incoming document's display-sized
     /// texture before it is installed. Dropped when a newer load starts.
@@ -219,8 +173,7 @@ impl Default for DocumentSession {
             folder_scan: FolderScanState::default(),
             proxy: ProxyMigration::Idle,
             proxy_backup: None,
-            load: LoadPhase::Idle,
-            load_token: 0,
+            load: LoadState::default(),
             load_task: None,
             prescale_task: None,
             document_generation: 0,
@@ -242,29 +195,25 @@ impl DocumentSession {
 
     /// Start a foreground load and return its token.
     pub(super) fn begin_load(&mut self) -> u64 {
-        self.load_token = self.load_token.wrapping_add(1);
-        self.load = LoadPhase::Decoding;
-        self.load_token
+        self.load.begin()
     }
 
     /// Decode finished; the display-sized texture is being prepared before
     /// the document is installed. Loading stays true until [`Self::finish_load`].
     pub(super) fn begin_install(&mut self) {
-        if self.load == LoadPhase::Decoding {
-            self.load = LoadPhase::Preparing;
-        }
+        self.load.begin_install();
     }
 
     pub(super) fn finish_load(&mut self) {
-        self.load = LoadPhase::Idle;
+        self.load.finish();
     }
 
     pub(super) fn reset_proxy(&mut self) {
-        self.proxy = ProxyMigration::Idle;
+        self.proxy.reset();
     }
 
     pub(super) fn begin_proxy_upgrade(&mut self, token: u64, orientation: ImageOrientation) {
-        self.proxy = ProxyMigration::Upgrading { token, orientation };
+        self.proxy.begin_upgrade(token, orientation);
     }
 
     /// Clear the upgrading state only when `token`/`orientation` still own it.
@@ -273,30 +222,20 @@ impl DocumentSession {
         token: u64,
         orientation: ImageOrientation,
     ) -> bool {
-        if self.proxy == (ProxyMigration::Upgrading { token, orientation }) {
-            self.proxy = ProxyMigration::Idle;
-            true
-        } else {
-            false
-        }
+        self.proxy.finish_upgrade(token, orientation)
     }
 
     pub(super) fn proxy_upgrade_failed(&mut self) {
-        self.proxy = ProxyMigration::Failed;
+        self.proxy.upgrade_failed();
     }
 
     pub(super) fn begin_proxy_downgrade(&mut self, token: u64) {
-        self.proxy = ProxyMigration::Downgrading { token };
+        self.proxy.begin_downgrade(token);
     }
 
     /// Clear the downgrading state only when `token` still owns it.
     pub(super) fn finish_proxy_downgrade(&mut self, token: u64) -> bool {
-        if self.proxy == (ProxyMigration::Downgrading { token }) {
-            self.proxy = ProxyMigration::Idle;
-            true
-        } else {
-            false
-        }
+        self.proxy.finish_downgrade(token)
     }
 
     pub(super) fn file_path(&self) -> Option<&Path> {
@@ -360,17 +299,17 @@ mod tests {
     fn load_phase_keeps_loading_through_prescale() {
         let mut session = DocumentSession::default();
         let token = session.begin_load();
-        assert_eq!(session.load, LoadPhase::Decoding);
+        assert_eq!(session.load.phase(), LoadPhase::Decoding);
         assert!(session.is_loading());
 
         session.begin_install();
-        assert_eq!(session.load, LoadPhase::Preparing);
+        assert_eq!(session.load.phase(), LoadPhase::Preparing);
         assert!(session.is_loading());
 
         session.finish_load();
-        assert_eq!(session.load, LoadPhase::Idle);
+        assert_eq!(session.load.phase(), LoadPhase::Idle);
         assert!(!session.is_loading());
-        assert_eq!(session.load_token, token);
+        assert_eq!(session.load.token(), token);
     }
 
     #[test]

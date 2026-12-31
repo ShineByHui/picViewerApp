@@ -111,6 +111,39 @@ pub fn target_size(
     Some((width, height))
 }
 
+/// Pixel budget for CPU-resampling one animated frame. Frames are pre-resampled
+/// on the background executor as playback advances; beyond this size drawing
+/// the full frame and letting the GPU scale it is cheaper.
+pub const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
+
+/// Default frames pre-resampled ahead of the playhead.
+const ANIMATION_RESAMPLE_LOOKAHEAD: usize = 2;
+/// Upper bound when a frame takes longer to resample than its delay.
+const ANIMATION_RESAMPLE_LOOKAHEAD_MAX: usize = 4;
+
+/// Whether a display-sized animation frame fits the CPU resampling budget.
+pub fn animation_target_within_budget(width: u32, height: u32) -> bool {
+    (width as u64).saturating_mul(height as u64) <= ANIMATION_RESAMPLE_BUDGET
+}
+
+/// Adaptive prefetch window for animation frames.
+///
+/// `delay_ms` is the frame's base delay and `speed` the playback percentage.
+/// Without a measurement, or when resampling is faster than the frame delay,
+/// the default window is enough; a slow resample looks proportionally further
+/// ahead so the next frame is ready before its timer fires.
+pub fn animation_lookahead(resample_ms: Option<f64>, delay_ms: f64, speed: i32) -> usize {
+    let Some(resample_ms) = resample_ms else {
+        return ANIMATION_RESAMPLE_LOOKAHEAD;
+    };
+    let effective_delay = (delay_ms * 100.0 / speed.max(1) as f64).max(10.0);
+    let ahead = (resample_ms / effective_delay).ceil() as usize + 1;
+    ahead.clamp(
+        ANIMATION_RESAMPLE_LOOKAHEAD,
+        ANIMATION_RESAMPLE_LOOKAHEAD_MAX,
+    )
+}
+
 /// Resample a single frame.
 pub fn resize_frame(frame: &Frame, width: u32, height: u32, resample: Resample) -> Option<Frame> {
     let image = resize_rgba(frame.buffer(), width, height, resample)?;
@@ -663,5 +696,26 @@ mod tests {
             }
         }
         source
+    }
+
+    #[test]
+    fn animation_lookahead_grows_with_resample_cost() {
+        assert_eq!(animation_lookahead(None, 100.0, 100), 2);
+        assert_eq!(animation_lookahead(Some(5.0), 100.0, 100), 2);
+        // 150 ms per frame against a 100 ms budget: current + two ahead.
+        assert_eq!(animation_lookahead(Some(150.0), 100.0, 100), 3);
+        assert_eq!(animation_lookahead(Some(2_000.0), 100.0, 100), 4);
+    }
+
+    #[test]
+    fn animation_lookahead_follows_speed_and_short_delays() {
+        // 200% playback halves the frame delay, so the same resample looks
+        // two frames further ahead.
+        assert_eq!(animation_lookahead(Some(120.0), 100.0, 200), 4);
+        // A 10 ms frame has a 10 ms floor even at 1000% speed.
+        assert_eq!(animation_lookahead(Some(25.0), 10.0, 1_000), 4);
+        assert_eq!(animation_lookahead(Some(40.0), 500.0, 100), 2);
+        assert!(animation_target_within_budget(2_000, 2_000));
+        assert!(!animation_target_within_budget(2_001, 2_000));
     }
 }

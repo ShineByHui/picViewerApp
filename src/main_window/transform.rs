@@ -18,7 +18,7 @@ impl MainWindow {
             return;
         }
         self.session.pending_transforms.push_back(transform);
-        if self.session.load == LoadPhase::Preparing {
+        if self.session.load.phase() == LoadPhase::Preparing {
             // The incoming document is being prescaled; hold the request for
             // the new document instead of transforming the old one, which the
             // prescale completion would overwrite (or which would race it).
@@ -39,7 +39,7 @@ impl MainWindow {
         if transforms.is_empty() {
             return;
         }
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         let generation = self.session.document_generation;
         let start_rotation = self.session.rotation;
         let start_orientation = self.session.orientation;
@@ -66,14 +66,14 @@ impl MainWindow {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.session.transform_task = None;
-                if this.session.load_token != token {
+                if this.session.load.token() != token {
                     // Another navigation superseded this load; the transforms
                     // belonged to the old document.
                     this.session.pending_transforms.clear();
                     return;
                 }
                 let preempted = this.session.document_generation != generation
-                    || this.session.load == LoadPhase::Preparing;
+                    || this.session.load.phase() == LoadPhase::Preparing;
                 if preempted {
                     // The document changed while the pixels were transformed
                     // (a new image installed or is being prescaled). Carry the
@@ -82,7 +82,9 @@ impl MainWindow {
                     let newer = std::mem::take(&mut this.session.pending_transforms);
                     this.session.pending_transforms = transforms_for_requeue.into();
                     this.session.pending_transforms.extend(newer);
-                    if this.session.load == LoadPhase::Idle && this.session.document.is_some() {
+                    if this.session.load.phase() == LoadPhase::Idle
+                        && this.session.document.is_some()
+                    {
                         this.start_transform_task(cx);
                     }
                     return;

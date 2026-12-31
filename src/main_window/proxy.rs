@@ -44,7 +44,7 @@ impl MainWindow {
         };
         let mode = document.color_mode;
         let orientation = self.session.orientation;
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         // Build the display-sized texture at the current zoom in the same
         // background task, so the proxy stays on screen until the sharp frame
         // is ready instead of flashing a loading state.
@@ -55,6 +55,10 @@ impl MainWindow {
             cx,
         );
         self.session.begin_proxy_upgrade(token, orientation);
+        #[cfg(debug_assertions)]
+        {
+            self.render_effects.proxy_tasks += 1;
+        }
 
         let started = Instant::now();
         let background_path = path.clone();
@@ -94,7 +98,7 @@ impl MainWindow {
                 }
                 match loaded {
                     Ok((document, mut prescaled)) => {
-                        if this.session.load_token != token
+                        if this.session.load.token() != token
                             || this.session.orientation != orientation
                             || this.session.document.as_ref().is_none_or(|current| {
                                 !current.is_proxy()
@@ -185,8 +189,12 @@ impl MainWindow {
             self.swap_to_proxy_backup(None, cx);
             return;
         };
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         self.session.begin_proxy_downgrade(token);
+        #[cfg(debug_assertions)]
+        {
+            self.render_effects.proxy_tasks += 1;
+        }
         let task = cx
             .background_executor()
             .spawn_with_priority(Priority::High, async move {
@@ -213,7 +221,8 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let prescaled = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.session.load_token != token || !this.session.finish_proxy_downgrade(token) {
+                if this.session.load.token() != token || !this.session.finish_proxy_downgrade(token)
+                {
                     return;
                 }
                 // The user may have zoomed back in while the proxy scaled.

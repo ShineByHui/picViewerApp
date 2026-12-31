@@ -20,41 +20,13 @@ pub(super) fn full_res_still_paints() -> u64 {
     FULL_RES_STILL_PAINTS.load(Ordering::Relaxed)
 }
 
-/// Animations resample per frame on the render thread; keep that under a
-/// budget so playback stays smooth.
-const ANIMATION_RESAMPLE_BUDGET: u64 = 4_000_000;
+use crate::resample::{animation_lookahead, animation_target_within_budget};
 
 /// Keep a few resampled frames around (current + lookahead) without pinning
 /// hundreds of megabytes: at the 4MP budget each frame is ~16 MiB. The cache
 /// grows with the adaptive lookahead, capped so it cannot pin more than ~96 MiB.
 const ANIMATION_RESAMPLE_CACHE_MIN: usize = 4;
 const ANIMATION_RESAMPLE_CACHE_MAX: usize = 6;
-/// How many frames ahead of the playhead to pre-resample. This is the floor;
-/// `animation_lookahead` grows it when a frame takes longer to resample than
-/// the frame delay, so slow frames are ready before the timer fires.
-const ANIMATION_RESAMPLE_LOOKAHEAD: usize = 2;
-const ANIMATION_RESAMPLE_LOOKAHEAD_MAX: usize = 4;
-
-fn animation_target_within_budget(width: u32, height: u32) -> bool {
-    (width as u64).saturating_mul(height as u64) <= ANIMATION_RESAMPLE_BUDGET
-}
-
-/// Adaptive prefetch window for animation frames.
-///
-/// `delay_ms` is the frame's base delay and `speed` the playback percentage.
-/// Without a measurement, or when resampling is faster than the frame delay,
-/// the default window is enough; a slow resample looks multiply further ahead.
-fn lookahead_for(resample_ms: Option<f64>, delay_ms: f64, speed: i32) -> usize {
-    let Some(resample_ms) = resample_ms else {
-        return ANIMATION_RESAMPLE_LOOKAHEAD;
-    };
-    let effective_delay = (delay_ms * 100.0 / speed.max(1) as f64).max(10.0);
-    let ahead = (resample_ms / effective_delay).ceil() as usize + 1;
-    ahead.clamp(
-        ANIMATION_RESAMPLE_LOOKAHEAD,
-        ANIMATION_RESAMPLE_LOOKAHEAD_MAX,
-    )
-}
 
 /// Display-sized texture cache, still and animated, for one window.
 #[derive(Default)]
@@ -85,6 +57,9 @@ pub(super) struct ResampleController {
     /// background executor. Until it lands there is nothing to paint but the
     /// full-resolution frame, which must stay off the GPU atlas.
     pub(super) awaiting_first: bool,
+    /// Background resample tasks spawned (render side-effect guard).
+    #[cfg(debug_assertions)]
+    pub(super) tasks_spawned: u64,
 }
 
 impl ResampleController {
@@ -112,6 +87,10 @@ impl ResampleController {
     pub(super) fn schedule_resample(&mut self, scale_factor: f32, cx: &mut Context<MainWindow>) {
         if self.debounce.is_some() {
             return;
+        }
+        #[cfg(debug_assertions)]
+        {
+            self.tasks_spawned += 1;
         }
         self.debounce = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -253,6 +232,10 @@ impl ResampleController {
                     );
                     result
                 });
+            #[cfg(debug_assertions)]
+            {
+                self.tasks_spawned += 1;
+            }
             self.task = Some(cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
@@ -285,6 +268,10 @@ impl ResampleController {
                 );
                 result
             });
+        #[cfg(debug_assertions)]
+        {
+            self.tasks_spawned += 1;
+        }
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -466,7 +453,7 @@ impl ResampleController {
             .get(playback.animation_frame)
             .copied()
             .unwrap_or(100) as f64;
-        lookahead_for(
+        animation_lookahead(
             self.animation_resample_ms,
             delay_ms,
             playback.animation_speed,
@@ -498,6 +485,10 @@ impl ResampleController {
         } else {
             crate::resample::Resample::Nearest
         };
+        #[cfg(debug_assertions)]
+        {
+            self.tasks_spawned += 1;
+        }
         let task = cx
             .background_executor()
             .spawn_with_priority(priority, async move {
@@ -633,28 +624,6 @@ mod tests {
         resample.cancel_pending_task();
         assert_eq!(resample.generation, 4);
         assert!(resample.task.is_none());
-    }
-
-    #[test]
-    fn animation_lookahead_grows_with_resample_cost() {
-        // No measurement yet, or a resample much faster than the frame delay.
-        assert_eq!(lookahead_for(None, 100.0, 100), 2);
-        assert_eq!(lookahead_for(Some(5.0), 100.0, 100), 2);
-        // One and a half frame delays per resample: three frames ahead.
-        assert_eq!(lookahead_for(Some(150.0), 100.0, 100), 3);
-        // Slow resamples cap at the maximum instead of growing without bound.
-        assert_eq!(lookahead_for(Some(2_000.0), 100.0, 100), 4);
-    }
-
-    #[test]
-    fn animation_lookahead_follows_speed_and_short_delays() {
-        // 200% playback halves the effective delay, so the same cost needs a
-        // wider window.
-        assert_eq!(lookahead_for(Some(120.0), 100.0, 200), 4);
-        // Very short frames still use a 10 ms floor.
-        assert_eq!(lookahead_for(Some(25.0), 10.0, 1_000), 4);
-        // A long-delay animation needs no extra lookahead.
-        assert_eq!(lookahead_for(Some(40.0), 500.0, 100), 2);
     }
 
     #[test]

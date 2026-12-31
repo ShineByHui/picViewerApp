@@ -262,7 +262,7 @@ impl MainWindow {
             window.scale_factor(),
         );
         let key = ThumbKey {
-            token: self.session.load_token,
+            token: self.session.load.token(),
             rotation: self.session.rotation,
             width: document.meta.width,
             height: document.meta.height,
@@ -300,6 +300,10 @@ impl MainWindow {
                 let elapsed =
                     now.saturating_duration_since(self.navigator.last_rebuild.unwrap_or(now));
                 let wait = ANIMATION_THUMB_INTERVAL.saturating_sub(elapsed);
+                #[cfg(debug_assertions)]
+                {
+                    self.render_effects.navigator_tasks += 1;
+                }
                 self.navigator.throttle_timer = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(wait).await;
                     let _ = this.update(cx, |this, cx| {
@@ -341,6 +345,10 @@ impl MainWindow {
         self.navigator.stats.note_rebuild();
         self.navigator.pending = Some(key);
         self.navigator.generation = self.navigator.generation.wrapping_add(1);
+        #[cfg(debug_assertions)]
+        {
+            self.render_effects.navigator_tasks += 1;
+        }
         let generation = self.navigator.generation;
         let task = cx
             .background_executor()
@@ -504,7 +512,7 @@ impl MainWindow {
             window.scale_factor(),
         );
         let expected = ThumbKey {
-            token: self.session.load_token,
+            token: self.session.load.token(),
             rotation: self.session.rotation,
             width: document.meta.width,
             height: document.meta.height,

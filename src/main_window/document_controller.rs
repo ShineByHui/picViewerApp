@@ -34,7 +34,7 @@ impl MainWindow {
     #[cfg(feature = "snapshot")]
     pub fn set_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, true, cx);
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         let mode = color_mode(cx);
         let rotation = self.session.rotation;
         let result =
@@ -163,7 +163,7 @@ impl MainWindow {
             return;
         }
         let document = document.clone();
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         let orientation = self.session.orientation;
         let main = cx.entity().downgrade();
         crate::windows::open_crop_window(
@@ -187,7 +187,7 @@ impl MainWindow {
 
     pub(super) fn open_path(&mut self, path: PathBuf, rescan_folder: bool, cx: &mut Context<Self>) {
         let path = self.prepare_open(path, rescan_folder, cx);
-        let token = self.session.load_token;
+        let token = self.session.load.token();
 
         let rotation = self.session.rotation;
         let mode = color_mode(cx);
@@ -222,7 +222,7 @@ impl MainWindow {
                     })
                     .await;
                 this.update(cx, |this, cx| {
-                    if this.session.load_token != token {
+                    if this.session.load.token() != token {
                         return;
                     }
                     if unchanged {
@@ -280,7 +280,7 @@ impl MainWindow {
         self.session.load_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.session.load_token != token {
+                if this.session.load.token() != token {
                     return;
                 }
                 match result {
@@ -317,7 +317,7 @@ impl MainWindow {
                 ))
             });
             this.update(cx, |this, cx| {
-                if this.session.load_token == token {
+                if this.session.load.token() == token {
                     this.finish_load(path, token, rotation, result, cx);
                 }
             })
@@ -333,7 +333,7 @@ impl MainWindow {
         result: Result<ImageDocument, ImageError>,
         cx: &mut Context<Self>,
     ) {
-        if token != self.session.load_token
+        if token != self.session.load.token()
             || self.session.pending_path.as_deref() != Some(path.as_path())
         {
             return;
@@ -413,7 +413,7 @@ impl MainWindow {
             self.commit_document(document, None, cx);
             return;
         };
-        let token = self.session.load_token;
+        let token = self.session.load.token();
         let (width, height, smooth) = plan.target;
         let resample = if smooth {
             crate::resample::Resample::Smooth
@@ -438,7 +438,7 @@ impl MainWindow {
         self.session.prescale_task = Some(cx.spawn(async move |this, cx| {
             let image = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.session.load_token != token {
+                if this.session.load.token() != token {
                     return;
                 }
                 this.session.prescale_task = None;

@@ -382,6 +382,64 @@ async fn corrupt_thumbnail_is_not_retried_every_frame(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn steady_repaints_spawn_no_work_or_release_textures(cx: &mut TestAppContext) {
+    let dir = temp_dir("render-guard");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 0, 255, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, a.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_ready() && view.read(cx).folder_ready())
+    });
+    // Pump frames until the sidebar has decoded both visible tiles: the first
+    // stat batch and prescale passes are expected to bump the counters. Then
+    // take the baseline from a settled viewer.
+    wait_until(cx, |cx| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| view.read(cx).sidebar_thumbnail_attempts() >= 2)
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let before = cx.update(|cx| view.read(cx).render_side_effects_for_test());
+    assert!(
+        before.thumb_batches >= 1,
+        "the guard must observe the sidebar's initial stat batch ({before:?})"
+    );
+    // Repaint without changing anything: this is what animation ticks, hover
+    // highlights and slideshow frames do while a window is steady.
+    for _ in 0..8 {
+        cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+        cx.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    let after = cx.update(|cx| view.read(cx).render_side_effects_for_test());
+    assert_eq!(
+        after, before,
+        "steady repaints must only rebuild elements: no spawned tasks, stat batches or texture releases"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn manual_navigation_reuses_the_preloaded_neighbour(cx: &mut TestAppContext) {
     use picviewer::app_state::AppState;
 

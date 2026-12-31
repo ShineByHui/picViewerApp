@@ -150,6 +150,33 @@ cargo test --release --offline -p picviewer-core --lib bench_ -- --ignored --noc
 （core lib 233 项，另有 9 项 `#[ignore]` 不计入，其中 5 项是本节新增的手动性能探针；
 应用层与集成测试全部通过）。
 
+### 渲染阶段耗时、render 副作用守卫与面板拆分评估（2026-12-31）
+
+- `PICVIEWER_LOG=debug` 的 `render:` 行带阶段拆分：
+  `render: N frame/s, avg X ms (sync Y, panels Z), worst W ms`。`sync` 是一次
+  `sync_window_state` 的耗时，`panels` 是侧边栏、属性面板、快捷栏三个元素构建函数之和；
+  只在 Debug 日志开启时计时，平时没有时钟开销。
+- 实测（debug UI 测试脚手架，1600×1100 JPEG，连续 1.3 秒约 50–90 次重绘）：
+  - 属性面板关闭：平均 **0.30 ms**（sync 0.02、panels 0.12）
+  - 属性面板打开：平均 **0.61–0.76 ms**（sync 0.04、panels 0.45–0.47）
+- **面板拆分结论：暂不拆为独立 Entity。** 面板元素构建占 render 的约 40%（关）/60%（开），但
+  debug 脚手架下整帧 render 仍小于 0.8 ms，拆分最多省约 0.45 ms/帧，却要把 sidebar / inspector /
+  toolbar 的状态和交互重接到子实体。先靠阶段日志观察；若真机 release 下 `render:` 平均持续
+  超过 2 ms 或有可感知掉帧，再按本组数据重启评估。
+- **render 只读守卫**：debug 构建累计 `resample_tasks / proxy_tasks / navigator_tasks /
+  thumb_batches / texture_releases`，由 `tests/ui.rs::steady_repaints_spawn_no_work_or_release_textures`
+  在缩略图稳定后连续重绘 8 帧断言不变。缩放、切图、可见缩略图范围变化、2 秒重新校验等
+  合法触发仍会递增；守卫只针对稳态重绘。
+- **基准长期跟踪**：`.github/workflows/bench.yml` 每周日 03:17 UTC 与手动 `workflow_dispatch`
+  执行 `bench --large` 和 core 手动探针（`bench_` 过滤），输出上传 artifact 保留 90 天；
+  不做 PR 门禁（共享 runner 噪声大）。
+- **状态机纯逻辑**：core `workflow.rs` 承载 `LoadState`（token 生成、Decoding→Preparing→Idle、
+  取消失效）、`ProxyMigration`（按 token/orientation 清理、失败锁存）与 `CropPhase`/`PreviewLoad`/
+  `FullPreview`；core `resample.rs` 提供 `animation_target_within_budget` 与
+  `animation_lookahead`。应用侧 `session`、`crop`、`resample_controller` 仅做委托与 GPUI 任务编排。
+  裁剪选区几何与历史（`dialogs/crop/geometry.rs`）本就是纯函数且有不依赖 harness 的单测，
+  文件夹扫描状态与窗口化任务仍留在应用侧，未做无收益搬迁。
+
 ## 配置
 
 ```text

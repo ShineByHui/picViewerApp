@@ -144,6 +144,10 @@ impl MainWindow {
         }
         batch.generation = batch.generation.wrapping_add(1);
         let generation = batch.generation;
+        #[cfg(debug_assertions)]
+        {
+            self.render_effects.thumb_batches += 1;
+        }
         let started = Instant::now();
         let task = cx
             .background_executor()
@@ -287,6 +291,10 @@ impl MainWindow {
         }
         batch.generation = batch.generation.wrapping_add(1);
         let generation = batch.generation;
+        #[cfg(debug_assertions)]
+        {
+            self.render_effects.thumb_batches += 1;
+        }
         let task = cx
             .background_executor()
             .spawn_with_priority(Priority::Low, async move {

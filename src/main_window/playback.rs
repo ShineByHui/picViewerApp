@@ -149,7 +149,7 @@ impl MainWindow {
                         let reversed = app_state::state(cx).settings().slideshow_reversed;
                         let advanced = this.step_file(if reversed { -1 } else { 1 }, cx);
                         if advanced {
-                            this.playback.step_token = Some(this.session.load_token);
+                            this.playback.step_token = Some(this.session.load.token());
                         } else {
                             // End of the folder without looping: stop instead of
                             // idling, like qView's cancelSlideshow(). Record the
@@ -190,13 +190,13 @@ impl MainWindow {
         // and hold the viewer in the new document's loading state — the stop
         // then feels delayed by a whole decode. Drop it (and any proxy upgrade
         // it triggered) instead of waiting it out.
-        if self.session.is_loading() && self.playback.step_token == Some(self.session.load_token) {
+        if self.session.is_loading() && self.playback.step_token == Some(self.session.load.token())
+        {
             self.session.load_task = None;
             self.session.prescale_task = None;
-            self.session.finish_load();
+            self.session.load.cancel();
             self.session.pending_path = None;
             self.session.reset_proxy();
-            self.session.load_token = self.session.load_token.wrapping_add(1);
             // The cancelled step may hold a cache lease taken before its file
             // check; release it so the cleared cache can actually drop the entry.
             self.service.discard_pending_pin();

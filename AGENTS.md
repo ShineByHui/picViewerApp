@@ -45,7 +45,7 @@
   没有（纯 ssh）时落 headless：进程活着、没窗口、不报错。
 - **界面语言**：源码写英文，运行时经 `crate::i18n::t()` 查表；默认简体中文。
 
-> **当前阶段（2026-12）**：CI/CD 已落地。`.github/workflows/ci.yml` 与 `check-cross.yml`
+> **当前阶段（2026-12）**：CI/CD 已落地（另有 `.github/workflows/bench.yml` 每周/手动跑性能基线，非 PR 门禁）。`.github/workflows/ci.yml` 与 `check-cross.yml`
 > 在 push `main` / PR 上跑检查，`release.yml` 在推送 `v<version>` 标签（必须与 `Cargo.toml`
 > 版本一致）时构建三平台产物并发布 GitHub Release（`workflow_dispatch` 只打包验证）。
 > 仍不做代码签名与公证（无证书）；不要主动新增自建 runner，
@@ -92,7 +92,7 @@ cargo build --release --offline
 ### 核心库 `crates/core/src/`
 
 - `image_document/`（15 文件）：解码、色彩管理、EXIF、裁剪、导出、格式探测。
-- `folder/`、`viewport/`、`resample`、`animation`：导航、缩放平移、重采样、逐帧播放。
+- `folder/`、`viewport/`、`resample`、`animation`、`workflow`：导航、缩放平移、重采样（含动画预取窗口策略）、逐帧播放、纯工作流状态机（加载代际/代理迁移/裁剪阶段）。
 - `settings`、`migration`、`shortcuts`：配置与迁移、快捷键表。
 - `platform/`（10 文件 + `single_instance/`）：三平台能力，macOS 为参考实现。
 - `i18n` + `assets/i18n/*.json`（10 种语言，以 `zh_Hans` 为源）。

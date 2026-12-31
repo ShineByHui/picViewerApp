@@ -38,44 +38,7 @@ pub fn crop_window_size(document: &ImageDocument) -> (f32, f32) {
     (layout.window_width, layout.window_height)
 }
 
-/// What the crop window is showing / doing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum CropPhase {
-    #[default]
-    Editing,
-    /// The selection is being cropped on the background executor.
-    Applying,
-    /// The cropped result is shown for review.
-    Review,
-    /// The cropped result is being encoded for the overwrite confirmation.
-    PreparingOverwrite,
-}
-
-impl CropPhase {
-    pub(super) fn is_review(self) -> bool {
-        matches!(self, Self::Review | Self::PreparingOverwrite)
-    }
-}
-
-/// Display-sized preview texture state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum PreviewLoad {
-    #[default]
-    Idle,
-    /// The first preview waits for the render pass so it uses the real size.
-    Waiting,
-    Loading,
-}
-
-/// Full-resolution decode used when the proxy is too small for the preview.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum FullPreview {
-    #[default]
-    Idle,
-    Loading,
-    /// Do not retry on every render; reset clears it.
-    Failed,
-}
+use crate::workflow::{CropPhase, FullPreview, PreviewLoad};
 
 pub struct CropWindow {
     main: WeakEntity<MainWindow>,

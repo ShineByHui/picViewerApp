@@ -26,7 +26,8 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
       color.rs       ICC 解析、Display P3 工作色域、moxcms 变换链
       photo.rs       File Info 的 EXIF/ICC 轻量读取（无第三方元数据库）
     animation.rs     大动画按需解码（帧窗口 + 解码线程）
-    resample.rs      缩放重采样双后端
+    resample.rs      缩放重采样双后端、动画帧重采样预算与自适应预取窗口
+    workflow.rs      纯工作流状态机（LoadState/LoadPhase、ProxyMigration、CropPhase/PreviewLoad/FullPreview）
     i18n.rs          翻译表加载与查找，返回 Arc<str>（词表在 crates/core/assets/i18n/*.json）
     viewport.rs      适配/缩放/平移数学
     folder.rs        目录扫描、排序、前后导航（单测在 folder/tests.rs）
@@ -383,6 +384,11 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   `Inspector` 里（`Rc` 共享给画布绘制闭包），直方图变化时才重建，重绘只读缓存。图表用 GPUI
   `canvas` + `paint_path` 绘制：圆角暗色卡片、四等分浅网格、中性亮度轮廓、RGB 平滑曲线（二次
   中点曲线）叠渐变面积与细描边，不再每帧构造上百个绝对定位 div。
+  渲染阶段的副作用有 debug 计数守卫（`RenderSideEffects`：重采样/代理/导航器任务、缩略图
+  批处理、纹理释放），UI 测试断言稳态重绘不增加这些计数；`PICVIEWER_LOG=debug` 的 render
+  行额外给出 sync 与 panels 的平均耗时。状态机的纯转移规则（加载代际、代理升级/降级、
+  裁剪阶段与动画预取窗口）在 core 的 `workflow` 与 `resample` 里，应用侧只保留 GPUI
+  任务编排；面板暂未拆成独立 Entity（实测见 development.md）。
 - **后台任务优先级**：打开文件、静态/动画重采样用 `Priority::High`；预加载、preload probe、
   目录扫描和拖放目录扫描用 `Priority::Low`，大目录扫描不会把当前图的解码与缩放挤到后面。
 - **耗时日志**：`PICVIEWER_LOG=debug` 会打印 folder scan、preload probe、decode、

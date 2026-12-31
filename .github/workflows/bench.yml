@@ -1,0 +1,70 @@
+name: Bench
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly trend sample. Benchmarks are noisy on shared runners, so they are
+    # archived as artifacts and never run as a pull-request gate.
+    - cron: "17 3 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bench:
+    name: Performance probes (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libgl1-mesa-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libvulkan-dev \
+            mesa-vulkan-drivers \
+            pkg-config
+
+      - name: Build bench example
+        run: cargo build --locked --release --example bench
+
+      - name: Smoke benchmark
+        run: |
+          set -o pipefail
+          mkdir -p bench-results
+          cargo run --locked --release --example bench -- --large | tee bench-results/bench.txt
+
+      - name: Core optimisation probes
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p picviewer-core --lib bench_ -- --ignored --nocapture --test-threads=1 | tee bench-results/probes.txt
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results-${{ github.run_id }}
+          path: bench-results/
+          retention-days: 90
