@@ -60,8 +60,14 @@ impl LoadState {
 
     /// Decode finished; the display-sized texture is being prepared.
     /// Loading stays true until [`Self::finish`].
+    ///
+    /// Only a load in [`LoadPhase::Decoding`] advances: a stray call while
+    /// idle (or already preparing) leaves the state untouched, so it cannot
+    /// make an idle viewer report `is_loading`.
     pub fn begin_install(&mut self) {
-        self.phase = LoadPhase::Preparing;
+        if self.phase == LoadPhase::Decoding {
+            self.phase = LoadPhase::Preparing;
+        }
     }
 
     pub fn finish(&mut self) {
@@ -211,6 +217,33 @@ mod tests {
         state.finish();
         assert_eq!(state.phase(), LoadPhase::Idle);
         assert!(!state.is_loading());
+        assert_eq!(state.token(), token);
+    }
+
+    #[test]
+    fn begin_install_only_advances_a_decoding_load() {
+        let mut state = LoadState::default();
+        state.begin_install();
+        assert_eq!(
+            state.phase(),
+            LoadPhase::Idle,
+            "an idle viewer is not a load to install"
+        );
+        assert!(!state.is_loading());
+
+        let token = state.begin();
+        state.begin_install();
+        state.begin_install();
+        assert_eq!(
+            state.phase(),
+            LoadPhase::Preparing,
+            "a repeated call is a no-op"
+        );
+        assert!(state.is_current(token));
+
+        state.finish();
+        state.begin_install();
+        assert_eq!(state.phase(), LoadPhase::Idle, "a finished load stays idle");
         assert_eq!(state.token(), token);
     }
 

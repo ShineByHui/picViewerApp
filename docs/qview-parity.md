@@ -58,7 +58,11 @@
   确认框显示原/新文件大小、明显变大时额外提醒，JPEG 会注明质量，文件在打开后被改动时额外提示；未确认前不改写任何文件；写盘统一走临时文件 + 重命名（失败不会截断原文件，
   符号链接按目标写入、只读文件拒绝覆盖；xattr 与 ACL 在 macOS/Linux 上保留（Windows 不保留）），
   另存为/覆盖成功后查看器切到写出的文件（继承旋转清零、目录重扫），覆盖保存仅支持 png / jpg，WebP 文件裁剪后只能另存为 PNG/JPEG（**有意排除**：`image` 只提供无损 WebP 编码，重编码后体积不可控，见提交 4bf18f0 与 `overwrite_formats_exclude_webp` 测试），
-  JPEG 质量沿用最近一次导出选择，重编码会丢弃 EXIF 等附属元数据；覆盖保存**保持原文件的色彩空间**：
+  JPEG 质量沿用最近一次导出选择；重编码保留源文件 EXIF（方向标签重置为 1，`PixelXDimension` /
+  `PixelYDimension` 更新为输出尺寸，IFD1 内嵌缩略图解除引用、其字节留在载荷内但不再被读取，
+  其余标签原样写回，`MakerNote` / `SubjectArea` 等不随编辑修正；解码器读不出 EXIF 的格式如
+  HEIC/AVIF/JXL/TIFF 不保留）；
+  覆盖保存**保持原文件的色彩空间**：
   后台按源编码重新解码（不做 ICC 变换）、按同一旋转与选区裁剪，像素值原样写回并带上原 ICC；
   未标记文件补写显式 sRGB ICC；只有内嵌的是非 RGB profile（灰度/CMYK 解码后已变 RGB）时才退回
   工作空间 ICC（macOS 为 Display P3，Windows/Linux 为 sRGB；两者都会写入标签，不再留成无标签文件）。
@@ -88,6 +92,12 @@
   灰度 / CMYK profile / 动画 / 内存来源（剪贴板、URL）回退到工作色域，此时写入工作色域 ICC：
   macOS 为 Display P3（避免被当作 sRGB 解读），Windows/Linux 为 moxcms 生成的 sRGB（ICC v4），
   导出文件不再依赖「无标签即 sRGB」的惯例。
+  EXIF 随导出一并写回：PNG 写 `eXIf`、JPEG 写 APP1，Orientation 重置为 1（写出的像素已经按源方向
+  校正/旋转/镜像/裁剪过，保留原值会被二次旋转），`PixelXDimension` / `PixelYDimension` 更新为
+  输出尺寸，IFD1 内嵌缩略图（仍是编辑前的原图）解除引用；源文件 EXIF 超过 JPEG APP1 上限
+  （65,527 字节）时跳过并记 warning，编码器不支持 EXIF 时同样告警跳过而不让导出失败；
+  HEIC/AVIF/JXL/TIFF/SVG 等解码器不提供 EXIF 的来源不写。裁剪覆盖同样保留 EXIF。
+  导出保留源文件的完整 EXIF（含 GPS 与设备信息），不再自动脱敏，需要脱敏请另行处理。
   Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；

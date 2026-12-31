@@ -171,6 +171,7 @@ impl MainWindow {
     pub fn render_side_effects_for_test(&self) -> super::RenderSideEffects {
         super::RenderSideEffects {
             resample_tasks: self.resample.tasks_spawned,
+            resample_debounces: self.resample.debounces_scheduled,
             proxy_tasks: self.render_effects.proxy_tasks,
             navigator_tasks: self.render_effects.navigator_tasks,
             thumb_batches: self.render_effects.thumb_batches,
@@ -222,9 +223,23 @@ impl MainWindow {
 
     /// Test-only: pretend a prescale is in flight so transforms can be checked
     /// while the incoming document has not committed yet.
+    ///
+    /// A real prescale always follows a decode, and `LoadState::begin_install`
+    /// only advances a decoding load, so start one before entering `Preparing`.
     #[doc(hidden)]
     pub fn enter_preparing_for_test(&mut self) {
+        self.session.begin_load();
         self.session.load.begin_install();
+    }
+
+    /// Test-only: mark the sidebar's cached mtimes as freshly validated. The
+    /// steady-repaint guard calls this before each frame so a slow runner
+    /// cannot cross the 2 s revalidation tick and observe a legitimate stat
+    /// batch.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn mark_sidebar_validated_for_test(&mut self) {
+        self.sidebar.mark_validated_for_test();
     }
 
     #[doc(hidden)]
@@ -315,21 +330,66 @@ impl MainWindow {
     /// Fail the load currently in flight, as a decode error would.
     #[doc(hidden)]
     pub fn fail_pending_load_for_test(&mut self, cx: &mut Context<Self>) {
+        self.fail_pending_load_with_kind_for_test(
+            crate::errors::ImageErrorKind::Decode,
+            "simulated decode failure",
+            cx,
+        );
+    }
+
+    /// Fail the load currently in flight with an explicit error kind, so tests
+    /// can exercise the I/O (and network-guidance) error page.
+    #[doc(hidden)]
+    pub fn fail_pending_load_with_kind_for_test(
+        &mut self,
+        kind: crate::errors::ImageErrorKind,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
         let Some(path) = self.session.pending_path.clone() else {
             return;
         };
         let token = self.session.load.token();
         let rotation = self.session.rotation;
-        let error = crate::errors::ImageError::new(
-            crate::errors::ImageErrorKind::Decode,
-            "simulated decode failure",
-        );
+        let error = crate::errors::ImageError::new(kind, message);
         self.finish_load(path, token, rotation, Err(error), cx);
     }
 
     #[doc(hidden)]
     pub fn image_failed_for_test(&self) -> bool {
         self.session.image_error.is_some()
+    }
+
+    /// Test-only: run the Save Frame As encoder for `frame` straight to
+    /// `path`, bypassing the platform save dialog.
+    #[doc(hidden)]
+    pub fn save_frame_for_test(
+        &mut self,
+        frame: usize,
+        path: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(document) = self.session.document.clone() else {
+            return;
+        };
+        let orientation = self.session.orientation;
+        super::export::save_frame_to(document, frame, path, orientation, cx);
+    }
+
+    /// Test-only: pretend the pending load started on a network volume. Used
+    /// on platforms/tests without a readable share to exercise the error-page
+    /// network guidance path.
+    #[doc(hidden)]
+    pub fn set_load_on_network_for_test(&mut self, on_network: bool) {
+        self.session.load_on_network = on_network;
+    }
+
+    /// The one-line error summary the error page shows for the current
+    /// failure, including the network-guidance choice. Delegates to the
+    /// render path's own accessor. Used by UI tests.
+    #[doc(hidden)]
+    pub fn error_summary_for_test(&self) -> Option<gpui_kit::SharedString> {
+        self.error_summary()
     }
 
     /// Request a folder scan or rescan through the normal coalescing entry.

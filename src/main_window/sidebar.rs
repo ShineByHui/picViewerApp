@@ -92,6 +92,13 @@ pub(super) struct SidebarController {
 }
 
 impl SidebarController {
+    /// Test-only: make the periodic mtime revalidation look freshly done so a
+    /// steady-repaint test cannot cross the 2 s tick on a slow runner.
+    #[cfg(debug_assertions)]
+    pub(super) fn mark_validated_for_test(&mut self) {
+        self.last_validation = Some(Instant::now());
+    }
+
     /// Whether the strip is actually drawn for these settings. Used by the
     /// overlay layout so the quick bar only reserves space for a visible strip.
     pub(super) fn visible(&self, enabled: bool) -> bool {

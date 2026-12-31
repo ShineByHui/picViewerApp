@@ -163,10 +163,17 @@ cargo test --release --offline -p picviewer-core --lib bench_ -- --ignored --noc
   debug 脚手架下整帧 render 仍小于 0.8 ms，拆分最多省约 0.45 ms/帧，却要把 sidebar / inspector /
   toolbar 的状态和交互重接到子实体。先靠阶段日志观察；若真机 release 下 `render:` 平均持续
   超过 2 ms 或有可感知掉帧，再按本组数据重启评估。
-- **render 只读守卫**：debug 构建累计 `resample_tasks / proxy_tasks / navigator_tasks /
-  thumb_batches / texture_releases`，由 `tests/ui.rs::steady_repaints_spawn_no_work_or_release_textures`
+- **render 只读守卫**：debug 构建累计 `resample_tasks / resample_debounces / proxy_tasks /
+  navigator_tasks / thumb_batches / texture_releases`，由
+  `tests/ui.rs::steady_repaints_spawn_no_work_or_release_textures`
   在缩略图稳定后连续重绘 8 帧断言不变。缩放、切图、可见缩略图范围变化、2 秒重新校验等
-  合法触发仍会递增；守卫只针对稳态重绘。
+  合法触发仍会递增；守卫只针对稳态重绘。用例在每轮重绘前把侧边栏的校验时间戳锚到当前时刻，
+  避免慢机器上 8 帧循环跨过 2 秒重新校验 tick、把一次合法 stat 批计成守卫失败。
+  `resample_tasks` 只统计真正 spawn 的后台重采样任务；50 ms debounce 定时器的调度单独记在
+  `resample_debounces`，这样 render 在稳态下误调 `schedule_resample`（即使定时器到点后走去重/缓存
+  命中而不再 spawn）仍会被守卫发现。正向锚点由现有用例承担：代理升级/降级用例断言 `proxy_tasks`、
+  `navigator_tasks`、`texture_releases`、`resample_debounces` 递增，缩放重采样用例断言
+  `resample_tasks` 递增，避免计数器接线断掉后守卫仍误通过。
 - **基准长期跟踪**：`.github/workflows/bench.yml` 每周日 03:17 UTC 与手动 `workflow_dispatch`
   执行 `bench --large` 和 core 手动探针（`bench_` 过滤），输出上传 artifact 保留 90 天；
   不做 PR 门禁（共享 runner 噪声大）。

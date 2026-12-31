@@ -98,6 +98,12 @@ pub(super) struct DocumentSession {
     pub(super) image_height: u32,
     pub(super) image_size_bytes: u64,
     pub(super) image_error: Option<ImageError>,
+    /// Whether the file behind the current (or most recent) load lives on a
+    /// network volume. Sampled on a worker thread when the load starts (never
+    /// on the UI or render thread), so a probe that blocks on an asleep share
+    /// cannot stall the window and the error page still shows share-specific
+    /// guidance after the share becomes unreachable.
+    pub(super) load_on_network: bool,
     pub(super) document: Option<ImageDocument>,
     /// Accumulated rotation in degrees, applied to every newly loaded image so
     /// the orientation carries over while browsing (qView's `currentRotation`).
@@ -164,6 +170,7 @@ impl Default for DocumentSession {
             image_height: 0,
             image_size_bytes: 0,
             image_error: None,
+            load_on_network: false,
             document: None,
             rotation: 0,
             orientation: ImageOrientation::default(),

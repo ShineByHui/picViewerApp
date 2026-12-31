@@ -52,6 +52,11 @@ impl MainWindow {
         // renaming must affect the link the user opened, not its target, and
         // folder navigation must stay in the link's directory (like qView).
         let path = std::path::absolute(&path).unwrap_or(path);
+        // Cleared here and sampled off the UI thread once the load actually
+        // starts (`start_load` and the cached-document check): probing a
+        // network path on the UI thread could block on an asleep share, and
+        // the error page reads this flag instead of probing during render.
+        self.session.load_on_network = false;
         let settings = app_state::state(cx).settings().clone();
         // qView keeps the loaded pixmap on screen while the next file decodes
         // (`waitingOnLoad`); the title, dimensions and view state only change
@@ -201,30 +206,41 @@ impl MainWindow {
             // makes the counter look like it speeds up and stalls. On a local
             // volume the stat is microseconds, so run it inline; network shares
             // keep the asynchronous check, where a stat can block for seconds.
-            if self.playback.active && !crate::platform::current().is_network_path(&path) {
-                if file_matches(&path, expected_size, expected_modified) {
-                    self.finish_load(path, token, rotation, Ok(document), cx);
-                } else {
-                    self.service.discard_pending_entry();
-                    self.start_load(path, token, rotation, cx);
+            if self.playback.active {
+                let network = crate::platform::current().is_network_path(&path);
+                self.session.load_on_network = network;
+                if !network {
+                    if file_matches(&path, expected_size, expected_modified) {
+                        self.finish_load(path, token, rotation, Ok(document), cx);
+                    } else {
+                        self.service.discard_pending_entry();
+                        self.start_load(path, token, rotation, cx);
+                    }
+                    return;
                 }
-                return;
             }
             let background_path = path.clone();
             // The cache is keyed by path, so a file could have been replaced
-            // since it was decoded. Check size and mtime off the UI thread
-            // before using it.
+            // since it was decoded. Check size and mtime — and the network
+            // location, so the error page never probes on render — off the UI
+            // thread before using it.
             cx.spawn(async move |this, cx| {
-                let unchanged = cx
+                let (unchanged, on_network) = cx
                     .background_executor()
                     .spawn(async move {
-                        file_matches(&background_path, expected_size, expected_modified)
+                        let on_network =
+                            crate::platform::current().is_network_path(&background_path);
+                        (
+                            file_matches(&background_path, expected_size, expected_modified),
+                            on_network,
+                        )
                     })
                     .await;
                 this.update(cx, |this, cx| {
                     if this.session.load.token() != token {
                         return;
                     }
+                    this.session.load_on_network = on_network;
                     if unchanged {
                         this.finish_load(path, token, rotation, Ok(document), cx);
                     } else {
@@ -251,6 +267,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.session.pending_path = None;
+        self.session.load_on_network = false;
         self.session.prescale_task = None;
         self.session.pending_transforms.clear();
         self.session.transform_task = None;
@@ -309,6 +326,13 @@ impl MainWindow {
         ) else {
             return;
         };
+        // Sample the network location off the UI thread while the decode job
+        // runs: a probe that blocks on an asleep share must not stall the
+        // window, and the flag still reflects the state when the load started.
+        let probe_path = path.clone();
+        let network_probe = cx
+            .background_executor()
+            .spawn(async move { crate::platform::current().is_network_path(&probe_path) });
         self.session.load_task = Some(cx.spawn(async move |this, cx| {
             let result = receiver.await.unwrap_or_else(|_| {
                 Err(ImageError::new(
@@ -316,8 +340,10 @@ impl MainWindow {
                     "image load was cancelled",
                 ))
             });
+            let on_network = network_probe.await;
             this.update(cx, |this, cx| {
                 if this.session.load.token() == token {
+                    this.session.load_on_network = on_network;
                     this.finish_load(path, token, rotation, result, cx);
                 }
             })

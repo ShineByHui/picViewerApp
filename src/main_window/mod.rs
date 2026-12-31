@@ -381,6 +381,7 @@ pub(super) struct RenderEffectCounters {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderSideEffects {
     pub resample_tasks: u64,
+    pub resample_debounces: u64,
     pub proxy_tasks: u64,
     pub navigator_tasks: u64,
     pub thumb_batches: u64,
@@ -1172,8 +1173,8 @@ mod frame_timing_tests {
     fn a_one_second_sample_is_flushed_and_restarts() {
         let mut timings = FrameTimings::default();
         let start = Instant::now();
-        // 101 frames ten milliseconds apart: the sample spans one second.
-        for index in 0..=100 {
+        // 100 frames ten milliseconds apart: the sample stays open.
+        for index in 0..100 {
             timings.record(
                 Duration::from_millis(5),
                 Duration::from_millis(1),
@@ -1181,10 +1182,36 @@ mod frame_timing_tests {
                 start + Duration::from_millis(index * 10),
             );
         }
+        // `render_root` accumulates panel time here until the frame is
+        // recorded; the flush one frame later must clear it too.
+        timings.panels_pending = Duration::from_millis(7);
+        timings.record(
+            Duration::from_millis(5),
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            start + Duration::from_millis(1000),
+        );
         assert_eq!(
             timings.frames, 0,
             "the sample should be flushed once a second elapses"
         );
+        assert_eq!(timings.sync_total, Duration::ZERO);
+        assert_eq!(timings.panels_total, Duration::ZERO);
+        assert_eq!(
+            timings.panels_pending,
+            Duration::ZERO,
+            "the flush must clear the pending panel time for the next sample"
+        );
+        // The next sample starts from zero and counts only its own frames.
+        timings.record(
+            Duration::from_millis(5),
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            start + Duration::from_millis(1010),
+        );
+        assert_eq!(timings.frames, 1);
+        assert_eq!(timings.sync_total, Duration::from_millis(1));
+        assert_eq!(timings.panels_total, Duration::from_millis(2));
     }
 
     #[test]

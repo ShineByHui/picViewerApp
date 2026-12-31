@@ -408,6 +408,9 @@ impl ExportDialog {
             // Fallback tag for working-space pixels; `start_export` replaces
             // this when it can keep the source file's own colour space.
             icc: crate::image_document::working_space_icc(),
+            // Filled from the document by `start_export`, which owns the
+            // source metadata.
+            exif: None,
         };
         let target = self.target_path(format);
         let frame = self.frame;

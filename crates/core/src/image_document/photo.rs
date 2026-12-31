@@ -329,6 +329,94 @@ impl<'a> Tiff<'a> {
     }
 }
 
+/// Match a raw EXIF TIFF payload (`Exif\0\0` already stripped) to pixels that
+/// were re-encoded for export: upright, possibly rotated, cropped or scaled.
+///
+/// The caller resets the Orientation tag; this handles the rest of what the
+/// edit invalidates:
+///
+/// - detaches IFD1 by zeroing IFD0's next-IFD pointer. IFD1 holds a thumbnail
+///   of the unedited source, which would otherwise keep showing (or leaking)
+///   cropped-away content. Its bytes stay in the payload, unreferenced,
+///   because rewriting the TIFF blob to drop them would need every offset
+///   fixed up;
+/// - rewrites `PixelXDimension` / `PixelYDimension` in the Exif IFD to the
+///   exported size when present (SHORT or LONG, count 1).
+///
+/// Offsets are verified before every write; malformed payloads are left as-is.
+pub(crate) fn rewrite_export_exif(payload: &mut [u8], width: u32, height: u32) {
+    if !(payload.starts_with(b"II*\0") || payload.starts_with(b"MM\0*")) {
+        return;
+    }
+    let patches = {
+        let Some(tiff) = Tiff::parse(payload) else {
+            return;
+        };
+        let Some(ifd0) = tiff.entries(tiff.ifd0) else {
+            return;
+        };
+        let mut patches: Vec<(usize, Vec<u8>)> = Vec::new();
+        // The next-IFD pointer sits right after IFD0's entry list.
+        if let Some(count) = tiff.u16(tiff.ifd0) {
+            let next = tiff
+                .ifd0
+                .checked_add(2)
+                .and_then(|start| start.checked_add(usize::from(count).checked_mul(12)?));
+            if let Some(next) = next
+                && next.checked_add(4).is_some_and(|end| end <= payload.len())
+            {
+                patches.push((next, vec![0; 4]));
+            }
+        }
+        let exif_ifd = ifd0
+            .iter()
+            .find(|entry| entry.tag == 0x8769)
+            .and_then(|entry| tiff.first_long(entry).map(|offset| offset as usize));
+        if let Some(entries) = exif_ifd.and_then(|ifd| tiff.entries(ifd)) {
+            let little_endian = tiff.little_endian;
+            for entry in &entries {
+                let value = match entry.tag {
+                    0xA002 => width,
+                    0xA003 => height,
+                    _ => continue,
+                };
+                if entry.count != 1 {
+                    continue;
+                }
+                let encoded = match entry.kind {
+                    3 if value <= u32::from(u16::MAX) => {
+                        let short = value as u16;
+                        if little_endian {
+                            short.to_le_bytes().to_vec()
+                        } else {
+                            short.to_be_bytes().to_vec()
+                        }
+                    }
+                    4 => {
+                        if little_endian {
+                            value.to_le_bytes().to_vec()
+                        } else {
+                            value.to_be_bytes().to_vec()
+                        }
+                    }
+                    _ => continue,
+                };
+                if entry
+                    .value
+                    .checked_add(encoded.len())
+                    .is_some_and(|end| end <= payload.len())
+                {
+                    patches.push((entry.value, encoded));
+                }
+            }
+        }
+        patches
+    };
+    for (at, bytes) in patches {
+        payload[at..at + bytes.len()].copy_from_slice(&bytes);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,5 +553,55 @@ mod tests {
             let photo = PhotoMeta::from_chunks(Some(&fixture[..len]), None);
             assert_eq!(photo, PhotoMeta::default());
         }
+    }
+
+    #[test]
+    fn export_rewrite_handles_big_endian_and_detaches_ifd1() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"MM");
+        data.extend_from_slice(&42u16.to_be_bytes());
+        data.extend_from_slice(&8u32.to_be_bytes());
+        // IFD0 at 8: Exif IFD pointer + next IFD (IFD1) pointer.
+        data.extend_from_slice(&1u16.to_be_bytes());
+        data.extend_from_slice(&0x8769u16.to_be_bytes());
+        data.extend_from_slice(&4u16.to_be_bytes());
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&26u32.to_be_bytes());
+        data.extend_from_slice(&56u32.to_be_bytes());
+        // Exif IFD at 26: PixelXDimension as SHORT, PixelYDimension as LONG.
+        data.extend_from_slice(&2u16.to_be_bytes());
+        data.extend_from_slice(&0xA002u16.to_be_bytes());
+        data.extend_from_slice(&3u16.to_be_bytes());
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&8u16.to_be_bytes());
+        data.extend_from_slice(&[0, 0]);
+        data.extend_from_slice(&0xA003u16.to_be_bytes());
+        data.extend_from_slice(&4u16.to_be_bytes());
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&6u32.to_be_bytes());
+        data.extend_from_slice(&0u32.to_be_bytes());
+        // IFD1 at 56.
+        data.extend_from_slice(&1u16.to_be_bytes());
+        data.extend_from_slice(&0x0201u16.to_be_bytes());
+        data.extend_from_slice(&4u16.to_be_bytes());
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&74u32.to_be_bytes());
+        data.extend_from_slice(&0u32.to_be_bytes());
+        let ifd1 = data[56..].to_vec();
+
+        rewrite_export_exif(&mut data, 4, 3);
+
+        assert_eq!(&data[22..26], &[0, 0, 0, 0], "IFD0 next pointer cleared");
+        assert_eq!(
+            u16::from_be_bytes(data[36..38].try_into().unwrap()),
+            4,
+            "PixelXDimension (SHORT) follows the export"
+        );
+        assert_eq!(
+            u32::from_be_bytes(data[48..52].try_into().unwrap()),
+            3,
+            "PixelYDimension (LONG) follows the export"
+        );
+        assert_eq!(&data[56..], ifd1.as_slice(), "IFD1 bytes are left in place");
     }
 }

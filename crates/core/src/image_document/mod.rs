@@ -58,6 +58,7 @@ pub(crate) use detect::{is_avif, is_heic, is_jp2, is_jxl, is_svg, special_mime};
 pub(crate) use foreign::*;
 pub use load::load_preserved_source;
 pub use meta::{ImageMeta, embedded_profile};
+pub(crate) use photo::rewrite_export_exif;
 pub use photo::{PhotoMeta, Rational, SignedRational};
 pub use proxy::set_proxy_budget_override;
 use proxy::{

@@ -119,6 +119,7 @@ impl CropWindow {
         let main = self.main.clone();
         let expected_size = self.base_document.meta.file_size;
         let expected_modified = self.base_document.meta.modified;
+        let exif = self.base_document.meta.exif.clone();
         self.overwrite_generation = self.overwrite_generation.wrapping_add(1);
         let generation = self.overwrite_generation;
         self.phase = CropPhase::PreparingOverwrite;
@@ -157,6 +158,7 @@ impl CropWindow {
                         quality,
                         scale_percent: 100,
                         icc,
+                        exif,
                     },
                 )
                 .map_err(OverwriteError::Encode)?;

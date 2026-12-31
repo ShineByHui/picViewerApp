@@ -29,6 +29,17 @@ static DRAG_ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 static DRAG_SKIPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl MainWindow {
+    /// One-line summary the error page shows for the current failure,
+    /// including the network-guidance choice. The render path and the UI
+    /// tests both call this, so they cannot drift apart.
+    pub(super) fn error_summary(&self) -> Option<gpui_kit::SharedString> {
+        let error = self.session.image_error.as_ref()?;
+        Some(crate::ui::error_text::image_summary_for(
+            error,
+            self.session.load_on_network,
+        ))
+    }
+
     /// Build the viewer, status overlays, context menu and in-window menu bar.
     ///
     /// `settings` and `fullscreen` come from [`MainWindow::sync_window_state`],
@@ -192,10 +203,12 @@ impl MainWindow {
         } else if let Some(error) = &self.session.image_error {
             let error_kind = error.kind();
             let can_reload = self.session.file_path().is_some();
-            let on_network = self
-                .session
-                .file_path()
-                .is_some_and(|path| crate::platform::current().is_network_path(path));
+            // The flag was sampled off the UI thread when the load started, so
+            // the error page never probes the path on render and a share that
+            // went away after the failure still gets share-specific guidance.
+            let summary = self
+                .error_summary()
+                .unwrap_or_else(|| crate::ui::error_text::image_summary(error_kind));
             let mut error_view = div()
                 .size_full()
                 .flex()
@@ -220,7 +233,7 @@ impl MainWindow {
                         .max_w(px(460.))
                         .text_size(px(11.5))
                         .text_color(rgb(0x8A8A8F))
-                        .child(crate::ui::error_text::image_summary_for(error, on_network)),
+                        .child(summary),
                 )
                 .child(
                     div()

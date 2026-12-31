@@ -297,6 +297,31 @@ async fn large_jpeg_proxy_upgrades_and_downgrades(cx: &mut TestAppContext) {
         "upgrade texture height {height}"
     );
     assert!(!cx.update(|cx| view.read(cx).awaiting_first_texture()));
+
+    // Positive side of the render guard: each transition above must be
+    // observed by its counter. A guard that only asserts "nothing changed"
+    // would still pass if a counter were quietly disconnected.
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    let effects = cx.update(|cx| view.read(cx).render_side_effects_for_test());
+    assert!(
+        effects.proxy_tasks >= 3,
+        "the guard must observe the upgrade, downgrade and second upgrade ({effects:?})"
+    );
+    assert!(
+        effects.navigator_tasks >= 1,
+        "zooming past the viewport must request a navigator rebuild ({effects:?})"
+    );
+    assert!(
+        effects.texture_releases >= 1,
+        "replacing a display texture must flush a release on the next frame ({effects:?})"
+    );
+    assert!(
+        effects.resample_debounces >= 1,
+        "zooming must schedule the 50 ms resample debounce from the render path ({effects:?})"
+    );
 }
 
 #[gpui::test]
@@ -422,9 +447,16 @@ async fn steady_repaints_spawn_no_work_or_release_textures(cx: &mut TestAppConte
         "the guard must observe the sidebar's initial stat batch ({before:?})"
     );
     // Repaint without changing anything: this is what animation ticks, hover
-    // highlights and slideshow frames do while a window is steady.
+    // highlights and slideshow frames do while a window is steady. Refresh the
+    // sidebar's validation stamp before each frame so a slow runner cannot
+    // cross the 2 s revalidation tick and observe a legitimate stat batch.
     for _ in 0..8 {
-        cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+        cx.update(|cx| {
+            view.update(cx, |main, cx| {
+                main.mark_sidebar_validated_for_test();
+                cx.notify();
+            })
+        });
         cx.update_window(handle.into(), |_, window, cx| {
             let _ = window.draw(cx);
         })
@@ -1775,6 +1807,80 @@ async fn failed_new_file_load_adopts_the_path_for_later_auto_reload(cx: &mut Tes
 }
 
 #[gpui::test]
+async fn network_guidance_is_chosen_from_the_flag_sampled_at_open(cx: &mut TestAppContext) {
+    fn summary(cx: &mut TestAppContext, view: &Entity<MainWindow>) -> Option<String> {
+        cx.update(|cx| {
+            view.read(cx)
+                .error_summary_for_test()
+                .map(|text| text.to_string())
+        })
+    }
+
+    let dir = temp_dir("network-hint");
+    let path = dir.join("photo.png");
+    write_png(&path, [255, 0, 0, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, path).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let generic = picviewer::i18n::t("The file may have been moved or deleted.").to_string();
+    let network = picviewer::i18n::t(
+        "This file is on a network folder. Check that the network share is reachable, then try again.",
+    )
+    .to_string();
+    let missing = dir.join("gone.png");
+
+    // A local file: opening it clears the flag, and the failing read keeps the
+    // generic "moved or deleted" summary.
+    view.update(cx, |main, cx| {
+        main.begin_open_for_test(missing.clone(), cx);
+        main.fail_pending_load_with_kind_for_test(
+            picviewer::errors::ImageErrorKind::Io,
+            "no such file",
+            cx,
+        );
+    });
+    assert_eq!(summary(cx, &view), Some(generic));
+
+    // A load that started on a share records the flag when it starts (sampled
+    // on a worker thread, never on the UI thread). The error page reads it
+    // instead of probing the path again, so the share being gone by the time
+    // the error renders still gets share guidance.
+    view.update(cx, |main, cx| {
+        main.begin_open_for_test(missing, cx);
+        main.set_load_on_network_for_test(true);
+        main.fail_pending_load_with_kind_for_test(
+            picviewer::errors::ImageErrorKind::Io,
+            "network path not found",
+            cx,
+        );
+    });
+    assert_eq!(summary(cx, &view), Some(network));
+
+    // Decode failures on a share keep their own summary.
+    view.update(cx, |main, cx| {
+        main.begin_open_for_test(dir.join("corrupt.png"), cx);
+        main.set_load_on_network_for_test(true);
+        main.fail_pending_load_with_kind_for_test(
+            picviewer::errors::ImageErrorKind::Decode,
+            "bad data",
+            cx,
+        );
+    });
+    assert_eq!(
+        summary(cx, &view),
+        Some(picviewer::i18n::t("The image data could not be decoded.").to_string())
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn folder_rescan_requested_during_a_scan_is_replayed(cx: &mut TestAppContext) {
     let dir = temp_dir("folder-rescan");
     let a = dir.join("a.png");
@@ -1812,6 +1918,42 @@ async fn folder_rescan_requested_during_a_scan_is_replayed(cx: &mut TestAppConte
         "the queued rescan should run as a second scan (before={before}, after={after})"
     );
 
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn a_zoom_resample_spawns_a_background_task(cx: &mut TestAppContext) {
+    let dir = temp_dir("resample-counter");
+    let path = dir.join("photo.png");
+    ImageBuffer::from_pixel(1600, 1200, Rgba([50u8, 100, 150, 255]))
+        .save(&path)
+        .unwrap();
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, path).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let before = cx.update(|cx| view.read(cx).render_side_effects_for_test());
+    let scale = cx
+        .update_window(handle.into(), |_, window, _| window.scale_factor())
+        .unwrap();
+    // 1600x1200 at 25% is well below the source and is not the fitted
+    // texture, so the resample path must spawn a background task.
+    cx.update(|cx| {
+        view.update(cx, |main, cx| {
+            main.request_resample_for_test(0.25, scale, cx)
+        })
+    });
+    let after = cx.update(|cx| view.read(cx).render_side_effects_for_test());
+    assert!(
+        after.resample_tasks > before.resample_tasks,
+        "a zoom needing a new display texture must bump resample_tasks ({before:?} -> {after:?})"
+    );
+    cx.run_until_parked();
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -313,6 +313,7 @@ async fn crop_overwrite_keeps_the_source_colour_space(cx: &mut TestAppContext) {
         picviewer::exporter::ExportOptions {
             format: image::ImageFormat::Png,
             icc: Some(icc.clone()),
+            exif: Some(exif_with_orientation(1)),
             ..Default::default()
         },
     )
@@ -396,6 +397,14 @@ async fn crop_overwrite_keeps_the_source_colour_space(cx: &mut TestAppContext) {
                 .as_deref(),
             Some(icc.as_slice()),
             "the overwrite must keep the source ICC profile"
+        );
+        let embedded = decoder
+            .exif_metadata()
+            .expect("metadata should be readable")
+            .expect("the overwrite must keep the source EXIF");
+        assert!(
+            embedded.ends_with(b"Test\0"),
+            "the overwrite must keep the source EXIF tags"
         );
     }
 
@@ -668,6 +677,8 @@ async fn crop_save_as_refuses_a_read_only_target(cx: &mut TestAppContext) {
 /// rotation or the selection rectangle, writing the whole original image.
 #[gpui::test]
 async fn crop_save_as_exports_the_cropped_source_space_pixels(cx: &mut TestAppContext) {
+    use image::ImageDecoder as _;
+
     let _serial = serial();
     let dir = temp_dir("save-as-crop");
     let path = dir.join("photo.png");
@@ -678,6 +689,7 @@ async fn crop_save_as_exports_the_cropped_source_space_pixels(cx: &mut TestAppCo
         picviewer::exporter::ExportOptions {
             format: image::ImageFormat::Png,
             icc: Some(icc.clone()),
+            exif: Some(exif_with_orientation(1)),
             ..Default::default()
         },
     )
@@ -744,6 +756,84 @@ async fn crop_save_as_exports_the_cropped_source_space_pixels(cx: &mut TestAppCo
         picviewer::image_document::embedded_profile(&target),
         Some(icc),
         "the source profile should still travel with the cropped file"
+    );
+    let mut decoder = image::ImageReader::open(&target)
+        .expect("the export should open")
+        .with_guessed_format()
+        .expect("the export format should be detected")
+        .into_decoder()
+        .expect("the export should decode");
+    let embedded = decoder
+        .exif_metadata()
+        .expect("metadata should be readable")
+        .expect("Save As from crop must keep the source EXIF");
+    assert!(
+        embedded.windows(5).any(|window| window == b"Test\0"),
+        "the cropped Save As must keep the source EXIF tags"
+    );
+    assert_eq!(
+        image::metadata::Orientation::from_exif_chunk(&embedded),
+        Some(image::metadata::Orientation::NoTransforms),
+        "the rotated crop is upright, so its EXIF orientation must be reset"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Save Frame As writes through the same EXIF-carrying PNG encoder path as
+/// Save Image As (a still document drives the encoder; GIF/WebP sources do not
+/// expose EXIF).
+#[gpui::test]
+async fn save_frame_as_keeps_the_source_exif_metadata(cx: &mut TestAppContext) {
+    use image::{ImageDecoder as _, ImageEncoder as _};
+
+    let _serial = serial();
+    let dir = temp_dir("frame-exif");
+    let path = dir.join("camera.jpg");
+    // 8x6 pixels with Orientation=6: the viewer shows and saves an upright 6x8.
+    let rgb = image::RgbImage::from_pixel(8, 6, image::Rgb([10, 20, 30]));
+    let mut source = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut source, 90);
+    encoder
+        .set_exif_metadata(exif_with_orientation(6))
+        .expect("the JPEG encoder accepts EXIF");
+    encoder
+        .write_image(rgb.as_raw(), 8, 6, image::ExtendedColorType::Rgb8)
+        .expect("the source JPEG should encode");
+    std::fs::write(&path, &source).unwrap();
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, path, (900., 700.)).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    let out = dir.join("frame.png");
+    cx.update(|cx| view.update(cx, |main, cx| main.save_frame_for_test(0, out.clone(), cx)));
+    wait_until(cx, |_| out.exists());
+
+    let mut decoder = image::ImageReader::open(&out)
+        .expect("the exported frame should open")
+        .with_guessed_format()
+        .expect("the frame format should be detected")
+        .into_decoder()
+        .expect("the exported frame should decode");
+    let embedded = decoder
+        .exif_metadata()
+        .expect("metadata should be readable")
+        .expect("Save Frame As must keep the source EXIF");
+    assert!(
+        embedded.ends_with(b"Test\0"),
+        "the frame must keep the non-orientation tags"
+    );
+    assert_eq!(
+        image::metadata::Orientation::from_exif_chunk(&embedded),
+        Some(image::metadata::Orientation::NoTransforms),
+        "the written frame is upright, so orientation must be reset"
+    );
+    assert_eq!(
+        image::image_dimensions(&out).unwrap(),
+        (6, 8),
+        "the frame follows the viewer's EXIF orientation"
     );
 
     let _ = std::fs::remove_dir_all(dir);
@@ -995,6 +1085,91 @@ async fn export_tags_an_untagged_file_as_srgb(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Exporting a photo keeps its EXIF, with Orientation reset to 1 because the
+/// written pixels already went through the viewer's orientation handling.
+#[gpui::test]
+async fn export_keeps_the_source_exif_metadata(cx: &mut TestAppContext) {
+    use image::{ImageDecoder as _, ImageEncoder as _};
+
+    let _serial = serial();
+    let dir = temp_dir("export-exif");
+    let path = dir.join("camera.jpg");
+    // A portrait shot stored sideways: 8x6 pixels with Orientation=6, so the
+    // viewer shows (and exports) an upright 6x8 image.
+    let rgb = image::RgbImage::from_pixel(8, 6, image::Rgb([10, 20, 30]));
+    let mut source = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut source, 90);
+    encoder
+        .set_exif_metadata(exif_with_orientation(6))
+        .expect("the JPEG encoder accepts EXIF");
+    encoder
+        .write_image(rgb.as_raw(), 8, 6, image::ExtendedColorType::Rgb8)
+        .expect("the source JPEG should encode");
+    std::fs::write(&path, &source).unwrap();
+    let _serial = init_app(cx, &dir);
+
+    let document = picviewer::image_document::ImageDocument::load_with(
+        &path,
+        picviewer::image_document::ColorSpaceMode::AutoDetect,
+    )
+    .unwrap();
+    assert_eq!(
+        (document.meta.width, document.meta.height),
+        (6, 8),
+        "the viewer applies the EXIF orientation to the pixels"
+    );
+    assert!(
+        document.meta.exif.is_some(),
+        "loading the file must keep its raw EXIF for exports"
+    );
+
+    let out = dir.join("out.png");
+    cx.update(|cx| {
+        picviewer::windows::start_export(
+            cx,
+            document,
+            0,
+            out.clone(),
+            picviewer::exporter::ExportOptions {
+                format: image::ImageFormat::Png,
+                icc: picviewer::image_document::working_space_icc(),
+                ..Default::default()
+            },
+            picviewer::windows::SourceReplay::default(),
+            Some(path.clone()),
+            None,
+        );
+    });
+    wait_until(cx, |_| out.exists());
+
+    let mut decoder = image::ImageReader::open(&out)
+        .expect("the export should open")
+        .with_guessed_format()
+        .expect("the export format should be detected")
+        .into_decoder()
+        .expect("the export should decode");
+    let embedded = decoder
+        .exif_metadata()
+        .expect("metadata should be readable")
+        .expect("the export must carry the source EXIF");
+    assert!(
+        embedded.ends_with(b"Test\0"),
+        "the non-orientation tags must survive the export"
+    );
+    assert_eq!(
+        image::metadata::Orientation::from_exif_chunk(&embedded),
+        Some(image::metadata::Orientation::NoTransforms),
+        "Orientation must be reset for the already-upright pixels"
+    );
+    assert_eq!(
+        image::image_dimensions(&out).unwrap(),
+        (6, 8),
+        "the exported pixels follow the source orientation"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Per-pixel unique colours, so a dropped mirror/rotation cannot hide behind a
 /// solid source.
 fn gradient_source(width: u32, height: u32) -> image::RgbaImage {
@@ -1004,6 +1179,30 @@ fn gradient_source(width: u32, height: u32) -> image::RgbaImage {
         let b = ((x + 2 * y) * 255 / (width + 2 * height).max(1)) as u8;
         Rgba([r, g, b, 255])
     })
+}
+
+/// Minimal little-endian TIFF EXIF payload: IFD0 carries Orientation and an
+/// ASCII Make value ("Test").
+fn exif_with_orientation(orientation: u16) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(b"II");
+    data.extend_from_slice(&42u16.to_le_bytes());
+    data.extend_from_slice(&8u32.to_le_bytes());
+    data.extend_from_slice(&2u16.to_le_bytes());
+    // Orientation (SHORT, count 1, inline value).
+    data.extend_from_slice(&0x0112u16.to_le_bytes());
+    data.extend_from_slice(&3u16.to_le_bytes());
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&orientation.to_le_bytes());
+    data.extend_from_slice(&[0, 0]);
+    // Make (ASCII, count 5, value at offset 38).
+    data.extend_from_slice(&0x010Fu16.to_le_bytes());
+    data.extend_from_slice(&2u16.to_le_bytes());
+    data.extend_from_slice(&5u32.to_le_bytes());
+    data.extend_from_slice(&38u32.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes()); // next IFD
+    data.extend_from_slice(b"Test\0");
+    data
 }
 
 fn write_tagged_png(path: &std::path::Path, source: &image::RgbaImage, icc: &[u8]) {

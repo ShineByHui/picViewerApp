@@ -27,6 +27,10 @@ pub struct ExportOptions {
     /// ICC profile describing the pixel data, embedded when the format
     /// supports it. `None` leaves the file untagged (the sRGB working space).
     pub icc: Option<Vec<u8>>,
+    /// Raw EXIF payload from the source file. The encoder strips a leftover
+    /// `Exif\0\0` prefix, drops payloads that are not TIFF and resets the
+    /// Orientation tag, because the exported pixels are already upright.
+    pub exif: Option<Vec<u8>>,
 }
 
 impl Default for ExportOptions {
@@ -36,6 +40,7 @@ impl Default for ExportOptions {
             quality: DEFAULT_JPEG_QUALITY,
             scale_percent: 100,
             icc: None,
+            exif: None,
         }
     }
 }
@@ -66,10 +71,15 @@ pub fn encode_rgba(rgba: &RgbaImage, options: ExportOptions) -> Result<Vec<u8>, 
     let mut output = Cursor::new(Vec::new());
     let (width, height) = rgba.dimensions();
     let icc = options.icc.as_deref();
+    let exif = options
+        .exif
+        .as_deref()
+        .and_then(|source| normalize_exif(source, width, height));
     let encoded = match options.format {
         ImageFormat::Png => {
             let mut encoder = image::codecs::png::PngEncoder::new(&mut output);
             embed_icc(&mut encoder, icc)?;
+            embed_exif(&mut encoder, exif.as_deref());
             encoder.write_image(rgba.as_raw(), width, height, ExtendedColorType::Rgba8)
         }
         ImageFormat::Jpeg => {
@@ -81,12 +91,48 @@ pub fn encode_rgba(rgba: &RgbaImage, options: ExportOptions) -> Result<Vec<u8>, 
                 options.quality.clamp(1, 100),
             );
             embed_icc(&mut encoder, icc)?;
+            // The APP1 segment length is a u16 that includes itself and the
+            // 6-byte `Exif\0\0` header, so the payload can hold at most
+            // 65,527 bytes; a longer one would wrap the encoder's u16 length
+            // and corrupt the stream, so drop it instead.
+            let jpeg_exif = exif.as_deref().filter(|exif| {
+                let fits = exif.len() <= JPEG_EXIF_LIMIT;
+                if !fits {
+                    crate::log_warn!(
+                        "EXIF metadata is too large for a JPEG APP1 segment ({} bytes); skipping",
+                        exif.len()
+                    );
+                }
+                fits
+            });
+            embed_exif(&mut encoder, jpeg_exif);
             encoder.write_image(rgb.as_raw(), width, height, ExtendedColorType::Rgb8)
         }
         _ => return Err(crate::i18n::t("Unsupported image format.").to_string()),
     };
     encoded.map_err(|error| format!("could not encode image: {error}"))?;
     Ok(output.into_inner())
+}
+
+/// Maximum EXIF payload a JPEG APP1 segment can hold: the 2-byte length field
+/// tops out at 65,535 (including itself and the 6-byte `Exif\0\0` header).
+const JPEG_EXIF_LIMIT: usize = 65_527;
+
+/// Prepare a source EXIF payload for embedding. Both encoders expect the raw
+/// TIFF payload (the JPEG encoder adds the `Exif\0\0` APP1 prefix itself), so
+/// a prefix left on by some decoder is stripped first. The payload is then
+/// matched to the exported pixels: the Orientation tag is reset to 1 (they
+/// already went through orientation, rotation and crop), the IFD1 thumbnail
+/// detached and the pixel dimensions updated to `width`×`height`.
+fn normalize_exif(source: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let payload = source.strip_prefix(b"Exif\0\0").unwrap_or(source);
+    if !(payload.starts_with(b"II*\0") || payload.starts_with(b"MM\0*")) {
+        return None;
+    }
+    let mut exif = payload.to_vec();
+    let _ = image::metadata::Orientation::remove_from_exif_chunk(&mut exif);
+    crate::image_document::rewrite_export_exif(&mut exif, width, height);
+    Some(exif)
 }
 
 fn embed_icc(encoder: &mut impl ImageEncoder, icc: Option<&[u8]>) -> Result<(), String> {
@@ -96,6 +142,17 @@ fn embed_icc(encoder: &mut impl ImageEncoder, icc: Option<&[u8]>) -> Result<(), 
     encoder
         .set_icc_profile(icc.to_vec())
         .map_err(|error| format!("could not embed the color profile: {error}"))
+}
+
+/// Encoders that cannot carry EXIF skip it with a warning instead of failing
+/// the whole export; both PNG and JPEG support it today.
+fn embed_exif(encoder: &mut impl ImageEncoder, exif: Option<&[u8]>) {
+    let Some(exif) = exif else {
+        return;
+    };
+    if let Err(error) = encoder.set_exif_metadata(exif.to_vec()) {
+        crate::log_warn!("EXIF metadata is not supported by this encoder ({error}); skipping");
+    }
 }
 
 /// Scale by `percent`, keeping the aspect ratio. 100% returns a copy so callers
@@ -359,6 +416,78 @@ mod tests {
         RgbaImage::from_pixel(3, 2, Rgba([10, 20, 30, 255]))
     }
 
+    /// Minimal little-endian TIFF EXIF payload: IFD0 carries Orientation and
+    /// an ASCII Make value ("Test").
+    fn exif_with_orientation(orientation: u16) -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"II");
+        data.extend_from_slice(&42u16.to_le_bytes());
+        data.extend_from_slice(&8u32.to_le_bytes());
+        data.extend_from_slice(&2u16.to_le_bytes());
+        // Orientation (SHORT, count 1, inline value).
+        data.extend_from_slice(&0x0112u16.to_le_bytes());
+        data.extend_from_slice(&3u16.to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes());
+        data.extend_from_slice(&orientation.to_le_bytes());
+        data.extend_from_slice(&[0, 0]);
+        // Make (ASCII, count 5, value at offset 38).
+        data.extend_from_slice(&0x010Fu16.to_le_bytes());
+        data.extend_from_slice(&2u16.to_le_bytes());
+        data.extend_from_slice(&5u32.to_le_bytes());
+        data.extend_from_slice(&38u32.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes()); // next IFD
+        data.extend_from_slice(b"Test\0");
+        data
+    }
+
+    /// Camera-shaped fixture: IFD0 (Orientation, Make, Exif IFD pointer) with
+    /// an IFD1 thumbnail attached, and an Exif IFD carrying pixel dimensions.
+    fn exif_with_thumbnail_and_dimensions(width: u32, height: u32) -> Vec<u8> {
+        const MAKE: u32 = 50;
+        const EXIF_IFD: u32 = 56;
+        const IFD1: u32 = 86;
+        let mut data = Vec::new();
+        data.extend_from_slice(b"II");
+        data.extend_from_slice(&42u16.to_le_bytes());
+        data.extend_from_slice(&8u32.to_le_bytes()); // IFD0
+        // IFD0: three entries followed by the next-IFD pointer.
+        data.extend_from_slice(&3u16.to_le_bytes());
+        data.extend_from_slice(&0x0112u16.to_le_bytes()); // Orientation
+        data.extend_from_slice(&3u16.to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes());
+        data.extend_from_slice(&6u16.to_le_bytes());
+        data.extend_from_slice(&[0, 0]);
+        data.extend_from_slice(&0x010Fu16.to_le_bytes()); // Make
+        data.extend_from_slice(&2u16.to_le_bytes());
+        data.extend_from_slice(&5u32.to_le_bytes());
+        data.extend_from_slice(&MAKE.to_le_bytes());
+        data.extend_from_slice(&0x8769u16.to_le_bytes()); // Exif IFD
+        data.extend_from_slice(&4u16.to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes());
+        data.extend_from_slice(&EXIF_IFD.to_le_bytes());
+        data.extend_from_slice(&IFD1.to_le_bytes()); // next IFD = thumbnail
+        data.extend_from_slice(b"Test\0");
+        data.push(0); // keep the Exif IFD on an even offset
+        // Exif IFD: PixelXDimension and PixelYDimension.
+        data.extend_from_slice(&2u16.to_le_bytes());
+        for (tag, value) in [(0xA002u16, width), (0xA003, height)] {
+            data.extend_from_slice(&tag.to_le_bytes());
+            data.extend_from_slice(&4u16.to_le_bytes());
+            data.extend_from_slice(&1u32.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data.extend_from_slice(&0u32.to_le_bytes());
+        // IFD1: one thumbnail-pointer tag plus a tiny fake JPEG behind it.
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&0x0201u16.to_le_bytes());
+        data.extend_from_slice(&4u16.to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes());
+        data.extend_from_slice(&104u32.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        data.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xD9]);
+        data
+    }
+
     #[test]
     fn encodes_supported_formats() {
         for format in EXPORT_FORMATS {
@@ -399,6 +528,184 @@ mod tests {
                 .expect("bytes should decode");
             let embedded = decoder.icc_profile().expect("profile should be readable");
             assert_eq!(embedded.as_deref(), Some(icc.as_slice()), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn embeds_exif_and_resets_its_orientation() {
+        use image::ImageDecoder as _;
+        use image::metadata::Orientation;
+
+        let source = exif_with_orientation(6);
+        assert_ne!(
+            Orientation::from_exif_chunk(&source),
+            Some(Orientation::NoTransforms),
+            "the fixture must carry a non-default orientation"
+        );
+        for format in EXPORT_FORMATS {
+            let options = ExportOptions {
+                format,
+                exif: Some(source.clone()),
+                ..ExportOptions::default()
+            };
+            let bytes = encode_rgba(&sample(), options).expect("format should encode");
+            let mut decoder = image::ImageReader::with_format(Cursor::new(&bytes), format)
+                .into_decoder()
+                .expect("bytes should decode");
+            let embedded = decoder
+                .exif_metadata()
+                .expect("metadata should be readable")
+                .expect("EXIF should be embedded");
+            assert!(
+                embedded.starts_with(b"II*\0"),
+                "{format:?}: the payload must stay raw TIFF"
+            );
+            assert!(
+                embedded.ends_with(b"Test\0"),
+                "{format:?}: the other tags must survive"
+            );
+            assert_eq!(
+                Orientation::from_exif_chunk(&embedded),
+                Some(Orientation::NoTransforms),
+                "{format:?}: exported pixels are already upright"
+            );
+        }
+    }
+
+    #[test]
+    fn exif_prefix_is_stripped_and_invalid_payloads_are_ignored() {
+        use image::ImageDecoder as _;
+
+        // Some decoders hand out the JPEG APP1 payload with the prefix still
+        // on; the encoder adds it itself, so it must not be doubled.
+        let raw = exif_with_orientation(1);
+        let mut prefixed = b"Exif\0\0".to_vec();
+        prefixed.extend_from_slice(&raw);
+        for format in EXPORT_FORMATS {
+            let options = ExportOptions {
+                format,
+                exif: Some(prefixed.clone()),
+                ..ExportOptions::default()
+            };
+            let bytes = encode_rgba(&sample(), options).expect("format should encode");
+            let mut decoder = image::ImageReader::with_format(Cursor::new(&bytes), format)
+                .into_decoder()
+                .expect("bytes should decode");
+            let embedded = decoder
+                .exif_metadata()
+                .expect("metadata should be readable")
+                .expect("EXIF should be embedded");
+            assert_eq!(
+                embedded.len(),
+                raw.len(),
+                "{format:?}: the prefix must be stripped, not embedded"
+            );
+            assert!(embedded.starts_with(b"II*\0"), "{format:?}");
+        }
+
+        // Bytes that are not TIFF are dropped instead of being written as a
+        // malformed metadata block.
+        for format in EXPORT_FORMATS {
+            let options = ExportOptions {
+                format,
+                exif: Some(b"not exif".to_vec()),
+                ..ExportOptions::default()
+            };
+            let bytes = encode_rgba(&sample(), options).expect("invalid EXIF must not fail");
+            let mut decoder = image::ImageReader::with_format(Cursor::new(&bytes), format)
+                .into_decoder()
+                .expect("bytes should decode");
+            assert!(
+                decoder
+                    .exif_metadata()
+                    .expect("metadata should be readable")
+                    .is_none(),
+                "{format:?}: a non-TIFF payload must not be embedded"
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_jpeg_exif_is_dropped_instead_of_truncating_the_segment() {
+        use image::ImageDecoder as _;
+
+        // APP1 can carry at most 65,527 payload bytes; the JPEG encoder casts
+        // the segment length to u16, so a larger payload must be skipped.
+        let mut oversized = exif_with_orientation(1);
+        oversized.resize(70_000, 0);
+        let options = ExportOptions {
+            format: ImageFormat::Jpeg,
+            exif: Some(oversized),
+            ..ExportOptions::default()
+        };
+        let bytes = encode_rgba(&sample(), options).expect("the JPEG should still encode");
+        let mut decoder = image::ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Jpeg)
+            .into_decoder()
+            .expect("bytes should decode");
+        assert!(
+            decoder
+                .exif_metadata()
+                .expect("metadata should be readable")
+                .is_none(),
+            "an oversized payload must be dropped"
+        );
+        let decoded = image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg)
+            .expect("the JPEG stream must stay valid");
+        assert_eq!((decoded.width(), decoded.height()), (3, 2));
+    }
+
+    #[test]
+    fn exported_exif_detaches_the_thumbnail_and_updates_pixel_dimensions() {
+        use image::ImageDecoder as _;
+        use image::metadata::Orientation;
+
+        let source = exif_with_thumbnail_and_dimensions(8, 6);
+        for format in EXPORT_FORMATS {
+            let options = ExportOptions {
+                format,
+                exif: Some(source.clone()),
+                ..ExportOptions::default()
+            };
+            let bytes = encode_rgba(&sample(), options).expect("format should encode");
+            let mut decoder = image::ImageReader::with_format(Cursor::new(&bytes), format)
+                .into_decoder()
+                .expect("bytes should decode");
+            let embedded = decoder
+                .exif_metadata()
+                .expect("metadata should be readable")
+                .expect("EXIF should be embedded");
+            // IFD0's next-IFD pointer (after three entries at offset 8) is
+            // cleared: the IFD1 thumbnail of the unedited source is detached.
+            assert_eq!(
+                u32::from_le_bytes(embedded[46..50].try_into().expect("next-IFD pointer")),
+                0,
+                "{format:?}: the IFD1 thumbnail must be detached"
+            );
+            assert_eq!(
+                embedded.len(),
+                source.len(),
+                "{format:?}: the rewrite must stay in place"
+            );
+            // The Exif IFD dimensions follow the exported pixels (3x2).
+            assert_eq!(
+                u32::from_le_bytes(embedded[66..70].try_into().expect("PixelXDimension")),
+                3,
+                "{format:?}: PixelXDimension must match the export"
+            );
+            assert_eq!(
+                u32::from_le_bytes(embedded[78..82].try_into().expect("PixelYDimension")),
+                2,
+                "{format:?}: PixelYDimension must match the export"
+            );
+            assert!(
+                embedded.windows(5).any(|window| window == b"Test\0"),
+                "{format:?}: the other tags must survive"
+            );
+            assert_eq!(
+                Orientation::from_exif_chunk(&embedded),
+                Some(Orientation::NoTransforms),
+                "{format:?}: orientation must still be reset"
+            );
         }
     }
 

@@ -48,9 +48,6 @@ jobs:
             mesa-vulkan-drivers \
             pkg-config
 
-      - name: Build bench example
-        run: cargo build --locked --release --example bench
-
       - name: Smoke benchmark
         run: |
           set -o pipefail
@@ -63,8 +60,11 @@ jobs:
           cargo test --locked --release -p picviewer-core --lib bench_ -- --ignored --nocapture --test-threads=1 | tee bench-results/probes.txt
 
       - name: Upload results
+        # Keep partial output for trend debugging even if a probe fails.
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: bench-results-${{ github.run_id }}
           path: bench-results/
+          if-no-files-found: ignore
           retention-days: 90

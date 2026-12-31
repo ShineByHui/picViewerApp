@@ -25,16 +25,15 @@ pub fn image_summary(kind: ImageErrorKind) -> SharedString {
     }
 }
 
-/// Guidance for a failed read from a network folder: the share may be offline
-/// or asleep, which the generic "moved or deleted" summary would misreport.
-const NETWORK_HINT: &str =
-    "This file is on a network folder. Check that the network share is reachable, then try again.";
-
 /// One-line explanation for an image load failure. Network I/O failures get
-/// share-specific guidance instead of the generic I/O summary.
+/// share-specific guidance instead of the generic "moved or deleted" summary:
+/// the share may be offline or asleep. The literal stays inline so the i18n
+/// source scanner sees it.
 pub fn image_summary_for(error: &ImageError, on_network: bool) -> SharedString {
     if on_network && error.kind() == ImageErrorKind::Io {
-        t(NETWORK_HINT)
+        t(
+            "This file is on a network folder. Check that the network share is reachable, then try again.",
+        )
     } else {
         image_summary(error.kind())
     }
@@ -93,7 +92,10 @@ mod tests {
     #[test]
     fn network_io_failures_get_share_specific_guidance() {
         let io = ImageError::new(ImageErrorKind::Io, "network path not found");
-        assert_eq!(image_summary_for(&io, true), t(NETWORK_HINT));
+        let network_hint = t(
+            "This file is on a network folder. Check that the network share is reachable, then try again.",
+        );
+        assert_eq!(image_summary_for(&io, true), network_hint);
         assert_eq!(
             image_summary_for(&io, false),
             image_summary(ImageErrorKind::Io)

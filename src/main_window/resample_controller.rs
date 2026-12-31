@@ -2,6 +2,7 @@ use super::{MainWindow, ResampleKey, SlideshowController, TextureSlot, release_i
 use crate::app_state;
 use crate::frame_bridge::{GpuFrame, gpu, gpu_all};
 use crate::image_document::ImageDocument;
+use crate::resample::{animation_lookahead, animation_target_within_budget};
 use gpui_kit::{Context, Priority, RenderImage, Task};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -19,8 +20,6 @@ static FULL_RES_STILL_PAINTS: AtomicU64 = AtomicU64::new(0);
 pub(super) fn full_res_still_paints() -> u64 {
     FULL_RES_STILL_PAINTS.load(Ordering::Relaxed)
 }
-
-use crate::resample::{animation_lookahead, animation_target_within_budget};
 
 /// Keep a few resampled frames around (current + lookahead) without pinning
 /// hundreds of megabytes: at the 4MP budget each frame is ~16 MiB. The cache
@@ -60,6 +59,12 @@ pub(super) struct ResampleController {
     /// Background resample tasks spawned (render side-effect guard).
     #[cfg(debug_assertions)]
     pub(super) tasks_spawned: u64,
+    /// Debounce timers scheduled from the render path (render side-effect
+    /// guard). Counted separately from `tasks_spawned` so a steady repaint
+    /// that spuriously calls `schedule_resample` is still caught even when
+    /// the timer later early-returns without spawning a background task.
+    #[cfg(debug_assertions)]
+    pub(super) debounces_scheduled: u64,
 }
 
 impl ResampleController {
@@ -90,7 +95,7 @@ impl ResampleController {
         }
         #[cfg(debug_assertions)]
         {
-            self.tasks_spawned += 1;
+            self.debounces_scheduled += 1;
         }
         self.debounce = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()

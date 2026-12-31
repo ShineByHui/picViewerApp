@@ -86,7 +86,7 @@ impl MainWindow {
 }
 
 /// Encode and write one animation frame without blocking the UI thread.
-fn save_frame_to(
+pub(super) fn save_frame_to(
     document: ImageDocument,
     frame: usize,
     path: PathBuf,
@@ -94,6 +94,7 @@ fn save_frame_to(
     cx: &mut gpui_kit::App,
 ) {
     let task = cx.background_executor().spawn(async move {
+        let exif = document.meta.exif.clone();
         let document = document
             .full_resolution(orientation)
             .map_err(|error| error.to_string())?;
@@ -108,6 +109,7 @@ fn save_frame_to(
             crate::exporter::ExportOptions {
                 format: image::ImageFormat::Png,
                 icc: crate::image_document::working_space_icc(),
+                exif,
                 ..Default::default()
             },
         )
