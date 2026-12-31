@@ -8,3 +8,9 @@
 # IDE local settings
 .idea/
 *.iml
+
+# Local agent tooling and working notes (machine-specific)
+/.trail/
+/.claude/
+/opencode.json
+/*.miora
