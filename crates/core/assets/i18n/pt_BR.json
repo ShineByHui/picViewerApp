@@ -437,6 +437,7 @@
 "Trash": "Lixeira",
 "UI modelled on qView, source under GPLv3": "Interface inspirada no qView, código-fonte sob GPLv3",
 "Unable to open image": "Não foi possível abrir a imagem",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "Este arquivo está em uma pasta de rede. Verifique se o compartilhamento de rede está acessível e tente novamente.",
 "Unsupported image format.": "Formato de imagem não compatível.",
 "White Balance:": "Balanço de branco:",
 "Yes": "Sim",

@@ -430,6 +430,7 @@
 "Trash": "Cestino",
 "UI modelled on qView, source under GPLv3": "Interfaccia ispirata a qView, codice sorgente con GPLv3",
 "Unable to open image": "Impossibile aprire l'immagine",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "Questo file si trova in una cartella di rete. Verifica che la condivisione di rete sia raggiungibile, quindi riprova.",
 "Unsupported image format.": "Formato immagine non supportato.",
 "Use arrow keys to switch files": "Usa i tasti freccia per cambiare file",
 "Use system file dialog": "Usa la finestra di dialogo di sistema",

@@ -437,6 +437,7 @@
 "Trash": "ゴミ箱",
 "UI modelled on qView, source under GPLv3": "UI は qView をモデルにしており、ソースコードは GPLv3 の下にあります",
 "Unable to open image": "画像を開けません",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "このファイルはネットワーク フォルダーにあります。ネットワーク共有に接続できるか確認してから、もう一度お試しください。",
 "Unsupported image format.": "対応していない画像形式です。",
 "White Balance:": "ホワイトバランス:",
 "Yes": "はい",

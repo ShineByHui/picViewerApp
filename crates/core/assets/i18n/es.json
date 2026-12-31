@@ -436,6 +436,7 @@
 "Trash": "Papelera",
 "UI modelled on qView, source under GPLv3": "Interfaz inspirada en qView, código fuente bajo GPLv3",
 "Unable to open image": "No se puede abrir la imagen",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "Este archivo está en una carpeta de red. Comprueba que el recurso compartido de red esté disponible e inténtalo de nuevo.",
 "Unsupported image format.": "Formato de imagen no compatible.",
 "White Balance:": "Balance de blancos:",
 "Yes": "Sí",

@@ -429,6 +429,7 @@
 "Trash": "휴지통",
 "UI modelled on qView, source under GPLv3": "UI는 qView를 모델로 했으며 소스는 GPLv3로 제공됩니다",
 "Unable to open image": "이미지를 열 수 없음",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "이 파일은 네트워크 폴더에 있습니다. 네트워크 공유에 연결할 수 있는지 확인한 후 다시 시도하세요.",
 "Unsupported image format.": "지원되지 않는 이미지 형식입니다.",
 "Use arrow keys to switch files": "화살표 키로 파일을 전환합니다",
 "Use system file dialog": "시스템 파일 대화상자 사용",

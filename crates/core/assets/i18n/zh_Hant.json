@@ -353,6 +353,7 @@
 "Could not open save dialog: {}": "無法開啟儲存對話框：{}",
 "Could not save frame: {}": "無法儲存影格：{}",
 "Unable to open image": "無法開啟圖片",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "此檔案位於網路資料夾中。請檢查網路共用是否可連線，然後重試。",
 "Reload": "重新載入",
 "Loading…": "載入中…",
 "Buffering…": "緩衝中…",

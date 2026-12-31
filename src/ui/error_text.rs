@@ -25,6 +25,21 @@ pub fn image_summary(kind: ImageErrorKind) -> SharedString {
     }
 }
 
+/// Guidance for a failed read from a network folder: the share may be offline
+/// or asleep, which the generic "moved or deleted" summary would misreport.
+const NETWORK_HINT: &str =
+    "This file is on a network folder. Check that the network share is reachable, then try again.";
+
+/// One-line explanation for an image load failure. Network I/O failures get
+/// share-specific guidance instead of the generic I/O summary.
+pub fn image_summary_for(error: &ImageError, on_network: bool) -> SharedString {
+    if on_network && error.kind() == ImageErrorKind::Io {
+        t(NETWORK_HINT)
+    } else {
+        image_summary(error.kind())
+    }
+}
+
 /// Localized summary plus the decoder's technical message.
 pub fn image_message(error: &ImageError) -> String {
     format!("{}\n\n{}", image_summary(error.kind()), error.message())
@@ -73,6 +88,22 @@ mod tests {
 
         let unsupported = ImageError::new(ImageErrorKind::Unsupported, "nope");
         assert_eq!(image_error_code(&unsupported), "(Error 3)");
+    }
+
+    #[test]
+    fn network_io_failures_get_share_specific_guidance() {
+        let io = ImageError::new(ImageErrorKind::Io, "network path not found");
+        assert_eq!(image_summary_for(&io, true), t(NETWORK_HINT));
+        assert_eq!(
+            image_summary_for(&io, false),
+            image_summary(ImageErrorKind::Io)
+        );
+        // A decode failure is not a network fault, even on a share.
+        let decode = ImageError::new(ImageErrorKind::Decode, "bad data");
+        assert_eq!(
+            image_summary_for(&decode, true),
+            image_summary(ImageErrorKind::Decode)
+        );
     }
 
     #[test]

@@ -437,6 +437,7 @@
 "Trash": "Корзина",
 "UI modelled on qView, source under GPLv3": "Интерфейс по образцу qView, исходный код под GPLv3",
 "Unable to open image": "Не удалось открыть изображение",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "Этот файл находится в сетевой папке. Проверьте доступность сетевой папки и повторите попытку.",
 "Unsupported image format.": "Неподдерживаемый формат изображения.",
 "White Balance:": "Баланс белого:",
 "Yes": "Да",

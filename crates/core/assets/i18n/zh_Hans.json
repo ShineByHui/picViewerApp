@@ -391,6 +391,7 @@
 "Services": "服务",
 "Show All": "全部显示",
 "Unable to open image": "无法打开图像",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "此文件位于网络文件夹中。请检查网络共享是否可达，然后重试。",
 "Open Images": "打开图像",
 "Choose an application": "选择应用",
 "bytes": "字节",

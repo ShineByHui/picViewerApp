@@ -436,6 +436,7 @@
 "Trash": "Corbeille",
 "UI modelled on qView, source under GPLv3": "Interface inspirée de qView, code source sous GPLv3",
 "Unable to open image": "Impossible d'ouvrir l'image",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "Ce fichier se trouve dans un dossier réseau. Vérifiez que le partage réseau est accessible, puis réessayez.",
 "Unsupported image format.": "Format d'image non pris en charge.",
 "White Balance:": "Balance des blancs :",
 "Yes": "Oui",

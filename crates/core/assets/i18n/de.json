@@ -437,6 +437,7 @@
 "Trash": "Papierkorb",
 "UI modelled on qView, source under GPLv3": "Oberfläche nach dem Vorbild von qView, Quellcode unter GPLv3",
 "Unable to open image": "Bild kann nicht geöffnet werden",
+"This file is on a network folder. Check that the network share is reachable, then try again.": "Diese Datei befindet sich in einem Netzwerkordner. Prüfen Sie, ob die Netzwerkfreigabe erreichbar ist, und versuchen Sie es dann erneut.",
 "Unsupported image format.": "Nicht unterstütztes Bildformat.",
 "White Balance:": "Weißabgleich:",
 "Yes": "Ja",

@@ -192,6 +192,10 @@ impl MainWindow {
         } else if let Some(error) = &self.session.image_error {
             let error_kind = error.kind();
             let can_reload = self.session.file_path().is_some();
+            let on_network = self
+                .session
+                .file_path()
+                .is_some_and(|path| crate::platform::current().is_network_path(path));
             let mut error_view = div()
                 .size_full()
                 .flex()
@@ -216,7 +220,7 @@ impl MainWindow {
                         .max_w(px(460.))
                         .text_size(px(11.5))
                         .text_color(rgb(0x8A8A8F))
-                        .child(crate::ui::error_text::image_summary(error_kind)),
+                        .child(crate::ui::error_text::image_summary_for(error, on_network)),
                 )
                 .child(
                     div()
