@@ -164,6 +164,8 @@ impl MainWindow {
         if width <= 0.0 || height <= 0.0 {
             return;
         }
+        // The incoming framing replaces any local transition or glide.
+        self.viewport.cancel_motion();
         if signature.auto_fit {
             // Each window fits its own viewport; `sync_window_state` recomputes
             // the scale from this window's size.

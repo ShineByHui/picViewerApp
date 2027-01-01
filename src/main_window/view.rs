@@ -143,9 +143,19 @@ impl MainWindow {
         if let (Some(document), Some(render)) = (&self.session.document, render) {
             let image_width = document.meta.width as f32;
             let image_height = document.meta.height as f32;
-            let (display_width, display_height) =
-                self.viewport.view.display_size(image_width, image_height);
-            let (origin_x, origin_y) = self.viewport.view.origin(
+            // Draw the sampled view, not the committed target: a running zoom
+            // transition only changes what is painted, not the state every
+            // other subsystem reads. Clamp the sample so an interpolated pan
+            // never exposes background past an image edge.
+            let mut displayed = self.viewport.effective_view();
+            displayed.clamp_pan(
+                viewport_size.width.as_f32(),
+                viewport_size.height.as_f32(),
+                image_width,
+                image_height,
+            );
+            let (display_width, display_height) = displayed.display_size(image_width, image_height);
+            let (origin_x, origin_y) = displayed.origin(
                 viewport_size.width.as_f32(),
                 viewport_size.height.as_f32(),
                 display_width,

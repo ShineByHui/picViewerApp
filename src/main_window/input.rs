@@ -24,6 +24,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self_focus(window, self, cx);
+        self.interrupt_view_motion(cx);
         if event.click_count == 2 {
             self.viewport.drag = None;
             self.toggle_full_screen(window, cx);
@@ -39,6 +40,7 @@ impl MainWindow {
             return;
         }
         if self.session.document.is_some() {
+            self.viewport.begin_pan_sample();
             self.viewport.drag = Some(DragState {
                 last: event.position,
             });
@@ -52,6 +54,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.interrupt_view_motion(cx);
         self.reset_zoom(window, cx);
     }
 
@@ -82,6 +85,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self_focus(window, self, cx);
+        self.interrupt_view_motion(cx);
         self.viewport.drag = None;
         self.open_context_menu_at(event.position, cx);
     }
@@ -130,19 +134,24 @@ impl MainWindow {
             image_width,
             image_height,
         );
+        self.viewport.record_pan_sample(dx, dy);
         cx.notify();
     }
 
     /// Release ends both the pan and the navigator drag (also when the pointer
-    /// leaves the window).
+    /// leaves the window). A panned image keeps coasting at the release speed.
     pub(super) fn on_viewer_drag_end(
         &mut self,
         _event: &MouseUpEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        self.viewport.drag = None;
+        let panning = self.viewport.drag.take().is_some();
         self.navigator.drag = None;
+        if panning {
+            let (vx, vy) = self.viewport.take_pan_velocity();
+            self.start_pan_inertia(vx, vy, cx);
+        }
     }
 
     /// Wheel/trackpad: pan or zoom according to the settings, never both.
@@ -164,6 +173,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.interrupt_view_motion(cx);
         let factor = (1.0 + event.delta).max(0.05);
         let input = InputSettings::from_settings(app_state::state(cx).settings());
         let anchor = input.cursor_zoom.then(|| {

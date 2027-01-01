@@ -557,6 +557,7 @@ impl MainWindow {
         };
         let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         let ratio = window.scale_factor();
+        self.viewport.cancel_motion();
         self.viewport.view.zoom_to(
             fit * factor,
             None,
@@ -635,6 +636,7 @@ impl MainWindow {
         if self.session.document.is_none() || self.context_menu.is_some() {
             return;
         }
+        self.interrupt_view_motion(cx);
         let input = InputSettings::from_settings(app_state::state(cx).settings());
         // qView: Zoom mode always zooms; Scroll mode always pans; Auto pans
         // for touchpads (pixel deltas) and zooms for mouse wheels. Ctrl/⌘

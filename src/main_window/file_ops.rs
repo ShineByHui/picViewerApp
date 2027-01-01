@@ -5,7 +5,6 @@ use super::{DeletedFile, FileInfo, MainWindow};
 use crate::app_state;
 use crate::errors::FileOpErrorKind;
 use crate::image_document::ImageMeta;
-use crate::viewport::ViewState;
 use gpui_kit::{Context, Priority};
 use std::path::PathBuf;
 
@@ -148,7 +147,7 @@ impl MainWindow {
         self.session.image_width = 0;
         self.session.image_height = 0;
         self.session.image_size_bytes = 0;
-        self.viewport.view = ViewState::default();
+        self.viewport.reset_view();
         self.session.finish_load();
         self.session.reset_proxy();
         self.publish_menu_state(cx);

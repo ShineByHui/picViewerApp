@@ -392,6 +392,7 @@ impl MainWindow {
         // Keep the press away from the viewer's pan and double-click fullscreen.
         cx.stop_propagation();
         self.viewport.drag = None;
+        self.interrupt_view_motion(cx);
         let Some(bounds) = *self.navigator.bounds.borrow() else {
             return;
         };
@@ -419,7 +420,8 @@ impl MainWindow {
             && rel_y >= rect_y * thumb_scale
             && rel_y <= (rect_y + rect_h) * thumb_scale;
         if !inside {
-            self.viewport.view.center_on(
+            let mut target = self.viewport.view;
+            target.center_on(
                 rel_x / thumb_scale,
                 rel_y / thumb_scale,
                 viewport.width.as_f32(),
@@ -427,6 +429,7 @@ impl MainWindow {
                 image_width,
                 image_height,
             );
+            self.animate_view_pan_to(target, cx);
         }
         self.navigator.drag = Some(DragState {
             last: event.position,
@@ -449,6 +452,8 @@ impl MainWindow {
             self.navigator.drag = None;
             return true;
         }
+        // A drag replaces a click-to-jump transition with direct positioning.
+        self.viewport.cancel_motion();
         let dx = event.position.x.as_f32() - drag.last.x.as_f32();
         let dy = event.position.y.as_f32() - drag.last.y.as_f32();
         self.navigator.drag = Some(DragState {
@@ -498,8 +503,8 @@ impl MainWindow {
         let document = self.session.document.as_ref()?;
         let image_width = document.meta.width as f32;
         let image_height = document.meta.height as f32;
-        let (display_width, display_height) =
-            self.viewport.view.display_size(image_width, image_height);
+        let view = self.viewport.effective_view();
+        let (display_width, display_height) = view.display_size(image_width, image_height);
         if display_width <= viewport_size.width.as_f32() + 0.5
             && display_height <= viewport_size.height.as_f32() + 0.5
         {
@@ -525,7 +530,7 @@ impl MainWindow {
         }
         let (thumb_width, thumb_height) = logical_size(document.meta.width, document.meta.height);
         let thumb_scale = thumb_width / image_width.max(1.0);
-        let (rect_x, rect_y, rect_w, rect_h) = self.viewport.view.visible_rect(
+        let (rect_x, rect_y, rect_w, rect_h) = view.visible_rect(
             viewport_size.width.as_f32(),
             viewport_size.height.as_f32(),
             image_width,

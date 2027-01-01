@@ -5,7 +5,6 @@ use crate::app_state;
 use crate::errors::{ImageError, ImageErrorKind};
 use crate::frame_bridge::{GpuFrame, gpu};
 use crate::image_document::{DocumentOrigin, ImageDocument, ImageOrientation, MemorySource};
-use crate::viewport::ViewState;
 use gpui_kit::{Context, Priority, RenderImage, Window};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -89,7 +88,7 @@ impl MainWindow {
             self.session.image_width = 0;
             self.session.image_height = 0;
             self.session.image_size_bytes = 0;
-            self.viewport.view = ViewState::default();
+            self.viewport.reset_view();
         }
         self.session.image_error = None;
         self.stop_animation(cx);
@@ -301,7 +300,7 @@ impl MainWindow {
             self.session.image_width = 0;
             self.session.image_height = 0;
             self.session.image_size_bytes = 0;
-            self.viewport.view = ViewState::default();
+            self.viewport.reset_view();
         }
         self.session.image_error = None;
         self.stop_animation(cx);
@@ -764,7 +763,7 @@ impl MainWindow {
             // atlas, which is what caused RSS to climb on integrated GPUs.
             self.resample.awaiting_first = true;
         }
-        self.viewport.view = ViewState::default();
+        self.viewport.reset_view();
         self.chrome.pending_window_resize = self.should_resize_window(cx);
         self.chrome.first_image_loaded = true;
         self.session.finish_load();

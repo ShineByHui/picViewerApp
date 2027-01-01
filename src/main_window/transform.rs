@@ -8,7 +8,6 @@
 use super::{LoadPhase, MainWindow};
 use crate::errors::ImageError;
 use crate::image_document::{ImageDocument, ImageOrientation, ImageTransform};
-use crate::viewport::ViewState;
 use gpui_kit::{Context, Priority};
 use std::time::Instant;
 
@@ -137,7 +136,7 @@ impl MainWindow {
         if rotation_changed {
             self.schedule_preload(cx);
         }
-        self.viewport.view = ViewState::default();
+        self.viewport.reset_view();
         self.publish_menu_state(cx);
         self.refresh_file_info(cx);
         cx.notify();

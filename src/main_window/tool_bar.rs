@@ -381,7 +381,7 @@ impl MainWindow {
         }
         if let Some(percent) = self.zoom_edit.parse() {
             let target = viewport::scale_for_percent(percent as f32, window.scale_factor());
-            self.zoom_to_scale(target, None, window, cx);
+            self.animate_zoom_to_scale(target, window, cx);
         }
         let actual = self
             .viewport
@@ -400,7 +400,7 @@ impl MainWindow {
             (current + direction as f32 * step).max(1.0),
             window.scale_factor(),
         );
-        self.zoom_to_scale(target, None, window, cx);
+        self.animate_zoom_to_scale(target, window, cx);
         let actual = self
             .viewport
             .view

@@ -183,6 +183,105 @@ impl ViewState {
     }
 }
 
+/// Ease-out cubic for view transitions: fast start, gentle settle.
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Blend between two view states for an ongoing transition.
+///
+/// Scale is interpolated geometrically (a constant visual rate for a constant
+/// progress rate) and pan linearly, so an anchored zoom stays anchored. `t` is
+/// clamped to `0..=1`; the endpoints return the inputs unchanged.
+pub fn interpolate_view(from: &ViewState, to: &ViewState, t: f32) -> ViewState {
+    if t <= 0.0 {
+        return *from;
+    }
+    if t >= 1.0 {
+        return *to;
+    }
+    let scale = if from.scale > 0.0 && to.scale > 0.0 {
+        from.scale * (to.scale / from.scale).powf(t)
+    } else {
+        from.scale + (to.scale - from.scale) * t
+    };
+    ViewState {
+        scale,
+        pan_x: from.pan_x + (to.pan_x - from.pan_x) * t,
+        pan_y: from.pan_y + (to.pan_y - from.pan_y) * t,
+        // An intermediate frame is a fixed framing, not window-following fit:
+        // settling mid-transition must not make `update_fit` snap to a full
+        // fit. Endpoints (handled above) still return the inputs verbatim.
+        auto_fit: false,
+    }
+}
+
+/// Coasting state after releasing a pan drag.
+///
+/// Velocity decays exponentially with time constant [`PanInertia::TIME_CONSTANT`];
+/// the image glides about `speed * TIME_CONSTANT` logical pixels in total.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanInertia {
+    vx: f32,
+    vy: f32,
+}
+
+impl PanInertia {
+    /// Time constant of the exponential decay, in seconds.
+    pub const TIME_CONSTANT: f32 = 0.10;
+    /// Releases slower than this do not glide at all (logical px/s).
+    pub const MIN_SPEED: f32 = 80.0;
+    /// The glide ends once the speed drops below this (logical px/s).
+    pub const STOP_SPEED: f32 = 25.0;
+    /// Upper bound for a flick's release speed (logical px/s).
+    pub const MAX_SPEED: f32 = 6000.0;
+
+    /// Start coasting at the release velocity, or `None` when it is too slow
+    /// (or not finite) to be worth animating.
+    pub fn new(vx: f32, vy: f32) -> Option<Self> {
+        let speed = (vx * vx + vy * vy).sqrt();
+        if !speed.is_finite() || speed < Self::MIN_SPEED {
+            return None;
+        }
+        let scale = (Self::MAX_SPEED / speed).min(1.0);
+        Some(Self {
+            vx: vx * scale,
+            vy: vy * scale,
+        })
+    }
+
+    pub fn velocity(&self) -> (f32, f32) {
+        (self.vx, self.vy)
+    }
+
+    /// Advance `dt` seconds and return the pan offset for that interval.
+    pub fn step(&mut self, dt: f32) -> (f32, f32) {
+        let dt = dt.max(0.0);
+        let decay = (-dt / Self::TIME_CONSTANT).exp();
+        let travel = Self::TIME_CONSTANT * (1.0 - decay);
+        let offset = (self.vx * travel, self.vy * travel);
+        self.vx *= decay;
+        self.vy *= decay;
+        offset
+    }
+
+    /// Stop an axis whose motion was clamped by the image edge.
+    pub fn stop_axis(&mut self, x: bool, y: bool) {
+        if x {
+            self.vx = 0.0;
+        }
+        if y {
+            self.vy = 0.0;
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        let speed = (self.vx * self.vx + self.vy * self.vy).sqrt();
+        speed.is_finite() && speed >= Self::STOP_SPEED
+    }
+}
+
 /// Scale that renders the image at `percent` of its original pixels; the
 /// inverse of [`ViewState::zoom_percent`].
 pub fn scale_for_percent(percent: f32, pixel_ratio: f32) -> f32 {
@@ -520,5 +619,93 @@ mod tests {
         let (width, height) = window_size_for_image(window_input((800.0, 600.0)));
         approx(width, 800.0);
         approx(height, 652.0);
+    }
+
+    #[test]
+    fn interpolate_view_keeps_endpoints_exact_and_blends_geometrically() {
+        let from = ViewState {
+            scale: 0.25,
+            pan_x: -10.0,
+            pan_y: 4.0,
+            auto_fit: false,
+        };
+        let to = ViewState {
+            scale: 1.0,
+            pan_x: 30.0,
+            pan_y: -4.0,
+            auto_fit: true,
+        };
+        assert_eq!(interpolate_view(&from, &to, 0.0), from);
+        assert_eq!(interpolate_view(&from, &to, 1.0), to);
+        assert_eq!(interpolate_view(&from, &to, -3.0), from);
+        assert_eq!(interpolate_view(&from, &to, 7.0), to);
+
+        let mid = interpolate_view(&from, &to, 0.5);
+        // Geometric midpoint of 0.25 and 1.0 is 0.5.
+        approx(mid.scale, 0.5);
+        approx(mid.pan_x, 10.0);
+        approx(mid.pan_y, 0.0);
+        // Mid-transition is a fixed framing, not window-following fit.
+        assert!(!mid.auto_fit);
+    }
+
+    #[test]
+    fn ease_out_cubic_runs_from_zero_to_one() {
+        approx(ease_out_cubic(0.0), 0.0);
+        approx(ease_out_cubic(1.0), 1.0);
+        approx(ease_out_cubic(-1.0), 0.0);
+        approx(ease_out_cubic(4.0), 1.0);
+        // Ease-out: past halfway of the time already covers most of the way.
+        assert!(ease_out_cubic(0.5) > 0.8);
+        assert!(ease_out_cubic(0.25) < ease_out_cubic(0.5));
+    }
+
+    #[test]
+    fn inertia_requires_a_minimum_release_speed() {
+        // 50,50 is ~70.7 px/s, just below MIN_SPEED (80).
+        assert!(PanInertia::new(50.0, 50.0).is_none());
+        assert!(PanInertia::new(0.0, 0.0).is_none());
+        assert!(PanInertia::new(f32::NAN, 0.0).is_none());
+        assert!(PanInertia::new(100.0, 0.0).is_some());
+    }
+
+    #[test]
+    fn inertia_clamps_extreme_flicks() {
+        let inertia = PanInertia::new(100_000.0, 0.0).unwrap();
+        let (vx, vy) = inertia.velocity();
+        approx(vx, PanInertia::MAX_SPEED);
+        approx(vy, 0.0);
+    }
+
+    #[test]
+    fn inertia_decays_and_stops() {
+        let mut inertia = PanInertia::new(800.0, 0.0).unwrap();
+        let (dx, dy) = inertia.step(0.016);
+        assert!(dx > 0.0);
+        approx(dy, 0.0);
+        let (vx, _) = inertia.velocity();
+        approx(vx, 800.0 * (-0.016f32 / PanInertia::TIME_CONSTANT).exp());
+
+        let mut total = dx;
+        let mut steps = 0;
+        while inertia.is_active() && steps < 1000 {
+            total += inertia.step(0.016).0;
+            steps += 1;
+        }
+        assert!(!inertia.is_active());
+        // Total glide approaches v0 * tau = 80 px, minus the stop-speed tail.
+        assert!(total > 76.0 && total <= 80.01, "total glide {total}");
+    }
+
+    #[test]
+    fn inertia_stops_an_axis_hit_by_the_image_edge() {
+        let mut inertia = PanInertia::new(1000.0, 500.0).unwrap();
+        inertia.stop_axis(true, false);
+        let (vx, vy) = inertia.velocity();
+        approx(vx, 0.0);
+        approx(vy, 500.0);
+        let (dx, dy) = inertia.step(0.016);
+        approx(dx, 0.0);
+        assert!(dy > 0.0);
     }
 }
