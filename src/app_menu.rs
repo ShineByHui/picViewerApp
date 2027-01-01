@@ -173,6 +173,11 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Compare", ToggleCompare)
             .checked(state.ui.commands.compare_active)
             .disabled(!(state.ui.commands.compare_available && !blocked)),
+        menu_action("Loupe", ToggleLoupe)
+            .checked(state.ui.commands.loupe_active)
+            .disabled(
+                !viewer || state.ui.commands.gallery_active || state.ui.commands.compare_active,
+            ),
     ];
     if macos {
         // AppKit appends the standard Enter/Exit Full Screen item to the View

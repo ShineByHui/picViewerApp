@@ -72,6 +72,8 @@ pub struct CommandState {
     pub compare_active: bool,
     /// The current folder has at least two images to compare.
     pub compare_available: bool,
+    /// The cursor-following magnifier is active.
+    pub loupe_active: bool,
     /// The crop window is the active surface; viewer commands cannot run.
     pub crop_active: bool,
     /// The crop window has reached its preview stage (Save Image As works).
@@ -101,6 +103,7 @@ impl CommandState {
             && self.gallery_active == other.gallery_active
             && self.compare_active == other.compare_active
             && self.compare_available == other.compare_available
+            && self.loupe_active == other.loupe_active
             && self.crop_active == other.crop_active
             && self.crop_review == other.crop_review
             && self.dialog_active == other.dialog_active
@@ -278,6 +281,7 @@ pub fn init(cx: &mut App) {
                 || main.handle_finder_key(&event.keystroke, window, cx)
                 || main.handle_menu_key(&event.keystroke, window, cx)
                 || main.handle_shortcut_sheet_key(&event.keystroke, cx)
+                || main.handle_loupe_key(&event.keystroke, cx)
                 || main.handle_gallery_key(&event.keystroke, cx)
                 || main.handle_compare_key(&event.keystroke, window, cx)
         });

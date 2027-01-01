@@ -53,6 +53,7 @@ gpui_kit::actions!(
         ToggleSidebar,
         ToggleGallery,
         ToggleCompare,
+        ToggleLoupe,
         Settings,
         About,
         Welcome,

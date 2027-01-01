@@ -230,12 +230,23 @@ impl MainWindow {
                 }
                 viewport = viewport.child(
                     image_box.child(
-                        img(render)
+                        img(render.clone())
                             .id("viewer-image")
                             .size_full()
                             .object_fit(ObjectFit::Fill),
                     ),
                 );
+                if !compare_active && !self.gallery.active {
+                    if let Some(loupe) = self.render_loupe(
+                        &render,
+                        viewport_size,
+                        (origin_x, origin_y),
+                        (display_width, display_height),
+                        &overlay,
+                    ) {
+                        viewport = viewport.child(loupe);
+                    }
+                }
             }
         } else if let Some(error) = &self.session.image_error {
             let error_kind = error.kind();

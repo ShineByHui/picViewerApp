@@ -99,6 +99,11 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.update_loupe_pointer(
+            window,
+            (event.position.x.as_f32(), event.position.y.as_f32()),
+            cx,
+        );
         if self.navigator_drag_move(event, window, cx) {
             return;
         }

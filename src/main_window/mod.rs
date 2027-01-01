@@ -38,6 +38,7 @@ mod folder_scan;
 mod gallery;
 mod input;
 mod inspector;
+mod loupe;
 mod menu_bar;
 mod navigation;
 mod navigator;
@@ -66,6 +67,7 @@ use empty_state::*;
 use find::*;
 use gallery::*;
 use inspector::*;
+use loupe::*;
 use navigator::*;
 use playback::*;
 use resample_controller::*;
@@ -413,6 +415,8 @@ pub struct MainWindow {
     find: Finder,
     /// Read-only shortcut reference overlay (?) state.
     shortcut_sheet: ShortcutSheet,
+    /// Cursor-following magnifier (View → Loupe / `l`).
+    loupe: LoupeState,
     resample: ResampleController,
     navigator: NavigatorController,
     empty_state: EmptyStateController,
@@ -501,6 +505,7 @@ impl MainWindow {
             zoom_edit: NumericEdit::new(cx),
             find: Finder::new(cx),
             shortcut_sheet: ShortcutSheet::default(),
+            loupe: LoupeState::default(),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
             empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),
@@ -747,6 +752,7 @@ impl MainWindow {
             gallery_active: self.gallery.active,
             compare_active: self.compare.active,
             compare_available: self.compare_available(),
+            loupe_active: self.loupe.active,
             crop_active: app_state::state(cx).ui.crop_active,
             crop_review: app_state::state(cx).ui.crop_review,
             dialog_active: !app_state::state(cx).ui.blocking_dialogs.is_empty(),
