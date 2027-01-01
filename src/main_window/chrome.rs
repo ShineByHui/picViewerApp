@@ -507,6 +507,7 @@ impl MainWindow {
         self.sync_navigator(&settings, window, cx);
         self.sync_empty_state(window, cx);
         self.sync_sidebar(&settings, window, cx);
+        self.sync_gallery(window, cx);
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {
             self.chrome.applied_dark_mode = Some(settings.force_dark_mode);
             crate::ui::window::set_dark_appearance(window, settings.force_dark_mode);

@@ -56,6 +56,7 @@ pub(super) enum MissingTile {
 #[derive(Clone, Copy)]
 pub(super) enum ThumbSurface {
     Sidebar,
+    Gallery,
     Guide,
 }
 
@@ -112,6 +113,7 @@ impl MainWindow {
     fn thumb_batch(&mut self, surface: ThumbSurface) -> &mut ThumbBatch {
         match surface {
             ThumbSurface::Sidebar => &mut self.sidebar.batch,
+            ThumbSurface::Gallery => &mut self.gallery.batch,
             ThumbSurface::Guide => &mut self.empty_state.batch,
         }
     }

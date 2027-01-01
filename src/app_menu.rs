@@ -167,6 +167,9 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.ui.commands.always_on_top),
         menu_action("Sync View", ToggleSyncView).checked(state.ui.sync_view),
         menu_action("Sidebar", ToggleSidebar).checked(state.settings().sidebar_enabled),
+        menu_action("Gallery", ToggleGallery)
+            .checked(state.ui.commands.gallery_active)
+            .disabled(!((has_file || has_folder) && !blocked)),
     ];
     if macos {
         // AppKit appends the standard Enter/Exit Full Screen item to the View

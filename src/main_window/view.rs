@@ -336,6 +336,11 @@ impl MainWindow {
         if let Some(tool_bar) = tool_bar {
             viewport = viewport.child(tool_bar);
         }
+        // Gallery mode is an opaque in-viewport overlay drawn above the image
+        // and every panel, so those keep their layout and cache state.
+        if let Some(gallery) = self.render_gallery(&settings, viewport_size, window, cx) {
+            viewport = viewport.child(gallery);
+        }
         if profile_panels {
             self.frame_timings.panels_pending += panel_time;
         }

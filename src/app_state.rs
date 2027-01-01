@@ -66,6 +66,8 @@ pub struct CommandState {
     pub fullscreen: bool,
     pub active_slideshow: bool,
     pub always_on_top: bool,
+    /// The main window is showing the gallery grid instead of the image.
+    pub gallery_active: bool,
     /// The crop window is the active surface; viewer commands cannot run.
     pub crop_active: bool,
     /// The crop window has reached its preview stage (Save Image As works).
@@ -92,6 +94,7 @@ impl CommandState {
             && self.fullscreen == other.fullscreen
             && self.active_slideshow == other.active_slideshow
             && self.always_on_top == other.always_on_top
+            && self.gallery_active == other.gallery_active
             && self.crop_active == other.crop_active
             && self.crop_review == other.crop_review
             && self.dialog_active == other.dialog_active
@@ -268,6 +271,7 @@ pub fn init(cx: &mut App) {
             main.handle_zoom_edit_key(&event.keystroke, window, cx)
                 || main.handle_finder_key(&event.keystroke, window, cx)
                 || main.handle_menu_key(&event.keystroke, window, cx)
+                || main.handle_gallery_key(&event.keystroke, cx)
         });
         if handled {
             cx.stop_propagation();

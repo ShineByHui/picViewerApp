@@ -34,6 +34,7 @@ mod export;
 mod file_ops;
 mod find;
 mod folder_scan;
+mod gallery;
 mod input;
 mod inspector;
 mod menu_bar;
@@ -60,6 +61,7 @@ use chrome::*;
 use document_service::*;
 use empty_state::*;
 use find::*;
+use gallery::*;
 use inspector::*;
 use navigator::*;
 use playback::*;
@@ -409,6 +411,7 @@ pub struct MainWindow {
     navigator: NavigatorController,
     empty_state: EmptyStateController,
     sidebar: SidebarController,
+    gallery: GalleryController,
     inspector: Inspector,
     playback: SlideshowController,
     auto_reload: AutoReloadState,
@@ -458,6 +461,7 @@ impl MainWindow {
         let thumbnails = app_state::state(cx).services.thumbnails.clone();
         let owner = cx.entity().entity_id().as_u64();
         let sidebar_owner = ThumbOwner::sidebar(owner);
+        let gallery_owner = ThumbOwner::gallery(owner);
         let guide_owner = ThumbOwner::guide(owner);
         #[cfg(debug_assertions)]
         spawn_frame_report(cx);
@@ -492,7 +496,8 @@ impl MainWindow {
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
             empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),
-            sidebar: SidebarController::new(thumbnails, sidebar_owner),
+            sidebar: SidebarController::new(thumbnails.clone(), sidebar_owner),
+            gallery: GalleryController::new(thumbnails, gallery_owner),
             inspector: Inspector::default(),
             playback: SlideshowController::default(),
             auto_reload,
@@ -721,6 +726,7 @@ impl MainWindow {
             fullscreen: self.commands.fullscreen,
             active_slideshow: self.playback.active,
             always_on_top: self.always_on_top,
+            gallery_active: self.gallery.active,
             crop_active: app_state::state(cx).ui.crop_active,
             crop_review: app_state::state(cx).ui.crop_review,
             dialog_active: !app_state::state(cx).ui.blocking_dialogs.is_empty(),

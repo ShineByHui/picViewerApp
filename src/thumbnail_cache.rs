@@ -64,6 +64,10 @@ impl ThumbOwner {
         Self { window, surface: 1 }
     }
 
+    pub(crate) fn gallery(window: u64) -> Self {
+        Self { window, surface: 2 }
+    }
+
     fn window(self) -> u64 {
         self.window
     }
