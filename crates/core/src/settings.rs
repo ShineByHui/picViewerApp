@@ -337,6 +337,30 @@ impl RecentFile {
     }
 }
 
+/// One entry of the File menu's recent-folders submenu: a folder from
+/// `folder_recents` together with the last file opened from it (the same
+/// pairing the guide page's strip shows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentFolder {
+    /// Menu label: the folder's name, or its full path when two folders
+    /// share a name.
+    pub name: String,
+    /// Folder path; used for the folder icon.
+    pub folder: String,
+    /// Last file opened in that folder; choosing the entry reopens it.
+    pub last_file: String,
+}
+
+/// Menu label for a folder: its last path component, or the full path for
+/// roots (drive roots, UNC shares, `/`) where there is none.
+fn folder_display_name(folder: &Path) -> String {
+    folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_else(|| folder.to_str().unwrap_or_default())
+        .to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WindowGeometry {
     pub x: f32,
@@ -542,6 +566,39 @@ impl Preferences {
             .retain(|recent| recent_folder(&recent.path) != recent_folder(&entry.path));
         self.folder_recents.insert(0, entry);
         self.folder_recents.truncate(RECENT_LIMIT);
+    }
+
+    /// Folders from the per-folder recents history, most recent first.
+    pub fn recent_folders(&self) -> Vec<RecentFolder> {
+        let folders: Vec<PathBuf> = self
+            .folder_recents
+            .iter()
+            .map(|recent| recent_folder(&recent.path))
+            .collect();
+        let names: Vec<String> = folders
+            .iter()
+            .map(|folder| folder_display_name(folder))
+            .collect();
+        folders
+            .iter()
+            .zip(&names)
+            .zip(&self.folder_recents)
+            .map(|((folder, base), recent)| {
+                // Same-named folders from different parents would read as
+                // duplicates in the menu; fall back to the full path for them.
+                let duplicated = names.iter().filter(|other| *other == base).count() > 1;
+                let name = if duplicated {
+                    folder.to_string_lossy().into_owned()
+                } else {
+                    base.clone()
+                };
+                RecentFolder {
+                    name,
+                    folder: folder.to_string_lossy().into_owned(),
+                    last_file: recent.path.clone(),
+                }
+            })
+            .collect()
     }
 
     /// Forget every trace of recently opened files.
@@ -1230,5 +1287,38 @@ mod tests {
         assert_eq!(remaining, [existing_path.as_str()]);
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn recent_folders_pair_each_folder_with_its_last_file() {
+        let mut prefs = Preferences::default();
+        prefs.add_recent("/a/1.png");
+        prefs.add_recent("/b/1.png");
+        prefs.add_recent("/a/2.png");
+
+        let folders = prefs.recent_folders();
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[0].name, "a");
+        assert_eq!(folders[0].folder, "/a");
+        assert_eq!(folders[0].last_file, "/a/2.png");
+        assert_eq!(folders[1].name, "b");
+        assert_eq!(folders[1].last_file, "/b/1.png");
+
+        prefs.clear_recents();
+        assert!(prefs.recent_folders().is_empty());
+    }
+
+    #[test]
+    fn recent_folders_use_the_full_path_when_names_collide() {
+        let mut prefs = Preferences::default();
+        prefs.add_recent("/x/photos/1.png");
+        prefs.add_recent("/y/photos/1.png");
+        prefs.add_recent("/z/unique/1.png");
+
+        let folders = prefs.recent_folders();
+        // Most recent first: /z/unique, then the two same-named folders.
+        assert_eq!(folders[0].name, "unique");
+        assert_eq!(folders[1].name, "/y/photos");
+        assert_eq!(folders[2].name, "/x/photos");
     }
 }

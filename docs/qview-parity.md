@@ -149,7 +149,9 @@
 
 - 原生多选 Open、拖拽打开（外部文件拖入窗口时显示强调色边框与淡色蒙层作为可放置提示）、
   复制/粘贴（路径 + 位图 + URL；粘贴的文本路径支持文件与目录，剪贴板有多张图片时只打开第一张并提示）、
-  Reload File、Show in Finder / Show File Info、Open Recent；当前文件及所在目录通过 `notify`
+  Reload File、Show in Finder / Show File Info、Open Recent（最近文件）与 Recent Folders
+  （最近文件夹：与首屏最近条同源，取 `folder_recents` 中每个文件夹的最后一张图，菜单按最近活动
+  列出文件夹名，重名文件夹显示完整路径，点击重开该文件夹的最后文件；无记录时显示禁用 Empty），当前文件及所在目录通过 `notify`
   系统原生事件监听（Windows ReadDirectoryChangesW / Linux inotify / macOS FSEvents），
   200ms 去抖后比对大小与 mtime，连续两次一致才重载/重扫，避开写入半成品；网络卷或监听
   创建失败回退 500ms 轮询，窗口隐藏期间暂停并在恢复可见时补检。软件内删除到回收站后从系统

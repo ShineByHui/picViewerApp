@@ -80,6 +80,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let macos = cfg!(target_os = "macos");
 
     let recents = recents_menu(state);
+    let recent_folders = recent_folders_menu(state);
 
     // qView's File menu fills Open With from the applications registered for
     // the current file; mirror that instead of only offering "Other...".
@@ -115,6 +116,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     ]);
     if state.prefs.options.save_recents {
         file_items.push(MenuItem::submenu(recents));
+        file_items.push(MenuItem::submenu(recent_folders));
     }
     file_items.extend([
         menu_action("Reload File", ReloadFile).disabled(!viewer_file),
@@ -373,4 +375,33 @@ fn recents_menu(state: &AppState) -> Menu {
     items.push(MenuItem::separator());
     items.push(menu_action("Clear Menu", ClearRecents));
     menu("Open Recent").items(items)
+}
+
+/// Folders from the per-folder history; each entry reopens the last file seen
+/// in that folder (the guide page's recent strip shows the same files).
+fn recent_folders_menu(state: &AppState) -> Menu {
+    let mut items = Vec::new();
+    if state.prefs.options.save_recents {
+        for (index, folder) in state.prefs.recent_folders().into_iter().enumerate() {
+            let item = match index {
+                0 => MenuItem::action(folder.name, RecentFolder1),
+                1 => MenuItem::action(folder.name, RecentFolder2),
+                2 => MenuItem::action(folder.name, RecentFolder3),
+                3 => MenuItem::action(folder.name, RecentFolder4),
+                4 => MenuItem::action(folder.name, RecentFolder5),
+                5 => MenuItem::action(folder.name, RecentFolder6),
+                6 => MenuItem::action(folder.name, RecentFolder7),
+                7 => MenuItem::action(folder.name, RecentFolder8),
+                8 => MenuItem::action(folder.name, RecentFolder9),
+                _ => MenuItem::action(folder.name, RecentFolder10),
+            };
+            items.push(item);
+        }
+    }
+    if items.is_empty() {
+        items.push(menu_action("Empty", Noop).disabled(true));
+    }
+    items.push(MenuItem::separator());
+    items.push(menu_action("Clear Menu", ClearRecents));
+    menu("Recent Folders").items(items)
 }

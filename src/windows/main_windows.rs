@@ -335,6 +335,25 @@ pub fn open_recent(cx: &mut App, index: usize) {
     let Some(path) = path else {
         return;
     };
+    open_recent_path(cx, path);
+}
+
+/// Open the last file of the `index`-th recent folder, with the same window
+/// targeting as [`open_recent`].
+pub fn open_recent_folder(cx: &mut App, index: usize) {
+    let path = cx
+        .global::<AppState>()
+        .prefs
+        .folder_recents
+        .get(index)
+        .map(|recent| PathBuf::from(&recent.path));
+    let Some(path) = path else {
+        return;
+    };
+    open_recent_path(cx, path);
+}
+
+fn open_recent_path(cx: &mut App, path: PathBuf) {
     reveal_main_window_if_needed(cx);
     if let Some(view) = aim_main_view(cx) {
         view.update(cx, |main, cx| main.open_path_from_dialog(path, cx));

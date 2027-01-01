@@ -7,11 +7,12 @@ use crate::actions::{
     NextFrame, Open, OpenContainingFolder, OpenCrashReports, OpenLogFolder, OpenUrl, OpenWith0,
     OpenWith1, OpenWith2, OpenWith3, OpenWith4, OpenWith5, OpenWith6, OpenWith7, OpenWithOther,
     OriginalSize, Paste, Pause, PreviousFile, Quit, RandomFile, Recent1, Recent2, Recent3, Recent4,
-    Recent5, Recent6, Recent7, Recent8, Recent9, Recent10, ReloadFile, Rename, ResetSpeed,
-    ResetZoom, RestoreFromTrash, RotateLeft, RotateRight, SaveFrameAs, SaveImageAs, Settings,
-    ShowFileInfo, ToggleAlwaysOnTop, ToggleCompare, ToggleCulling, ToggleFullScreen, ToggleGallery,
-    ToggleLoupe, ToggleQuickBar, ToggleSidebar, ToggleSlideshow, ToggleSyncView, Welcome, ZoomIn,
-    ZoomOut,
+    Recent5, Recent6, Recent7, Recent8, Recent9, Recent10, RecentFolder1, RecentFolder2,
+    RecentFolder3, RecentFolder4, RecentFolder5, RecentFolder6, RecentFolder7, RecentFolder8,
+    RecentFolder9, RecentFolder10, ReloadFile, Rename, ResetSpeed, ResetZoom, RestoreFromTrash,
+    RotateLeft, RotateRight, SaveFrameAs, SaveImageAs, Settings, ShowFileInfo, ToggleAlwaysOnTop,
+    ToggleCompare, ToggleCulling, ToggleFullScreen, ToggleGallery, ToggleLoupe, ToggleQuickBar,
+    ToggleSidebar, ToggleSlideshow, ToggleSyncView, Welcome, ZoomIn, ZoomOut,
 };
 use crate::app_state;
 use crate::frame_bridge::gpu;
@@ -443,6 +444,67 @@ impl MainWindow {
         entries
     }
 
+    /// "Recent Folders" contents: each folder from the per-folder history,
+    /// reopening the last file seen in it, or a disabled placeholder when
+    /// nothing has been opened yet.
+    pub(super) fn recent_folders_menu_entries(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let state = app_state::state(cx);
+        let platform = crate::platform::current();
+        let mut entries = Vec::new();
+        if state.prefs.options.save_recents {
+            for (index, folder) in state
+                .prefs
+                .recent_folders()
+                .into_iter()
+                .take(10)
+                .enumerate()
+            {
+                let action: Box<dyn gpui_kit::Action> = match index {
+                    0 => Box::new(RecentFolder1),
+                    1 => Box::new(RecentFolder2),
+                    2 => Box::new(RecentFolder3),
+                    3 => Box::new(RecentFolder4),
+                    4 => Box::new(RecentFolder5),
+                    5 => Box::new(RecentFolder6),
+                    6 => Box::new(RecentFolder7),
+                    7 => Box::new(RecentFolder8),
+                    8 => Box::new(RecentFolder9),
+                    _ => Box::new(RecentFolder10),
+                };
+                let icon = cached_icon_image(Path::new(&folder.folder), || {
+                    platform.file_icon_rgba(Path::new(&folder.folder))
+                });
+                entries.push(MenuEntry {
+                    label: folder.name.into(),
+                    icon: icon.is_none().then_some(icons::FOLDER_OPEN),
+                    icon_image: icon,
+                    shortcut: None,
+                    enabled: true,
+                    checked: false,
+                    separator: false,
+                    submenu: None,
+                    action: Some(action),
+                });
+            }
+        }
+        if entries.is_empty() {
+            entries.push(MenuEntry {
+                label: "Empty".into(),
+                icon: None,
+                icon_image: None,
+                shortcut: None,
+                enabled: false,
+                checked: false,
+                separator: false,
+                submenu: None,
+                action: None,
+            });
+        }
+        entries.push(MenuEntry::separator());
+        entries.push(MenuEntry::action("Clear Menu", ClearRecents).icon(icons::DELETE));
+        entries
+    }
+
     /// Applications registered for the current file, like qView's
     /// `buildOpenWithMenu`.
     pub(super) fn open_with_menu_entries(&self) -> Vec<MenuEntry> {
@@ -493,6 +555,10 @@ impl MainWindow {
             entries.push(
                 MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx))
                     .icon(icons::HISTORY),
+            );
+            entries.push(
+                MenuEntry::submenu("Recent Folders", self.recent_folders_menu_entries(cx))
+                    .icon(icons::FOLDER_OPEN),
             );
         }
         entries.extend([
@@ -781,6 +847,10 @@ impl MainWindow {
             entries.push(
                 MenuEntry::submenu("Open Recent", self.recent_menu_entries(cx))
                     .icon(icons::HISTORY),
+            );
+            entries.push(
+                MenuEntry::submenu("Recent Folders", self.recent_folders_menu_entries(cx))
+                    .icon(icons::FOLDER_OPEN),
             );
         }
         entries.extend([
