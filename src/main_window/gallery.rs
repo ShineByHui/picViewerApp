@@ -170,6 +170,9 @@ impl MainWindow {
         }
         self.stop_slideshow(cx);
         self.context_menu = None;
+        if self.compare.active {
+            self.close_compare(cx);
+        }
         self.gallery.open();
         self.publish_menu_state(cx);
         cx.notify();

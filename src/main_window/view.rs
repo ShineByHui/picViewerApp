@@ -65,11 +65,18 @@ impl MainWindow {
         let viewport_size = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
         // One geometry source for every floating overlay: the quick bar centres
         // inside what the side panels leave, and the navigator clears the bar.
-        let inspector_visible = self.inspector.open
+        // Compare mode gives the whole width to its two panes, so the side
+        // panels step aside instead of covering the outer image edges.
+        let compare_active = self.compare.active;
+        let sidebar_visible = self
+            .sidebar
+            .visible(settings.sidebar_enabled || compare_active);
+        let inspector_visible = !compare_active
+            && self.inspector.open
             && (self.session.file_path().is_some() || self.session.document.is_some());
         let quick_bar_visible = settings.quick_bar_enabled && self.commands.has_image;
         let overlay = OverlayInsets::for_window(
-            self.sidebar.visible(settings.sidebar_enabled),
+            sidebar_visible,
             if inspector_visible {
                 self.inspector.right_inset()
             } else {
@@ -161,55 +168,75 @@ impl MainWindow {
                 display_width,
                 display_height,
             );
-            let mut image_box = div()
-                // The id is what lets GPUI register the drag listener; without
-                // it `on_drag` would never fire.
-                .id("viewer-image-drag")
-                .absolute()
-                .left(px(origin_x))
-                .top(px(origin_y))
-                .w(px(display_width.max(1.0)))
-                .h(px(display_height.max(1.0)));
-            // Dragging out is only offered while the whole image fits: when it
-            // is zoomed in, dragging pans and must keep doing so.
-            if can_drag_out(
-                display_width,
-                display_height,
-                viewport_size.width.as_f32(),
-                viewport_size.height.as_f32(),
-            ) && self.session.file_path().is_some()
-            {
-                if !DRAG_ATTACHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    crate::log_debug!("drag source attached (first time this session)");
-                }
-                image_box = self.attach_image_drag(image_box);
-                // The drag preview is invisible, so without this a drag inside
-                // the window looks like nothing happened. A ring and a grabbing
-                // cursor appear for as long as an in-window drag is active; the
-                // platform takes over once the pointer leaves.
-                if cx.has_active_drag() {
-                    image_box = image_box
-                        .border_2()
-                        .border_color(gpui_kit::rgba((palette.accent << 8) | 0xCC))
-                        .cursor(gpui_kit::CursorStyle::ClosedHand);
-                }
-            } else if !DRAG_SKIPPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                crate::log_debug!(
-                    "drag source skipped: display {}x{} vs viewport {}x{}",
+            // Compare mode replaces the single-image box with a two-image
+            // scene sharing the same view transform. Until the reference has
+            // decoded, the normal viewer is shown with a loading badge.
+            let compare_scene = if self.compare.active {
+                self.render_compare(
+                    &settings,
+                    viewport_size,
+                    &displayed,
+                    (image_width, image_height),
+                    &render,
+                    window,
+                    cx,
+                )
+            } else {
+                None
+            };
+            if let Some(scene) = compare_scene {
+                viewport = viewport.child(scene);
+            } else {
+                let mut image_box = div()
+                    // The id is what lets GPUI register the drag listener; without
+                    // it `on_drag` would never fire.
+                    .id("viewer-image-drag")
+                    .absolute()
+                    .left(px(origin_x))
+                    .top(px(origin_y))
+                    .w(px(display_width.max(1.0)))
+                    .h(px(display_height.max(1.0)));
+                // Dragging out is only offered while the whole image fits: when it
+                // is zoomed in, dragging pans and must keep doing so.
+                if can_drag_out(
                     display_width,
                     display_height,
                     viewport_size.width.as_f32(),
-                    viewport_size.height.as_f32()
+                    viewport_size.height.as_f32(),
+                ) && self.session.file_path().is_some()
+                {
+                    if !DRAG_ATTACHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        crate::log_debug!("drag source attached (first time this session)");
+                    }
+                    image_box = self.attach_image_drag(image_box);
+                    // The drag preview is invisible, so without this a drag inside
+                    // the window looks like nothing happened. A ring and a grabbing
+                    // cursor appear for as long as an in-window drag is active; the
+                    // platform takes over once the pointer leaves.
+                    if cx.has_active_drag() {
+                        image_box = image_box
+                            .border_2()
+                            .border_color(gpui_kit::rgba((palette.accent << 8) | 0xCC))
+                            .cursor(gpui_kit::CursorStyle::ClosedHand);
+                    }
+                } else if !DRAG_SKIPPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    crate::log_debug!(
+                        "drag source skipped: display {}x{} vs viewport {}x{}",
+                        display_width,
+                        display_height,
+                        viewport_size.width.as_f32(),
+                        viewport_size.height.as_f32()
+                    );
+                }
+                viewport = viewport.child(
+                    image_box.child(
+                        img(render)
+                            .id("viewer-image")
+                            .size_full()
+                            .object_fit(ObjectFit::Fill),
+                    ),
                 );
             }
-            viewport = viewport.child(
-                image_box.child(
-                    img(render)
-                        .id("viewer-image")
-                        .size_full()
-                        .object_fit(ObjectFit::Fill),
-                ),
-            );
         } else if let Some(error) = &self.session.image_error {
             let error_kind = error.kind();
             let can_reload = self.session.file_path().is_some();
@@ -320,7 +347,11 @@ impl MainWindow {
         }
 
         let started = profile_panels.then(std::time::Instant::now);
-        let inspector = self.render_inspector(&settings, window, cx);
+        let inspector = if compare_active {
+            None
+        } else {
+            self.render_inspector(&settings, window, cx)
+        };
         if let Some(started) = started {
             panel_time += started.elapsed();
         }

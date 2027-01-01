@@ -497,7 +497,7 @@ impl MainWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !settings.navigator_enabled || self.playback.active {
+        if !settings.navigator_enabled || self.playback.active || self.compare.active {
             return None;
         }
         let document = self.session.document.as_ref()?;

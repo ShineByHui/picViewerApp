@@ -23,6 +23,7 @@ mod actions;
 mod animation;
 mod auto_reload;
 mod chrome;
+mod compare;
 pub(crate) use chrome::guide_window_size;
 mod clipboard;
 mod context_menu;
@@ -58,6 +59,7 @@ mod viewport_controller;
 
 use auto_reload::AutoReloadState;
 use chrome::*;
+use compare::*;
 use document_service::*;
 use empty_state::*;
 use find::*;
@@ -412,6 +414,7 @@ pub struct MainWindow {
     empty_state: EmptyStateController,
     sidebar: SidebarController,
     gallery: GalleryController,
+    compare: CompareController,
     inspector: Inspector,
     playback: SlideshowController,
     auto_reload: AutoReloadState,
@@ -498,6 +501,7 @@ impl MainWindow {
             empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),
             sidebar: SidebarController::new(thumbnails.clone(), sidebar_owner),
             gallery: GalleryController::new(thumbnails, gallery_owner),
+            compare: CompareController::default(),
             inspector: Inspector::default(),
             playback: SlideshowController::default(),
             auto_reload,
@@ -665,7 +669,7 @@ impl MainWindow {
             };
             let width = document.meta.width as f32;
             let height = document.meta.height as f32;
-            let viewport = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window);
+            let viewport = self.view_area_size(app_state::state(cx).settings(), window);
             self.viewport.view.pan_by(
                 dx,
                 dy,
@@ -694,7 +698,16 @@ impl MainWindow {
             let target = self.viewport.view.scale * factor;
             let anchor = input.cursor_zoom.then(|| {
                 let inset = viewer_inset(window, input.menu_bar_enabled, input.hide_titlebar);
-                viewer_anchor(event.position.x.as_f32(), event.position.y.as_f32(), inset)
+                let full_width = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window)
+                    .width
+                    .as_f32();
+                let x = compare_pointer_x(
+                    self.compare.active,
+                    self.compare_sidebar_inset(),
+                    full_width,
+                    event.position.x.as_f32(),
+                );
+                viewer_anchor(x, event.position.y.as_f32(), inset)
             });
             self.zoom_to_scale(target, anchor, window, cx);
         }
@@ -727,6 +740,8 @@ impl MainWindow {
             active_slideshow: self.playback.active,
             always_on_top: self.always_on_top,
             gallery_active: self.gallery.active,
+            compare_active: self.compare.active,
+            compare_available: self.compare_available(),
             crop_active: app_state::state(cx).ui.crop_active,
             crop_review: app_state::state(cx).ui.crop_review,
             dialog_active: !app_state::state(cx).ui.blocking_dialogs.is_empty(),

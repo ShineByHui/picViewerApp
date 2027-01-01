@@ -11,7 +11,6 @@ use super::{
     color_mode, perceived_brightness, release_images, revalidation_due,
 };
 use crate::app_state::AppState;
-use crate::folder::Folder;
 use crate::image_document::ColorSpaceMode;
 use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
 use gpui_kit::{
@@ -222,9 +221,10 @@ impl MainWindow {
             self.sidebar.clear(cx);
             return;
         }
-        if !settings.sidebar_enabled {
+        if !settings.sidebar_enabled && !self.compare.active {
             // Hidden: keep the cache warm so re-showing is instant; only the
-            // empty state above and folder changes free it.
+            // empty state above and folder changes free it. Compare mode
+            // always shows the strip so it can fill either pane.
             self.sidebar.enabled = false;
             return;
         }
@@ -294,7 +294,9 @@ impl MainWindow {
         // to fill a strip of 40 px squares.
         let thumb_pixels = crate::image_document::thumbnail_budget(device);
 
-        let current = folder.map(Folder::index).unwrap_or(0);
+        let current = folder
+            .map(|folder| self.sidebar_focus_index(folder))
+            .unwrap_or(0);
         let base = base_scroll(&self.sidebar.scroll);
         let viewport_height = base.bounds().size.height.as_f32();
         let offset = (-base.offset().y.as_f32()).max(0.0);
@@ -443,7 +445,7 @@ impl MainWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !settings.sidebar_enabled || self.sidebar.entries.is_empty() {
+        if (!settings.sidebar_enabled && !self.compare.active) || self.sidebar.entries.is_empty() {
             return None;
         }
         let bright = perceived_brightness(settings.background) > 0.5;
@@ -461,7 +463,12 @@ impl MainWindow {
         let names = self.sidebar.names.clone();
         let thumbs = self.sidebar.thumbs.clone();
         let owner = self.sidebar.owner;
-        let current = self.session.folder.as_ref().map(Folder::index).unwrap_or(0);
+        let current = self
+            .session
+            .folder
+            .as_ref()
+            .map(|folder| self.sidebar_focus_index(folder))
+            .unwrap_or(0);
         let handle = self.sidebar.scroll.clone();
         let weak = cx.entity().downgrade();
         let count = keys.len();
@@ -603,6 +610,12 @@ impl MainWindow {
 
     /// Jump to the folder entry behind a sidebar tile.
     fn open_sidebar_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        // While comparing, a strip click fills the targeted pane instead of
+        // leaving compare mode.
+        if self.compare.active {
+            self.assign_compare_sidebar(index, cx);
+            return;
+        }
         let Some(path) = self.sidebar.entries.get(index).cloned() else {
             return;
         };

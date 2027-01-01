@@ -105,6 +105,12 @@ impl MainWindow {
     /// Called from `sync_window_state` (before rendering), which already runs
     /// once a frame and is where the viewport is clamped.
     pub(super) fn sync_view_state(&mut self, cx: &mut Context<Self>) {
+        // Compare mode runs a pane-local transform; keep it out of the shared
+        // cross-window framing while comparing.
+        if self.compare.active {
+            self.view_sync.last = None;
+            return;
+        }
         if !app_state::state(cx).ui.sync_view {
             // Keep `image`: turning sync back on must not look like an image
             // switch, or the first publish would be swallowed below.
@@ -153,7 +159,7 @@ impl MainWindow {
     }
 
     fn apply_view_sync(&mut self, signature: ViewSignature, cx: &mut Context<Self>) {
-        if !app_state::state(cx).ui.sync_view {
+        if self.compare.active || !app_state::state(cx).ui.sync_view {
             return;
         }
         let Some(document) = self.session.document.as_ref() else {

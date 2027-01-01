@@ -52,6 +52,7 @@ gpui_kit::actions!(
         ToggleSyncView,
         ToggleSidebar,
         ToggleGallery,
+        ToggleCompare,
         Settings,
         About,
         Welcome,

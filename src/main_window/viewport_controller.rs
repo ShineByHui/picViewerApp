@@ -1,4 +1,4 @@
-use super::{DragState, MainWindow, viewer_size};
+use super::{DragState, MainWindow};
 use crate::app_state;
 use crate::settings::Settings;
 use crate::viewport::{self, PanInertia, ViewState};
@@ -150,7 +150,7 @@ impl MainWindow {
 
     pub(super) fn fit_scale(&self, settings: &Settings, window: &Window) -> Option<f32> {
         let document = self.session.document.as_ref()?;
-        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        let viewport = self.view_area_size(settings, window);
         Some(viewport::fit_scale(
             viewport.width.as_f32(),
             viewport.height.as_f32(),
@@ -178,7 +178,7 @@ impl MainWindow {
         }
         let settings = app_state::state(cx).settings().clone();
         let fit = self.fit_scale(&settings, window)?;
-        let viewport = viewer_size(settings.menu_bar_enabled, settings.hide_titlebar, window);
+        let viewport = self.view_area_size(&settings, window);
         let ratio = window.scale_factor();
         let min = viewport::min_scale(ratio);
         let max = viewport::max_scale(ratio, fit, settings.scaling_two_enabled);
@@ -311,9 +311,12 @@ impl MainWindow {
                     else {
                         return false;
                     };
-                    let Some((view_width, view_height)) = this.chrome.last_viewport_size else {
+                    let Some((viewport_width, viewport_height)) = this.chrome.last_viewport_size
+                    else {
                         return false;
                     };
+                    let area = this.view_area_from_full(viewport_width, viewport_height);
+                    let (view_width, view_height) = (area.width.as_f32(), area.height.as_f32());
                     let now = Instant::now();
                     let dt = now.saturating_duration_since(last).as_secs_f32().min(0.05);
                     last = now;

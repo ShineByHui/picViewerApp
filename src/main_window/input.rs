@@ -6,7 +6,8 @@
 //! layout instead of a hundred lines of event code.
 
 use super::{
-    DragState, InputSettings, MainWindow, self_focus, viewer_anchor, viewer_inset, viewer_size,
+    DragState, InputSettings, MainWindow, compare_pointer_x, self_focus, viewer_anchor,
+    viewer_inset, viewer_size,
 };
 use crate::app_state;
 use gpui_kit::{
@@ -124,8 +125,7 @@ impl MainWindow {
         else {
             return;
         };
-        let input = InputSettings::from_settings(app_state::state(cx).settings());
-        let viewport = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window);
+        let viewport = self.view_area_size(app_state::state(cx).settings(), window);
         self.viewport.view.pan_by(
             dx,
             dy,
@@ -178,7 +178,16 @@ impl MainWindow {
         let input = InputSettings::from_settings(app_state::state(cx).settings());
         let anchor = input.cursor_zoom.then(|| {
             let inset = viewer_inset(window, input.menu_bar_enabled, input.hide_titlebar);
-            viewer_anchor(event.position.x.as_f32(), event.position.y.as_f32(), inset)
+            let full_width = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window)
+                .width
+                .as_f32();
+            let x = compare_pointer_x(
+                self.compare.active,
+                self.compare_sidebar_inset(),
+                full_width,
+                event.position.x.as_f32(),
+            );
+            viewer_anchor(x, event.position.y.as_f32(), inset)
         });
         let target = self.viewport.view.scale * factor;
         self.zoom_to_scale(target, anchor, window, cx);

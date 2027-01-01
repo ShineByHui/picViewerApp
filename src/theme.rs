@@ -322,6 +322,7 @@ pub mod icons {
     pub const REMOVE: &str = "\u{e15b}";
     pub const VIEW_SIDEBAR: &str = "\u{e8f4}";
     pub const GRID_VIEW: &str = "\u{e9b0}";
+    pub const COMPARE: &str = "\u{e3b9}";
 }
 
 /// Lucide icons (ISC, see `THIRD_PARTY_NOTICES.md`) as inline SVG, rendered

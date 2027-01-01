@@ -448,9 +448,14 @@ impl MainWindow {
             .as_ref()
             .map(|document| (document.meta.width as f32, document.meta.height as f32))
         {
+            // Compare mode shows the primary in a half-width pane, so its fit
+            // and pan clamps use that pane area (the stored viewport size stays
+            // the full window for layout panels and pointer mapping).
+            let fit_area =
+                self.view_area_for(settings.menu_bar_enabled, settings.hide_titlebar, window);
             let fit = viewport::fit_scale(
-                viewport_size.width.as_f32(),
-                viewport_size.height.as_f32(),
+                fit_area.width.as_f32(),
+                fit_area.height.as_f32(),
                 image_width,
                 image_height,
                 settings.crop_mode,
@@ -459,8 +464,8 @@ impl MainWindow {
             );
             self.viewport.view.update_fit(fit);
             self.viewport.view.clamp_pan(
-                viewport_size.width.as_f32(),
-                viewport_size.height.as_f32(),
+                fit_area.width.as_f32(),
+                fit_area.height.as_f32(),
                 image_width,
                 image_height,
             );
@@ -506,6 +511,9 @@ impl MainWindow {
         self.sync_view_state(cx);
         self.sync_navigator(&settings, window, cx);
         self.sync_empty_state(window, cx);
+        // Compare resolves its reference first: the sidebar highlights and
+        // scrolls to the targeted pane's entry, which needs this frame's index.
+        self.sync_compare(window, cx);
         self.sync_sidebar(&settings, window, cx);
         self.sync_gallery(window, cx);
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {

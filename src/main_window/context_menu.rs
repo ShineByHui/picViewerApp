@@ -9,7 +9,7 @@ use crate::actions::{
     OriginalSize, Paste, Pause, PreviousFile, Quit, RandomFile, Recent1, Recent2, Recent3, Recent4,
     Recent5, Recent6, Recent7, Recent8, Recent9, Recent10, ReloadFile, Rename, ResetSpeed,
     ResetZoom, RestoreFromTrash, RotateLeft, RotateRight, SaveFrameAs, SaveImageAs, Settings,
-    ShowFileInfo, ToggleAlwaysOnTop, ToggleFullScreen, ToggleGallery, ToggleSidebar,
+    ShowFileInfo, ToggleAlwaysOnTop, ToggleCompare, ToggleFullScreen, ToggleGallery, ToggleSidebar,
     ToggleSlideshow, ToggleSyncView, Welcome, ZoomIn, ZoomOut,
 };
 use crate::app_state;
@@ -613,6 +613,10 @@ impl MainWindow {
                     (self.commands.has_folder || self.commands.has_file)
                         && !self.commands.blocked(),
                 ),
+            MenuEntry::action("Compare", ToggleCompare)
+                .icon(icons::COMPARE)
+                .checked(self.compare.active)
+                .enabled(self.commands.compare_available && !self.commands.blocked()),
             MenuEntry::separator(),
             MenuEntry::action(
                 if fullscreen {
