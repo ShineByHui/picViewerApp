@@ -372,6 +372,34 @@ impl MainWindow {
         if let Some(gallery) = self.render_gallery(&settings, viewport_size, window, cx) {
             viewport = viewport.child(gallery);
         }
+        if self.session.folder_scan.is_scanning() {
+            let mut label = crate::i18n::t("Scanning...").to_string();
+            if let Some((done, total)) = self.session.folder_scan.progress()
+                && total > 0
+            {
+                label = format!("{label} {done}/{total}");
+            }
+            label = format!("{label} · {}", crate::i18n::t("Esc to cancel"));
+            viewport = viewport.child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .left(px(overlay.left))
+                    .right(px(overlay.right))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .bg(gpui_kit::rgba(0x000000CC))
+                            .text_size(px(11.))
+                            .text_color(rgb(0xFFFFFF))
+                            .child(label),
+                    ),
+            );
+        }
         if profile_panels {
             self.frame_timings.panels_pending += panel_time;
         }
@@ -523,6 +551,9 @@ impl MainWindow {
         }
 
         let mut overlays: Vec<AnyElement> = Vec::new();
+        if let Some(sheet) = self.render_shortcut_sheet(&settings, palette, window, cx) {
+            overlays.push(sheet);
+        }
         if let Some(finder) = self.render_finder(&settings, palette, window, cx) {
             overlays.push(finder);
         }

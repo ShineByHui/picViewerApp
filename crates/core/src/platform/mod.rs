@@ -42,12 +42,83 @@ use std::{
     cmp::Ordering,
     fs::Metadata,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 pub use common::{
     fallback_natural_cmp, is_valid_file_name as common_is_valid_file_name,
     natural_cmp as common_natural_cmp,
 };
+
+/// File metadata a platform directory enumeration can supply without a
+/// separate `stat` round trip.
+#[derive(Clone, Debug)]
+pub struct DirMeta {
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+    pub created: Option<SystemTime>,
+    /// Complete hidden answer for this entry on the platform (dot-name rule
+    /// plus any hidden attribute), matching `is_hidden_with_metadata`.
+    pub hidden: bool,
+}
+
+/// One entry from a directory enumeration.
+#[derive(Clone, Debug)]
+pub struct DirEntryInfo {
+    pub path: PathBuf,
+    pub is_file: bool,
+    /// Present when the platform's directory API returned metadata with the
+    /// listing (Windows `FindNextFile`); `None` means callers may need `stat`.
+    pub meta: Option<DirMeta>,
+}
+
+/// Result of [`FileManager::read_directory`]: the entries that could be read
+/// plus the first error encountered, mirroring partial `read_dir` iteration.
+#[derive(Debug, Default)]
+pub struct DirectoryListing {
+    pub entries: Vec<DirEntryInfo>,
+    pub read_error: Option<std::io::Error>,
+}
+
+/// Default directory enumeration for platforms whose listing API carries no
+/// file metadata (`std::fs::read_dir` plus symlink-following `is_file`).
+pub fn default_read_directory(dir: &Path) -> DirectoryListing {
+    let read_dir = match std::fs::read_dir(dir) {
+        Ok(read_dir) => read_dir,
+        Err(error) => {
+            return DirectoryListing {
+                entries: Vec::new(),
+                read_error: Some(error),
+            };
+        }
+    };
+    let mut entries = Vec::new();
+    let mut read_error = None;
+    for entry in read_dir {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                read_error.get_or_insert(error);
+                continue;
+            }
+        };
+        let path = entry.path();
+        let file_type = entry.file_type().ok();
+        let is_file = match &file_type {
+            Some(file_type) if !file_type.is_symlink() => file_type.is_file(),
+            _ => path.is_file(),
+        };
+        entries.push(DirEntryInfo {
+            path,
+            is_file,
+            meta: None,
+        });
+    }
+    DirectoryListing {
+        entries,
+        read_error,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenWithApp {
@@ -158,6 +229,14 @@ pub trait FileManager: Send + Sync {
     /// Whether [`FileManager::is_hidden_with_metadata`] reads the metadata.
     fn hidden_needs_metadata(&self) -> bool {
         false
+    }
+
+    /// Enumerate a directory. Platforms whose native API carries sizes and
+    /// timestamps in the listing (Windows) fill `meta` so folder scanning can
+    /// sort by date/size and read the hidden flag without a per-entry `stat`;
+    /// others leave `meta` as `None` and the default `read_dir` path applies.
+    fn read_directory(&self, dir: &Path) -> DirectoryListing {
+        default_read_directory(dir)
     }
 
     /// True when `path` lives on a network share (SMB/CIFS, AFP, NFS, ...).

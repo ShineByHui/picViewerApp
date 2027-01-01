@@ -10,11 +10,14 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod cache;
+
 use crate::{
     image_document::{capture_time, format_mime, is_image_path},
-    platform::{self, Platform, SortName},
+    platform::{self, DirMeta, Platform, SortName},
     settings::Settings,
 };
+use cache::{CachedProbe, ScanCache};
 
 #[derive(Debug, Clone)]
 pub struct Folder {
@@ -87,6 +90,10 @@ impl Folder {
 
         let platform = platform::current();
         let network = platform.is_network_path(&dir);
+        // Network folders cache capture times / content probes per directory;
+        // local scans are fast enough that a cache would only add disk writes.
+        let cache = (network && (settings.sort_mode == 6 || settings.allow_mime_content_detection))
+            .then(|| ScanCache::new(&dir));
         // Date/size sorting needs `stat` for its key. Hidden detection needs it
         // too, but on a network share one round-trip per entry costs
         // milliseconds and large folders take seconds, so there the platform
@@ -94,54 +101,38 @@ impl Folder {
         let needs_metadata =
             scan_needs_metadata(settings, platform.hidden_needs_metadata(), network);
         let needs_content = settings.allow_mime_content_detection;
-        let mut read_error: Option<FolderReadError> = None;
+        let listing = platform.read_directory(&dir);
+        let read_error: Option<FolderReadError> = listing.read_error.map(FolderReadError::from_io);
         let mut candidates: Vec<ScanCandidate> = Vec::new();
-        match fs::read_dir(&dir) {
-            Ok(read_dir) => {
-                for (index, entry) in read_dir.enumerate() {
-                    if index % 256 == 0 && cancelled.load(AtomicOrdering::Relaxed) {
-                        return None;
-                    }
-                    let entry = match entry {
-                        Ok(entry) => entry,
-                        Err(error) => {
-                            read_error.get_or_insert_with(|| FolderReadError::from_io(error));
-                            continue;
-                        }
-                    };
-                    let path = entry.path();
-                    let name = entry.file_name();
-                    // `OsStr::as_encoded_bytes` avoids a lossy String per entry
-                    // just to skip macOS resource forks.
-                    if name.as_encoded_bytes().starts_with(b"._") {
-                        continue;
-                    }
-                    let file_type = entry.file_type().ok();
-                    // Follow symlinks, like `Path::is_file` did, so linked images
-                    // stay in the folder listing.
-                    let is_file = match &file_type {
-                        Some(file_type) if !file_type.is_symlink() => file_type.is_file(),
-                        _ => path.is_file(),
-                    };
-                    if !is_file {
-                        continue;
-                    }
-                    // Extension filtering is free; do it before `stat` so
-                    // non-image files in a photo folder never pay for metadata.
-                    let extension_match = is_image_path(&path);
-                    if !extension_match && !settings.allow_mime_content_detection {
-                        continue;
-                    }
-                    candidates.push(ScanCandidate {
-                        path,
-                        extension_match,
-                        metadata: None,
-                        capture_time: None,
-                        content: None,
-                    });
-                }
+        for (index, entry) in listing.entries.into_iter().enumerate() {
+            if index % 256 == 0 && cancelled.load(AtomicOrdering::Relaxed) {
+                return None;
             }
-            Err(error) => read_error = Some(FolderReadError::from_io(error)),
+            if !entry.is_file {
+                continue;
+            }
+            let path = entry.path;
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            // `OsStr::as_encoded_bytes` avoids a lossy String per entry just
+            // to skip macOS resource forks.
+            if name.as_encoded_bytes().starts_with(b"._") {
+                continue;
+            }
+            // Extension filtering is free; do it before any `stat` so non-image
+            // files in a photo folder never pay for metadata.
+            let extension_match = is_image_path(&path);
+            if !extension_match && !settings.allow_mime_content_detection {
+                continue;
+            }
+            candidates.push(ScanCandidate {
+                path,
+                extension_match,
+                meta: entry.meta,
+                capture_time: None,
+                content: None,
+            });
         }
         if cancelled.load(AtomicOrdering::Relaxed) {
             return None;
@@ -156,8 +147,18 @@ impl Folder {
             detect_content: needs_content,
             sort_mime: settings.sort_mode == 4,
         };
-        if (needs_metadata || needs_content)
-            && !read_metadata_parallel(&mut candidates, read_options, cancelled, progress)
+        // Platforms that hand metadata with the listing (Windows) need no
+        // per-entry `stat`; only start the parallel pass for real work.
+        let missing_meta = needs_metadata && candidates.iter().any(|entry| entry.meta.is_none());
+        let read_needed = settings.sort_mode == 6 || needs_content || missing_meta;
+        if read_needed
+            && !read_metadata_parallel(
+                &mut candidates,
+                read_options,
+                cache.as_ref(),
+                cancelled,
+                progress,
+            )
         {
             return None;
         }
@@ -169,10 +170,14 @@ impl Folder {
             if (index + 1) % 256 == 0 {
                 progress(index + 1, total);
             }
-            if settings.skip_hidden
-                && platform.is_hidden_with_metadata(&candidate.path, candidate.metadata.as_ref())
-            {
-                continue;
+            if settings.skip_hidden {
+                let hidden = match candidate.meta.as_ref() {
+                    Some(meta) => meta.hidden,
+                    None => platform.is_hidden_with_metadata(&candidate.path, None),
+                };
+                if hidden {
+                    continue;
+                }
             }
             let matched = candidate.extension_match
                 || (needs_content
@@ -185,7 +190,7 @@ impl Folder {
             }
             entries.push(ScanEntry {
                 path: candidate.path,
-                metadata: candidate.metadata,
+                meta: candidate.meta,
                 capture_time: candidate.capture_time,
                 content: candidate.content,
             });
@@ -201,14 +206,14 @@ impl Folder {
             .iter()
             .any(|entry| path_matches(&entry.path, &current))
         {
-            let metadata = if needs_metadata {
-                fs::metadata(&current).ok()
+            let meta = if needs_metadata {
+                read_dir_meta(&current)
             } else {
                 None
             };
             entries.push(ScanEntry {
                 path: current.clone(),
-                metadata,
+                meta,
                 capture_time: if settings.sort_mode == 6 {
                     capture_time(&current)
                 } else {
@@ -231,6 +236,10 @@ impl Folder {
 
         if cancelled.load(AtomicOrdering::Relaxed) {
             return None;
+        }
+
+        if let Some(cache) = cache.as_ref() {
+            cache.save_if_dirty();
         }
 
         // Capture the directory signature after reading it, so a later
@@ -534,17 +543,17 @@ fn scan_needs_metadata(settings: &Settings, hidden_uses_metadata: bool, network:
         || (settings.skip_hidden && hidden_uses_metadata && !network)
 }
 
-/// Result of one content probe: the image format recognized from the file
-/// header (if any) and whether image content detection accepts the file.
+/// Result of one content probe: the MIME type recognized from the file header
+/// (if any) and whether image content detection accepts the file.
 #[derive(Clone, Debug)]
 struct ContentProbe {
-    format: Option<image::ImageFormat>,
+    mime: Option<String>,
     decodable: bool,
 }
 
 impl ContentProbe {
-    fn mime(&self) -> Option<&'static str> {
-        self.format.and_then(format_mime)
+    fn mime(&self) -> Option<&str> {
+        self.mime.as_deref()
     }
 }
 
@@ -553,13 +562,26 @@ struct ScanCandidate {
     path: PathBuf,
     /// Matched by extension; no content probe is needed to include it.
     extension_match: bool,
-    metadata: Option<fs::Metadata>,
+    /// Size/timestamps/hidden flag, from the directory listing when the
+    /// platform supplies it or from a `stat` otherwise.
+    meta: Option<DirMeta>,
     /// EXIF `DateTimeOriginal` (epoch seconds), read only for date-taken
     /// sorting.
     capture_time: Option<i64>,
     /// Header probe for image inclusion / MIME sorting, done in the parallel
     /// pass so each file is read at most once.
     content: Option<ContentProbe>,
+}
+
+/// `stat` one path into the same shape as a directory-listing entry.
+fn read_dir_meta(path: &Path) -> Option<DirMeta> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(DirMeta {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+        created: metadata.created().ok(),
+        hidden: platform::current().is_hidden_with_metadata(path, Some(&metadata)),
+    })
 }
 
 /// Which per-file reads the parallel pass should perform.
@@ -576,17 +598,78 @@ struct ScanReadOptions {
     sort_mime: bool,
 }
 
-/// Fill in the scan-time fields for one candidate, paying only for the key the
-/// active scan needs.
-fn read_candidate_data(candidate: &mut ScanCandidate, options: ScanReadOptions) {
-    if options.metadata {
-        candidate.metadata = fs::metadata(&candidate.path).ok();
+/// Seconds + nanos since the Unix epoch, matching the cache's key shape.
+fn time_key(time: SystemTime) -> (i64, u32) {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => (
+            duration.as_secs().min(i64::MAX as u64) as i64,
+            duration.subsec_nanos(),
+        ),
+        Err(error) => (
+            -(error.duration().as_secs().min(i64::MAX as u64) as i64),
+            error.duration().subsec_nanos(),
+        ),
     }
+}
+
+/// Fill in the scan-time fields for one candidate, paying only for the key the
+/// active scan needs and reusing cached network results when size + mtime
+/// still match.
+fn read_candidate_data(
+    candidate: &mut ScanCandidate,
+    options: ScanReadOptions,
+    cache: Option<&ScanCache>,
+) {
+    if options.metadata && candidate.meta.is_none() {
+        candidate.meta = read_dir_meta(&candidate.path);
+    }
+    // Cache key requires a UTF-8 name and a modified time.
+    let cache_key = cache.and_then(|cache| {
+        let name = candidate.path.file_name()?.to_str()?.to_string();
+        let meta = candidate.meta.as_ref()?;
+        let modified = time_key(meta.modified?);
+        Some((cache, name, meta.len, modified))
+    });
+    let cached = cache_key
+        .as_ref()
+        .and_then(|(cache, name, size, modified)| cache.get(name, *size, *modified));
+
     if options.capture_times && candidate.extension_match {
-        candidate.capture_time = capture_time(&candidate.path);
+        match cached.as_ref().and_then(|entry| entry.capture) {
+            Some(value) => candidate.capture_time = value,
+            None => {
+                let value = capture_time(&candidate.path);
+                candidate.capture_time = value;
+                if let Some((cache, name, size, modified)) = &cache_key {
+                    cache.record_capture(name, *size, *modified, value);
+                }
+            }
+        }
     }
     if options.detect_content && (options.sort_mime || !candidate.extension_match) {
-        candidate.content = Some(probe_content(&candidate.path));
+        match cached.as_ref().and_then(|entry| entry.probe.clone()) {
+            Some(probe) => {
+                candidate.content = Some(ContentProbe {
+                    mime: probe.mime,
+                    decodable: probe.decodable,
+                });
+            }
+            None => {
+                let probe = probe_content(&candidate.path);
+                if let Some((cache, name, size, modified)) = &cache_key {
+                    cache.record_probe(
+                        name,
+                        *size,
+                        *modified,
+                        CachedProbe {
+                            mime: probe.mime.clone(),
+                            decodable: probe.decodable,
+                        },
+                    );
+                }
+                candidate.content = Some(probe);
+            }
+        }
     }
 }
 
@@ -600,6 +683,7 @@ fn read_candidate_data(candidate: &mut ScanCandidate, options: ScanReadOptions) 
 fn read_metadata_parallel(
     candidates: &mut [ScanCandidate],
     options: ScanReadOptions,
+    cache: Option<&ScanCache>,
     cancelled: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> bool {
@@ -617,7 +701,7 @@ fn read_metadata_parallel(
             if index % PROGRESS_STEP == 0 && cancelled.load(AtomicOrdering::Relaxed) {
                 return false;
             }
-            read_candidate_data(candidate, options);
+            read_candidate_data(candidate, options, cache);
             if (index + 1) % PROGRESS_STEP == 0 || index + 1 == total {
                 progress(index + 1, total);
             }
@@ -646,7 +730,7 @@ fn read_metadata_parallel(
                         if cancelled.load(AtomicOrdering::Relaxed) {
                             break;
                         }
-                        read_candidate_data(candidate, options);
+                        read_candidate_data(candidate, options, cache);
                     }
                 }));
             }
@@ -670,7 +754,7 @@ fn read_metadata_parallel(
 /// A directory entry together with the scan-time data already read.
 struct ScanEntry {
     path: PathBuf,
-    metadata: Option<fs::Metadata>,
+    meta: Option<DirMeta>,
     capture_time: Option<i64>,
     content: Option<ContentProbe>,
 }
@@ -682,7 +766,7 @@ fn sort_entries(entries: &mut Vec<ScanEntry>, settings: &Settings) {
         .map(|entry| {
             Record::new(
                 &entry.path,
-                entry.metadata.as_ref(),
+                entry.meta.as_ref(),
                 entry.capture_time,
                 entry.content.as_ref(),
                 settings.sort_mode,
@@ -745,7 +829,7 @@ impl Record {
     /// not pay for `mtime`/MIME work, and random sorting needs neither.
     fn new(
         path: &Path,
-        metadata: Option<&fs::Metadata>,
+        metadata: Option<&DirMeta>,
         capture_time: Option<i64>,
         content: Option<&ContentProbe>,
         sort_mode: i32,
@@ -771,8 +855,8 @@ impl Record {
         } else {
             None
         };
-        let modified = metadata.and_then(|meta| meta.modified().ok());
-        let created = metadata.and_then(|meta| created_sort_time(meta.created().ok(), modified));
+        let modified = metadata.and_then(|meta| meta.modified);
+        let created = metadata.and_then(|meta| created_sort_time(meta.created, modified));
         let taken = if sort_mode == 6 {
             capture_time.or_else(|| modified.map(system_time_seconds))
         } else {
@@ -785,7 +869,7 @@ impl Record {
             modified,
             created,
             taken,
-            size: metadata.map(|meta| meta.len()).unwrap_or(0),
+            size: metadata.map(|meta| meta.len).unwrap_or(0),
             random_key,
         }
     }
@@ -826,7 +910,7 @@ fn detected_format(path: &Path) -> Option<image::ImageFormat> {
 fn probe_content(path: &Path) -> ContentProbe {
     if let Some(format) = detected_format(path) {
         return ContentProbe {
-            format: Some(format),
+            mime: format_mime(format).map(str::to_string),
             decodable: true,
         };
     }
@@ -842,7 +926,7 @@ fn probe_content(path: &Path) -> ContentProbe {
         })
         .unwrap_or(false);
     ContentProbe {
-        format: None,
+        mime: None,
         decodable,
     }
 }

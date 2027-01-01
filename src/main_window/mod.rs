@@ -45,6 +45,7 @@ mod playback;
 mod proxy;
 mod resample_controller;
 mod session;
+mod shortcut_sheet;
 mod sidebar;
 #[cfg(any(debug_assertions, feature = "snapshot"))]
 mod test_api;
@@ -69,6 +70,7 @@ use navigator::*;
 use playback::*;
 use resample_controller::*;
 use session::*;
+use shortcut_sheet::*;
 use sidebar::*;
 use texture::*;
 use thumbnails::*;
@@ -409,6 +411,8 @@ pub struct MainWindow {
     zoom_edit: NumericEdit,
     /// File finder overlay (⌘F) state.
     find: Finder,
+    /// Read-only shortcut reference overlay (?) state.
+    shortcut_sheet: ShortcutSheet,
     resample: ResampleController,
     navigator: NavigatorController,
     empty_state: EmptyStateController,
@@ -496,6 +500,7 @@ impl MainWindow {
             toast: ToastState::default(),
             zoom_edit: NumericEdit::new(cx),
             find: Finder::new(cx),
+            shortcut_sheet: ShortcutSheet::default(),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
             empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),

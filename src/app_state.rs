@@ -277,6 +277,7 @@ pub fn init(cx: &mut App) {
             main.handle_zoom_edit_key(&event.keystroke, window, cx)
                 || main.handle_finder_key(&event.keystroke, window, cx)
                 || main.handle_menu_key(&event.keystroke, window, cx)
+                || main.handle_shortcut_sheet_key(&event.keystroke, cx)
                 || main.handle_gallery_key(&event.keystroke, cx)
                 || main.handle_compare_key(&event.keystroke, window, cx)
         });

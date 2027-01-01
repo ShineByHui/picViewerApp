@@ -584,8 +584,10 @@ fn parallel_metadata_reports_progress_before_completion() {
         dir.touch(&format!("img{index:03}.png"), b"x");
     }
     let current = dir.path().join("img000.png");
+    // Date Taken always reads headers in the parallel pass (even on platforms
+    // that hand metadata over with the directory listing).
     let settings = Settings {
-        sort_mode: 3,
+        sort_mode: 6,
         ..Default::default()
     };
     let mut updates = Vec::new();
@@ -601,4 +603,26 @@ fn parallel_metadata_reports_progress_before_completion() {
         "progress must advance before the scan finishes: {updates:?}"
     );
     assert_eq!(updates.last().copied(), Some((100, 100)));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_directory_enumeration_carries_file_metadata() {
+    let dir = TempDir::new();
+    let path = dir.touch("photo.jpg", b"12345");
+    let listing = crate::platform::current().read_directory(dir.path());
+    assert!(listing.read_error.is_none());
+    let entry = listing
+        .entries
+        .iter()
+        .find(|entry| entry.path == path)
+        .expect("enumerated file");
+    assert!(entry.is_file);
+    let meta = entry
+        .meta
+        .as_ref()
+        .expect("Windows listing carries metadata");
+    assert_eq!(meta.len, 5);
+    assert!(meta.modified.is_some());
+    assert!(meta.created.is_some());
 }

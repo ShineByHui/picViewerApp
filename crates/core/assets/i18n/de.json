@@ -298,6 +298,7 @@
 "Loading…": "Wird geladen…",
 "Buffering…": "Wird gepuffert…",
 "Scanning...": "Wird durchsucht...",
+"Esc to cancel": "Esc zum Abbrechen",
 "Copy Path": "Pfad kopieren",
 "\"{}\" is already bound to \"{}\"": "\"{}\" ist bereits an \"{}\" gebunden",
 "(Error {})": "(Fehler {})",

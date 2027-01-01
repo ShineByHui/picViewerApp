@@ -296,6 +296,7 @@
 "Loading…": "Carregando…",
 "Buffering…": "Armazenando em buffer…",
 "Scanning...": "Verificando...",
+"Esc to cancel": "Esc para cancelar",
 "Copy Path": "Copiar caminho",
 "\"{}\" is already bound to \"{}\"": "«{}» já está atribuído a «{}»",
 "(Error {})": "(Erro {})",

@@ -7,13 +7,14 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use futures::channel::oneshot;
 
 use super::{
-    AppPaths, DesktopShell, FileManager, Locale, OpenWithService, PlatformLabels,
-    SettingsVisibility, Shortcuts,
+    AppPaths, DesktopShell, DirEntryInfo, DirMeta, DirectoryListing, FileManager, Locale,
+    OpenWithService, PlatformLabels, SettingsVisibility, Shortcuts,
 };
 use crate::errors::FileOpError;
 
@@ -26,6 +27,57 @@ const DRIVE_FIXED: u32 = 3;
 const DRIVE_REMOTE: u32 = 4;
 const DRIVE_CDROM: u32 = 5;
 const DRIVE_RAMDISK: u32 = 6;
+
+const FILE_ATTRIBUTE_HIDDEN_FLAG: u32 = 0x2;
+const FILE_ATTRIBUTE_DIRECTORY_FLAG: u32 = 0x10;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const INVALID_HANDLE_VALUE: isize = -1;
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+const ERROR_NO_MORE_FILES: i32 = 18;
+
+/// `FILETIME`: 100-nanosecond intervals since 1601-01-01 UTC.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FileTime {
+    low: u32,
+    high: u32,
+}
+
+/// `WIN32_FIND_DATAW`; the layout `FindFirstFileW`/`FindNextFileW` fill.
+#[repr(C)]
+struct Win32FindDataW {
+    file_attributes: u32,
+    creation_time: FileTime,
+    last_access_time: FileTime,
+    last_write_time: FileTime,
+    file_size_high: u32,
+    file_size_low: u32,
+    reserved0: u32,
+    reserved1: u32,
+    file_name: [u16; 260],
+    alternate_file_name: [u16; 14],
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FindFirstFileW(lp_file_name: *const u16, lp_find_file_data: *mut Win32FindDataW) -> isize;
+    fn FindNextFileW(h_find_file: isize, lp_find_file_data: *mut Win32FindDataW) -> i32;
+    fn FindClose(h_find_file: isize) -> i32;
+}
+
+fn filetime_to_system_time(value: FileTime) -> Option<SystemTime> {
+    let ticks = (u64::from(value.high) << 32) | u64::from(value.low);
+    if ticks == 0 {
+        return None;
+    }
+    const EPOCH_DIFF_SECONDS: u64 = 11_644_473_600;
+    let seconds = ticks / 10_000_000;
+    let nanos = ((ticks % 10_000_000) * 100) as u32;
+    if seconds < EPOCH_DIFF_SECONDS {
+        return None;
+    }
+    UNIX_EPOCH.checked_add(Duration::new(seconds - EPOCH_DIFF_SECONDS, nanos))
+}
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -271,6 +323,90 @@ impl FileManager for WindowsPlatform {
                 | "LPT8"
                 | "LPT9"
         )
+    }
+    fn read_directory(&self, dir: &Path) -> DirectoryListing {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+        let pattern = dir.join("*");
+        let wide: Vec<u16> = pattern
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut data = std::mem::MaybeUninit::<Win32FindDataW>::zeroed();
+        // SAFETY: `wide` is NUL-terminated and `data` points to a full
+        // `WIN32_FIND_DATAW` the API may write.
+        let handle = unsafe { FindFirstFileW(wide.as_ptr(), data.as_mut_ptr()) };
+        if handle == INVALID_HANDLE_VALUE {
+            let error = std::io::Error::last_os_error();
+            // An existing empty directory makes FindFirstFile report "not
+            // found"; a missing directory must still surface as an error.
+            if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND) && dir.is_dir() {
+                return DirectoryListing::default();
+            }
+            return DirectoryListing {
+                entries: Vec::new(),
+                read_error: Some(error),
+            };
+        }
+        let mut entries = Vec::new();
+        let mut read_error = None;
+        loop {
+            // SAFETY: FindFirstFileW/FindNextFileW initialized `data` on the
+            // successful call that led here.
+            let current = unsafe { data.assume_init_ref() };
+            let end = current
+                .file_name
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(current.file_name.len());
+            let name = OsString::from_wide(&current.file_name[..end]);
+            if name != "." && name != ".." {
+                let path = dir.join(&name);
+                let attributes = current.file_attributes;
+                let is_dir = attributes & FILE_ATTRIBUTE_DIRECTORY_FLAG != 0;
+                let is_file = if is_dir {
+                    false
+                } else if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    path.is_file()
+                } else {
+                    true
+                };
+                let hidden = name.to_string_lossy().starts_with('.')
+                    || attributes & FILE_ATTRIBUTE_HIDDEN_FLAG != 0;
+                let len =
+                    (u64::from(current.file_size_high) << 32) | u64::from(current.file_size_low);
+                // Reparse points (symlinks/junctions) report the link's own
+                // attributes; let the scanner stat the target if needed.
+                let meta = (attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0).then(|| DirMeta {
+                    len,
+                    modified: filetime_to_system_time(current.last_write_time),
+                    created: filetime_to_system_time(current.creation_time),
+                    hidden,
+                });
+                entries.push(DirEntryInfo {
+                    path,
+                    is_file,
+                    meta,
+                });
+            }
+            // SAFETY: `handle` is valid and `data` is writable.
+            let more = unsafe { FindNextFileW(handle, data.as_mut_ptr()) };
+            if more == 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() != Some(ERROR_NO_MORE_FILES) {
+                    read_error.get_or_insert(error);
+                }
+                break;
+            }
+        }
+        // SAFETY: `handle` came from FindFirstFileW and was not closed yet.
+        unsafe { FindClose(handle) };
+        DirectoryListing {
+            entries,
+            read_error,
+        }
     }
     fn is_hidden(&self, path: &Path) -> bool {
         self.is_hidden_with_metadata(path, std::fs::metadata(path).ok().as_ref())
