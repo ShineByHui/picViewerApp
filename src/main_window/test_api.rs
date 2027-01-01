@@ -413,6 +413,12 @@ impl MainWindow {
         self.error_summary()
     }
 
+    /// Clear the displayed image and return to the guide page.
+    #[doc(hidden)]
+    pub fn clear_image_for_test(&mut self, cx: &mut Context<Self>) {
+        self.clear_current_image(cx);
+    }
+
     /// Request a folder scan or rescan through the normal coalescing entry.
     #[doc(hidden)]
     pub fn request_folder_scan_for_test(

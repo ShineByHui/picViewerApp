@@ -407,6 +407,51 @@ async fn corrupt_thumbnail_is_not_retried_every_frame(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn missing_guide_recent_is_not_retried_every_frame(cx: &mut TestAppContext) {
+    let dir = temp_dir("guide-missing");
+    let photo = dir.join("photo.png");
+    write_png(&photo, [255, 0, 0, 255]);
+    let _serial = init_app(cx, &dir);
+
+    let (handle, view) = open_window(cx, photo.clone()).await;
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    // Loading the photo recorded its folder in the guide page's history. Remove
+    // the file and return to the guide: its recent strip now points at a
+    // missing tile, which must be remembered as a miss instead of restarting a
+    // stat batch and repaint on every frame.
+    std::fs::remove_file(&photo).unwrap();
+    view.update(cx, |main, cx| main.clear_image_for_test(cx));
+    for _ in 0..3 {
+        cx.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    let before = cx.update(|cx| view.read(cx).render_side_effects_for_test());
+    for _ in 0..6 {
+        cx.update(|cx| view.update(cx, |_main, cx| cx.notify()));
+        cx.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    let after = cx.update(|cx| view.read(cx).render_side_effects_for_test());
+    assert_eq!(
+        after, before,
+        "a missing guide recent must not restart a stat batch on every frame: {before:?} -> {after:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 async fn steady_repaints_spawn_no_work_or_release_textures(cx: &mut TestAppContext) {
     let dir = temp_dir("render-guard");
     let a = dir.join("a.png");

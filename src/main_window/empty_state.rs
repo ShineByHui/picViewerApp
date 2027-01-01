@@ -140,7 +140,15 @@ fn recent_strip_layout(available: f32, count: usize, preferred: f32) -> (f32, us
 impl MainWindow {
     /// Decode thumbnails for the recent files shown on the guide page.
     pub(super) fn sync_empty_state(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.session.document.is_some() {
+        // Only the guide page owns this strip. While an image is loading, an
+        // error page is up or the first texture is being prepared the strip is
+        // not rendered, and starting thumbnail batches here would only make
+        // the guide's `cx.notify()` drive repaints for a page nobody sees.
+        if self.session.document.is_some()
+            || self.session.image_error.is_some()
+            || self.session.is_loading()
+            || self.resample.awaiting_first
+        {
             return;
         }
         let recents_empty = app_state::state(cx).prefs.folder_recents.is_empty();

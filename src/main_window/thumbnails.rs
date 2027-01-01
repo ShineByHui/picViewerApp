@@ -192,12 +192,17 @@ impl MainWindow {
     ) {
         let path = key.path.clone();
         let Some(modified) = modified else {
-            if matches!(request.missing, MissingTile::Drop) {
-                if let Some(previous) = thumbs.remove(&key) {
-                    release_images(vec![previous], cx);
-                }
-                thumbs.mark_failed(request.owner, key, None);
+            // A missing file is a remembered miss for both policies: the live
+            // sidebar drops the stale tile, the history strip keeps the last
+            // decoded pixels. Either way the next frame must trust the miss
+            // instead of re-statting the path (and notifying itself in a loop);
+            // only a later revalidation or a recents change retries it.
+            if matches!(request.missing, MissingTile::Drop)
+                && let Some(previous) = thumbs.remove(&key)
+            {
+                release_images(vec![previous], cx);
             }
+            thumbs.mark_failed(request.owner, key, None);
             return;
         };
         let Some(token) = thumbs.request(request.owner, &key, modified) else {
