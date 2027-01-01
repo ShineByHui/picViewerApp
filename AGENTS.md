@@ -21,7 +21,7 @@
 - **是什么**：用 Rust + GPUI 实现的图片查看器，界面与交互最初按
   [qView](https://github.com/jurplel/qView)（Qt 图片查看器）对齐，基线是上游 `main` 分支；
   对齐阶段已于 2026-12-27 完成，此后按本项目自己的判断独立演进。
-- **技术栈**：Rust 2024；`gpui-kit` 1.0.0（其 `gpui-pre` feature 自 1.0 起指向官方
+- **技术栈**：Rust 2024；`gpui-kit` 1.2.0（其 `gpui-pre` feature 自 1.0 起指向官方
   `gpui =0.3.0` / `gpui_platform =0.3.0`，**精确锁定**；需要 stable ≥ 1.100）；
   `image` 0.25 + `moxcms` + `usvg` + JXL/HEIF/AVIF 解码。
 

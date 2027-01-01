@@ -6,7 +6,7 @@
 
 - 程序名 / Cargo 包名 / 二进制：`picViewerApp`；lib crate：`picviewer`
 - 主要平台：macOS（原生菜单栏、标题栏、快捷键符号）；Windows/Linux 功能面已追平，Windows 已真机走查，Linux 验证仍在补
-- 技术栈：`gpui-kit 1.0.0`（官方 GPUI 0.3.0）、Rust edition 2024；Cargo workspace（界面 crate + `crates/core` 纯逻辑 crate）
+- 技术栈：`gpui-kit 1.2.0`（官方 GPUI 0.3.0）、Rust edition 2024；Cargo workspace（界面 crate + `crates/core` 纯逻辑 crate）
 - 上游参考源码与基线信息见 [AGENTS.md](AGENTS.md) §9（仅作历史资料，新改动不再对照）
 
 > 接手开发请先读 [AGENTS.md](AGENTS.md)（操作手册）；深度文档见下方「文档」。

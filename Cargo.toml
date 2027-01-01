@@ -6,7 +6,7 @@ resolver = "3"
 # `version = "..."` line in this file, and `APP_VERSION` is env!(CARGO_PKG_VERSION)
 # in each crate, so keep the literal here and let members inherit it.
 [workspace.package]
-version = "1.0.80"
+version = "1.0.81"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -38,9 +38,9 @@ picviewer-core = { path = "crates/core" }
 # =0.3.0`) instead of the old gpui-pre 0.3.16 snapshots.
 # The X11 backend is enabled through our own `x11` feature below, which turns
 # on both `gpui_platform/x11` and `/wayland`; `gpui-kit/x11` only forwards x11.
-gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"] }
+gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre"] }
 # Direct dependency so the `snapshot` and `x11` features can enable the platform
-# crate's test-support / backends. Pin must match what gpui-kit 1.0.0 uses.
+# crate's test-support / backends. Pin must match what gpui-kit 1.2.0 uses.
 gpui_platform = { version = "=0.3.0", optional = true }
 image = "0.25"
 # The GPUI `HttpClient` trait's send future is typed with `anyhow::Result`.
