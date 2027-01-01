@@ -10,7 +10,8 @@ use crate::actions::{
     Recent5, Recent6, Recent7, Recent8, Recent9, Recent10, ReloadFile, Rename, ResetSpeed,
     ResetZoom, RestoreFromTrash, RotateLeft, RotateRight, SaveFrameAs, SaveImageAs, Settings,
     ShowFileInfo, ToggleAlwaysOnTop, ToggleCompare, ToggleCulling, ToggleFullScreen, ToggleGallery,
-    ToggleLoupe, ToggleSidebar, ToggleSlideshow, ToggleSyncView, Welcome, ZoomIn, ZoomOut,
+    ToggleLoupe, ToggleQuickBar, ToggleSidebar, ToggleSlideshow, ToggleSyncView, Welcome, ZoomIn,
+    ZoomOut,
 };
 use crate::app_state;
 use crate::frame_bridge::gpu;
@@ -606,6 +607,8 @@ impl MainWindow {
             MenuEntry::action("Sidebar", ToggleSidebar)
                 .icon(icons::VIEW_SIDEBAR)
                 .checked(app_state::state(cx).settings().sidebar_enabled),
+            MenuEntry::action("Show quick action bar", ToggleQuickBar)
+                .checked(app_state::state(cx).settings().quick_bar_enabled),
             MenuEntry::action("Gallery", ToggleGallery)
                 .icon(icons::GRID_VIEW)
                 .checked(self.gallery.active)

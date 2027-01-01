@@ -1493,6 +1493,7 @@ async fn native_and_context_menus_agree_on_shared_commands(cx: &mut TestAppConte
         "ToggleAlwaysOnTop",
         "ToggleSyncView",
         "ToggleSidebar",
+        "ToggleQuickBar",
         "NextFile",
         "PreviousFile",
         "SaveFrameAs",

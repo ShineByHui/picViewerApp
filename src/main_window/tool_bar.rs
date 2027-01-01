@@ -28,6 +28,31 @@ const BUTTON_SIZE: f32 = 30.;
 const ICON_SIZE: f32 = 16.;
 
 impl MainWindow {
+    /// Flip the persisted quick-bar preference and repaint every main window.
+    /// Shares the View menu item with the Settings toggle.
+    pub(super) fn toggle_quick_bar(&mut self, cx: &mut Context<Self>) {
+        {
+            let state = cx.global_mut::<app_state::AppState>();
+            let enabled = !state.settings().quick_bar_enabled;
+            state.settings_mut().quick_bar_enabled = enabled;
+            state.save();
+        }
+        cx.notify();
+        // Same deferral as toggle_sidebar: refresh_menus reads every main
+        // window entity, which would double-lease self inside this callback.
+        cx.defer(|cx| {
+            crate::windows::refresh_menus(cx);
+            let windows = cx
+                .global::<app_state::AppState>()
+                .windows
+                .main_windows
+                .clone();
+            for view in windows {
+                view.update(cx, |_, cx| cx.notify());
+            }
+        });
+    }
+
     /// The bottom quick action bar, or None without an image / when disabled.
     pub(super) fn render_tool_bar(
         &mut self,

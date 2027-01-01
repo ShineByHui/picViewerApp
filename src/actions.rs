@@ -51,6 +51,7 @@ gpui_kit::actions!(
         ToggleAlwaysOnTop,
         ToggleSyncView,
         ToggleSidebar,
+        ToggleQuickBar,
         ToggleGallery,
         ToggleCompare,
         ToggleLoupe,

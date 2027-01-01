@@ -6,7 +6,7 @@ use crate::actions::{
     OpenWith7, OpenWithOther, OriginalSize, Paste, Pause, PreviousFile, RandomFile, ReloadFile,
     Rename, ResetSpeed, ResetZoom, RestoreFromTrash, RotateLeft, RotateRight, SaveFrameAs,
     SaveImageAs, ShowFileInfo, ToggleAlwaysOnTop, ToggleCompare, ToggleCulling, ToggleGallery,
-    ToggleLoupe, ToggleSidebar, ToggleSlideshow, ToggleSyncView, ZoomIn, ZoomOut,
+    ToggleLoupe, ToggleQuickBar, ToggleSidebar, ToggleSlideshow, ToggleSyncView, ZoomIn, ZoomOut,
 };
 use crate::image_document::ImageTransform;
 use gpui_kit::Context;
@@ -67,6 +67,9 @@ impl MainWindow {
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _window, cx| {
                 this.toggle_sidebar(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleQuickBar, _window, cx| {
+                this.toggle_quick_bar(cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleGallery, _window, cx| {
                 this.toggle_gallery(cx);
