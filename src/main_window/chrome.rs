@@ -551,6 +551,7 @@ impl MainWindow {
             width: self.session.image_width,
             height: self.session.image_height,
             size_bytes: self.session.image_size_bytes,
+            on_network: self.session.load_on_network,
         };
         if !waiting_over_previous && self.chrome.window_title_key.as_ref() != Some(&title_key) {
             let title = self.window_title(&settings);
@@ -585,12 +586,20 @@ impl MainWindow {
             } else {
                 format!("{position}/{count}")
             };
+            // Files on an SMB/AFP/NFS share are easy to mistake for local ones.
+            // Tag every mode that shows a file name; the Basic mode shows only
+            // the app name, and local files stay untagged.
+            let network_tag = if self.session.load_on_network {
+                format!("[{}] ", crate::i18n::t("Network"))
+            } else {
+                String::new()
+            };
             match settings.titlebar_mode {
                 0 => crate::theme::app_title().into(),
-                1 => name,
-                2 => format!("{position_label} - {name}").into(),
+                1 => format!("{network_tag}{name}").into(),
+                2 => format!("{network_tag}{position_label} - {name}").into(),
                 3 => format!(
-                    "{position_label} - {name} - {}x{} - {} - {}",
+                    "{network_tag}{position_label} - {name} - {}x{} - {} - {}",
                     self.session.image_width,
                     self.session.image_height,
                     crate::ui::format::format_bytes(self.session.image_size_bytes),

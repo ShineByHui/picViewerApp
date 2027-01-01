@@ -280,6 +280,7 @@ struct WindowTitleKey {
     width: u32,
     height: u32,
     size_bytes: u64,
+    on_network: bool,
 }
 
 #[derive(Clone)]
