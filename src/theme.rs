@@ -323,6 +323,10 @@ pub mod icons {
     pub const VIEW_SIDEBAR: &str = "\u{e8f4}";
     pub const GRID_VIEW: &str = "\u{e9b0}";
     pub const COMPARE: &str = "\u{e3b9}";
+    /// Checklist with check/cross rows: the view menu's Culling icon.
+    pub const RULE: &str = "\u{f1c2}";
+    /// Window with a bottom strip: the view menu's quick action bar icon.
+    pub const DOCK: &str = "\u{e30e}";
 }
 
 /// Lucide icons (ISC, see `THIRD_PARTY_NOTICES.md`) as inline SVG, rendered

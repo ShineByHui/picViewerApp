@@ -607,7 +607,8 @@ impl MainWindow {
             MenuEntry::action("Sidebar", ToggleSidebar)
                 .icon(icons::VIEW_SIDEBAR)
                 .checked(app_state::state(cx).settings().sidebar_enabled),
-            MenuEntry::action("Show quick action bar", ToggleQuickBar)
+            MenuEntry::action("Quick Action Bar", ToggleQuickBar)
+                .icon(icons::DOCK)
                 .checked(app_state::state(cx).settings().quick_bar_enabled),
             MenuEntry::action("Gallery", ToggleGallery)
                 .icon(icons::GRID_VIEW)
@@ -621,7 +622,7 @@ impl MainWindow {
                 .checked(self.compare.active)
                 .enabled(self.commands.compare_available && !self.commands.blocked()),
             MenuEntry::action("Culling", ToggleCulling)
-                .icon(icons::CHECK)
+                .icon(icons::RULE)
                 .shortcut("S")
                 .checked(self.culling.active)
                 .enabled(self.commands.culling_available && !self.commands.blocked()),

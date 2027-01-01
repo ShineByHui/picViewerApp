@@ -167,8 +167,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.ui.commands.always_on_top),
         menu_action("Sync View", ToggleSyncView).checked(state.ui.sync_view),
         menu_action("Sidebar", ToggleSidebar).checked(state.settings().sidebar_enabled),
-        menu_action("Show quick action bar", ToggleQuickBar)
-            .checked(state.settings().quick_bar_enabled),
+        menu_action("Quick Action Bar", ToggleQuickBar).checked(state.settings().quick_bar_enabled),
         menu_action("Gallery", ToggleGallery)
             .checked(state.ui.commands.gallery_active)
             .disabled(!((has_file || has_folder) && !blocked)),
