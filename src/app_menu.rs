@@ -173,6 +173,9 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Compare", ToggleCompare)
             .checked(state.ui.commands.compare_active)
             .disabled(!(state.ui.commands.compare_available && !blocked)),
+        menu_action("Culling", ToggleCulling)
+            .checked(state.ui.commands.culling_active)
+            .disabled(!(state.ui.commands.culling_available && !blocked)),
         menu_action("Loupe", ToggleLoupe)
             .checked(state.ui.commands.loupe_active)
             .disabled(

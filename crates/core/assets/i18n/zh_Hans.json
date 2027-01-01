@@ -481,5 +481,19 @@
 "General": "通用",
 "Slideshow": "幻灯片放映",
 "Files": "文件",
-"Type a shortcut": "输入快捷键"
+"Type a shortcut": "输入快捷键",
+  "Culling": "选片",
+  "Culling Summary": "选片总结",
+  "Keep": "保留",
+  "Reject": "剔除",
+  "Pending": "待定",
+  "Clear Mark": "清除标记",
+  "Undo": "撤销",
+  "Continue": "继续",
+  "Discard Marks and Exit": "丢弃标记并退出",
+  "Save": "保存",
+  "Save Kept Images": "保存保留图片",
+  "Copying... {}/{}": "正在复制… {}/{}",
+  "Copied {} images to {}": "已将 {} 张图片复制到 {}",
+  "Copied {} images to {}, {} failed": "已将 {} 张图片复制到 {}，{} 张失败"
 }

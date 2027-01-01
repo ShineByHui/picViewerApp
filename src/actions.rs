@@ -54,6 +54,7 @@ gpui_kit::actions!(
         ToggleGallery,
         ToggleCompare,
         ToggleLoupe,
+        ToggleCulling,
         Settings,
         About,
         Welcome,

@@ -9,8 +9,8 @@ use crate::actions::{
     OriginalSize, Paste, Pause, PreviousFile, Quit, RandomFile, Recent1, Recent2, Recent3, Recent4,
     Recent5, Recent6, Recent7, Recent8, Recent9, Recent10, ReloadFile, Rename, ResetSpeed,
     ResetZoom, RestoreFromTrash, RotateLeft, RotateRight, SaveFrameAs, SaveImageAs, Settings,
-    ShowFileInfo, ToggleAlwaysOnTop, ToggleCompare, ToggleFullScreen, ToggleGallery, ToggleLoupe,
-    ToggleSidebar, ToggleSlideshow, ToggleSyncView, Welcome, ZoomIn, ZoomOut,
+    ShowFileInfo, ToggleAlwaysOnTop, ToggleCompare, ToggleCulling, ToggleFullScreen, ToggleGallery,
+    ToggleLoupe, ToggleSidebar, ToggleSlideshow, ToggleSyncView, Welcome, ZoomIn, ZoomOut,
 };
 use crate::app_state;
 use crate::frame_bridge::gpu;
@@ -617,6 +617,11 @@ impl MainWindow {
                 .icon(icons::COMPARE)
                 .checked(self.compare.active)
                 .enabled(self.commands.compare_available && !self.commands.blocked()),
+            MenuEntry::action("Culling", ToggleCulling)
+                .icon(icons::CHECK)
+                .shortcut("S")
+                .checked(self.culling.active)
+                .enabled(self.commands.culling_available && !self.commands.blocked()),
             MenuEntry::action("Loupe", ToggleLoupe)
                 .icon(icons::SEARCH)
                 .shortcut("L")

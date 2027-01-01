@@ -514,6 +514,7 @@ impl MainWindow {
         // Compare resolves its reference first: the sidebar highlights and
         // scrolls to the targeted pane's entry, which needs this frame's index.
         self.sync_compare(window, cx);
+        self.sync_culling(window, cx);
         self.sync_sidebar(&settings, window, cx);
         self.sync_gallery(window, cx);
         if self.chrome.applied_dark_mode != Some(settings.force_dark_mode) {

@@ -203,6 +203,42 @@ pub trait FileManager: Send + Sync {
     /// Reveal/open the containing folder for a file.
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), FileOpError>;
 
+    /// Open a folder itself in the system file manager (showing its contents
+    /// rather than selecting it inside its parent).
+    fn open_directory(&self, path: &Path) -> Result<(), FileOpError> {
+        self.reveal_in_file_manager(path)
+    }
+
+    /// Apply `accessed`, `modified` and, where the platform allows setting it,
+    /// `created` to `path`. Used to give a copied file the source's timestamps;
+    /// the default sets the access and modification times only (Linux cannot
+    /// set birth time).
+    fn set_file_times(
+        &self,
+        path: &Path,
+        accessed: Option<SystemTime>,
+        modified: SystemTime,
+        created: Option<SystemTime>,
+    ) -> Result<(), FileOpError> {
+        let _ = created;
+        let file = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .map_err(|error| {
+                FileOpError::from(format!("could not open {}: {error}", path.display()))
+            })?;
+        let mut times = std::fs::FileTimes::new().set_modified(modified);
+        if let Some(accessed) = accessed {
+            times = times.set_accessed(accessed);
+        }
+        file.set_times(times).map_err(|error| {
+            FileOpError::from(format!(
+                "could not set the times of {}: {error}",
+                path.display()
+            ))
+        })
+    }
+
     /// Directory where the operating system writes native crash reports for
     /// this application.
     ///

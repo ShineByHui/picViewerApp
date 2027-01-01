@@ -222,7 +222,7 @@ impl MainWindow {
             self.navigator.set_thumb(None, cx);
             return;
         };
-        if !settings.navigator_enabled {
+        if !settings.navigator_enabled || self.culling.active {
             self.navigator.set_thumb(None, cx);
             return;
         }
@@ -497,7 +497,11 @@ impl MainWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !settings.navigator_enabled || self.playback.active || self.compare.active {
+        if !settings.navigator_enabled
+            || self.playback.active
+            || self.compare.active
+            || self.culling.active
+        {
             return None;
         }
         let document = self.session.document.as_ref()?;

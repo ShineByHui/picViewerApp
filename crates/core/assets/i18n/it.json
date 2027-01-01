@@ -481,5 +481,19 @@
 "General": "Generale",
 "Slideshow": "Presentazione",
 "Files": "File",
-"Type a shortcut": "Digita una scorciatoia"
+"Type a shortcut": "Digita una scorciatoia",
+  "Culling": "Selezione",
+  "Culling Summary": "Riepilogo selezione",
+  "Keep": "Mantieni",
+  "Reject": "Scarta",
+  "Pending": "In sospeso",
+  "Clear Mark": "Rimuovi contrassegno",
+  "Undo": "Annulla",
+  "Continue": "Continua",
+  "Discard Marks and Exit": "Scarta i contrassegni ed esci",
+  "Save": "Salva",
+  "Save Kept Images": "Salva immagini conservate",
+  "Copying... {}/{}": "Copia… {}/{}",
+  "Copied {} images to {}": "{} immagini copiate in {}",
+  "Copied {} images to {}, {} failed": "{} immagini copiate in {}, {} non riuscite"
 }

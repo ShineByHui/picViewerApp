@@ -481,5 +481,19 @@
 "General": "一般",
 "Slideshow": "スライドショー",
 "Files": "ファイル",
-"Type a shortcut": "ショートカットを入力"
+"Type a shortcut": "ショートカットを入力",
+  "Culling": "選別",
+  "Culling Summary": "選別結果",
+  "Keep": "保持",
+  "Reject": "除外",
+  "Pending": "未処理",
+  "Clear Mark": "マークを解除",
+  "Undo": "元に戻す",
+  "Continue": "続ける",
+  "Discard Marks and Exit": "マークを破棄して終了",
+  "Save": "保存",
+  "Save Kept Images": "保持した画像を保存",
+  "Copying... {}/{}": "コピー中… {}/{}",
+  "Copied {} images to {}": "{} 枚の画像を {} にコピーしました",
+  "Copied {} images to {}, {} failed": "{} 枚の画像を {} にコピーしました（{} 件失敗）"
 }

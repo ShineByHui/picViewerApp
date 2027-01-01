@@ -31,6 +31,12 @@ const DRIVE_RAMDISK: u32 = 6;
 const FILE_ATTRIBUTE_HIDDEN_FLAG: u32 = 0x2;
 const FILE_ATTRIBUTE_DIRECTORY_FLAG: u32 = 0x10;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+const FILE_SHARE_READ: u32 = 0x1;
+const FILE_SHARE_WRITE: u32 = 0x2;
+const FILE_SHARE_DELETE: u32 = 0x4;
+const OPEN_EXISTING: u32 = 3;
 const INVALID_HANDLE_VALUE: isize = -1;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
 const ERROR_NO_MORE_FILES: i32 = 18;
@@ -63,6 +69,22 @@ unsafe extern "system" {
     fn FindFirstFileW(lp_file_name: *const u16, lp_find_file_data: *mut Win32FindDataW) -> isize;
     fn FindNextFileW(h_find_file: isize, lp_find_file_data: *mut Win32FindDataW) -> i32;
     fn FindClose(h_find_file: isize) -> i32;
+    fn CreateFileW(
+        lp_file_name: *const u16,
+        dw_desired_access: u32,
+        dw_share_mode: u32,
+        lp_security_attributes: *const std::ffi::c_void,
+        dw_creation_disposition: u32,
+        dw_flags_and_attributes: u32,
+        h_template_file: isize,
+    ) -> isize;
+    fn SetFileTime(
+        h_file: isize,
+        lp_creation_time: *const FileTime,
+        lp_last_access_time: *const FileTime,
+        lp_last_write_time: *const FileTime,
+    ) -> i32;
+    fn CloseHandle(h_object: isize) -> i32;
 }
 
 fn filetime_to_system_time(value: FileTime) -> Option<SystemTime> {
@@ -77,6 +99,19 @@ fn filetime_to_system_time(value: FileTime) -> Option<SystemTime> {
         return None;
     }
     UNIX_EPOCH.checked_add(Duration::new(seconds - EPOCH_DIFF_SECONDS, nanos))
+}
+
+/// Inverse of [`filetime_to_system_time`]; times before the Unix epoch clamp
+/// to 1601-01-01 (the FILETIME zero point) rather than going negative.
+fn system_time_to_filetime(time: SystemTime) -> FileTime {
+    const EPOCH_DIFF_SECONDS: u64 = 11_644_473_600;
+    let duration = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let ticks = (duration.as_secs() + EPOCH_DIFF_SECONDS) * 10_000_000
+        + u64::from(duration.subsec_nanos()) / 100;
+    FileTime {
+        low: ticks as u32,
+        high: (ticks >> 32) as u32,
+    }
 }
 
 #[link(name = "kernel32")]
@@ -197,6 +232,88 @@ fn is_local_volume_path(path: &Path) -> bool {
 }
 
 impl FileManager for WindowsPlatform {
+    fn open_directory(&self, path: &Path) -> Result<(), FileOpError> {
+        use std::os::windows::process::CommandExt;
+
+        // A bare quoted path opens the folder's contents in Explorer; the
+        // shell API used by `reveal_in_file_manager` would select the folder
+        // inside its parent instead.
+        let arg = format!("\"{}\"", path.display());
+        Command::new("explorer")
+            .raw_arg(&arg)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| {
+                FileOpError::from(format!("could not open folder in Explorer: {error}"))
+            })
+    }
+
+    fn set_file_times(
+        &self,
+        path: &Path,
+        accessed: Option<SystemTime>,
+        modified: SystemTime,
+        created: Option<SystemTime>,
+    ) -> Result<(), FileOpError> {
+        use std::os::windows::ffi::OsStrExt;
+
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` is NUL-terminated; the handle is closed below.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_WRITE_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(FileOpError::from(format!(
+                "could not open {} to set times: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            )));
+        }
+        let write = system_time_to_filetime(modified);
+        let created = created.map(system_time_to_filetime);
+        let access = accessed.map(system_time_to_filetime);
+        // SAFETY: valid handle, initialized FILETIMEs (or null for times the
+        // caller did not provide).
+        let ok = unsafe {
+            SetFileTime(
+                handle,
+                created
+                    .as_ref()
+                    .map_or(std::ptr::null(), |time| time as *const FileTime),
+                access
+                    .as_ref()
+                    .map_or(std::ptr::null(), |time| time as *const FileTime),
+                &write,
+            )
+        };
+        let error = if ok == 0 {
+            Some(std::io::Error::last_os_error())
+        } else {
+            None
+        };
+        // SAFETY: `handle` is valid and owned by this function.
+        unsafe { CloseHandle(handle) };
+        match error {
+            Some(error) => Err(FileOpError::from(format!(
+                "could not set times on {}: {error}",
+                path.display()
+            ))),
+            None => Ok(()),
+        }
+    }
+
     fn crash_reports_dir(&self) -> Option<PathBuf> {
         std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("CrashDumps"))
     }

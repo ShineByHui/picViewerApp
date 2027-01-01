@@ -68,6 +68,10 @@ impl ThumbOwner {
         Self { window, surface: 2 }
     }
 
+    pub(crate) fn culling(window: u64) -> Self {
+        Self { window, surface: 3 }
+    }
+
     fn window(self) -> u64 {
         self.window
     }

@@ -481,5 +481,19 @@
 "General": "General",
 "Slideshow": "Presentación",
 "Files": "Archivos",
-"Type a shortcut": "Escriba un atajo"
+"Type a shortcut": "Escriba un atajo",
+  "Culling": "Selección",
+  "Culling Summary": "Resumen de selección",
+  "Keep": "Conservar",
+  "Reject": "Descartar",
+  "Pending": "Pendiente",
+  "Clear Mark": "Borrar marca",
+  "Undo": "Deshacer",
+  "Continue": "Continuar",
+  "Discard Marks and Exit": "Descartar marcas y salir",
+  "Save": "Guardar",
+  "Save Kept Images": "Guardar imágenes conservadas",
+  "Copying... {}/{}": "Copiando… {}/{}",
+  "Copied {} images to {}": "{} imágenes copiadas a {}",
+  "Copied {} images to {}, {} failed": "{} imágenes copiadas a {}, {} fallidas"
 }

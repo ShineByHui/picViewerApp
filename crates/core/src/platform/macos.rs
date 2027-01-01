@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use super::{
@@ -62,6 +62,96 @@ impl FileManager for MacPlatform {
             .spawn()
             .map(|_| ())
             .map_err(|error| FileOpError::from(format!("could not reveal file in Finder: {error}")))
+    }
+    fn open_directory(&self, path: &Path) -> Result<(), FileOpError> {
+        Command::new("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| FileOpError::from(format!("could not open folder in Finder: {error}")))
+    }
+
+    fn set_file_times(
+        &self,
+        path: &Path,
+        accessed: Option<SystemTime>,
+        modified: SystemTime,
+        created: Option<SystemTime>,
+    ) -> Result<(), FileOpError> {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        fn timespec(time: SystemTime) -> libc::timespec {
+            let (seconds, nanos) = match time.duration_since(UNIX_EPOCH) {
+                Ok(duration) => (duration.as_secs(), duration.subsec_nanos()),
+                Err(error) => {
+                    let duration = error.duration();
+                    let secs = duration.as_secs();
+                    let nanos = duration.subsec_nanos();
+                    if nanos == 0 {
+                        (0u64.wrapping_sub(secs), 0)
+                    } else {
+                        (0u64.wrapping_sub(secs + 1), 1_000_000_000 - nanos)
+                    }
+                }
+            };
+            libc::timespec {
+                tv_sec: seconds as libc::time_t,
+                tv_nsec: nanos as libc::c_long,
+            }
+        }
+
+        let c_path = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| FileOpError::from("path contains a NUL byte".to_string()))?;
+        let mut list = libc::attrlist {
+            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+            reserved: 0,
+            commonattr: libc::ATTR_CMN_MODTIME
+                | if created.is_some() {
+                    libc::ATTR_CMN_CRTIME
+                } else {
+                    0
+                }
+                | if accessed.is_some() {
+                    libc::ATTR_CMN_ACCTIME
+                } else {
+                    0
+                },
+            volattr: 0,
+            dirattr: 0,
+            fileattr: 0,
+            forkattr: 0,
+        };
+        // Attribute values follow the bit order of `commonattr`: creation
+        // time (0x200), modification time (0x400), access time (0x1000).
+        let mut values: Vec<libc::timespec> = Vec::with_capacity(3);
+        if let Some(created) = created {
+            values.push(timespec(created));
+        }
+        values.push(timespec(modified));
+        if let Some(accessed) = accessed {
+            values.push(timespec(accessed));
+        }
+        // SAFETY: `c_path` is NUL-terminated; `list` and `values` stay alive
+        // for the call and the buffer layout matches the `commonattr` bits.
+        let result = unsafe {
+            libc::setattrlist(
+                c_path.as_ptr(),
+                std::ptr::addr_of_mut!(list).cast(),
+                values.as_mut_ptr().cast(),
+                std::mem::size_of_val(values.as_slice()),
+                0,
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(FileOpError::from(format!(
+                "could not set times on {}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            )))
+        }
     }
     fn is_hidden(&self, path: &Path) -> bool {
         self.is_hidden_with_metadata(path, std::fs::metadata(path).ok().as_ref())

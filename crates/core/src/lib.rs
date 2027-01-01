@@ -9,6 +9,7 @@
 
 pub mod animation;
 pub mod consts;
+pub mod culling;
 pub mod errors;
 pub mod exporter;
 pub mod folder;

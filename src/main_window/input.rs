@@ -186,12 +186,20 @@ impl MainWindow {
             let full_width = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window)
                 .width
                 .as_f32();
-            let x = compare_pointer_x(
-                self.compare.active,
-                self.compare_sidebar_inset(),
-                full_width,
-                event.position.x.as_f32(),
-            );
+            let pointer_x = event.position.x.as_f32();
+            let x = if self.culling.active {
+                pointer_x.clamp(
+                    0.0,
+                    (full_width - super::culling::CULLING_DOCK_WIDTH).max(0.0),
+                )
+            } else {
+                compare_pointer_x(
+                    self.compare.active,
+                    self.compare_sidebar_inset(),
+                    full_width,
+                    pointer_x,
+                )
+            };
             viewer_anchor(x, event.position.y.as_f32(), inset)
         });
         let target = self.viewport.view.scale * factor;

@@ -68,13 +68,17 @@ impl MainWindow {
         // Compare mode gives the whole width to its two panes, so the side
         // panels step aside instead of covering the outer image edges.
         let compare_active = self.compare.active;
-        let sidebar_visible = self
-            .sidebar
-            .visible(settings.sidebar_enabled || compare_active);
-        let inspector_visible = !compare_active
+        let culling_active = self.culling.active;
+        let sidebar_visible = !culling_active
+            && self
+                .sidebar
+                .visible(settings.sidebar_enabled || compare_active);
+        let inspector_visible = !culling_active
+            && !compare_active
             && self.inspector.open
             && (self.session.file_path().is_some() || self.session.document.is_some());
-        let quick_bar_visible = settings.quick_bar_enabled && self.commands.has_image;
+        let quick_bar_visible =
+            !culling_active && settings.quick_bar_enabled && self.commands.has_image;
         let overlay = OverlayInsets::for_window(
             sidebar_visible,
             if inspector_visible {
@@ -155,16 +159,26 @@ impl MainWindow {
             // other subsystem reads. Clamp the sample so an interpolated pan
             // never exposes background past an image edge.
             let mut displayed = self.viewport.effective_view();
+            // Culling reserves the right-hand lists strip; fit/clamp/origin use
+            // the image area left of it.
+            let draw_area = if culling_active {
+                self.view_area_from_full(
+                    viewport_size.width.as_f32(),
+                    viewport_size.height.as_f32(),
+                )
+            } else {
+                viewport_size
+            };
             displayed.clamp_pan(
-                viewport_size.width.as_f32(),
-                viewport_size.height.as_f32(),
+                draw_area.width.as_f32(),
+                draw_area.height.as_f32(),
                 image_width,
                 image_height,
             );
             let (display_width, display_height) = displayed.display_size(image_width, image_height);
             let (origin_x, origin_y) = displayed.origin(
-                viewport_size.width.as_f32(),
-                viewport_size.height.as_f32(),
+                draw_area.width.as_f32(),
+                draw_area.height.as_f32(),
                 display_width,
                 display_height,
             );
@@ -236,7 +250,7 @@ impl MainWindow {
                             .object_fit(ObjectFit::Fill),
                     ),
                 );
-                if !compare_active && !self.gallery.active {
+                if !compare_active && !culling_active && !self.gallery.active {
                     if let Some(loupe) = self.render_loupe(
                         &render,
                         viewport_size,
@@ -339,17 +353,23 @@ impl MainWindow {
             );
         }
 
-        if let Some(navigator) =
-            self.render_navigator(&settings, viewport_size, &overlay, window, cx)
-        {
-            viewport = viewport.child(navigator);
+        if !culling_active {
+            if let Some(navigator) =
+                self.render_navigator(&settings, viewport_size, &overlay, window, cx)
+            {
+                viewport = viewport.child(navigator);
+            }
         }
 
         let profile_panels = crate::logging::enabled(crate::logging::Level::Debug);
         let mut panel_time = std::time::Duration::ZERO;
 
         let started = profile_panels.then(std::time::Instant::now);
-        let sidebar = self.render_sidebar(&settings, window, cx);
+        let sidebar = if culling_active {
+            None
+        } else {
+            self.render_sidebar(&settings, window, cx)
+        };
         if let Some(started) = started {
             panel_time += started.elapsed();
         }
@@ -358,7 +378,7 @@ impl MainWindow {
         }
 
         let started = profile_panels.then(std::time::Instant::now);
-        let inspector = if compare_active {
+        let inspector = if compare_active || culling_active {
             None
         } else {
             self.render_inspector(&settings, window, cx)
@@ -371,7 +391,11 @@ impl MainWindow {
         }
 
         let started = profile_panels.then(std::time::Instant::now);
-        let tool_bar = self.render_tool_bar(&settings, &overlay, window, cx);
+        let tool_bar = if culling_active {
+            None
+        } else {
+            self.render_tool_bar(&settings, &overlay, window, cx)
+        };
         if let Some(started) = started {
             panel_time += started.elapsed();
         }
@@ -391,10 +415,11 @@ impl MainWindow {
                 label = format!("{label} {done}/{total}");
             }
             label = format!("{label} · {}", crate::i18n::t("Esc to cancel"));
+            let scan_top = if culling_active { 46. } else { 8. };
             viewport = viewport.child(
                 div()
                     .absolute()
-                    .top(px(8.))
+                    .top(px(scan_top))
                     .left(px(overlay.left))
                     .right(px(overlay.right))
                     .flex()
@@ -410,6 +435,9 @@ impl MainWindow {
                             .child(label),
                     ),
             );
+        }
+        if let Some(culling) = self.render_culling(&settings, palette, viewport_size, window, cx) {
+            viewport = viewport.child(culling);
         }
         if profile_panels {
             self.frame_timings.panels_pending += panel_time;

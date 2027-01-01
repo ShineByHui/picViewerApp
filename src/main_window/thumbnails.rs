@@ -58,6 +58,7 @@ pub(super) enum ThumbSurface {
     Sidebar,
     Gallery,
     Guide,
+    Culling,
 }
 
 /// What a surface wants from every tile it feeds the cache, independent of the
@@ -115,6 +116,7 @@ impl MainWindow {
             ThumbSurface::Sidebar => &mut self.sidebar.batch,
             ThumbSurface::Gallery => &mut self.gallery.batch,
             ThumbSurface::Guide => &mut self.empty_state.batch,
+            ThumbSurface::Culling => &mut self.culling.thumbs_batch,
         }
     }
 

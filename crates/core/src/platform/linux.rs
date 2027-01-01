@@ -48,6 +48,13 @@ impl FileManager for LinuxPlatform {
             .map(|_| ())
             .map_err(|error| FileOpError::from(format!("could not open folder: {error}")))
     }
+    fn open_directory(&self, path: &Path) -> Result<(), FileOpError> {
+        Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| FileOpError::from(format!("could not open folder: {error}")))
+    }
     fn total_memory(&self) -> Option<u64> {
         let text = std::fs::read_to_string("/proc/meminfo").ok()?;
         let line = text.lines().find(|line| line.starts_with("MemTotal:"))?;

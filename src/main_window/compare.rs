@@ -14,6 +14,7 @@
 //! document never enters memory. Its texture is released when compare closes
 //! or the pair changes.
 
+use super::culling::CULLING_DOCK_WIDTH;
 use super::sidebar::SIDEBAR_WIDTH;
 use super::{
     InteractiveElement, IntoElement, MainWindow, ParentElement, RenderSettings, Styled,
@@ -244,10 +245,14 @@ impl MainWindow {
         window: &Window,
     ) -> Size<Pixels> {
         let area = viewer_size(menu_bar_enabled, hide_titlebar, window);
-        if !self.compare.active {
-            return area;
+        if self.compare.active {
+            return self.view_area_from_full(area.width.as_f32(), area.height.as_f32());
         }
-        self.view_area_from_full(area.width.as_f32(), area.height.as_f32())
+        if self.culling.active {
+            let width = (area.width.as_f32() - CULLING_DOCK_WIDTH).max(2.0);
+            return gpui_kit::size(px(width), area.height);
+        }
+        area
     }
 
     pub(super) fn view_area_size(&self, settings: &Settings, window: &Window) -> Size<Pixels> {
@@ -257,12 +262,17 @@ impl MainWindow {
     /// Pane area derived from a full viewport size (used by the inertia
     /// driver, which only has the cached viewport dimensions).
     pub(super) fn view_area_from_full(&self, width: f32, height: f32) -> Size<Pixels> {
-        if !self.compare.active {
-            return gpui_kit::size(px(width), px(height));
+        if self.compare.active {
+            let available = (width - self.compare_sidebar_inset()).max(2.0);
+            let (pane_width, pane_height) = pane_dims(available, height);
+            return gpui_kit::size(px(pane_width), px(pane_height));
         }
-        let available = (width - self.compare_sidebar_inset()).max(2.0);
-        let (pane_width, pane_height) = pane_dims(available, height);
-        gpui_kit::size(px(pane_width), px(pane_height))
+        if self.culling.active {
+            // The right-hand decision lists take their own strip; the image
+            // fits, clamps and zooms inside what remains.
+            return gpui_kit::size(px((width - CULLING_DOCK_WIDTH).max(2.0)), px(height));
+        }
+        gpui_kit::size(px(width), px(height))
     }
 
     /// Entry index the sidebar highlights and scrolls to: B while the right

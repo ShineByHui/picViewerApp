@@ -50,6 +50,59 @@ impl MainWindow {
         self.find.is_open()
     }
 
+    /// Open a top-level menu bar dropdown and return its translated labels.
+    #[doc(hidden)]
+    pub fn menu_bar_labels_for_test(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        self.toggle_menu_bar_menu(index, cx);
+        self.chrome
+            .menu_bar
+            .as_ref()
+            .map(|state| {
+                state
+                    .entries
+                    .iter()
+                    .map(|entry| entry.label.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether culling (selection review) mode is active.
+    #[doc(hidden)]
+    pub fn culling_active_for_test(&self) -> bool {
+        self.culling.active
+    }
+
+    /// Culling totals as `(keep, reject, pending)` over the current folder.
+    #[doc(hidden)]
+    pub fn culling_counts_for_test(&self) -> (usize, usize, usize) {
+        let counts = self.culling_counts();
+        (counts.keep, counts.reject, counts.pending)
+    }
+
+    /// Whether the culling summary overlay is showing.
+    #[doc(hidden)]
+    pub fn culling_summary_open_for_test(&self) -> bool {
+        self.culling.summary_open
+    }
+
+    /// Row counts of the docked lists as `[pending, keep, reject]`.
+    #[doc(hidden)]
+    pub fn culling_list_counts_for_test(&self) -> [usize; 3] {
+        self.culling_list_counts()
+    }
+
+    /// Copy the kept images into the `Kept` subfolder, as the save button and
+    /// the summary action do.
+    #[doc(hidden)]
+    pub fn culling_save_kept_for_test(&mut self, cx: &mut Context<Self>) {
+        self.start_culling_copy_with(false, cx);
+    }
+
     /// Text of the currently visible toast, if any.
     #[doc(hidden)]
     pub fn toast_text_for_test(&self) -> Option<String> {

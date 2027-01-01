@@ -481,5 +481,19 @@
 "General": "Allgemein",
 "Slideshow": "Diashow",
 "Files": "Dateien",
-"Type a shortcut": "Tastenkürzel eingeben"
+"Type a shortcut": "Tastenkürzel eingeben",
+  "Culling": "Aussortieren",
+  "Culling Summary": "Aussortierung – Übersicht",
+  "Keep": "Behalten",
+  "Reject": "Verwerfen",
+  "Pending": "Offen",
+  "Clear Mark": "Markierung löschen",
+  "Undo": "Rückgängig",
+  "Continue": "Weiter",
+  "Discard Marks and Exit": "Markierungen verwerfen und beenden",
+  "Save": "Speichern",
+  "Save Kept Images": "Behaltene Bilder speichern",
+  "Copying... {}/{}": "Wird kopiert… {}/{}",
+  "Copied {} images to {}": "{} Bilder nach {} kopiert",
+  "Copied {} images to {}, {} failed": "{} Bilder nach {} kopiert, {} fehlgeschlagen"
 }

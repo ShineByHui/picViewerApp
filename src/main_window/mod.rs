@@ -24,6 +24,7 @@ mod animation;
 mod auto_reload;
 mod chrome;
 mod compare;
+mod culling;
 pub(crate) use chrome::guide_window_size;
 mod clipboard;
 mod context_menu;
@@ -62,6 +63,7 @@ mod viewport_controller;
 use auto_reload::AutoReloadState;
 use chrome::*;
 use compare::*;
+use culling::*;
 use document_service::*;
 use empty_state::*;
 use find::*;
@@ -417,6 +419,8 @@ pub struct MainWindow {
     shortcut_sheet: ShortcutSheet,
     /// Cursor-following magnifier (View → Loupe / `l`).
     loupe: LoupeState,
+    /// Selection review mode (View → Culling / `s`).
+    culling: CullingController,
     resample: ResampleController,
     navigator: NavigatorController,
     empty_state: EmptyStateController,
@@ -473,6 +477,7 @@ impl MainWindow {
         let owner = cx.entity().entity_id().as_u64();
         let sidebar_owner = ThumbOwner::sidebar(owner);
         let gallery_owner = ThumbOwner::gallery(owner);
+        let culling_owner = ThumbOwner::culling(owner);
         let guide_owner = ThumbOwner::guide(owner);
         #[cfg(debug_assertions)]
         spawn_frame_report(cx);
@@ -506,6 +511,7 @@ impl MainWindow {
             find: Finder::new(cx),
             shortcut_sheet: ShortcutSheet::default(),
             loupe: LoupeState::default(),
+            culling: CullingController::new(thumbnails.clone(), culling_owner),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
             empty_state: EmptyStateController::new(thumbnails.clone(), guide_owner),
@@ -711,12 +717,17 @@ impl MainWindow {
                 let full_width = viewer_size(input.menu_bar_enabled, input.hide_titlebar, window)
                     .width
                     .as_f32();
-                let x = compare_pointer_x(
-                    self.compare.active,
-                    self.compare_sidebar_inset(),
-                    full_width,
-                    event.position.x.as_f32(),
-                );
+                let pointer_x = event.position.x.as_f32();
+                let x = if self.culling.active {
+                    pointer_x.clamp(0.0, (full_width - culling::CULLING_DOCK_WIDTH).max(0.0))
+                } else {
+                    compare_pointer_x(
+                        self.compare.active,
+                        self.compare_sidebar_inset(),
+                        full_width,
+                        pointer_x,
+                    )
+                };
                 viewer_anchor(x, event.position.y.as_f32(), inset)
             });
             self.zoom_to_scale(target, anchor, window, cx);
@@ -753,6 +764,8 @@ impl MainWindow {
             compare_active: self.compare.active,
             compare_available: self.compare_available(),
             loupe_active: self.loupe.active,
+            culling_active: self.culling.active,
+            culling_available: self.culling_available(),
             crop_active: app_state::state(cx).ui.crop_active,
             crop_review: app_state::state(cx).ui.crop_review,
             dialog_active: !app_state::state(cx).ui.blocking_dialogs.is_empty(),
