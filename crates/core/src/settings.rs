@@ -738,6 +738,7 @@ pub const SORT_MODES: &[&str] = &[
     "Size",
     "Type",
     "Random",
+    "Date Taken",
 ];
 pub const PRELOADING_MODES: &[&str] = &["Disabled", "Adjacent", "Extended"];
 pub const SLIDESHOW_DIRECTIONS: &[&str] = &["Forward", "Backward"];

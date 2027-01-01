@@ -326,7 +326,7 @@ impl MainWindow {
         let (dir, generation, len, first) = match folder {
             Some(folder) if !folder.is_empty() => (
                 Some(folder.dir.as_path()),
-                self.session.folder_scan.generation,
+                self.session.folder_scan.revision,
                 folder.len(),
                 folder.entries().first().map(PathBuf::as_path),
             ),

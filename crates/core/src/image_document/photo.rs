@@ -182,6 +182,89 @@ fn be_u32(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_be_bytes(bytes))
 }
 
+/// Extract `DateTimeOriginal` (0x9003) from a raw EXIF/TIFF chunk as seconds
+/// since the Unix epoch, treating the camera-local timestamp as UTC.
+///
+/// Used by "Date Taken" folder sorting, which only needs a consistent total
+/// order and does not care about the camera's time zone. Returns `None` when
+/// the chunk has no usable date, so callers can fall back to the file time.
+pub(crate) fn capture_time_from_exif(chunk: &[u8]) -> Option<i64> {
+    let tiff = Tiff::parse(chunk)?;
+    let ifd0 = tiff.entries(tiff.ifd0)?;
+    let exif_ifd = ifd0
+        .iter()
+        .find(|entry| entry.tag == 0x8769)
+        .and_then(|entry| tiff.first_long(entry))? as usize;
+    let entries = tiff.entries(exif_ifd)?;
+    let entry = entries.iter().find(|entry| entry.tag == 0x9003)?;
+    let text = tiff.ascii(entry)?;
+    parse_exif_datetime(&text)
+}
+
+/// Parse an EXIF timestamp (`YYYY:MM:DD HH:MM:SS`, with `-`/`/` or `T`
+/// accepted for cameras that vary the separators) into epoch seconds.
+fn parse_exif_datetime(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 19 {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<i64> {
+        let mut value = 0i64;
+        for &byte in &bytes[range] {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            value = value * 10 + i64::from(byte - b'0');
+        }
+        Some(value)
+    };
+    if !matches!(bytes[4], b':' | b'-' | b'/') || !matches!(bytes[7], b':' | b'-' | b'/') {
+        return None;
+    }
+    if !matches!(bytes[10], b' ' | b'T') || bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let year = number(0..4)?;
+    let month = number(5..7)?;
+    let day = number(8..10)?;
+    let hour = number(11..13)?;
+    let minute = number(14..16)?;
+    let second = number(17..19)?;
+    if year < 1
+        || !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
 struct Tiff<'a> {
     data: &'a [u8],
     little_endian: bool,
@@ -648,6 +731,45 @@ mod tests {
         assert_eq!(photo.aperture.map(Rational::value), Some(2.8));
         assert_eq!(photo.focal_length.map(Rational::value), Some(18.0));
         assert_eq!(photo.exposure_bias.map(SignedRational::value), Some(0.0));
+    }
+
+    #[test]
+    fn capture_time_reads_date_time_original() {
+        // 2023-07-01 16:18:17 treated as UTC.
+        assert_eq!(capture_time_from_exif(&exif_fixture()), Some(1_688_228_297));
+        assert_eq!(parse_exif_datetime("1970:01:01 00:00:00"), Some(0));
+        assert_eq!(
+            parse_exif_datetime("2000:01:01 00:00:00"),
+            Some(946_684_800)
+        );
+        assert_eq!(
+            parse_exif_datetime("2024:02:29 12:00:00"),
+            Some(1_709_208_000)
+        );
+        assert_eq!(
+            parse_exif_datetime("2023-07-01T16:18:17"),
+            Some(1_688_228_297)
+        );
+    }
+
+    #[test]
+    fn capture_time_rejects_missing_or_invalid_dates() {
+        assert_eq!(parse_exif_datetime("0000:00:00 00:00:00"), None);
+        assert_eq!(parse_exif_datetime("2023:02:30 00:00:00"), None);
+        assert_eq!(parse_exif_datetime("2023:13:01 00:00:00"), None);
+        assert_eq!(parse_exif_datetime("2023:07:01 24:00:00"), None);
+        assert_eq!(parse_exif_datetime("2023:07:01 16:60:00"), None);
+        assert_eq!(parse_exif_datetime("short"), None);
+        assert_eq!(capture_time_from_exif(b"not exif"), None);
+        let mut without_date = exif_fixture();
+        // Blanking the DateTimeOriginal tag id leaves only other Exif entries.
+        let entry = without_date
+            .windows(2)
+            .position(|window| window == [0x03, 0x90])
+            .unwrap();
+        without_date[entry] = 0;
+        without_date[entry + 1] = 0;
+        assert_eq!(capture_time_from_exif(&without_date), None);
     }
 
     fn icc_fixture(kind: &[u8], description: &str) -> Vec<u8> {

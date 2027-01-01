@@ -374,6 +374,81 @@ fn name_sorts_skip_hidden_metadata_on_network_shares() {
         ..Default::default()
     };
     assert!(scan_needs_metadata(&by_size, true, true));
+
+    // Date-taken sorting also falls back to mtime when EXIF has no date.
+    let by_taken = Settings {
+        sort_mode: 6,
+        skip_hidden: true,
+        ..Default::default()
+    };
+    assert!(scan_needs_metadata(&by_taken, true, true));
+}
+
+/// Minimal little-endian TIFF carrying only `DateTimeOriginal`.
+fn exif_tiff(date: &str) -> Vec<u8> {
+    let text = format!("{date}\0");
+    let text = text.as_bytes();
+    let mut data = Vec::new();
+    data.extend_from_slice(b"II");
+    data.extend_from_slice(&42u16.to_le_bytes());
+    data.extend_from_slice(&8u32.to_le_bytes());
+    // IFD0 at 8: one entry (Exif IFD pointer) + next pointer.
+    data.extend_from_slice(&1u16.to_le_bytes());
+    data.extend_from_slice(&0x8769u16.to_le_bytes());
+    data.extend_from_slice(&4u16.to_le_bytes());
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&26u32.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    // Exif IFD at 26: one entry (DateTimeOriginal) + next pointer.
+    data.extend_from_slice(&1u16.to_le_bytes());
+    data.extend_from_slice(&0x9003u16.to_le_bytes());
+    data.extend_from_slice(&2u16.to_le_bytes());
+    data.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    data.extend_from_slice(&44u32.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    data.extend_from_slice(text);
+    data
+}
+
+/// Smallest JPEG header the scanner accepts: SOI, one Exif APP1 segment, EOI.
+fn jpeg_with_date(date: &str) -> Vec<u8> {
+    let mut payload = Vec::from(&b"Exif\0\0"[..]);
+    payload.extend_from_slice(&exif_tiff(date));
+    let mut data = vec![0xFF, 0xD8];
+    data.extend_from_slice(&[0xFF, 0xE1]);
+    data.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    data.extend_from_slice(&payload);
+    data.extend_from_slice(&[0xFF, 0xD9]);
+    data
+}
+
+#[test]
+fn date_taken_sorts_by_exif_and_falls_back_to_file_time() {
+    let dir = TempDir::new();
+    let oldest = dir.touch("oldest.jpg", &jpeg_with_date("1901:01:01 00:00:00"));
+    let middle = dir.touch("middle.jpg", &jpeg_with_date("1902:01:01 00:00:00"));
+    // No EXIF: the sort key falls back to the modification time (current clock,
+    // far newer than the fixed 1901/1902 camera dates).
+    let undated = dir.touch("undated.jpg", b"x");
+
+    // Date sorting defaults to newest first, like Date Modified.
+    let settings = Settings {
+        sort_mode: 6,
+        ..Default::default()
+    };
+    let folder = Folder::scan(&oldest, &settings).unwrap();
+    assert_eq!(
+        folder.entries(),
+        &[undated.clone(), middle.clone(), oldest.clone()]
+    );
+
+    let ascending = Settings {
+        sort_mode: 6,
+        sort_descending: true,
+        ..Default::default()
+    };
+    let folder = Folder::scan(&oldest, &ascending).unwrap();
+    assert_eq!(folder.entries(), &[oldest, middle, undated]);
 }
 
 #[test]
@@ -453,4 +528,77 @@ fn byte_comparison_needs_the_whole_needle_to_fit() {
     // Multi-byte characters must not produce a false hit on a partial byte
     // sequence: 0xC3 0xA9 is "é", and "e" is not inside it.
     assert!(!contains_ignore_ascii_case("é".as_bytes(), b"e"));
+}
+
+#[test]
+fn content_detection_drives_the_type_sort_key() {
+    let dir = TempDir::new();
+    let jpeg_bytes =
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/demo.jpg")).unwrap();
+    // Named .png but actually JPEG: content detection sees image/jpeg.
+    let misleading = dir.touch("z.png", &jpeg_bytes);
+    // Named .png and not decodable: falls back to the extension MIME.
+    dir.touch("a.png", b"not really an image");
+
+    // Without content detection both are image/png by extension, so names
+    // break the tie: a.png then z.png.
+    let by_extension = Settings {
+        sort_mode: 4,
+        ..Default::default()
+    };
+    let folder = Folder::scan(&misleading, &by_extension).unwrap();
+    assert_eq!(
+        folder.entries()[0].file_name().unwrap(),
+        "a.png",
+        "extension MIME should keep the name tie-break order"
+    );
+
+    // With content detection z.png is image/jpeg and sorts before image/png.
+    let by_content = Settings {
+        sort_mode: 4,
+        allow_mime_content_detection: true,
+        ..Default::default()
+    };
+    let folder = Folder::scan(&misleading, &by_content).unwrap();
+    assert_eq!(folder.entries()[0].file_name().unwrap(), "z.png");
+    assert_eq!(folder.entries()[1].file_name().unwrap(), "a.png");
+}
+
+#[test]
+fn created_sort_time_prefers_creation_and_falls_back_to_modified() {
+    let created = UNIX_EPOCH + std::time::Duration::from_secs(100);
+    let modified = UNIX_EPOCH + std::time::Duration::from_secs(200);
+    assert_eq!(
+        created_sort_time(Some(created), Some(modified)),
+        Some(created)
+    );
+    assert_eq!(created_sort_time(None, Some(modified)), Some(modified));
+    assert_eq!(created_sort_time(Some(created), None), Some(created));
+    assert_eq!(created_sort_time(None, None), None);
+}
+
+#[test]
+fn parallel_metadata_reports_progress_before_completion() {
+    let dir = TempDir::new();
+    for index in 0..100 {
+        dir.touch(&format!("img{index:03}.png"), b"x");
+    }
+    let current = dir.path().join("img000.png");
+    let settings = Settings {
+        sort_mode: 3,
+        ..Default::default()
+    };
+    let mut updates = Vec::new();
+    let mut report = |done: usize, total: usize| updates.push((done, total));
+    let folder =
+        Folder::scan_with_progress(&current, &settings, &AtomicBool::new(false), &mut report)
+            .unwrap();
+    assert_eq!(folder.len(), 100);
+    assert!(
+        updates
+            .iter()
+            .any(|&(done, total)| done > 0 && done < total),
+        "progress must advance before the scan finishes: {updates:?}"
+    );
+    assert_eq!(updates.last().copied(), Some((100, 100)));
 }

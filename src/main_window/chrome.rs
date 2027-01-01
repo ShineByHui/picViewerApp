@@ -526,7 +526,7 @@ impl MainWindow {
             .as_ref()
             .map(|folder| (folder.index() + 1, folder.len()))
             .unwrap_or((1, 1));
-        let scanning = self.session.folder.is_none() && self.session.folder_scan.is_scanning();
+        let scanning = self.session.folder_scan.is_scanning();
         let scan_progress = self.session.folder_scan.progress();
         // A step advances the folder cursor immediately, but the new name,
         // dimensions and file size only arrive with the document. Publishing the
@@ -572,18 +572,18 @@ impl MainWindow {
                 .as_ref()
                 .map(|folder| (folder.index() + 1, folder.len()))
                 .unwrap_or((1, 1));
-            // While a new folder is being scanned there is no position yet;
-            // "1/1" would look like the folder has a single image.
-            let position_label =
-                if self.session.folder.is_none() && self.session.folder_scan.is_scanning() {
-                    let label = crate::i18n::t("Scanning...").to_string();
-                    match self.session.folder_scan.progress() {
-                        Some((done, total)) if total > 0 => format!("{label} {done}/{total}"),
-                        _ => label,
-                    }
-                } else {
-                    format!("{position}/{count}")
-                };
+            // While a folder scan is running (including while a name-sorted
+            // preview list is already on screen) there is no final position
+            // yet; show the scan progress instead of a misleading counter.
+            let position_label = if self.session.folder_scan.is_scanning() {
+                let label = crate::i18n::t("Scanning...").to_string();
+                match self.session.folder_scan.progress() {
+                    Some((done, total)) if total > 0 => format!("{label} {done}/{total}"),
+                    _ => label,
+                }
+            } else {
+                format!("{position}/{count}")
+            };
             match settings.titlebar_mode {
                 0 => crate::theme::app_title().into(),
                 1 => name,

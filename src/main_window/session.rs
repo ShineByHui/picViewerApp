@@ -21,6 +21,14 @@ pub(super) struct FolderScanState {
     pub(super) pending_rescan: Option<PathBuf>,
     /// Directory whose read failed, so the error dialog is shown once.
     pub(super) read_error_dir: Option<PathBuf>,
+    /// Whether the folder was missing/empty when this scan started; the final
+    /// install uses it for the "restore first image" path even after a preview
+    /// folder has already been shown.
+    pub(super) started_empty: bool,
+    /// Bumped whenever the installed entry order may change (scan start,
+    /// preview install, final install). Sidebar/gallery use it as list
+    /// identity; `generation` only validates in-flight scan callbacks.
+    pub(super) revision: u64,
     phase: FolderScanPhase,
 }
 
@@ -49,6 +57,7 @@ impl FolderScanState {
     /// Start a new generation and return its cancellation flag.
     pub(super) fn begin(&mut self) -> Arc<std::sync::atomic::AtomicBool> {
         self.generation = self.generation.wrapping_add(1);
+        self.revision = self.revision.wrapping_add(1);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.phase = FolderScanPhase::Scanning {
             cancel: cancel.clone(),

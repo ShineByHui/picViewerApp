@@ -16,6 +16,7 @@ use std::{
 
 mod animation_scan;
 mod apng;
+mod capture_date;
 mod color;
 mod detect;
 mod foreign;
@@ -53,6 +54,7 @@ use image::{
 };
 
 pub(crate) use animation_scan::*;
+pub(crate) use capture_date::capture_time;
 pub use detect::{SUPPORTED_EXTENSIONS, format_mime, is_image_path, sniff_image};
 pub(crate) use detect::{is_avif, is_heic, is_jp2, is_jxl, is_svg, special_mime};
 pub(crate) use foreign::*;

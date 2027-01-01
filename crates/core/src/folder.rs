@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    image_document::is_image_path,
+    image_document::{capture_time, format_mime, is_image_path},
     platform::{self, Platform, SortName},
     settings::Settings,
 };
@@ -93,6 +93,7 @@ impl Folder {
         // flag check falls back to the file name.
         let needs_metadata =
             scan_needs_metadata(settings, platform.hidden_needs_metadata(), network);
+        let needs_content = settings.allow_mime_content_detection;
         let mut read_error: Option<FolderReadError> = None;
         let mut candidates: Vec<ScanCandidate> = Vec::new();
         match fs::read_dir(&dir) {
@@ -135,6 +136,8 @@ impl Folder {
                         path,
                         extension_match,
                         metadata: None,
+                        capture_time: None,
+                        content: None,
                     });
                 }
             }
@@ -147,7 +150,15 @@ impl Folder {
         if total > 0 {
             progress(0, total);
         }
-        if needs_metadata && !read_metadata_parallel(&mut candidates, cancelled, progress) {
+        let read_options = ScanReadOptions {
+            metadata: needs_metadata,
+            capture_times: settings.sort_mode == 6,
+            detect_content: needs_content,
+            sort_mime: settings.sort_mode == 4,
+        };
+        if (needs_metadata || needs_content)
+            && !read_metadata_parallel(&mut candidates, read_options, cancelled, progress)
+        {
             return None;
         }
         let mut entries: Vec<ScanEntry> = Vec::with_capacity(candidates.len() + 1);
@@ -164,14 +175,19 @@ impl Folder {
                 continue;
             }
             let matched = candidate.extension_match
-                || (settings.allow_mime_content_detection
-                    && detect_decodable_image(&candidate.path));
+                || (needs_content
+                    && candidate
+                        .content
+                        .as_ref()
+                        .is_some_and(|content| content.decodable));
             if !matched {
                 continue;
             }
             entries.push(ScanEntry {
                 path: candidate.path,
                 metadata: candidate.metadata,
+                capture_time: candidate.capture_time,
+                content: candidate.content,
             });
         }
         if cancelled.load(AtomicOrdering::Relaxed) {
@@ -193,6 +209,12 @@ impl Folder {
             entries.push(ScanEntry {
                 path: current.clone(),
                 metadata,
+                capture_time: if settings.sort_mode == 6 {
+                    capture_time(&current)
+                } else {
+                    None
+                },
+                content: needs_content.then(|| probe_content(&current)),
             });
         }
 
@@ -508,26 +530,76 @@ fn path_matches(entry: &Path, current: &Path) -> bool {
 /// Name sorting only needs metadata for the platform hidden flag; on network
 /// shares that round-trip is skipped and hiding falls back to the file name.
 fn scan_needs_metadata(settings: &Settings, hidden_uses_metadata: bool, network: bool) -> bool {
-    matches!(settings.sort_mode, 1..=3)
+    matches!(settings.sort_mode, 1..=3 | 6)
         || (settings.skip_hidden && hidden_uses_metadata && !network)
+}
+
+/// Result of one content probe: the image format recognized from the file
+/// header (if any) and whether image content detection accepts the file.
+#[derive(Clone, Debug)]
+struct ContentProbe {
+    format: Option<image::ImageFormat>,
+    decodable: bool,
+}
+
+impl ContentProbe {
+    fn mime(&self) -> Option<&'static str> {
+        self.format.and_then(format_mime)
+    }
 }
 
 /// An entry that passed the cheap checks and may need metadata.
 struct ScanCandidate {
     path: PathBuf,
-    /// Matched by extension; no content probe is needed for these.
+    /// Matched by extension; no content probe is needed to include it.
     extension_match: bool,
     metadata: Option<fs::Metadata>,
+    /// EXIF `DateTimeOriginal` (epoch seconds), read only for date-taken
+    /// sorting.
+    capture_time: Option<i64>,
+    /// Header probe for image inclusion / MIME sorting, done in the parallel
+    /// pass so each file is read at most once.
+    content: Option<ContentProbe>,
 }
 
-/// Read metadata for scan candidates, using a few threads for large folders.
+/// Which per-file reads the parallel pass should perform.
+#[derive(Clone, Copy)]
+struct ScanReadOptions {
+    /// `stat` each candidate (date/size sorting, hidden flag, mtime fallback).
+    metadata: bool,
+    /// Read EXIF capture times for "Date Taken" sorting.
+    capture_times: bool,
+    /// Content-probe candidates for inclusion and/or MIME sorting.
+    detect_content: bool,
+    /// Type sorting needs the detected MIME for every entry, not just the
+    /// extension-less candidates that need a probe to enter the listing.
+    sort_mime: bool,
+}
+
+/// Fill in the scan-time fields for one candidate, paying only for the key the
+/// active scan needs.
+fn read_candidate_data(candidate: &mut ScanCandidate, options: ScanReadOptions) {
+    if options.metadata {
+        candidate.metadata = fs::metadata(&candidate.path).ok();
+    }
+    if options.capture_times && candidate.extension_match {
+        candidate.capture_time = capture_time(&candidate.path);
+    }
+    if options.detect_content && (options.sort_mime || !candidate.extension_match) {
+        candidate.content = Some(probe_content(&candidate.path));
+    }
+}
+
+/// Read per-file scan data (metadata, EXIF capture time, content probes) using
+/// a few threads for large folders.
 ///
-/// Date/size sorting and the hidden flag can both need one `stat` per image.
-/// A serial pass over a large network folder takes seconds, while SMB/NFS
-/// handle several outstanding lookups well; small folders stay on one thread
-/// to avoid the overhead.
+/// Date/size sorting, the hidden flag and content detection can each need one
+/// `stat` or header read per image. A serial pass over a large network folder
+/// takes seconds, while SMB/NFS handle several outstanding lookups well; small
+/// folders stay on one thread to avoid the overhead.
 fn read_metadata_parallel(
     candidates: &mut [ScanCandidate],
+    options: ScanReadOptions,
     cancelled: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> bool {
@@ -545,48 +617,62 @@ fn read_metadata_parallel(
             if index % PROGRESS_STEP == 0 && cancelled.load(AtomicOrdering::Relaxed) {
                 return false;
             }
-            candidate.metadata = fs::metadata(&candidate.path).ok();
+            read_candidate_data(candidate, options);
             if (index + 1) % PROGRESS_STEP == 0 || index + 1 == total {
                 progress(index + 1, total);
             }
         }
         return true;
     }
-    let chunk_size = total.div_ceil(threads);
-    std::thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for chunk in candidates.chunks_mut(chunk_size) {
-            let length = chunk.len();
-            let handle = scope.spawn(move || {
-                for candidate in chunk {
-                    if cancelled.load(AtomicOrdering::Relaxed) {
-                        break;
+    // Work in small batches so progress reaches the UI while slow per-file
+    // reads (SMB stat, EXIF headers) are still running. One large chunk per
+    // thread left the counter at 0 until the first thread finished, which on
+    // a slow share could take many seconds.
+    const BATCH_PER_THREAD: usize = 4;
+    let batch_size = (threads * BATCH_PER_THREAD).max(1);
+    let mut index = 0;
+    while index < total {
+        if cancelled.load(AtomicOrdering::Relaxed) {
+            return false;
+        }
+        let end = (index + batch_size).min(total);
+        let batch = &mut candidates[index..end];
+        let chunk_size = batch.len().div_ceil(threads).max(1);
+        let complete = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for chunk in batch.chunks_mut(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    for candidate in chunk {
+                        if cancelled.load(AtomicOrdering::Relaxed) {
+                            break;
+                        }
+                        read_candidate_data(candidate, options);
                     }
-                    candidate.metadata = fs::metadata(&candidate.path).ok();
+                }));
+            }
+            let mut complete = true;
+            for handle in handles {
+                if handle.join().is_err() {
+                    complete = false;
                 }
-            });
-            handles.push((handle, length));
-        }
-        let mut done = 0;
-        let mut complete = true;
-        for (handle, length) in handles {
-            if handle.join().is_err() {
-                complete = false;
             }
-            done += length;
-            progress(done.min(total), total);
-            if cancelled.load(AtomicOrdering::Relaxed) {
-                complete = false;
-            }
+            complete
+        });
+        if !complete || cancelled.load(AtomicOrdering::Relaxed) {
+            return false;
         }
-        complete
-    })
+        index = end;
+        progress(index, total);
+    }
+    true
 }
 
-/// A directory entry together with the metadata the scan already read.
+/// A directory entry together with the scan-time data already read.
 struct ScanEntry {
     path: PathBuf,
     metadata: Option<fs::Metadata>,
+    capture_time: Option<i64>,
+    content: Option<ContentProbe>,
 }
 
 fn sort_entries(entries: &mut Vec<ScanEntry>, settings: &Settings) {
@@ -597,6 +683,8 @@ fn sort_entries(entries: &mut Vec<ScanEntry>, settings: &Settings) {
             Record::new(
                 &entry.path,
                 entry.metadata.as_ref(),
+                entry.capture_time,
+                entry.content.as_ref(),
                 settings.sort_mode,
                 settings.allow_mime_content_detection,
                 platform,
@@ -608,7 +696,7 @@ fn sort_entries(entries: &mut Vec<ScanEntry>, settings: &Settings) {
     let reverse = match settings.sort_mode {
         // qView sorts date and size in descending order unless "descending"
         // is ticked, which flips them into ascending order.
-        1..=3 => !settings.sort_descending,
+        1..=3 | 6 => !settings.sort_descending,
         5 => false,
         _ => settings.sort_descending,
     };
@@ -645,6 +733,9 @@ struct Record {
     mime: String,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
+    /// Sort key for "Date Taken": EXIF capture time, falling back to the file's
+    /// modification time when the image carries no usable date.
+    taken: Option<i64>,
     size: u64,
     random_key: u64,
 }
@@ -655,6 +746,8 @@ impl Record {
     fn new(
         path: &Path,
         metadata: Option<&fs::Metadata>,
+        capture_time: Option<i64>,
+        content: Option<&ContentProbe>,
         sort_mode: i32,
         detect_content: bool,
         platform: &dyn Platform,
@@ -669,12 +762,19 @@ impl Record {
             platform.sort_name(&name)
         };
         let mime = if sort_mode == 4 {
-            mime_for_path(path, detect_content)
+            mime_for_path(path, content, detect_content)
         } else {
             String::new()
         };
-        let metadata = if matches!(sort_mode, 1..=3) {
+        let metadata = if matches!(sort_mode, 1..=3 | 6) {
             metadata
+        } else {
+            None
+        };
+        let modified = metadata.and_then(|meta| meta.modified().ok());
+        let created = metadata.and_then(|meta| created_sort_time(meta.created().ok(), modified));
+        let taken = if sort_mode == 6 {
+            capture_time.or_else(|| modified.map(system_time_seconds))
         } else {
             None
         };
@@ -682,8 +782,9 @@ impl Record {
         Self {
             name,
             mime,
-            modified: metadata.and_then(|meta| meta.modified().ok()),
-            created: metadata.and_then(|meta| meta.created().ok()),
+            modified,
+            created,
+            taken,
             size: metadata.map(|meta| meta.len()).unwrap_or(0),
             random_key,
         }
@@ -703,6 +804,7 @@ fn compare_records(
         3 => left.size.cmp(&right.size).then_with(name),
         4 => left.mime.cmp(&right.mime).then_with(name),
         5 => left.random_key.cmp(&right.random_key),
+        6 => left.taken.cmp(&right.taken).then_with(name),
         _ => name(),
     }
 }
@@ -721,34 +823,56 @@ fn detected_format(path: &Path) -> Option<image::ImageFormat> {
     format.can_read().then_some(format)
 }
 
-fn detect_decodable_image(path: &Path) -> bool {
-    if detected_format(path).is_some() {
-        return true;
+fn probe_content(path: &Path) -> ContentProbe {
+    if let Some(format) = detected_format(path) {
+        return ContentProbe {
+            format: Some(format),
+            decodable: true,
+        };
     }
     // Content detection for extension-less SVG files.
     use std::io::Read;
     let mut head = [0u8; 1024];
-    fs::File::open(path)
+    let decodable = fs::File::open(path)
         .and_then(|mut file| file.read(&mut head))
         .map(|read| {
             String::from_utf8_lossy(&head[..read])
                 .to_ascii_lowercase()
                 .contains("<svg")
         })
-        .unwrap_or(false)
+        .unwrap_or(false);
+    ContentProbe {
+        format: None,
+        decodable,
+    }
 }
 
-fn mime_for_path(path: &Path, detect_content: bool) -> String {
-    if detect_content
-        && let Some(format) = detected_format(path)
-        && let Some(mime) = crate::image_document::format_mime(format)
-    {
+fn mime_for_path(path: &Path, content: Option<&ContentProbe>, detect_content: bool) -> String {
+    if detect_content && let Some(mime) = content.and_then(ContentProbe::mime) {
         return mime.to_string();
     }
     mime_guess::from_path(path)
         .first_or_octet_stream()
         .essence_str()
         .to_string()
+}
+
+/// Creation-time sort key: use the real creation time when the filesystem
+/// exposes it, otherwise fall back to the modification time (same fallback as
+/// "Date Taken"), so a volume without birth time still sorts by its best
+/// available timestamp instead of silently degenerating to file-name order.
+fn created_sort_time(
+    created: Option<SystemTime>,
+    modified: Option<SystemTime>,
+) -> Option<SystemTime> {
+    created.or(modified)
+}
+
+fn system_time_seconds(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_secs().min(i64::MAX as u64) as i64,
+        Err(error) => -(error.duration().as_secs().min(i64::MAX as u64) as i64),
+    }
 }
 
 fn random_key(path: &Path) -> u64 {
