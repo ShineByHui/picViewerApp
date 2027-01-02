@@ -1,0 +1,121 @@
+//! Gallery grid: Delete targets the highlighted tile, not the viewer's
+//! current file underneath the overlay.
+//!
+//! The serial guard from `init_app` deliberately spans the awaits below: it
+//! serialises GPUI's global app state between tests, and this test is async
+//! because window creation is a task since gpui-kit 0.13.
+#![allow(clippy::await_holding_lock)]
+mod common;
+use common::{init_app, temp_dir};
+
+use std::{path::PathBuf, time::Duration};
+
+use gpui::TestAppContext;
+use gpui_kit::{
+    AppContext, Bounds, Entity, Point, WindowBounds, WindowHandle, WindowOptions, base::Root, px,
+    size,
+};
+use image::{ImageBuffer, Rgba};
+use picviewer::app_state::AppState;
+use picviewer::main_window::MainWindow;
+
+fn write_png(path: &PathBuf, color: [u8; 4]) {
+    ImageBuffer::from_pixel(8, 6, Rgba(color))
+        .save(path)
+        .unwrap();
+}
+
+fn wait_until(cx: &mut TestAppContext, mut predicate: impl FnMut(&mut TestAppContext) -> bool) {
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if predicate(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(predicate(cx), "timed out waiting for the UI state");
+}
+
+async fn open_window(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+) -> (WindowHandle<Root>, Entity<MainWindow>) {
+    let opened = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(900.), px(700.)),
+                })),
+                ..Default::default()
+            },
+            cx,
+            move |_window, cx| cx.new(move |cx| MainWindow::with_image(path, cx)),
+        )
+    });
+    let (handle, view) = opened.await.expect("open test window");
+    (handle.downcast::<Root>().expect("Root window"), view)
+}
+
+fn draw(cx: &mut TestAppContext, handle: WindowHandle<Root>) {
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+async fn gallery_delete_removes_the_selected_tile(cx: &mut TestAppContext) {
+    let dir = temp_dir("gallery-delete");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    let c = dir.join("c.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+    write_png(&c, [0, 0, 255, 255]);
+
+    let _serial = init_app(cx, &dir);
+    // Skip the confirmation dialog so Delete acts immediately.
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().prefs.options.ask_delete = false;
+    });
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(3))
+    });
+
+    // Enter the grid and move the highlight to the second tile: the viewer
+    // keeps its current file underneath the overlay.
+    cx.simulate_keystrokes(handle.into(), "g");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "right");
+    draw(cx, handle);
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .image_path_ref()
+            .map(std::path::Path::to_path_buf)),
+        Some(a.clone()),
+        "arrow keys in the gallery must not navigate the viewer"
+    );
+
+    // Delete removes the highlighted tile, not the viewer's current file.
+    cx.simulate_keystrokes(handle.into(), "delete");
+    draw(cx, handle);
+    wait_until(cx, |_cx| !b.exists());
+    assert!(a.exists(), "the viewer's current file must not be deleted");
+    assert!(c.exists(), "unselected tiles must be untouched");
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(2))
+    });
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .image_path_ref()
+            .map(std::path::Path::to_path_buf)),
+        Some(a.clone()),
+        "deleting another tile leaves the viewer's current image alone"
+    );
+}

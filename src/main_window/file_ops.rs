@@ -15,7 +15,12 @@ impl MainWindow {
     }
 
     pub(super) fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
+        // While the gallery grid is open, Delete targets its highlighted tile
+        // rather than the viewer's current file underneath the overlay.
+        let Some(path) = self
+            .gallery_selected_path()
+            .or_else(|| self.session.file_path_owned())
+        else {
             return;
         };
         if let Err(error) = crate::platform::current().check_deletable(&path) {
@@ -27,11 +32,20 @@ impl MainWindow {
             self.perform_delete(path, false, cx);
             return;
         }
-        crate::windows::open_delete_confirmation(cx, path, self.file_name(), permanent);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        crate::windows::open_delete_confirmation(cx, path, file_name, permanent);
     }
 
     pub fn perform_delete(&mut self, path: PathBuf, permanent: bool, cx: &mut Context<Self>) {
-        if self.session.file_path() != Some(path.as_path()) {
+        let is_current = self.session.file_path() == Some(path.as_path());
+        // A confirmed delete may target the gallery's selected tile instead
+        // of the viewer's current file; anything else is a stale request.
+        let is_gallery_selection =
+            !is_current && self.gallery_selected_path().as_deref() == Some(path.as_path());
+        if !is_current && !is_gallery_selection {
             return;
         }
         let platform = crate::platform::current();
@@ -68,6 +82,19 @@ impl MainWindow {
             });
         }
         self.service.remove_cached(&path);
+
+        if !is_current {
+            // Deleting another tile leaves the viewer's current image alone:
+            // drop the entry from the listing in place (the folder cursor
+            // keeps pointing at the same file) and let the grid refresh.
+            if let Some(folder) = self.session.folder.as_mut() {
+                folder.remove_path(&path);
+            }
+            self.session.folder_scan.revision = self.session.folder_scan.revision.wrapping_add(1);
+            self.publish_menu_state(cx);
+            cx.notify();
+            return;
+        }
 
         let settings = app_state::state(cx).settings().clone();
         let next_path = self.session.folder.as_mut().and_then(|folder| {

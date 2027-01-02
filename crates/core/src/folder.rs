@@ -453,6 +453,29 @@ impl Folder {
         }
     }
 
+    /// Remove `path` from the listing when it was deleted without being the
+    /// cursor entry (for example the gallery's highlighted tile).
+    ///
+    /// The cursor keeps pointing at the same file: its index only shifts when
+    /// the removed entry sat before it. Returns whether an entry was removed.
+    pub fn remove_path(&mut self, path: &Path) -> bool {
+        let Some(position) = self
+            .entries
+            .iter()
+            .position(|entry| entry.as_path() == path)
+        else {
+            return false;
+        };
+        self.entries.remove(position);
+        if position < self.index {
+            self.index -= 1;
+        } else if self.index >= self.entries.len() {
+            // The removed entry was the cursor itself at the tail.
+            self.index = self.entries.len().saturating_sub(1);
+        }
+        true
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| path_matches(entry, path))
     }

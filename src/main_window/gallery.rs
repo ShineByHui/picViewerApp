@@ -188,6 +188,20 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Highlighted gallery tile while the grid is open.
+    ///
+    /// Single-file commands (Delete) use this as their target instead of the
+    /// viewer's current file, so the keyboard acts on the tile the accent
+    /// border highlights rather than on whatever sits under the overlay.
+    pub(super) fn gallery_selected_path(&self) -> Option<PathBuf> {
+        if !self.gallery.active {
+            return None;
+        }
+        self.gallery
+            .selected
+            .and_then(|index| self.gallery.entries.get(index).cloned())
+    }
+
     /// A gallery tile was pressed: select it, or open it on double click.
     pub(super) fn gallery_tile_clicked(
         &mut self,

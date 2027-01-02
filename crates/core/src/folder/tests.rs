@@ -245,6 +245,39 @@ fn remove_current_follows_after_delete_mode() {
 }
 
 #[test]
+fn remove_path_keeps_the_cursor_on_the_same_file() {
+    let dir = TempDir::new();
+    let one = dir.touch("1.png", b"x");
+    let two = dir.touch("2.png", b"x");
+    let three = dir.touch("3.png", b"x");
+
+    // Removing an entry after the cursor leaves its index alone.
+    let mut folder = Folder::scan(&one, &Settings::default()).unwrap();
+    assert!(folder.remove_path(&three));
+    assert_eq!(folder.entries(), &[one.clone(), two.clone()]);
+    assert_eq!(folder.current(), Some(&one));
+
+    // Removing an entry before the cursor shifts the index so the cursor
+    // still resolves to the same file.
+    let mut folder = Folder::scan(&three, &Settings::default()).unwrap();
+    assert!(folder.remove_path(&one));
+    assert_eq!(folder.entries(), &[two.clone(), three.clone()]);
+    assert_eq!(folder.current(), Some(&three));
+
+    // Removing the cursor entry itself lands on the following entry, or the
+    // previous last entry when the tail was removed.
+    let mut folder = Folder::scan(&two, &Settings::default()).unwrap();
+    assert!(folder.remove_path(&two));
+    assert_eq!(folder.current(), Some(&three));
+    assert!(folder.remove_path(&three));
+    assert_eq!(folder.current(), Some(&one));
+    assert_eq!(folder.len(), 1);
+
+    // Paths outside the folder are ignored.
+    assert!(!folder.remove_path(Path::new("/elsewhere/none.png")));
+}
+
+#[test]
 fn random_navigation_changes_file() {
     let dir = TempDir::new();
     let one = dir.touch("1.png", b"x");
