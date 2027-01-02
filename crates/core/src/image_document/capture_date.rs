@@ -231,7 +231,7 @@ fn heif_exif_capture_time(file: &mut File) -> Option<i64> {
         if &kind == b"meta" {
             let body_start = offset.checked_add(header_len)?;
             let body_len = usize::try_from(box_end.checked_sub(body_start)?).ok()?;
-            if body_len < 4 || body_len > MAX_META_BYTES {
+            if !(4..=MAX_META_BYTES).contains(&body_len) {
                 return None;
             }
             meta_range = Some((body_start, body_len));

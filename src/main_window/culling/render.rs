@@ -421,15 +421,15 @@ impl MainWindow {
         let owner = self.culling.owner;
         let weak = cx.entity().downgrade();
         let mut sections: Vec<AnyElement> = Vec::with_capacity(3);
-        for idx in 0..3 {
+        for (idx, list) in self.culling.lists.iter().enumerate() {
             let (label, label_color, dot_color) = match idx {
                 LIST_PENDING => (t("Pending"), secondary, secondary),
                 LIST_KEEP => (t("Keep"), keep_label, KEEP_COLOR),
                 _ => (t("Reject"), reject_label, REJECT_COLOR),
             };
-            let paths = self.culling.lists[idx].paths.clone();
+            let paths = list.paths.clone();
             let count = paths.len();
-            let handle = self.culling.lists[idx].scroll.clone();
+            let handle = list.scroll.clone();
             let mut header = div()
                 .flex()
                 .flex_none()

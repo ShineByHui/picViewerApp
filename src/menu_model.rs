@@ -1028,7 +1028,7 @@ mod tests {
         fn find<'a>(nodes: &'a [MenuNode], label: &str) -> Option<&'a CommandNode> {
             for node in nodes {
                 match node {
-                    MenuNode::Command(command) if command.label.to_string() == label => {
+                    MenuNode::Command(command) if command.label.as_ref() == label => {
                         return Some(command);
                     }
                     MenuNode::Submenu { items, .. } => {

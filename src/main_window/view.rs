@@ -365,12 +365,11 @@ impl MainWindow {
             );
         }
 
-        if !culling_active {
-            if let Some(navigator) =
+        if !culling_active
+            && let Some(navigator) =
                 self.render_navigator(&settings, viewport_size, &overlay, window, cx)
-            {
-                viewport = viewport.child(navigator);
-            }
+        {
+            viewport = viewport.child(navigator);
         }
 
         let profile_panels = crate::logging::enabled(crate::logging::Level::Debug);

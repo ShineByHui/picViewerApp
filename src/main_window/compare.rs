@@ -526,6 +526,7 @@ impl MainWindow {
     /// box. Both panes share the viewer's zoom/pan state in pane-local
     /// coordinates, so wheel zoom, drag pan and the zoom commands move both
     /// images together and keep the same relative framing.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_compare(
         &self,
         settings: &RenderSettings,

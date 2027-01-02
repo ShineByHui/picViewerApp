@@ -61,6 +61,7 @@ pub fn icon(glyph: &'static str, size: f32, color: u32) -> AnyElement {
 /// through GPUI's keyboard click synthesis; they need `window` for the keyed
 /// focus handle. `Compact` buttons keep the existing mouse-driven behavior and
 /// ignore `window`.
+#[allow(clippy::too_many_arguments)]
 pub fn button<T: 'static>(
     cx: &mut Context<T>,
     window: Option<&mut Window>,

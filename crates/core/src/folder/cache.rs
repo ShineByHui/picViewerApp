@@ -185,7 +185,7 @@ impl ScanCache {
         }
         if store_atomic(file, &bytes) {
             let count = STORE_COUNTER.fetch_add(1, Ordering::Relaxed);
-            if count % SWEEP_EVERY == 0 {
+            if count.is_multiple_of(SWEEP_EVERY) {
                 sweep(parent);
             }
         }

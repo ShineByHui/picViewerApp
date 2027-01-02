@@ -345,6 +345,9 @@ pub(super) struct StripStats {
     pub(super) windowed: bool,
 }
 
+/// `(path, mtime)` pairs returned by one background `stat` batch.
+type StatResults = Vec<(PathBuf, Option<SystemTime>)>;
+
 /// Build the `on_stats` callback for [`MainWindow::spawn_thumb_stats`]: pump the
 /// tiles the strip still wants and remember slow volumes. Windowed strips only
 /// refresh tiles still inside the current visible range and stop at the
@@ -352,8 +355,7 @@ pub(super) struct StripStats {
 pub(super) fn stats_callback(
     policy: StripStats,
     request: ThumbRequest,
-) -> impl FnOnce(&mut MainWindow, &mut Context<MainWindow>, Vec<(PathBuf, Option<SystemTime>)>, Duration)
-+ 'static {
+) -> impl FnOnce(&mut MainWindow, &mut Context<MainWindow>, StatResults, Duration) + 'static {
     move |this, cx, stats, elapsed| {
         let is_active = (policy.active)(this);
         let strip = (policy.slot)(this);
