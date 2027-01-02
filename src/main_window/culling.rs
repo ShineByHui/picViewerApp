@@ -92,6 +92,12 @@ pub(super) struct CullingController {
     lists: [CullingList; 3],
     visible_paths: HashSet<PathBuf>,
     current: Option<PathBuf>,
+    /// Rotation/orientation the current image had when it entered review
+    /// (taken from the viewer at enter, reset to upright when culling moves
+    /// to another image). Preview rotations are undone back to this state on
+    /// exit so they never leak into normal browsing.
+    base_rotation: u16,
+    base_orientation: ImageOrientation,
 }
 
 impl CullingController {
@@ -360,6 +366,10 @@ impl MainWindow {
         self.stop_slideshow(cx);
         self.context_menu = None;
         self.viewport.cancel_motion();
+        // Remember the orientation this image had in the viewer so preview
+        // rotations during review can be undone on exit.
+        self.culling.base_rotation = self.session.rotation;
+        self.culling.base_orientation = self.session.orientation;
         self.culling.active = true;
         self.culling.summary_open = false;
         self.culling.session.clear_all();
@@ -418,12 +428,57 @@ impl MainWindow {
         self.culling.dir = None;
         self.reset_culling_list_cache(cx);
         if was_active {
-            // Rotation applied while reviewing is a preview for that image
-            // only; do not let it carry into later loads.
-            self.session.rotation = 0;
+            // Preview rotations (↑/↓) never outlive the review session: put
+            // the current image back the way it entered review.
+            self.restore_culling_preview(cx);
             self.publish_menu_state(cx);
         }
         cx.notify();
+    }
+
+    /// Undo review-time rotation previews on the current image.
+    ///
+    /// Restoring only the rotation counters is not enough: the document may
+    /// already be rotated in memory (or a preview transform may still be in
+    /// flight). Reload the current file under its pre-review orientation when
+    /// a preview was applied.
+    fn restore_culling_preview(&mut self, cx: &mut Context<Self>) {
+        let (base_rotation, base_orientation) =
+            (self.culling.base_rotation, self.culling.base_orientation);
+        let current = self.session.file_path_owned();
+        // Another file is already loading (opened outside review): its load
+        // resets the preview rotation and must not be overwritten with this
+        // image's baseline.
+        let other_load_pending = self
+            .session
+            .pending_path
+            .as_deref()
+            .is_some_and(|pending| current.as_deref() != Some(pending));
+        if other_load_pending {
+            return;
+        }
+        let changed =
+            self.session.rotation != base_rotation || self.session.orientation != base_orientation;
+        let in_flight =
+            self.session.transform_task.is_some() || !self.session.pending_transforms.is_empty();
+        self.session.rotation = base_rotation;
+        self.session.orientation = base_orientation;
+        if !(changed || in_flight) {
+            return;
+        }
+        // The folder is gone (deleted underneath the review): there is no
+        // image to restore, the viewer is being cleared or rescanned.
+        let folder_gone = self
+            .session
+            .folder
+            .as_ref()
+            .is_none_or(|folder| folder.is_empty());
+        if folder_gone {
+            return;
+        }
+        if let Some(path) = current {
+            self.open_path(path, false, cx);
+        }
     }
 
     /// End the session when the folder changes or empties underneath it, and
@@ -617,9 +672,12 @@ impl MainWindow {
         {
             self.stop_slideshow(cx);
             // Rotation in review is a per-image preview: leaving the image
-            // drops it so the next view starts upright.
+            // drops it so the next view starts upright, and that upright
+            // state becomes the next image's preview baseline.
             self.session.rotation = 0;
             self.session.orientation = ImageOrientation::default();
+            self.culling.base_rotation = 0;
+            self.culling.base_orientation = ImageOrientation::default();
             self.open_path(path, false, cx);
             cx.notify();
         }

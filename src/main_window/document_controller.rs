@@ -68,6 +68,13 @@ impl MainWindow {
         // rotation.
         let same_file =
             self.session.document.is_some() && self.session.file_path() == Some(path.as_path());
+        // Review preview rotations are temporary: opening another file while
+        // culling is active (outside culling's own navigation, which resets
+        // them beforehand) must start upright instead of inheriting them.
+        if self.culling.active && !same_file {
+            self.session.rotation = 0;
+            self.session.orientation = ImageOrientation::default();
+        }
         self.session.same_file_reload = same_file;
         self.session.pending_path = Some(path.clone());
         // A cache lease from a superseded open must not attach to this load.

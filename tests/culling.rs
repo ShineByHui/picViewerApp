@@ -347,3 +347,75 @@ async fn culling_blocks_viewer_file_and_document_commands(cx: &mut TestAppContex
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn culling_exit_restores_the_pre_review_rotation(cx: &mut TestAppContext) {
+    let dir = temp_dir("cull-rotation-exit");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    // A preview rotation inside culling is undone when review exits: the
+    // image must be upright again, not just the rotation counter.
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+    cx.simulate_keystrokes(handle.into(), "up");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).rotation_for_test() == 90 && view.read(cx).image_size_for_test() == (6, 8)
+        })
+    });
+    cx.simulate_keystrokes(handle.into(), "escape");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            !view.read(cx).culling_active_for_test()
+                && view.read(cx).image_ready()
+                && view.read(cx).rotation_for_test() == 0
+                && view.read(cx).image_size_for_test() == (8, 6)
+        })
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).orientation_for_test()),
+        (0, false)
+    );
+
+    // A rotation made in the normal viewer before entering review is the
+    // baseline: exiting review returns to that rotation, not to upright.
+    cx.simulate_keystrokes(handle.into(), "up");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).rotation_for_test() == 90 && view.read(cx).image_size_for_test() == (6, 8)
+        })
+    });
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+    cx.simulate_keystrokes(handle.into(), "up");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).rotation_for_test() == 180
+                && view.read(cx).image_size_for_test() == (8, 6)
+        })
+    });
+    cx.simulate_keystrokes(handle.into(), "escape");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            !view.read(cx).culling_active_for_test()
+                && view.read(cx).image_ready()
+                && view.read(cx).rotation_for_test() == 90
+                && view.read(cx).image_size_for_test() == (6, 8)
+        })
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
+}
