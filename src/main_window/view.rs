@@ -257,6 +257,7 @@ impl MainWindow {
                         (origin_x, origin_y),
                         (display_width, display_height),
                         &overlay,
+                        window,
                     ) {
                         viewport = viewport.child(loupe);
                     }

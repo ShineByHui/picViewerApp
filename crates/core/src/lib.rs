@@ -21,6 +21,7 @@ pub mod i18n;
 pub mod image_document;
 pub mod logging;
 mod migration;
+pub mod pixel_probe;
 pub mod platform;
 pub mod resample;
 pub mod settings;

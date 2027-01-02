@@ -30,6 +30,7 @@ crates/core/         picviewer-core：不依赖窗口系统/GPUI 的纯逻辑（
     workflow.rs      纯工作流状态机（LoadState/LoadPhase、ProxyMigration、CropPhase/PreviewLoad/FullPreview）
     i18n.rs          翻译表加载与查找，返回 Arc<str>（词表在 crates/core/assets/i18n/*.json）
     viewport.rs      适配/缩放/平移数学
+    pixel_probe.rs   放大镜取色：视口点→源图像素映射、按帧尺寸缩放采样与 HEX 格式化
     folder.rs        目录扫描、排序、前后导航（单测在 folder/tests.rs）
     platform/        Trash/恢复/显示位置/隐藏文件/名称排序/配置/文件对话框/Open With
     migration.rs     macOS qView 偏好首次启动迁移

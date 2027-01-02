@@ -40,7 +40,7 @@ use color::{
 pub use color::{
     ColorProfile, ColorSpaceMode, apply_color_conversion, can_preserve_source_space,
     is_rgb_profile, is_srgb_profile, srgb_working_space, use_srgb_working_space, working_profile,
-    working_space_icc,
+    working_space_icc, working_to_srgb,
 };
 pub use color::{convert_ui_color, convert_ui_colors, convert_ui_rgba};
 

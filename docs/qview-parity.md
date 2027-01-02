@@ -149,6 +149,13 @@
   图片位置显示直径 136px 的圆形放大镜，相对当前显示比例放大 2.5×，复用当前渲染纹理不新增
   解码/纹理，不改变主视图缩放与平移；指针在图片外、侧边栏/属性面板/快捷栏上或图库/对比
   模式时不显示；镜片位置在可见视口内钳制，不遮挡侧边面板；不写入配置。
+  镜片下方另有取色读数条（底部空间不足时翻到镜片上方，随镜片在可见视口内钳制）：源图像素
+  坐标（0 起算，`X …  Y …`）、sRGB 色块 + `#RRGGBB` 与 R G B 三通道数值。取样来自当前文档的
+  解码帧（动画取当前展示帧）而非屏幕上的重采样纹理，坐标按源图像素计；解码帧在工作色域
+  （macOS 为 Display P3），读数统一换算为 sRGB（超色域按 sRGB 裁剪，见
+  `image_document::working_to_srgb`），色块再经界面颜色映射显示。文档仍是降采样代理帧时
+  HEX 前带 `≈` 表示近似值；不新增快捷键与设置项，逻辑在 `crates/core/src/pixel_probe.rs`
+  （视口点→像素映射、帧采样与缩放）与 `main_window/loupe.rs`（读数与排布）。
 - **缩放画质**：`filteringenabled` 选择 Lanczos3 / Nearest，CPU 侧重采样
   （`fast_image_resize` SIMD，关闭 feature 时 `image::imageops::resize` 保底）；
   两轴倍率都超过 10× 的平滑缩小分两段：先 Box 面积预降到 2× 目标再用 Lanczos3

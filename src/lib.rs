@@ -25,7 +25,7 @@ pub mod windows;
 // `picviewer::image_document` and the log macros keep their historical paths.
 pub use picviewer_core::{
     action_scope, animation, culling, errors, exporter, folder, gallery, histogram, image_document,
-    logging, platform, resample, settings, shortcuts, viewport, workflow,
+    logging, pixel_probe, platform, resample, settings, shortcuts, viewport, workflow,
 };
 pub use picviewer_core::{log_debug, log_error, log_info, log_warn};
 

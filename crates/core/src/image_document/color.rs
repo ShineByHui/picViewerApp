@@ -914,6 +914,45 @@ pub fn convert_ui_rgba(rgba: &mut [u8]) {
     });
 }
 
+/// Convert one RGB triple from the working colour space to sRGB.
+///
+/// The loupe readout calls this so the hex and channel values it shows are
+/// sRGB everywhere: decoded frames store pixels in the window's working space
+/// (Display P3 on macOS), which would read as oversaturated if shown as sRGB
+/// directly. Out-of-sRGB colours clip into the sRGB gamut; on platforms whose
+/// working space is already sRGB this is the identity.
+pub fn working_to_srgb(rgb: [u8; 3]) -> [u8; 3] {
+    /// Lazily built transform; `None` means the working space is sRGB.
+    struct Cached {
+        transform: Option<StepExecutor>,
+    }
+    thread_local! {
+        static TRANSFORM: RefCell<Option<Cached>> = const { RefCell::new(None) };
+    }
+    TRANSFORM.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            let transform = working_pipeline_profile().and_then(|working| {
+                let srgb = srgb_profile();
+                if Arc::ptr_eq(&working, &srgb) {
+                    return None;
+                }
+                build_executor(working.as_ref(), srgb.as_ref()).ok()
+            });
+            *slot = Some(Cached { transform });
+        }
+        let Some(transform) = slot.as_ref().and_then(|cached| cached.transform.as_ref()) else {
+            return rgb;
+        };
+        let input = [rgb[0], rgb[1], rgb[2], 0xFF];
+        let mut output = input;
+        if transform.transform(&input, &mut output).is_err() {
+            return rgb;
+        }
+        [output[0], output[1], output[2]]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1059,5 +1098,45 @@ mod tests {
             old.saturating_sub(new),
             (old.as_secs_f64() - new.as_secs_f64()) / old.as_secs_f64() * 100.0
         );
+    }
+
+    #[test]
+    fn readout_conversion_keeps_neutral_grey_neutral() {
+        let converted = working_to_srgb([128, 128, 128]);
+        assert!(
+            (i16::from(converted[0]) - 128).abs() <= 1
+                && converted[0] == converted[1]
+                && converted[1] == converted[2],
+            "{converted:?}"
+        );
+    }
+
+    #[test]
+    fn display_p3_pixels_convert_and_clip_into_srgb() {
+        let p3 = profile_from_icc(
+            &moxcms::ColorProfile::new_display_p3()
+                .encode()
+                .expect("Display P3 must encode"),
+        )
+        .expect("Display P3 must parse");
+        let transform =
+            build_executor(p3.as_ref(), srgb_profile().as_ref()).expect("P3 to sRGB transform");
+        let convert = |rgb: [u8; 3]| {
+            let input = [rgb[0], rgb[1], rgb[2], 255];
+            let mut output = input;
+            transform.transform(&input, &mut output).expect("converts");
+            [output[0], output[1], output[2]]
+        };
+        // Neutral grey is shared by both D65 spaces.
+        let grey = convert([128, 128, 128]);
+        assert!((i16::from(grey[0]) - 128).abs() <= 1, "{grey:?}");
+        assert_eq!(grey[0], grey[1]);
+        assert_eq!(grey[1], grey[2]);
+        // Pure P3 green lies outside sRGB: the negative red/blue components
+        // clip at zero instead of wrapping, and green stays saturated.
+        let green = convert([0, 255, 0]);
+        assert_eq!(green[0], 0);
+        assert_eq!(green[2], 0);
+        assert!(green[1] >= 250, "{green:?}");
     }
 }
