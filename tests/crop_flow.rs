@@ -1251,7 +1251,8 @@ async fn export_dialog_exif_checkbox_defaults_on_and_can_strip_metadata(cx: &mut
         "the un-EXIF'd export still follows the source orientation"
     );
 
-    // Reopening the dialog starts with the box checked again.
+    // Reopening the dialog starts with the box checked again and the sharing
+    // sanitization off.
     let document = picviewer::image_document::ImageDocument::load(&path).unwrap();
     cx.update(|cx| {
         picviewer::windows::open_export_window(
@@ -1265,10 +1266,54 @@ async fn export_dialog_exif_checkbox_defaults_on_and_can_strip_metadata(cx: &mut
         )
     });
     cx.run_until_parked();
-    let (_, reopened) = export_dialog(cx);
+    let (sanitize_handle, reopened) = export_dialog(cx);
     assert!(
         cx.update(|cx| reopened.read(cx).keep_exif_for_test()),
         "each open must reset the EXIF checkbox to checked"
+    );
+    assert!(
+        !cx.update(|cx| reopened.read(cx).sanitize_exif_for_test()),
+        "sharing sanitization must start off on each open"
+    );
+
+    // Enabling the sharing option keeps EXIF but drops identifying tags
+    // (the fixture's Make "Test") while keeping Orientation reset.
+    std::fs::remove_file(&target).unwrap();
+    cx.update(|cx| {
+        reopened.update(cx, |dialog, cx| {
+            dialog.set_sanitize_exif_for_test(true, cx);
+        })
+    });
+    cx.update_window(sanitize_handle, |_, window, cx| {
+        reopened.update(cx, |dialog, cx| dialog.export_for_test(window, cx));
+    })
+    .unwrap();
+    wait_until(cx, |_| target.exists());
+    cx.run_until_parked();
+
+    let mut decoder = image::ImageReader::open(&target)
+        .expect("the sanitized export should open")
+        .with_guessed_format()
+        .expect("the export format should be detected")
+        .into_decoder()
+        .expect("the export should decode");
+    let embedded = decoder
+        .exif_metadata()
+        .expect("metadata should be readable")
+        .expect("the sanitized export must still carry the technical EXIF");
+    assert!(
+        !embedded.windows(5).any(|window| window == b"Test\0"),
+        "the identifying Make tag must be stripped"
+    );
+    assert_eq!(
+        image::metadata::Orientation::from_exif_chunk(&embedded),
+        Some(image::metadata::Orientation::NoTransforms),
+        "Orientation must stay reset for the already-upright pixels"
+    );
+    assert_eq!(
+        image::image_dimensions(&target).unwrap(),
+        (6, 8),
+        "the sanitized export still follows the source orientation"
     );
 
     let _ = std::fs::remove_dir_all(dir);

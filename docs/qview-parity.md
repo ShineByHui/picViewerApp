@@ -195,7 +195,7 @@
   Do Nothing 清空视图，与 qView 的 previousFile/nextFile clamp 行为一致）；跨文件系统的 Restore
   （rename 失败回退 copy）会尽量保留 xattr/ACL；Rename… 接通真实文件操作。
 - Save Image As：导出对话框可选 PNG / JPEG、JPEG 质量与缩放百分比；写出**新文件**时继承源文件的
-  xattr/ACL（替换已有文件则保留目标文件自己的元数据），默认格式跟随源文件
+  xattr/ACL（替换已有文件则保留目标文件自己的元数据；勾选分享脱敏时不继承，见下），默认格式跟随源文件
   （png/jpg，其余回退 PNG），JPEG 质量默认沿用上次使用的值（首次 92），并显示目标
   路径（首次使用为用户 Downloads，之后沿用上次选定/使用过的目录，可点 Choose… 改选）；
   动画导出当前帧；后台编码不阻塞界面；同名覆盖由应用内确认框二次确认；
@@ -212,8 +212,13 @@
   （65,527 字节）时跳过并记 warning，编码器不支持 EXIF 时同样告警跳过而不让导出失败；
   HEIC/AVIF/JXL/TIFF/SVG 等解码器不提供 EXIF 的来源不写。导出对话框在源文件带 EXIF 时显示
   「保留 EXIF 元数据」勾选框（每次打开默认勾选，取消勾选则导出文件不写 EXIF；支持另存为与裁剪另存为）；
-  裁剪覆盖不走该对话框、始终保留 EXIF；Save Frame As 使用原生保存面板、仍写回 EXIF。
-  保留的 EXIF 含 GPS 与设备信息，不自动脱敏。
+  勾选保留后再显示「移除个人信息（位置、设备、日期）」勾选框（分享脱敏，默认不勾选、每次打开复位）：
+  按白名单从零重建一份小端 TIFF，只保留 Orientation（重置为 1）、拍摄参数（曝光时间 / 光圈 / ISO /
+  曝光程序 / 测光 / 闪光 / 焦距 / 35mm 等效焦距 / 曝光补偿 / 曝光模式 / 白平衡）、ColorSpace 与导出
+  尺寸；丢弃 GPS、厂商 / 机型 / 镜头型号、机身与镜头序列号、机主、日期时间、Software / Artist /
+  Copyright / 注释、MakerNote、缩略图及所有厂商扩展；源载荷无法解析时整个省略 EXIF（不回退到原载荷）；
+  此时新写文件也不继承源文件的 xattr/ACL。裁剪覆盖不走该对话框、始终保留 EXIF；Save Frame As
+  使用原生保存面板、仍写回 EXIF。未勾选分享脱敏时保留的 EXIF 仍含 GPS 与设备信息。
   Save Frame As 的原生保存面板同样遵循「上次目录 → Downloads」的默认规则。
 - Open：macOS 使用 `NSOpenPanel` 只显示图片；Windows 用 comdlg32 系统对话框；Linux 优先
   `zenity`/`kdialog`，未安装时回退 GPUI 对话框，选完再按扩展名筛选并提示；

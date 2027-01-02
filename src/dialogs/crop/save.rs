@@ -159,6 +159,9 @@ impl CropWindow {
                         scale_percent: 100,
                         icc,
                         exif,
+                        // Overwriting the source in place keeps its metadata
+                        // intact; sharing sanitization is a Save As choice.
+                        sanitize_exif: false,
                     },
                 )
                 .map_err(OverwriteError::Encode)?;

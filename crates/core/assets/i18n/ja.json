@@ -395,6 +395,7 @@
 "Other…": "その他…",
 "Overwrite {}? The image will be re-encoded and this can't be undone.": "{} に上書きしますか？画像は再エンコードされ、この操作は元に戻せません。",
 "Preserve EXIF metadata": "EXIF メタデータを保持する",
+"Remove personal info (GPS, device, date)": "個人情報を削除（GPS、機器、日時）",
 "Preparing…": "準備中…",
 "Quit PicViewerApp": "picViewerApp を終了",
 "Recycle Bin": "ごみ箱",

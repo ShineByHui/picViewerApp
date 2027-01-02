@@ -90,6 +90,7 @@ pub fn start_export(
 ) {
     let path = crate::exporter::with_extension(&path, options.format);
     let saved_path = path.clone();
+    let sanitize_exif = options.sanitize_exif;
     let task = cx.background_executor().spawn(async move {
         // Probe on the worker: a network share can stall on `exists`.
         let target_existed = path.exists();
@@ -104,7 +105,12 @@ pub fn start_export(
             .map_err(|error| crate::i18n::tf("Could not save image: {}", &[&error.to_string()]))?;
         // A brand-new file has no metadata of its own; inherit the source's
         // tags/ACL. Replacing an existing file already keeps that file's own.
-        if !target_existed && let Some(source) = inherit_metadata_from {
+        // A sanitized sharing copy does not inherit them: xattrs can carry
+        // Finder tags, quarantine provenance or where-from URLs.
+        if !target_existed
+            && !sanitize_exif
+            && let Some(source) = inherit_metadata_from
+        {
             crate::exporter::copy_file_metadata(&source, &path);
         }
         Ok::<(), String>(())

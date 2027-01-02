@@ -61,7 +61,7 @@ pub(crate) use foreign::*;
 pub use load::load_preserved_source;
 pub use meta::{ImageMeta, embedded_profile};
 pub use photo::{PhotoMeta, Rational, SignedRational};
-pub(crate) use photo::{local_wall_seconds, rewrite_export_exif};
+pub(crate) use photo::{local_wall_seconds, rewrite_export_exif, sanitize_export_exif};
 pub use proxy::set_proxy_budget_override;
 use proxy::{
     apply_proxy, decode_jpeg_scaled, decode_limit_error, downscale_to_budget, max_decoded_bytes,

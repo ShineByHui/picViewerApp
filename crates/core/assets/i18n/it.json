@@ -365,6 +365,7 @@
 "Overwrite File": "Sovrascrivi file",
 "Overwrite {}? The image will be re-encoded and this can't be undone.": "Sovrascrivere {}? L'immagine verrà ricodificata e l'operazione non può essere annullata.",
 "Preserve EXIF metadata": "Conserva i metadati EXIF",
+"Remove personal info (GPS, device, date)": "Rimuovi informazioni personali (GPS, dispositivo, data)",
 "Preparing…": "Preparazione…",
 "Preview": "Anteprima",
 "Quality:": "Qualità:",

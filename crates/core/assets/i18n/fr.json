@@ -397,6 +397,7 @@
 "Other…": "Autre…",
 "Overwrite {}? The image will be re-encoded and this can't be undone.": "Écraser {} ? L'image sera réencodée et cette action est irréversible.",
 "Preserve EXIF metadata": "Conserver les métadonnées EXIF",
+"Remove personal info (GPS, device, date)": "Supprimer les informations personnelles (GPS, appareil, date)",
 "Preparing…": "Préparation…",
 "Quit PicViewerApp": "Quitter picViewerApp",
 "Recycle Bin": "Corbeille",

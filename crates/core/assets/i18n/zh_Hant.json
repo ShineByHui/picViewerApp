@@ -162,6 +162,7 @@
 "Overwrite File": "覆蓋檔案",
 "Overwrite {}? The image will be re-encoded and this can't be undone.": "將覆蓋 {}？檔案會重新編碼，且無法復原。",
 "Preserve EXIF metadata": "保留 EXIF 中繼資料",
+"Remove personal info (GPS, device, date)": "移除個人資訊（位置、裝置、日期）",
 "Cropping…": "正在裁剪…",
 "Preparing…": "正在準備…",
 "Size: {} → {}.": "大小：{} → {}。",

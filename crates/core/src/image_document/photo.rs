@@ -676,6 +676,128 @@ fn trim_export_exif_tail(payload: &[u8], tiff: &Tiff<'_>, ifd0: &[Entry]) -> Opt
     (live_end < payload.len()).then_some(live_end)
 }
 
+/// Rebuild an export EXIF payload for sharing: only non-identifying technical
+/// fields survive and the payload is written from scratch as a new
+/// little-endian TIFF.
+///
+/// Kept: Orientation (always 1, because the exported pixels are upright), the
+/// exposure/capture settings the property panel shows (exposure time, f-number,
+/// program, ISO, exposure bias, metering, flash, focal length, 35 mm equivalent,
+/// exposure mode, white balance), ColorSpace and the exported pixel dimensions.
+/// Dropped with every other source byte: GPS, make/model/lens identity, serial
+/// numbers and owner names, all timestamps, software/artist/copyright/comment
+/// text, maker notes, the IFD1 thumbnail and vendor extensions. Rebuilding
+/// instead of patching guarantees nothing unreferenced survives.
+///
+/// Returns `None` when the source is not a parsable TIFF; callers must omit
+/// EXIF then rather than fall back to the unsanitized payload.
+pub(crate) fn sanitize_export_exif(payload: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let tiff = Tiff::parse(payload)?;
+    let ifd0 = tiff.entries(tiff.ifd0)?;
+    let exif_ifd = ifd0
+        .iter()
+        .find(|entry| entry.tag == 0x8769)
+        .and_then(|entry| tiff.first_long(entry))
+        .and_then(|offset| tiff.entries(offset as usize));
+    let mut entries: Vec<(u16, SanitizedValue)> = Vec::new();
+    if let Some(source) = exif_ifd {
+        for entry in &source {
+            if let Some(value) = safe_exif_value(&tiff, entry) {
+                entries.push((entry.tag, value));
+            }
+        }
+    }
+    entries.retain(|(tag, _)| *tag != 0xA002 && *tag != 0xA003);
+    entries.push((0xA002, SanitizedValue::Long(width)));
+    entries.push((0xA003, SanitizedValue::Long(height)));
+    entries.sort_by_key(|(tag, _)| *tag);
+    Some(encode_minimal_exif(&entries))
+}
+
+#[derive(Clone, Copy)]
+enum SanitizedValue {
+    Short(u16),
+    Long(u32),
+    Rational(u32, u32),
+    SRational(i32, i32),
+}
+
+/// Whitelist of Exif-IFD tags that describe how the picture was taken without
+/// identifying the photographer, the device or the moment.
+fn safe_exif_value(tiff: &Tiff<'_>, entry: &Entry) -> Option<SanitizedValue> {
+    match entry.tag {
+        0x829A | 0x829D | 0x920A => tiff
+            .rational(entry)
+            .map(|value| SanitizedValue::Rational(value.numerator, value.denominator)),
+        0x8822 | 0x8827 | 0x9207 | 0x9209 | 0xA001 | 0xA402 | 0xA403 | 0xA405 => {
+            tiff.first_short(entry).map(SanitizedValue::Short)
+        }
+        0x9204 => tiff
+            .signed_rational(entry)
+            .map(|value| SanitizedValue::SRational(value.numerator, value.denominator)),
+        0x8833 => tiff.first_long(entry).map(SanitizedValue::Long),
+        _ => None,
+    }
+}
+
+fn push_tiff_entry(out: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: [u8; 4]) {
+    out.extend_from_slice(&tag.to_le_bytes());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&value);
+}
+
+/// A SHORT stored inline in the 4-byte value field of a little-endian entry.
+fn short_value(value: u16) -> [u8; 4] {
+    let bytes = value.to_le_bytes();
+    [bytes[0], bytes[1], 0, 0]
+}
+
+/// Write a fresh TIFF whose IFD0 holds Orientation=1 and an Exif IFD pointer,
+/// and whose Exif IFD holds `entries` (sorted by tag) with out-of-line
+/// rationals appended after both tables.
+fn encode_minimal_exif(entries: &[(u16, SanitizedValue)]) -> Vec<u8> {
+    const IFD0_OFFSET: usize = 8;
+    // IFD0: count(2) + two 12-byte entries + next-IFD pointer(4).
+    const EXIF_IFD_OFFSET: u32 = (IFD0_OFFSET + 2 + 2 * 12 + 4) as u32; // 38
+    let data_start = EXIF_IFD_OFFSET as usize + 2 + entries.len() * 12 + 4;
+    let mut out = Vec::with_capacity(data_start);
+    out.extend_from_slice(b"II");
+    out.extend_from_slice(&42u16.to_le_bytes());
+    out.extend_from_slice(&(IFD0_OFFSET as u32).to_le_bytes());
+    // IFD0: Orientation (reset for upright pixels) + Exif IFD pointer.
+    out.extend_from_slice(&2u16.to_le_bytes());
+    push_tiff_entry(&mut out, 0x0112, 3, 1, short_value(1));
+    push_tiff_entry(&mut out, 0x8769, 4, 1, EXIF_IFD_OFFSET.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    // Exif IFD.
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    let mut extra = Vec::new();
+    for (tag, value) in entries {
+        let (kind, encoded) = match *value {
+            SanitizedValue::Short(short) => (3, short_value(short)),
+            SanitizedValue::Long(long) => (4, long.to_le_bytes()),
+            SanitizedValue::Rational(numerator, denominator) => {
+                let offset = (data_start + extra.len()) as u32;
+                extra.extend_from_slice(&numerator.to_le_bytes());
+                extra.extend_from_slice(&denominator.to_le_bytes());
+                (5, offset.to_le_bytes())
+            }
+            SanitizedValue::SRational(numerator, denominator) => {
+                let offset = (data_start + extra.len()) as u32;
+                extra.extend_from_slice(&numerator.to_le_bytes());
+                extra.extend_from_slice(&denominator.to_le_bytes());
+                (10, offset.to_le_bytes())
+            }
+        };
+        push_tiff_entry(&mut out, *tag, kind, 1, encoded);
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    debug_assert_eq!(out.len(), data_start);
+    out.extend_from_slice(&extra);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1009,5 +1131,212 @@ mod tests {
             "without a safe trim the thumbnail bytes stay in place"
         );
         assert!(data.windows(5).any(|window| window == b"Test\0"));
+    }
+
+    /// Camera-shaped EXIF with identity, timestamps, GPS, maker note and a
+    /// lens model next to the technical fields the sanitizer keeps.
+    ///
+    /// Layout: IFD0 @ 8 (8 entries, ends 110), values 110..164, Exif IFD @ 164
+    /// (18 entries, ends 386), values 386..464 (last byte a padding), GPS IFD
+    /// @ 464 (ends 502).
+    fn sharing_exif_fixture() -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"II");
+        push_u16(&mut data, 42);
+        push_u32(&mut data, 8);
+        // IFD0.
+        push_u16(&mut data, 8);
+        push_entry(&mut data, 0x010F, 2, 6, 110); // Make -> "Canon"
+        push_entry(&mut data, 0x0110, 2, 7, 116); // Model -> "EOS R5"
+        push_entry(&mut data, 0x0112, 3, 1, 6); // Orientation
+        push_entry(&mut data, 0x0131, 2, 9, 124); // Software -> "Firmware"
+        push_entry(&mut data, 0x0132, 2, 20, 144); // DateTime
+        push_entry(&mut data, 0x013B, 2, 9, 134); // Artist -> "Jane Doe"
+        push_entry(&mut data, 0x8769, 4, 1, 164); // Exif IFD
+        push_entry(&mut data, 0x8825, 4, 1, 464); // GPS IFD
+        push_u32(&mut data, 0);
+        data.extend_from_slice(b"Canon\0"); // 110..116
+        data.extend_from_slice(b"EOS R5\0"); // 116..123
+        data.push(0); // 123 -> 124
+        data.extend_from_slice(b"Firmware\0"); // 124..133
+        data.push(0); // 133 -> 134
+        data.extend_from_slice(b"Jane Doe\0"); // 134..143
+        data.push(0); // 143 -> 144
+        data.extend_from_slice(b"2023:07:01 16:18:17\0"); // 144..164
+        assert_eq!(data.len(), 164);
+
+        // Exif IFD.
+        push_u16(&mut data, 18);
+        push_entry(&mut data, 0x829A, 5, 1, 431); // ExposureTime 1/500
+        push_entry(&mut data, 0x829D, 5, 1, 439); // FNumber 28/10
+        push_entry(&mut data, 0x8822, 3, 1, 3); // ExposureProgram
+        push_entry(&mut data, 0x8827, 3, 1, 400); // ISO
+        push_entry(&mut data, 0x9003, 2, 20, 386); // DateTimeOriginal
+        push_entry(&mut data, 0x9204, 10, 1, 447); // ExposureBias -1/3
+        push_entry(&mut data, 0x9207, 3, 1, 5); // MeteringMode
+        push_entry(&mut data, 0x9209, 3, 1, 16); // Flash
+        push_entry(&mut data, 0x920A, 5, 1, 455); // FocalLength 50/1
+        push_entry(&mut data, 0x927C, 7, 10, 421); // MakerNote "SECRETMODE"
+        push_entry(&mut data, 0xA001, 3, 1, 1); // ColorSpace
+        push_entry(&mut data, 0xA002, 4, 1, 100); // PixelXDimension
+        push_entry(&mut data, 0xA003, 4, 1, 80); // PixelYDimension
+        push_entry(&mut data, 0xA402, 3, 1, 0); // ExposureMode
+        push_entry(&mut data, 0xA403, 3, 1, 1); // WhiteBalance
+        push_entry(&mut data, 0xA405, 3, 1, 50); // FocalLengthIn35mmFilm
+        push_entry(&mut data, 0xA431, 2, 10, 406); // BodySerialNumber -> "SN1234567"
+        push_entry(&mut data, 0xA434, 2, 5, 416); // LensModel -> "RF50"
+        push_u32(&mut data, 0);
+        assert_eq!(data.len(), 386);
+
+        data.extend_from_slice(b"2023:07:01 16:18:17\0"); // 386..406
+        data.extend_from_slice(b"SN1234567\0"); // 406..416
+        data.extend_from_slice(b"RF50\0"); // 416..421
+        data.extend_from_slice(b"SECRETMODE"); // 421..431
+        for (numerator, denominator) in [(1u32, 500u32), (28, 10)] {
+            push_u32(&mut data, numerator);
+            push_u32(&mut data, denominator);
+        } // 431..447
+        push_u32(&mut data, (-1i32) as u32);
+        push_u32(&mut data, 3); // 447..455, ExposureBias -1/3
+        push_u32(&mut data, 50);
+        push_u32(&mut data, 1); // 455..463, FocalLength 50/1
+        data.push(0); // 463 -> 464, keep the GPS IFD on an even offset
+        assert_eq!(data.len(), 464);
+
+        // GPS IFD: LatitudeRef + one rational.
+        push_u16(&mut data, 2);
+        push_entry(&mut data, 0x0001, 2, 2, 0x4E); // "N\0" inline
+        push_entry(&mut data, 0x0002, 5, 1, 494);
+        push_u32(&mut data, 0);
+        assert_eq!(data.len(), 494);
+        push_u32(&mut data, 40);
+        push_u32(&mut data, 1);
+        assert_eq!(data.len(), 502);
+        data
+    }
+
+    #[test]
+    fn sanitized_export_exif_keeps_technical_tags_and_drops_identity() {
+        let fixture = sharing_exif_fixture();
+        let out = sanitize_export_exif(&fixture, 640, 480).expect("TIFF should sanitize");
+
+        assert!(
+            out.starts_with(b"II*\0"),
+            "output is a fresh little-endian TIFF"
+        );
+        let tiff = Tiff::parse(&out).expect("sanitized payload must parse");
+        let ifd0 = tiff.entries(tiff.ifd0).expect("IFD0");
+        assert_eq!(
+            ifd0.iter().map(|entry| entry.tag).collect::<Vec<_>>(),
+            vec![0x0112, 0x8769],
+            "IFD0 keeps only Orientation and the Exif IFD pointer"
+        );
+        let orientation = ifd0.iter().find(|entry| entry.tag == 0x0112).unwrap();
+        assert_eq!(tiff.first_short(orientation), Some(1));
+
+        let exif_ifd = ifd0.iter().find(|entry| entry.tag == 0x8769).unwrap();
+        let exif_offset = tiff.first_long(exif_ifd).expect("Exif IFD pointer") as usize;
+        let entries = tiff.entries(exif_offset).expect("Exif IFD");
+        let tags: Vec<u16> = entries.iter().map(|entry| entry.tag).collect();
+        assert_eq!(
+            tags,
+            vec![
+                0x829A, 0x829D, 0x8822, 0x8827, 0x9204, 0x9207, 0x9209, 0x920A, 0xA001, 0xA002,
+                0xA003, 0xA402, 0xA403, 0xA405
+            ]
+        );
+
+        let photo = PhotoMeta::from_chunks(Some(&out), None);
+        assert_eq!(photo.make, None);
+        assert_eq!(photo.model, None);
+        assert_eq!(photo.lens, None);
+        assert_eq!(photo.date_taken, None);
+        assert_eq!(photo.iso, Some(400));
+        assert_eq!(photo.exposure_program, Some(3));
+        assert_eq!(photo.metering_mode, Some(5));
+        assert_eq!(photo.flash, Some(16));
+        assert_eq!(photo.exposure_mode, Some(0));
+        assert_eq!(photo.white_balance, Some(1));
+        assert_eq!(photo.focal_length_35mm, Some(50));
+        assert_eq!(photo.exposure_time.map(Rational::value), Some(1.0 / 500.0));
+        assert_eq!(photo.aperture.map(Rational::value), Some(2.8));
+        assert_eq!(photo.focal_length.map(Rational::value), Some(50.0));
+        assert_eq!(
+            photo.exposure_bias.map(SignedRational::value),
+            Some(-1.0 / 3.0)
+        );
+
+        let dimension = |tag: u16| {
+            let entry = entries.iter().find(|entry| entry.tag == tag).unwrap();
+            (entry.kind, tiff.first_long(entry))
+        };
+        assert_eq!(dimension(0xA002), (4, Some(640)));
+        assert_eq!(dimension(0xA003), (4, Some(480)));
+
+        for needle in [
+            b"Canon\0".as_slice(),
+            b"EOS R5\0",
+            b"Jane Doe\0",
+            b"SECRETMODE",
+            b"SN1234567\0",
+            b"RF50\0",
+            b"2023:07:01",
+            b"Firmware\0",
+        ] {
+            assert!(
+                !out.windows(needle.len()).any(|window| window == needle),
+                "sanitized payload leaked {:?}",
+                String::from_utf8_lossy(needle)
+            );
+        }
+        assert!(out.len() < fixture.len());
+    }
+
+    #[test]
+    fn sanitized_export_exif_reads_big_endian_sources() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"Exif\0\0");
+        data.extend_from_slice(b"MM");
+        data.extend_from_slice(&42u16.to_be_bytes());
+        data.extend_from_slice(&8u32.to_be_bytes());
+        // IFD0 at 8: Exif IFD pointer.
+        data.extend_from_slice(&1u16.to_be_bytes());
+        data.extend_from_slice(&0x8769u16.to_be_bytes());
+        data.extend_from_slice(&4u16.to_be_bytes());
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&26u32.to_be_bytes());
+        data.extend_from_slice(&0u32.to_be_bytes());
+        // Exif IFD at 26: ISO + DateTimeOriginal at 56.
+        data.extend_from_slice(&2u16.to_be_bytes());
+        data.extend_from_slice(&0x8827u16.to_be_bytes());
+        data.extend_from_slice(&3u16.to_be_bytes());
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&320u16.to_be_bytes());
+        data.extend_from_slice(&[0, 0]);
+        data.extend_from_slice(&0x9003u16.to_be_bytes());
+        data.extend_from_slice(&2u16.to_be_bytes());
+        data.extend_from_slice(&20u32.to_be_bytes());
+        data.extend_from_slice(&56u32.to_be_bytes());
+        data.extend_from_slice(&0u32.to_be_bytes());
+        data.extend_from_slice(b"2023:07:01 16:18:17\0");
+
+        let out = sanitize_export_exif(&data, 10, 20).expect("big-endian TIFF");
+        assert!(out.starts_with(b"II*\0"));
+        let photo = PhotoMeta::from_chunks(Some(&out), None);
+        assert_eq!(photo.iso, Some(320));
+        assert_eq!(photo.date_taken, None);
+        assert!(
+            !out.windows(19)
+                .any(|window| window == b"2023:07:01 16:18:17")
+        );
+    }
+
+    #[test]
+    fn sanitized_export_exif_drops_malformed_payloads() {
+        assert!(sanitize_export_exif(b"not exif", 1, 1).is_none());
+        assert!(sanitize_export_exif(b"II*\0", 1, 1).is_none());
+        let mut broken = sharing_exif_fixture();
+        broken[4..8].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        assert!(sanitize_export_exif(&broken, 1, 1).is_none());
     }
 }

@@ -31,6 +31,12 @@ pub struct ExportOptions {
     /// `Exif\0\0` prefix, drops payloads that are not TIFF and resets the
     /// Orientation tag, because the exported pixels are already upright.
     pub exif: Option<Vec<u8>>,
+    /// Rebuild `exif` for sharing instead of passing it through: only
+    /// orientation, technical capture settings, colour space and the exported
+    /// dimensions survive. GPS, device/lens identity, serial numbers, dates,
+    /// comments and maker notes are dropped; a payload that cannot be rebuilt
+    /// is omitted entirely rather than written unsanitized.
+    pub sanitize_exif: bool,
 }
 
 impl Default for ExportOptions {
@@ -41,6 +47,7 @@ impl Default for ExportOptions {
             scale_percent: 100,
             icc: None,
             exif: None,
+            sanitize_exif: false,
         }
     }
 }
@@ -71,10 +78,19 @@ pub fn encode_rgba(rgba: &RgbaImage, options: ExportOptions) -> Result<Vec<u8>, 
     let mut output = Cursor::new(Vec::new());
     let (width, height) = rgba.dimensions();
     let icc = options.icc.as_deref();
-    let exif = options
-        .exif
-        .as_deref()
-        .and_then(|source| normalize_exif(source, width, height));
+    let exif = options.exif.as_deref().and_then(|source| {
+        if options.sanitize_exif {
+            let sanitized = crate::image_document::sanitize_export_exif(source, width, height);
+            if sanitized.is_none() {
+                crate::log_warn!(
+                    "EXIF metadata could not be rebuilt for sharing; omitting it from the export"
+                );
+            }
+            sanitized
+        } else {
+            normalize_exif(source, width, height)
+        }
+    });
     let encoded = match options.format {
         ImageFormat::Png => {
             let mut encoder = image::codecs::png::PngEncoder::new(&mut output);
@@ -711,6 +727,120 @@ mod tests {
                 Orientation::from_exif_chunk(&embedded),
                 Some(Orientation::NoTransforms),
                 "{format:?}: orientation must still be reset"
+            );
+        }
+    }
+
+    /// Camera-shaped fixture with identifying tags to drop: IFD0 carries Make
+    /// ("CameraCo"), Orientation and pointers to an Exif IFD (ISO 800,
+    /// ColorSpace 1) and a GPS IFD.
+    fn exif_with_identity_and_gps() -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"II");
+        data.extend_from_slice(&42u16.to_le_bytes());
+        data.extend_from_slice(&8u32.to_le_bytes());
+        data.extend_from_slice(&4u16.to_le_bytes());
+        for (tag, kind, count, value) in [
+            (0x010Fu16, 2u16, 9u32, 62u32), // Make -> "CameraCo\0" at 62
+            (0x0112, 3, 1, 6),              // Orientation
+            (0x8769, 4, 1, 72),             // Exif IFD
+            (0x8825, 4, 1, 102),            // GPS IFD
+        ] {
+            data.extend_from_slice(&tag.to_le_bytes());
+            data.extend_from_slice(&kind.to_le_bytes());
+            data.extend_from_slice(&count.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data.extend_from_slice(&0u32.to_le_bytes());
+        data.extend_from_slice(b"CameraCo\0"); // 62..71
+        data.push(0); // 71 -> 72
+        // Exif IFD at 72: ISO + ColorSpace, no out-of-line values.
+        data.extend_from_slice(&2u16.to_le_bytes());
+        for (tag, value) in [(0x8827u16, 800u16), (0xA001, 1)] {
+            data.extend_from_slice(&tag.to_le_bytes());
+            data.extend_from_slice(&3u16.to_le_bytes());
+            data.extend_from_slice(&1u32.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&[0, 0]);
+        }
+        data.extend_from_slice(&0u32.to_le_bytes());
+        // GPS IFD at 102: one inline ASCII entry.
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&0x0001u16.to_le_bytes());
+        data.extend_from_slice(&2u16.to_le_bytes());
+        data.extend_from_slice(&2u32.to_le_bytes());
+        data.extend_from_slice(&0x4Eu32.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(data.len(), 120);
+        data
+    }
+
+    #[test]
+    fn sanitized_exif_drops_identity_and_keeps_technical_tags() {
+        use image::ImageDecoder as _;
+
+        let source = exif_with_identity_and_gps();
+        for format in EXPORT_FORMATS {
+            let options = ExportOptions {
+                format,
+                exif: Some(source.clone()),
+                sanitize_exif: true,
+                ..ExportOptions::default()
+            };
+            let bytes = encode_rgba(&sample(), options).expect("format should encode");
+            let mut decoder = image::ImageReader::with_format(Cursor::new(&bytes), format)
+                .into_decoder()
+                .expect("bytes should decode");
+            let embedded = decoder
+                .exif_metadata()
+                .expect("metadata should be readable")
+                .expect("sanitized EXIF should still be embedded");
+            assert!(embedded.starts_with(b"II*\0"), "{format:?}");
+            assert!(
+                !embedded.windows(9).any(|window| window == b"CameraCo\0"),
+                "{format:?}: the camera make must be dropped"
+            );
+            let photo = crate::image_document::PhotoMeta::from_chunks(Some(&embedded), None);
+            assert_eq!(photo.make, None, "{format:?}");
+            assert_eq!(photo.iso, Some(800), "{format:?}: capture settings stay");
+            for (tag, value) in [(0xA002u16, 3u32), (0xA003, 2)] {
+                let mut entry = Vec::new();
+                entry.extend_from_slice(&tag.to_le_bytes());
+                entry.extend_from_slice(&4u16.to_le_bytes());
+                entry.extend_from_slice(&1u32.to_le_bytes());
+                entry.extend_from_slice(&value.to_le_bytes());
+                assert!(
+                    embedded.windows(entry.len()).any(|window| window == entry),
+                    "{format:?}: exported dimensions {value} must be written"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unsanitizable_exif_is_omitted_instead_of_leaking() {
+        use image::ImageDecoder as _;
+
+        // Passes the TIFF magic check but points IFD0 far past the payload:
+        // sanitizing cannot rebuild it, so no EXIF may be written at all.
+        let broken = b"II*\0\xFF\xFF\xFF\xFF".to_vec();
+        for format in EXPORT_FORMATS {
+            let options = ExportOptions {
+                format,
+                exif: Some(broken.clone()),
+                sanitize_exif: true,
+                ..ExportOptions::default()
+            };
+            let bytes = encode_rgba(&sample(), options).expect("the image should still encode");
+            let mut decoder = image::ImageReader::with_format(Cursor::new(&bytes), format)
+                .into_decoder()
+                .expect("bytes should decode");
+            assert!(
+                decoder
+                    .exif_metadata()
+                    .expect("metadata should be readable")
+                    .is_none(),
+                "{format:?}: a broken payload must not be written unsanitized"
             );
         }
     }

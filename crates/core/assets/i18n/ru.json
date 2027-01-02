@@ -398,6 +398,7 @@
 "Other…": "Другое…",
 "Overwrite {}? The image will be re-encoded and this can't be undone.": "Перезаписать {}? Изображение будет перекодировано, и это действие нельзя отменить.",
 "Preserve EXIF metadata": "Сохранять метаданные EXIF",
+"Remove personal info (GPS, device, date)": "Удалить личные данные (GPS, устройство, дата)",
 "Preparing…": "Подготовка…",
 "Quit PicViewerApp": "Выйти из picViewerApp",
 "Recycle Bin": "Корзина",

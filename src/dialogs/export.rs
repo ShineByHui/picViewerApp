@@ -26,6 +26,11 @@ pub struct ExportDialog {
     /// Whether the source EXIF travels with the exported file. Shown as a
     /// checkbox only when the document has EXIF; defaults to on each open.
     keep_exif: bool,
+    /// When EXIF is kept, rebuild it for sharing: drop GPS, device/lens
+    /// identity, serial numbers, dates, comments and maker notes while keeping
+    /// technical capture settings. Shown only while `keep_exif` is checked;
+    /// defaults to off each open.
+    sanitize_exif: bool,
     /// Folder the image will be written to, shown in the dialog.
     directory: PathBuf,
     /// Base name; the format extension is appended at export time.
@@ -129,6 +134,7 @@ impl ExportDialog {
             quality: remembered_quality(cx),
             scale: 100,
             keep_exif: true,
+            sanitize_exif: false,
             directory: crate::windows::save_dialog_directory(cx),
             stem: "image".to_string(),
             source: None,
@@ -174,6 +180,7 @@ impl ExportDialog {
         self.quality = remembered_quality(cx);
         self.scale = 100;
         self.keep_exif = true;
+        self.sanitize_exif = false;
         self.quality_edit.reset();
         self.scale_edit.reset();
         cx.notify();
@@ -387,6 +394,19 @@ impl ExportDialog {
         cx.notify();
     }
 
+    /// Used by the UI test harness to read the sharing sanitization state.
+    #[doc(hidden)]
+    pub fn sanitize_exif_for_test(&self) -> bool {
+        self.sanitize_exif
+    }
+
+    /// Used by the UI test harness to toggle the sharing sanitization box.
+    #[doc(hidden)]
+    pub fn set_sanitize_exif_for_test(&mut self, sanitize: bool, cx: &mut Context<Self>) {
+        self.sanitize_exif = sanitize;
+        cx.notify();
+    }
+
     /// Used by the UI test harness to read the committed scale.
     #[doc(hidden)]
     pub fn scale_for_test(&self) -> i32 {
@@ -427,9 +447,11 @@ impl ExportDialog {
             // Fallback tag for working-space pixels; `start_export` replaces
             // this when it can keep the source file's own colour space.
             icc: crate::image_document::working_space_icc(),
-            // Chosen by the dialog's EXIF checkbox (only shown when the
-            // document has EXIF; on by default).
+            // Chosen by the dialog's EXIF checkboxes (only shown when the
+            // document has EXIF; preserving whole EXIF is on by default and
+            // sharing sanitization is opt-in).
             exif,
+            sanitize_exif: self.keep_exif && self.sanitize_exif,
         };
         let target = self.target_path(format);
         let frame = self.frame;
@@ -558,8 +580,9 @@ impl gpui_kit::Render for ExportDialog {
             90.,
             !self.preparing,
         );
-        // Only offer the choice when there is metadata to keep; the checkbox
-        // defaults to on and resets whenever the dialog opens.
+        // Only offer the choices when there is metadata to keep; preserving
+        // EXIF defaults to on and resets whenever the dialog opens. The
+        // sharing sanitization row only applies while EXIF is being kept.
         let has_exif = self
             .document
             .as_ref()
@@ -574,6 +597,20 @@ impl gpui_kit::Render for ExportDialog {
                 palette,
                 |this, _window, cx| {
                     this.keep_exif = !this.keep_exif;
+                    cx.notify();
+                },
+            ))
+        });
+        let sanitize_option = (has_exif && self.keep_exif).then(|| {
+            widgets::form_row_control(widgets::checkbox(
+                cx,
+                "export-sanitize-exif",
+                "Remove personal info (GPS, device, date)",
+                self.sanitize_exif,
+                !self.preparing,
+                palette,
+                |this, _window, cx| {
+                    this.sanitize_exif = !this.sanitize_exif;
                     cx.notify();
                 },
             ))
@@ -604,6 +641,7 @@ impl gpui_kit::Render for ExportDialog {
                 .child(widgets::form_row("Quality:", quality, palette))
                 .child(widgets::form_row("Scale:", scale, palette))
                 .when_some(exif_option, |this, row| this.child(row))
+                .when_some(sanitize_option, |this, row| this.child(row))
                 .child(widgets::form_row(
                     "Save to:",
                     div()
