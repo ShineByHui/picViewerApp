@@ -71,6 +71,12 @@ impl MainWindow {
             .unwrap_or_default()
     }
 
+    /// Path of the gallery grid's highlighted tile, if the grid is open.
+    #[doc(hidden)]
+    pub fn gallery_selected_for_test(&self) -> Option<std::path::PathBuf> {
+        self.gallery_selected_path()
+    }
+
     /// Whether culling (selection review) mode is active.
     #[doc(hidden)]
     pub fn culling_active_for_test(&self) -> bool {

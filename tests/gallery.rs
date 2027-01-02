@@ -235,3 +235,58 @@ async fn gallery_undo_restores_a_background_delete_in_place(cx: &mut TestAppCont
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn gallery_deleting_the_tail_tile_highlights_its_neighbor(cx: &mut TestAppContext) {
+    let dir = temp_dir("gallery-tail-delete");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    let c = dir.join("c.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+    write_png(&c, [0, 0, 255, 255]);
+
+    let _serial = init_app(cx, &dir);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().prefs.options.ask_delete = false;
+    });
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(3))
+    });
+
+    // Highlight the last tile, then delete it: the highlight must stay on the
+    // nearest surviving tile rather than jumping back to the viewer's current
+    // image (the first tile).
+    cx.simulate_keystrokes(handle.into(), "g");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "right");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "right");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).gallery_selected_for_test() == Some(c.clone()))
+    });
+    cx.simulate_keystrokes(handle.into(), "delete");
+    draw(cx, handle);
+    wait_until(cx, |_cx| !c.exists());
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).folder_len_for_test() == Some(2)
+                && view.read(cx).gallery_selected_for_test() == Some(b.clone())
+        })
+    });
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .image_path_ref()
+            .map(std::path::Path::to_path_buf)),
+        Some(a),
+        "the viewer's current image must stay put"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

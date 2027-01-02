@@ -379,12 +379,13 @@ impl MainWindow {
             self.gallery.last_validation = None;
         }
 
-        let identity_changed = self.gallery.dir.as_deref() != dir
+        let dir_changed = self.gallery.dir.as_deref() != dir;
+        let identity_changed = dir_changed
             || self.gallery.generation != generation
             || self.gallery.entries.len() != len
             || self.gallery.entries.first().map(PathBuf::as_path) != first;
         if identity_changed {
-            if self.gallery.dir.as_deref() != dir {
+            if dir_changed {
                 let images = self.gallery.thumbs.clear_owner(self.gallery.owner);
                 if !images.is_empty() {
                     release_images(images, cx);
@@ -409,7 +410,13 @@ impl MainWindow {
             };
             self.gallery.generation = generation;
             self.gallery.last_range = None;
-            self.gallery.last_current = None;
+            if dir_changed {
+                // A different folder (or single-file view) starts on its
+                // current image. A same-folder rescan keeps the highlighted
+                // tile; if it disappeared, the selection match below clamps
+                // it to the nearest surviving tile.
+                self.gallery.last_current = None;
+            }
             self.gallery.slow_volume = false;
         }
         // The folder cursor moved (navigation, reload, delete): selection
@@ -417,13 +424,31 @@ impl MainWindow {
         let current = folder.map(Folder::index).unwrap_or(0);
         if self.gallery.last_current != Some(current) {
             self.gallery.last_current = Some(current);
-            self.gallery.selected = Some(current.min(len - 1));
-            self.gallery.last_scrolled = None;
+            let next = current.min(len - 1);
+            if self.gallery.selected != Some(next) {
+                self.gallery.selected = Some(next);
+                self.gallery.last_scrolled = None;
+                // Path-level commands and the native Open With list follow
+                // the highlighted tile.
+                self.publish_menu_state(cx);
+            }
         }
-        if self.gallery.selected.is_none_or(|selected| selected >= len) {
-            let fallback = current.min(len - 1);
-            self.gallery.selected = Some(fallback);
-            self.gallery.last_scrolled = None;
+        match self.gallery.selected {
+            // No highlight yet: fall back to the viewer's current image.
+            None => {
+                self.gallery.selected = Some(current.min(len - 1));
+                self.gallery.last_scrolled = None;
+                self.publish_menu_state(cx);
+            }
+            // The highlighted tile disappeared (deleted at the tail): stay on
+            // the nearest surviving tile instead of jumping back to the
+            // viewer's current image.
+            Some(selected) if selected >= len => {
+                self.gallery.selected = Some(len - 1);
+                self.gallery.last_scrolled = None;
+                self.publish_menu_state(cx);
+            }
+            _ => {}
         }
 
         let width = self
