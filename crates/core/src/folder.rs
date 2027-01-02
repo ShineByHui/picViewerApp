@@ -636,16 +636,32 @@ struct ScanReadOptions {
 }
 
 /// Seconds + nanos since the Unix epoch, matching the cache's key shape.
+///
+/// Times before the epoch use the canonical floor form `(floor_seconds,
+/// non-negative nanos)` (e.g. -0.5 s → `(-1, 500_000_000)`), so the pair is
+/// ordered like the instant and never mixes a positive fraction with a
+/// truncated negative second count.
 fn time_key(time: SystemTime) -> (i64, u32) {
     match time.duration_since(UNIX_EPOCH) {
         Ok(duration) => (
             duration.as_secs().min(i64::MAX as u64) as i64,
             duration.subsec_nanos(),
         ),
-        Err(error) => (
-            -(error.duration().as_secs().min(i64::MAX as u64) as i64),
-            error.duration().subsec_nanos(),
-        ),
+        Err(error) => {
+            let duration = error.duration();
+            let seconds = duration.as_secs().min(i64::MAX as u64) as i64;
+            let nanos = duration.subsec_nanos();
+            if nanos == 0 {
+                (-seconds, 0)
+            } else {
+                // `-seconds - 1` plus the complement of the fraction equals
+                // the negative magnitude with a non-negative nanosecond part.
+                (
+                    seconds.saturating_neg().saturating_sub(1),
+                    1_000_000_000 - nanos,
+                )
+            }
+        }
     }
 }
 

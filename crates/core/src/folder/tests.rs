@@ -754,3 +754,22 @@ fn date_taken_fallback_uses_the_local_wall_clock() {
         "mtime fallback must use the same local wall-clock scale as EXIF dates"
     );
 }
+
+#[test]
+fn time_key_uses_canonical_floor_seconds_before_the_epoch() {
+    let key = |millis: i64| {
+        let magnitude = std::time::Duration::from_millis(millis.unsigned_abs());
+        let time = if millis >= 0 {
+            UNIX_EPOCH + magnitude
+        } else {
+            UNIX_EPOCH - magnitude
+        };
+        time_key(time)
+    };
+    assert_eq!(key(0), (0, 0));
+    assert_eq!(key(1500), (1, 500_000_000));
+    assert_eq!(key(-1000), (-1, 0));
+    assert_eq!(key(-500), (-1, 500_000_000));
+    assert_eq!(key(-1500), (-2, 500_000_000));
+    assert_eq!(key(-1), (-1, 999_000_000));
+}

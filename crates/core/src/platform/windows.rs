@@ -101,26 +101,60 @@ unsafe extern "system" {
 }
 
 fn filetime_to_system_time(value: FileTime) -> Option<SystemTime> {
+    const EPOCH_DIFF_SECONDS: u64 = 11_644_473_600;
+    const TICKS_PER_SECOND: u64 = 10_000_000;
     let ticks = (u64::from(value.high) << 32) | u64::from(value.low);
+    // Zero is 1601-01-01, the API's "unset" value; report it as missing rather
+    // than a real timestamp, matching the previous behaviour.
     if ticks == 0 {
         return None;
     }
-    const EPOCH_DIFF_SECONDS: u64 = 11_644_473_600;
-    let seconds = ticks / 10_000_000;
-    let nanos = ((ticks % 10_000_000) * 100) as u32;
-    if seconds < EPOCH_DIFF_SECONDS {
-        return None;
+    let seconds = ticks / TICKS_PER_SECOND;
+    let nanos = ((ticks % TICKS_PER_SECOND) * 100) as u32;
+    if seconds >= EPOCH_DIFF_SECONDS {
+        UNIX_EPOCH.checked_add(Duration::new(seconds - EPOCH_DIFF_SECONDS, nanos))
+    } else {
+        // Pre-1970 FILETIMEs are real timestamps too (Windows epoch is 1601):
+        // subtract the remainder from the Unix epoch, normalising the
+        // fractional second so `Duration` carries a non-negative remainder.
+        let back_seconds = EPOCH_DIFF_SECONDS - seconds;
+        if nanos == 0 {
+            UNIX_EPOCH.checked_sub(Duration::new(back_seconds, 0))
+        } else {
+            UNIX_EPOCH.checked_sub(Duration::new(back_seconds - 1, 1_000_000_000 - nanos))
+        }
     }
-    UNIX_EPOCH.checked_add(Duration::new(seconds - EPOCH_DIFF_SECONDS, nanos))
 }
 
-/// Inverse of [`filetime_to_system_time`]; times before the Unix epoch clamp
-/// to 1601-01-01 (the FILETIME zero point) rather than going negative.
+/// Inverse of [`filetime_to_system_time`]; saturates at the 1601 FILETIME
+/// epoch or `u64::MAX` for times outside the representable range.
 fn system_time_to_filetime(time: SystemTime) -> FileTime {
-    const EPOCH_DIFF_SECONDS: u64 = 11_644_473_600;
-    let duration = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let ticks = (duration.as_secs() + EPOCH_DIFF_SECONDS) * 10_000_000
-        + u64::from(duration.subsec_nanos()) / 100;
+    const EPOCH_DIFF_TICKS: u64 = 11_644_473_600 * 10_000_000;
+    const TICKS_PER_SECOND: u64 = 10_000_000;
+    let (ticks, before_epoch) = match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => (
+            duration
+                .as_secs()
+                .saturating_mul(TICKS_PER_SECOND)
+                .saturating_add(u64::from(duration.subsec_nanos()) / 100),
+            false,
+        ),
+        Err(error) => {
+            let duration = error.duration();
+            (
+                duration
+                    .as_secs()
+                    .saturating_mul(TICKS_PER_SECOND)
+                    .saturating_add(u64::from(duration.subsec_nanos()) / 100),
+                true,
+            )
+        }
+    };
+    let ticks = if before_epoch {
+        EPOCH_DIFF_TICKS.saturating_sub(ticks)
+    } else {
+        EPOCH_DIFF_TICKS.saturating_add(ticks)
+    };
     FileTime {
         low: ticks as u32,
         high: (ticks >> 32) as u32,
@@ -1065,6 +1099,49 @@ pub fn amend_image_clipboard(path: Option<&Path>, dib: Option<&[u8]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filetime_round_trips_times_before_the_unix_epoch() {
+        let filetime = |ticks: u64| FileTime {
+            low: ticks as u32,
+            high: (ticks >> 32) as u32,
+        };
+        let ticks_of = |value: FileTime| (u64::from(value.high) << 32) | u64::from(value.low);
+        const DIFF_SECONDS: u64 = 11_644_473_600;
+        const TICKS_PER_SECOND: u64 = 10_000_000;
+
+        // Zero is the API's unset timestamp, not 1601-01-01.
+        assert_eq!(filetime_to_system_time(filetime(0)), None);
+        assert_eq!(
+            filetime_to_system_time(filetime((DIFF_SECONDS - 1) * TICKS_PER_SECOND)),
+            Some(UNIX_EPOCH - Duration::from_secs(1))
+        );
+        assert_eq!(
+            filetime_to_system_time(filetime((DIFF_SECONDS - 1) * TICKS_PER_SECOND + 5_000_000)),
+            Some(UNIX_EPOCH - Duration::from_millis(500))
+        );
+
+        // The earliest non-zero FILETIME survives a write/read round trip.
+        let earliest = filetime_to_system_time(filetime(1)).expect("1601 is a real FILETIME");
+        assert_eq!(ticks_of(system_time_to_filetime(earliest)), 1);
+
+        for back in [
+            Duration::from_secs(1),
+            Duration::from_millis(500),
+            Duration::from_secs(1_000_000_000),
+        ] {
+            let time = UNIX_EPOCH - back;
+            assert_eq!(
+                filetime_to_system_time(system_time_to_filetime(time)),
+                Some(time)
+            );
+        }
+        let later = UNIX_EPOCH + Duration::from_millis(1_700_000_000_123);
+        assert_eq!(
+            filetime_to_system_time(system_time_to_filetime(later)),
+            Some(later)
+        );
+    }
 
     #[test]
     fn network_paths_skip_the_in_process_shell_handoff() {
