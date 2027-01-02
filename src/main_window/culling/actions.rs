@@ -354,6 +354,11 @@ impl MainWindow {
     }
 
     /// Row counts of the docked lists as `[pending, keep, reject]`.
+    ///
+    /// Only read through `test_api`, which is compiled out of plain release
+    /// builds; gate the method with the same condition to avoid a dead-code
+    /// warning there.
+    #[cfg(any(debug_assertions, feature = "snapshot"))]
     pub(in crate::main_window) fn culling_list_counts(&self) -> [usize; 3] {
         [
             self.culling.lists[LIST_PENDING].paths.len(),
