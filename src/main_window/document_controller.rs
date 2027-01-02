@@ -70,10 +70,14 @@ impl MainWindow {
             self.session.document.is_some() && self.session.file_path() == Some(path.as_path());
         // Review preview rotations are temporary: opening another file while
         // culling is active (outside culling's own navigation, which resets
-        // them beforehand) must start upright instead of inheriting them.
+        // them beforehand) must start upright instead of inheriting them. The
+        // review baseline belongs to the image that was being reviewed, so it
+        // is reset too: exiting review must not apply that image's baseline to
+        // the file that replaced it.
         if self.culling.active && !same_file {
             self.session.rotation = 0;
             self.session.orientation = ImageOrientation::default();
+            self.culling.reset_preview_baseline();
         }
         self.session.same_file_reload = same_file;
         self.session.pending_path = Some(path.clone());
@@ -293,6 +297,15 @@ impl MainWindow {
         source: MemorySource,
         cx: &mut Context<Self>,
     ) {
+        // A memory image cannot carry the review preview state: drop the
+        // preview rotation and the baseline of the file it replaces so leaving
+        // review later neither restores that file's orientation nor inherits
+        // it here.
+        if self.culling.active {
+            self.session.rotation = 0;
+            self.session.orientation = ImageOrientation::default();
+            self.culling.reset_preview_baseline();
+        }
         self.session.pending_path = None;
         self.session.load_on_network = false;
         self.session.prescale_task = None;

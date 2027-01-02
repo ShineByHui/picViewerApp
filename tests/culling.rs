@@ -419,3 +419,64 @@ async fn culling_exit_restores_the_pre_review_rotation(cx: &mut TestAppContext) 
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn culling_opening_another_file_does_not_apply_the_old_review_baseline(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("cull-baseline-leak");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(2))
+    });
+
+    // Rotate the image in the normal viewer, then enter review on it: 90 is
+    // the preview baseline for this image.
+    cx.simulate_keystrokes(handle.into(), "up");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).rotation_for_test() == 90 && view.read(cx).image_size_for_test() == (6, 8)
+        })
+    });
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+
+    // Open another file while review is up (the File > Open / Find File path).
+    cx.update(|cx| {
+        view.update(cx, |view, cx| view.open_path_from_dialog(b.clone(), cx));
+    });
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_path_ref() == Some(b.as_path())
+                && view.read(cx).image_ready()
+                && view.read(cx).rotation_for_test() == 0
+        })
+    });
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+
+    // Leaving review must keep the newly opened image upright: the baseline
+    // of the image that was under review before must not be applied to it.
+    cx.simulate_keystrokes(handle.into(), "escape");
+    draw(cx, handle);
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| view.read(cx).culling_active_for_test()));
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 0);
+    assert_eq!(cx.update(|cx| view.read(cx).image_size_for_test()), (8, 6));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).orientation_for_test()),
+        (0, false)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

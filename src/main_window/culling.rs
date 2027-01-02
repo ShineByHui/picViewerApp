@@ -94,8 +94,9 @@ pub(super) struct CullingController {
     current: Option<PathBuf>,
     /// Rotation/orientation the current image had when it entered review
     /// (taken from the viewer at enter, reset to upright when culling moves
-    /// to another image). Preview rotations are undone back to this state on
-    /// exit so they never leak into normal browsing.
+    /// to another image or another file replaces it outside review). Preview
+    /// rotations are undone back to this state on exit so they never leak
+    /// into normal browsing.
     base_rotation: u16,
     base_orientation: ImageOrientation,
 }
@@ -107,6 +108,13 @@ impl CullingController {
             owner,
             ..Self::default()
         }
+    }
+
+    /// Forget the baseline of the image currently under review; the next
+    /// image (opened in or outside review) starts upright as its own baseline.
+    pub(super) fn reset_preview_baseline(&mut self) {
+        self.base_rotation = 0;
+        self.base_orientation = ImageOrientation::default();
     }
 }
 
@@ -685,8 +693,7 @@ impl MainWindow {
             // state becomes the next image's preview baseline.
             self.session.rotation = 0;
             self.session.orientation = ImageOrientation::default();
-            self.culling.base_rotation = 0;
-            self.culling.base_orientation = ImageOrientation::default();
+            self.culling.reset_preview_baseline();
             self.open_path(path, false, cx);
             cx.notify();
         }
