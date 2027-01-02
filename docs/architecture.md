@@ -60,6 +60,9 @@ src/
                      find（⌘F 文件夹内查找浮层：文件名子串匹配、8 行结果 / 64 条预算、直接按键输入）；
                      drag_out（整图可见时把当前图拖出为系统文件拖拽：跟随指针的徽标 + 平台能力门控）；
                      view_sync（View → Sync View：跨窗口广播缩放与相对平移，接收方裁剪后不回写）；
+                     loupe（`L` 放大镜：只画镜片，不显示取色读数）；
+                     picker（`E` 取色器：指针跟随的读数条 + `C`/`Shift+C` 复制；与放大镜独立开关，
+                     两者同开时读数条挂在镜片下方）；
                      file_ops（删除/恢复/重命名/Reload/Show in Finder/Open With/File Info）、
                      clipboard（复制/粘贴）、export（另存为）
   dialogs/           Settings（按页面拆分）/ Welcome / About / Crop（Picview 式独立裁剪窗口：

@@ -118,6 +118,7 @@ define_menu_actions!(
     ToggleCompare,
     ToggleCulling,
     ToggleLoupe,
+    ToggleColorPicker,
     ToggleFullScreen,
     FindFile,
     FirstFile,
@@ -694,6 +695,7 @@ fn view_menu(context: &MenuContext) -> MenuDef {
     let compare_active = commands.compare_active;
     let culling_active = commands.culling_active;
     let loupe_active = commands.loupe_active;
+    let picker_active = commands.picker_active;
     let fullscreen = commands.fullscreen;
 
     let mut items = vec![
@@ -776,6 +778,18 @@ fn view_menu(context: &MenuContext) -> MenuDef {
             .icon(icons::SEARCH)
             .literal("L")
             .checked(loupe_active)
+            .enabled(
+                commands.has_image
+                    && !blocked
+                    && !gallery_active
+                    && !compare_active
+                    && !culling_active,
+            )
+            .node(),
+        CommandNode::new(MenuAction::ToggleColorPicker, "Color Picker")
+            .icon(icons::COLORIZE)
+            .literal("E")
+            .checked(picker_active)
             .enabled(
                 commands.has_image
                     && !blocked
@@ -1086,6 +1100,17 @@ mod tests {
         assert!(command(&culling.items, "Zoom In").enabled);
         assert!(!command(&culling.items, "Gallery").enabled);
         assert!(!command(&culling.items, "Loupe").enabled);
+        assert!(!command(&culling.items, "Color Picker").enabled);
         assert!(command(&culling.items, "Culling").checked);
+
+        // The color picker is its own viewer-only toggle, independent of the
+        // loupe's checked state.
+        let mut viewer = context(MenuSurface::Window, false);
+        viewer.commands.has_image = true;
+        viewer.commands.picker_active = true;
+        let menu = build_menu(2, &viewer).unwrap();
+        assert!(command(&menu.items, "Color Picker").enabled);
+        assert!(command(&menu.items, "Color Picker").checked);
+        assert!(!command(&menu.items, "Loupe").checked);
     }
 }

@@ -55,6 +55,7 @@ gpui_kit::actions!(
         ToggleGallery,
         ToggleCompare,
         ToggleLoupe,
+        ToggleColorPicker,
         ToggleCulling,
         Settings,
         About,

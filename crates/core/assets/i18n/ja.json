@@ -503,5 +503,6 @@
   "Copy cancelled: copied {} of {} images to {}": "コピーをキャンセルしました：{} / {} 枚を {} にコピー済み",
   "Cancelling...": "キャンセル中…",
   "Restored {} to {}": "{} を {} に復元しました",
-  "Copied {}": "コピーしました: {}"
+  "Copied {}": "コピーしました: {}",
+  "Color Picker": "スポイト"
 }

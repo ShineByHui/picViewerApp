@@ -503,5 +503,6 @@
   "Copy cancelled: copied {} of {} images to {}": "복사 취소됨: {} / {}장을 {}에 복사했습니다",
   "Cancelling...": "취소하는 중…",
   "Restored {} to {}": "{}을(를) {}에 복원했습니다",
-  "Copied {}": "복사됨: {}"
+  "Copied {}": "복사됨: {}",
+  "Color Picker": "스포이드"
 }

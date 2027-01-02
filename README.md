@@ -14,7 +14,7 @@
 ## 功能亮点
 
 - **格式**：JPEG/PNG/GIF/WebP/TIFF/BMP/ICO，纯 Rust 解码 HEIC/HEIF、JP2/J2K、JXL、AVIF，SVG/SVGZ；EXIF 方向校正。
-- **查看**：缩放/平移/原始尺寸/适应窗口，滚轮/拖拽/捏合；GIF/WebP/APNG 逐帧控制；文件夹导航（多种排序、循环、随机）；放大镜取色（源图坐标 + sRGB HEX/RGB，`C` 复制色值、`Shift+C` 复制整行读数）。
+- **查看**：缩放/平移/原始尺寸/适应窗口，滚轮/拖拽/捏合；GIF/WebP/APNG 逐帧控制；文件夹导航（多种排序、循环、随机）；`L` 放大镜、`E` 取色器（源图坐标 + sRGB HEX/RGB，`C` 复制色值、`Shift+C` 复制整行读数，两者独立开关）。
 - **色彩**：读取内嵌 ICC，macOS 走 Display P3 工作色域。
 - **文件与系统**：Trash/恢复/重命名、Save Image As（PNG/JPEG）、Open URL、三平台 Open With、Open Recent、多窗口。
 - **界面**：对齐 qView 的设置页与快捷键表（上游 36 条 + 1 条裁剪）、自绘右键菜单、Wayland 自绘标题栏。

@@ -307,6 +307,8 @@ pub mod icons {
     pub const NEXT: &str = "\u{e5cc}";
     pub const SHUFFLE: &str = "\u{e043}";
     pub const SEARCH: &str = "\u{e8b6}";
+    /// Eyedropper glyph used by the View menu's Color Picker item.
+    pub const COLORIZE: &str = "\u{e3b8}";
     pub const SYNC: &str = "\u{e627}";
     pub const CHECK: &str = "\u{e5ca}";
     pub const CLOSE: &str = "\u{e5cd}";

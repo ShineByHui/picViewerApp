@@ -503,5 +503,6 @@
   "Copy cancelled: copied {} of {} images to {}": "Kopieren abgebrochen: {} von {} Bildern nach {} kopiert",
   "Cancelling...": "Wird abgebrochen…",
   "Restored {} to {}": "{} nach {} wiederhergestellt",
-  "Copied {}": "Kopiert: {}"
+  "Copied {}": "Kopiert: {}",
+  "Color Picker": "Farbpipette"
 }

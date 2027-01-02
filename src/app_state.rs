@@ -75,6 +75,8 @@ pub struct CommandState {
     pub compare_available: bool,
     /// The cursor-following magnifier is active.
     pub loupe_active: bool,
+    /// The color picker readout is active.
+    pub picker_active: bool,
     /// The folder is being reviewed in culling mode.
     pub culling_active: bool,
     /// Culling can start for the current image/folder.
@@ -130,6 +132,7 @@ impl CommandState {
             && self.compare_active == other.compare_active
             && self.compare_available == other.compare_available
             && self.loupe_active == other.loupe_active
+            && self.picker_active == other.picker_active
             && self.culling_active == other.culling_active
             && self.culling_available == other.culling_available
             && self.crop_active == other.crop_active
@@ -311,6 +314,7 @@ pub fn init(cx: &mut App) {
                 || main.handle_shortcut_sheet_key(&event.keystroke, cx)
                 || main.handle_culling_key(&event.keystroke, cx)
                 || main.handle_loupe_key(&event.keystroke, cx)
+                || main.handle_picker_key(&event.keystroke, cx)
                 || main.handle_gallery_key(&event.keystroke, cx)
                 || main.handle_compare_key(&event.keystroke, window, cx)
         });

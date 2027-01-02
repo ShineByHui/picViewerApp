@@ -503,5 +503,6 @@
   "Copy cancelled: copied {} of {} images to {}": "Copia cancelada: {} de {} imágenes copiadas a {}",
   "Cancelling...": "Cancelando…",
   "Restored {} to {}": "{} restaurado en {}",
-  "Copied {}": "Copiado: {}"
+  "Copied {}": "Copiado: {}",
+  "Color Picker": "Cuentagotas"
 }

@@ -43,6 +43,7 @@ mod loupe;
 mod menu_bar;
 mod navigation;
 mod navigator;
+mod picker;
 mod playback;
 mod proxy;
 mod resample_controller;
@@ -73,6 +74,7 @@ use gallery::*;
 use inspector::*;
 use loupe::*;
 use navigator::*;
+use picker::*;
 use playback::*;
 use resample_controller::*;
 use session::*;
@@ -426,8 +428,13 @@ pub struct MainWindow {
     find: Finder,
     /// Read-only shortcut reference overlay (?) state.
     shortcut_sheet: ShortcutSheet,
+    /// Last pointer position in viewer-local logical pixels, shared by the
+    /// overlays that follow it (loupe lens, color picker chip).
+    viewer_pointer: Option<(f32, f32)>,
     /// Cursor-following magnifier (View → Loupe / `l`).
     loupe: LoupeState,
+    /// Color picker readout (View → Color Picker / `e`).
+    picker: PickerState,
     /// Selection review mode (View → Culling / `s`).
     culling: CullingController,
     resample: ResampleController,
@@ -519,7 +526,9 @@ impl MainWindow {
             zoom_edit: NumericEdit::new(cx),
             find: Finder::new(cx),
             shortcut_sheet: ShortcutSheet::default(),
+            viewer_pointer: None,
             loupe: LoupeState::default(),
+            picker: PickerState::default(),
             culling: CullingController::new(thumbnails.clone(), culling_owner),
             resample: ResampleController::default(),
             navigator: NavigatorController::default(),
@@ -769,6 +778,7 @@ impl MainWindow {
             compare_active: self.compare.active,
             compare_available: self.compare_available(),
             loupe_active: self.loupe.active,
+            picker_active: self.picker.active,
             culling_active: self.culling.active,
             culling_available: self.culling_available(),
             crop_active: app_state::state(cx).ui.crop_active,

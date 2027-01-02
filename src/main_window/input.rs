@@ -99,7 +99,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.update_loupe_pointer(
+        self.update_viewer_pointer(
             window,
             (event.position.x.as_f32(), event.position.y.as_f32()),
             cx,
@@ -141,6 +141,30 @@ impl MainWindow {
         );
         self.viewport.record_pan_sample(dx, dy);
         cx.notify();
+    }
+
+    /// Track the pointer in viewer-local coordinates for the overlays that
+    /// follow it (the loupe lens and the color picker chip). Tracking runs
+    /// even while both are off so toggling one on at a stationary cursor shows
+    /// it immediately; repaints are scheduled only while one of them is on.
+    fn update_viewer_pointer(
+        &mut self,
+        window: &Window,
+        pointer: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        let (menu_bar_enabled, hide_titlebar) = {
+            let settings = app_state::state(cx).settings();
+            (settings.menu_bar_enabled, settings.hide_titlebar)
+        };
+        let inset = viewer_inset(window, menu_bar_enabled, hide_titlebar);
+        let local = (pointer.0, pointer.1 - inset);
+        if self.viewer_pointer != Some(local) {
+            self.viewer_pointer = Some(local);
+            if self.loupe.active || self.picker.active {
+                cx.notify();
+            }
+        }
     }
 
     /// Release ends both the pan and the navigator drag (also when the pointer

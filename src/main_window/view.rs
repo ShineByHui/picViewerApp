@@ -51,6 +51,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The color picker caches its readout for the copy keys; only a chip
+        // painted in this frame may leave a reading behind.
+        self.picker.begin_frame();
         let palette = Palette::for_window(window);
         let background = settings.background;
         let foreground = if perceived_brightness(background) > 0.5 {
@@ -257,9 +260,17 @@ impl MainWindow {
                         (origin_x, origin_y),
                         (display_width, display_height),
                         &overlay,
-                        window,
                     ) {
                         viewport = viewport.child(loupe);
+                    }
+                    if let Some(picker) = self.render_picker(
+                        viewport_size,
+                        (origin_x, origin_y),
+                        (display_width, display_height),
+                        &overlay,
+                        window,
+                    ) {
+                        viewport = viewport.child(picker);
                     }
                 }
             }
