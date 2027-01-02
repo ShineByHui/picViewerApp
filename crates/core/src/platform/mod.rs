@@ -221,9 +221,14 @@ pub trait FileManager: Send + Sync {
         created: Option<SystemTime>,
     ) -> Result<(), FileOpError> {
         let _ = created;
+        // Prefer a read-only descriptor: `File::set_times` works for a file
+        // owner on a read-only file (`futimens` only checks write permission
+        // for non-owners), while `write(true)` rejected it with EACCES. Fall
+        // back to write access for write-only files that cannot be read.
         let file = std::fs::File::options()
-            .write(true)
+            .read(true)
             .open(path)
+            .or_else(|_| std::fs::File::options().write(true).open(path))
             .map_err(|error| {
                 FileOpError::from(format!("could not open {}: {error}", path.display()))
             })?;
@@ -805,5 +810,36 @@ mod tests {
         } else {
             assert!(supported, "macOS and Wayland implement start_external_drag");
         }
+    }
+
+    #[test]
+    fn set_file_times_works_on_read_only_files() {
+        let path = std::env::temp_dir().join(format!(
+            "picviewer-set-times-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&path, b"x").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        let result = current().set_file_times(&path, None, modified, None);
+        let actual = std::fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        #[allow(clippy::permissions_set_readonly_false)]
+        {
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
+        let _ = std::fs::remove_file(&path);
+        result.expect("timestamps of a read-only copy should still be restored");
+        assert_eq!(actual, Some(modified));
     }
 }

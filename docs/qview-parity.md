@@ -116,7 +116,7 @@
   在总结中可继续选片、丢弃标记退出，或“保存保留图片”：把全部“保留”项复制到当前文件夹下新建的
   `Kept` 子文件夹（已存在则依次用 `Kept 2`、`Kept 3`…；创建后先用系统文件管理器打开该文件夹，再在后台
   串行复制且仅按字节拷贝、不改动原文件或元数据，复制后把源文件的访问时间、修改时间与创建时间写回副本（Windows `SetFileTime` 三时间；
-  macOS `setattrlist` 的 `ACCTIME`/`MODTIME`/`CRTIME`；Linux 无设置创建时间接口，仅设置访问/修改时间），
+  macOS `setattrlist` 的 `ACCTIME`/`MODTIME`/`CRTIME`；Linux 无设置创建时间接口，仅设置访问/修改时间，默认实现先用只读描述符 `futimens`（只读副本也能回写），打不开读描述符时再退回写打开），
   并在 macOS/Linux 补拷扩展属性与 ACL（复用 `exporter::copy_file_metadata`；Windows 的
   `CopyFileExW` 已处理属性/ACL/ADS），显示进度并可按 Esc
   取消剩余，失败项不重试并计入结果
