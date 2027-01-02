@@ -345,6 +345,10 @@ GPUI init → fonts → `app_state::init`（帧工厂 + AppState）→ `i18n::in
   失败记忆、后台解码与纹理释放一套实现），校验与请求流程统一在 `main_window/thumbnails.rs`：
   `spawn_thumb_stats` 在后台 executor 批量 `stat`（每表面同一时刻一批，新磁贴每批最多 4 条），
   结果回到 UI 后才 `pump_thumbnail_at` 触发解码，**UI 线程不做任何 `stat`**（含新进入范围与首帧）。
+  三个条带（侧边栏、图库、引导页最近条）的条目快照、键重建、可见范围裁剪与按 owner 释放、
+  窗口聚焦/周期校验及慢速卷降级统一在 `main_window/thumb_strip.rs` 的 `ThumbStrip` 与
+  `stats_callback` 里，各面板只保留选择、列数、滚动目标等自身状态；`culling.rs` 的三条列表
+  仍走自己的批次策略，只复用 `pump_thumbnail_at`。
   **网络卷的磁贴额外落盘一份**（`src/thumbnail_disk.rs`）：解码后把原始像素写到
   `cache_dir()/picViewerApp/thumbs-v1`（12 字节头 + 像素，不做 PNG 也不重跑色彩管线——
   像素已是工作色域），同 key 命中直接构造纹理、省掉一次共享盘往返；本地目录不入盘

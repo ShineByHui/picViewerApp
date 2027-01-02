@@ -53,6 +53,7 @@ mod sidebar;
 #[cfg(any(debug_assertions, feature = "snapshot"))]
 mod test_api;
 mod texture;
+mod thumb_strip;
 mod thumbnails;
 mod toast;
 mod tool_bar;
@@ -78,6 +79,7 @@ use session::*;
 use shortcut_sheet::*;
 use sidebar::*;
 use texture::*;
+use thumb_strip::*;
 use thumbnails::*;
 use toast::*;
 use view_sync::*;

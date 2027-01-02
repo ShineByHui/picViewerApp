@@ -7,20 +7,16 @@
 
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbSurface,
-    color_mode, perceived_brightness, release_images, revalidation_due,
+    StatefulInteractiveElement, StripStats, Styled, StyledImage, ThumbRequest, ThumbStrip,
+    ThumbSurface, base_scroll, color_mode, perceived_brightness, stats_callback,
 };
 use crate::app_state::AppState;
-use crate::image_document::ColorSpaceMode;
-use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
+use crate::thumbnail_cache::{ThumbOwner, ThumbnailCache};
 use gpui_kit::{
-    AnyElement, AppContext, Context, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent,
-    SharedString, Window, div, img, px, rgb,
+    AnyElement, AppContext, Context, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent, Window,
+    div, img, px, rgb,
 };
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 pub(super) const SIDEBAR_WIDTH: f32 = 64.;
 /// Square thumbnails, like Picview's filmstrip tiles.
@@ -38,147 +34,39 @@ const CURRENT_COLOR: u32 = 0xE8BC55;
 const LOOKAHEAD: usize = 8;
 /// Decoded tiles kept beyond the visible range before eviction.
 const KEEP_MARGIN: usize = 60;
-/// Concurrent thumbnail decodes; full-resolution decodes of large photos are
-/// memory-hungry, so the strip feeds itself a few at a time.
-const MAX_INFLIGHT: usize = 4;
-/// A background revalidation batch slower than this marks the folder as slow:
-/// periodic checks pause until the folder changes, a reload happens, or the
-/// window regains focus. This covers volumes the platform misreports as local
-/// (NFS/CIFS on Linux, junctions or cloud placeholders elsewhere).
-const SLOW_REVALIDATION: Duration = Duration::from_secs(2);
 
 /// Per-window thumbnail cache and scroll state for the sidebar.
 #[derive(Default)]
 pub(super) struct SidebarController {
-    /// Shared with the render closure and other windows; clones share it.
-    thumbs: ThumbnailCache,
-    /// Surface this strip's tiles are charged to when swept.
-    owner: ThumbOwner,
-    /// Snapshot of the folder order the tiles are rendered in.
-    entries: Rc<Vec<PathBuf>>,
-    index_of: HashMap<PathBuf, usize>,
-    /// Thumbnail keys and display names for `entries`, rebuilt only when the
-    /// folder, color mode or tile size changes. Render and the per-frame pump
-    /// loop index these; building a `ThumbKey` per visible tile per frame was
-    /// a `PathBuf` clone plus a hash on every repaint.
-    keys: Rc<Vec<ThumbKey>>,
-    names: Rc<Vec<SharedString>>,
-    key_mode: Option<ColorSpaceMode>,
-    key_device: u32,
-    dir: Option<PathBuf>,
-    generation: u64,
+    pub(super) strip: ThumbStrip,
     enabled: bool,
-    scroll: gpui_kit::UniformListScrollHandle,
-    last_index: Option<usize>,
-    last_range: Option<(usize, usize)>,
-    /// Last time cached mtimes were checked against the filesystem.
-    last_validation: Option<Instant>,
-    /// Whether the window was active on the previous sync, so regaining focus
-    /// revalidates once instead of waiting for the timer.
-    was_active: bool,
-    /// Folder lives on a network volume: skip periodic revalidation, where a
-    /// burst of stats would stall the UI thread for hundreds of milliseconds.
-    network: bool,
-    /// Color mode the cached tiles were decoded with; a change drops them.
-    mode: Option<ColorSpaceMode>,
-    /// Background mtime checks for the visible tiles. The UI thread must never
-    /// `stat` the strip: a slow (or misdetected) network share used to stall
-    /// both the 2 s tick and every scroll into a new range.
-    pub(super) batch: ThumbBatch,
-    /// The last batch exceeded [`SLOW_REVALIDATION`]; skip periodic checks
-    /// until the folder changes, a reload happens, or focus returns.
-    slow_volume: bool,
 }
 
 impl SidebarController {
     /// Late-arriving load flag for a single-file view (no folder to ask).
     pub(super) fn set_network(&mut self, network: bool) {
-        self.network = network;
+        self.strip.network = network;
     }
 
     /// Test-only: make the periodic mtime revalidation look freshly done so a
     /// steady-repaint test cannot cross the 2 s tick on a slow runner.
     #[cfg(debug_assertions)]
     pub(super) fn mark_validated_for_test(&mut self) {
-        self.last_validation = Some(Instant::now());
+        self.strip.last_validation = Some(std::time::Instant::now());
     }
 
     /// Whether the strip is actually drawn for these settings. Used by the
     /// overlay layout so the quick bar only reserves space for a visible strip.
     pub(super) fn visible(&self, enabled: bool) -> bool {
-        enabled && !self.entries.is_empty()
+        enabled && !self.strip.entries.is_empty()
     }
 
     pub(super) fn new(thumbs: ThumbnailCache, owner: ThumbOwner) -> Self {
         Self {
-            thumbs,
-            owner,
+            strip: ThumbStrip::new(thumbs, owner),
             ..Self::default()
         }
     }
-
-    /// Drop the precomputed keys. Call this whenever `entries` is replaced,
-    /// including a same-length list, so the next [`Self::ensure_keys`] rebuilds.
-    fn invalidate_keys(&mut self) {
-        self.key_mode = None;
-    }
-
-    /// Rebuild the per-entry thumbnail keys and display names after the
-    /// folder, the working color mode or the device tile size changed. This is
-    /// the only place that allocates them.
-    fn ensure_keys(&mut self, mode: ColorSpaceMode, device: u32) {
-        if self.key_mode == Some(mode) && self.key_device == device {
-            return;
-        }
-        self.keys = Rc::new(
-            self.entries
-                .iter()
-                .map(|path| ThumbKey::new(path, mode, device, device))
-                .collect(),
-        );
-        self.names = Rc::new(
-            self.entries
-                .iter()
-                .map(|path| {
-                    SharedString::from(
-                        path.file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                    )
-                })
-                .collect(),
-        );
-        self.key_mode = Some(mode);
-        self.key_device = device;
-    }
-
-    fn clear(&mut self, cx: &mut Context<MainWindow>) {
-        let images = self.thumbs.clear_owner(self.owner);
-        if !images.is_empty() {
-            release_images(images, cx);
-        }
-        self.entries = Rc::new(Vec::new());
-        self.index_of.clear();
-        self.keys = Rc::new(Vec::new());
-        self.names = Rc::new(Vec::new());
-        self.key_mode = None;
-        self.key_device = 0;
-        self.dir = None;
-        self.enabled = false;
-        self.last_index = None;
-        self.last_range = None;
-        self.last_validation = None;
-        self.mode = None;
-        self.was_active = false;
-        self.network = false;
-        self.batch.reset();
-        self.slow_volume = false;
-    }
-}
-
-/// The plain scroll handle inside a uniform list handle, for offset/bounds.
-fn base_scroll(handle: &gpui_kit::UniformListScrollHandle) -> gpui_kit::ScrollHandle {
-    handle.0.borrow().base_handle.clone()
 }
 
 /// Mix two opaque colors per channel; `t` is the weight of `b`.
@@ -218,7 +106,8 @@ impl MainWindow {
             },
         };
         if len == 0 {
-            self.sidebar.clear(cx);
+            self.sidebar.strip.clear(cx);
+            self.sidebar.enabled = false;
             return;
         }
         if !settings.sidebar_enabled && !self.compare.active {
@@ -231,64 +120,38 @@ impl MainWindow {
         if !self.sidebar.enabled {
             self.sidebar.enabled = true;
             // Re-show: land back on the current image and re-check mtimes once.
-            self.sidebar.last_index = None;
-            self.sidebar.last_validation = None;
+            self.sidebar.strip.last_scrolled = None;
+            self.sidebar.strip.last_validation = None;
         }
 
-        let identity_changed = self.sidebar.dir.as_deref() != dir
-            || self.sidebar.generation != generation
-            || self.sidebar.entries.len() != len
-            || self.sidebar.entries.first().map(PathBuf::as_path) != first;
-        if identity_changed {
-            if self.sidebar.dir.as_deref() != dir {
-                // Another folder: this window's old tiles are useless.
-                let images = self.sidebar.thumbs.clear_owner(self.sidebar.owner);
-                if !images.is_empty() {
-                    release_images(images, cx);
-                }
-            }
+        if self
+            .sidebar
+            .strip
+            .source_changed(dir, generation, len, first)
+        {
+            // Reuse the folder scan's answer; a single-file view without a
+            // folder falls back to the current load's sampled flag, so the
+            // render path never calls `is_network_path`.
+            let network = match folder {
+                Some(folder) if !folder.is_empty() => folder.is_network(),
+                _ => self.session.load_on_network,
+            };
             let entries: Vec<PathBuf> = match folder {
                 Some(folder) => folder.entries().to_vec(),
                 None => single.into_iter().map(Path::to_path_buf).collect(),
             };
-            self.sidebar.index_of = entries
-                .iter()
-                .enumerate()
-                .map(|(index, path)| (path.clone(), index))
-                .collect();
-            self.sidebar.entries = Rc::new(entries);
-            // The entry list changed, possibly to a same-length one: force a
-            // key rebuild instead of trusting the cached mode/device.
-            self.sidebar.invalidate_keys();
-            self.sidebar.thumbs.clear_failures_owner(self.sidebar.owner);
-            self.sidebar.dir = dir.map(Path::to_path_buf);
-            // Reuse the folder scan's answer; a single-file view without a
-            // folder falls back to the current load's sampled flag, so the
-            // render path never calls `is_network_path`.
-            self.sidebar.network = match folder {
-                Some(folder) if !folder.is_empty() => folder.is_network(),
-                _ => self.session.load_on_network,
-            };
-            self.sidebar.generation = generation;
-            self.sidebar.last_index = None;
-            self.sidebar.last_range = None;
-            // A new folder or a reload is a fresh chance for a slow volume.
-            self.sidebar.slow_volume = false;
+            let strip = &mut self.sidebar.strip;
+            strip.install_entries(entries, dir, generation, network, cx);
+            strip.last_scrolled = None;
         }
 
         let mode = color_mode(cx);
         // Tiles decoded for another color mode are not interchangeable; drop
         // this surface's claims instead of letting them linger until the LRU.
-        if self.sidebar.mode != Some(mode) {
-            let images = self.sidebar.thumbs.clear_owner(self.sidebar.owner);
-            release_images(images, cx);
-            self.sidebar.mode = Some(mode);
-            self.sidebar.last_validation = None;
-            self.sidebar.last_range = None;
-        }
+        self.sidebar.strip.ensure_mode(mode, cx);
         let ratio = window.scale_factor();
         let device = (TILE_SIZE * ratio).round().max(1.0) as u32;
-        self.sidebar.ensure_keys(mode, device);
+        self.sidebar.strip.ensure_keys(mode, device);
         // Decode straight to the tile, not to a full-screen proxy: a folder of
         // camera originals would otherwise decode hundreds of megapixels just
         // to fill a strip of 40 px squares.
@@ -297,123 +160,54 @@ impl MainWindow {
         let current = folder
             .map(|folder| self.sidebar_focus_index(folder))
             .unwrap_or(0);
-        let base = base_scroll(&self.sidebar.scroll);
-        let viewport_height = base.bounds().size.height.as_f32();
-        let offset = (-base.offset().y.as_f32()).max(0.0);
-        let (top, bottom) = visible_range(offset, viewport_height, len, current);
+        let (top, bottom) = {
+            let base = base_scroll(&self.sidebar.strip.scroll);
+            let viewport_height = base.bounds().size.height.as_f32();
+            let offset = (-base.offset().y.as_f32()).max(0.0);
+            visible_range(offset, viewport_height, len, current)
+        };
 
-        if self.sidebar.last_range != Some((top, bottom)) {
-            self.sidebar.last_range = Some((top, bottom));
+        if self.sidebar.strip.last_range != Some((top, bottom)) {
+            self.sidebar.strip.last_range = Some((top, bottom));
             let keep_from = top.saturating_sub(KEEP_MARGIN);
             let keep_to = (bottom + KEEP_MARGIN).min(len);
-            let index_of = &self.sidebar.index_of;
-            let images = self.sidebar.thumbs.retain_owner(self.sidebar.owner, |key| {
-                index_of.get(&key.path).is_none_or(|index| {
-                    *index == current || (*index >= keep_from && *index < keep_to)
-                })
-            });
             self.sidebar
-                .thumbs
-                .retain_failures_owner(self.sidebar.owner, |key| {
-                    index_of.get(&key.path).is_some_and(|index| {
-                        *index == current || (*index >= keep_from && *index < keep_to)
-                    })
-                });
-            if !images.is_empty() {
-                release_images(images, cx);
-            }
+                .strip
+                .retain_visible(keep_from, keep_to, &[current], cx);
         }
 
-        if self.sidebar.last_index != Some(current) {
-            let strategy = if self.sidebar.last_index.is_none() {
-                gpui_kit::ScrollStrategy::Center
-            } else {
-                gpui_kit::ScrollStrategy::Nearest
-            };
-            self.sidebar.scroll.scroll_to_item(current, strategy);
-            self.sidebar.last_index = Some(current);
-        }
+        self.sidebar.strip.scroll_to(current, current);
 
         // A cache hit needs no filesystem check: revalidate only when the
         // window regains focus or the timer ticks, so a steady viewer (or an
         // animation at 60 fps) does no `stat` at all. Network shares skip
         // periodic revalidation entirely: a burst of stats there is slow enough
         // to freeze the window, and Reload re-reads the folder on demand.
-        let active = window.is_window_active();
-        let focus_gained = active && !self.sidebar.was_active;
-        self.sidebar.was_active = active;
-        if focus_gained {
-            // Give a previously slow volume one more probe on focus.
-            self.sidebar.slow_volume = false;
-        }
-        let now = Instant::now();
-        let revalidate = !self.sidebar.network
-            && !self.sidebar.slow_volume
-            && revalidation_due(focus_gained, self.sidebar.last_validation, now);
-        if revalidate {
-            self.sidebar.last_validation = Some(now);
-        }
-        // No `stat` runs on the UI thread: uncached tiles are validated by one
-        // background batch, and only the mtimes that come back start decodes.
-        // A revalidation batch covers the whole visible range (unchanged mtimes
-        // start no work); the new-tile batch stops at `MAX_INFLIGHT` so a slow
-        // volume cannot make the strip wait behind a long queue of lookups.
-        let thumbs = self.sidebar.thumbs.clone();
-        let keys = self.sidebar.keys.clone();
-        let owner = self.sidebar.owner;
-        let mut paths = Vec::new();
-        if revalidate {
-            paths.extend(self.sidebar.entries[top..bottom].iter().cloned());
-        } else if thumbs.pending_len(owner) < MAX_INFLIGHT {
-            for index in top..bottom {
-                if paths.len() >= MAX_INFLIGHT {
-                    break;
-                }
-                if !thumbs.trust_without_stat(owner, &keys[index]) {
-                    paths.push(keys[index].path.clone());
-                }
-            }
-        }
-        let request = ThumbRequest::new(owner, mode, thumb_pixels, device, MissingTile::Drop);
+        let revalidate = self.sidebar.strip.begin_validation(window, true);
+        let paths = self
+            .sidebar
+            .strip
+            .paths_to_validate(top..bottom, revalidate);
+        let request = ThumbRequest::new(
+            self.sidebar.strip.owner,
+            mode,
+            thumb_pixels,
+            device,
+            MissingTile::Drop,
+        );
         self.spawn_thumb_stats(
             ThumbSurface::Sidebar,
             paths,
             cx,
-            move |this, cx, stats, elapsed| {
-                // The working color space changed while the batch ran: these
-                // tiles were decodable for the old one.
-                if this.sidebar.mode != Some(request.mode) {
-                    return;
-                }
-                if elapsed >= SLOW_REVALIDATION {
-                    // The volume is slower than a local disk (or the platform
-                    // misreported it): stop periodic checks and let Reload or a
-                    // focus regain probe it again.
-                    this.sidebar.slow_volume = true;
-                    crate::log_debug!(
-                        "sidebar mtime checks took {elapsed:?}; pausing periodic checks"
-                    );
-                }
-                for (path, modified) in stats {
-                    // The folder or the visible range may have changed while
-                    // the stats were running; only refresh tiles still shown.
-                    let Some(index) = this.sidebar.index_of.get(&path).copied() else {
-                        continue;
-                    };
-                    if this
-                        .sidebar
-                        .last_range
-                        .is_none_or(|(top, bottom)| index < top || index >= bottom)
-                    {
-                        continue;
-                    }
-                    if this.sidebar.thumbs.pending_len(request.owner) >= MAX_INFLIGHT {
-                        break;
-                    }
-                    let key = ThumbKey::new(path, request.mode, request.device, request.device);
-                    this.pump_thumbnail_at(&thumbs, key, request, modified, cx);
-                }
-            },
+            stats_callback(
+                StripStats {
+                    slot: |this| &mut this.sidebar.strip,
+                    active: |_| true,
+                    surface: ThumbSurface::Sidebar,
+                    windowed: true,
+                },
+                request,
+            ),
         );
     }
 
@@ -422,20 +216,26 @@ impl MainWindow {
     #[doc(hidden)]
     #[cfg(debug_assertions)]
     pub fn sidebar_thumbnail_attempts(&self) -> u64 {
-        self.sidebar.thumbs.attempts(self.sidebar.owner)
+        self.sidebar.strip.thumbs.attempts(self.sidebar.strip.owner)
     }
 
     /// Files whose thumbnail decode is currently marked as failed. Used by UI
     /// tests together with [`Self::sidebar_thumbnail_attempts`].
     #[doc(hidden)]
     pub fn sidebar_thumbnail_failures(&self) -> usize {
-        self.sidebar.thumbs.failed_count(self.sidebar.owner)
+        self.sidebar
+            .strip
+            .thumbs
+            .failed_count(self.sidebar.strip.owner)
     }
 
     /// Cached sidebar tiles for this window. Used by multi-window tests.
     #[doc(hidden)]
     pub fn sidebar_thumbnail_cache_len(&self) -> usize {
-        self.sidebar.thumbs.owner_len(self.sidebar.owner)
+        self.sidebar
+            .strip
+            .thumbs
+            .owner_len(self.sidebar.strip.owner)
     }
 
     /// The left thumbnail strip, or None while disabled / without a folder.
@@ -445,7 +245,8 @@ impl MainWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if (!settings.sidebar_enabled && !self.compare.active) || self.sidebar.entries.is_empty() {
+        let state = &self.sidebar.strip;
+        if (!settings.sidebar_enabled && !self.compare.active) || state.entries.is_empty() {
             return None;
         }
         let bright = perceived_brightness(settings.background) > 0.5;
@@ -459,17 +260,17 @@ impl MainWindow {
         let hover_border = if bright { 0x00000055 } else { 0xFFFFFF55 };
         let scrollbar_color = if bright { 0x00000040 } else { 0xFFFFFF33 };
 
-        let keys = self.sidebar.keys.clone();
-        let names = self.sidebar.names.clone();
-        let thumbs = self.sidebar.thumbs.clone();
-        let owner = self.sidebar.owner;
+        let keys = state.keys.clone();
+        let names = state.names.clone();
+        let thumbs = state.thumbs.clone();
+        let owner = state.owner;
         let current = self
             .session
             .folder
             .as_ref()
             .map(|folder| self.sidebar_focus_index(folder))
             .unwrap_or(0);
-        let handle = self.sidebar.scroll.clone();
+        let handle = state.scroll.clone();
         let weak = cx.entity().downgrade();
         let count = keys.len();
 
@@ -616,7 +417,7 @@ impl MainWindow {
             self.assign_compare_sidebar(index, cx);
             return;
         }
-        let Some(path) = self.sidebar.entries.get(index).cloned() else {
+        let Some(path) = self.sidebar.strip.entries.get(index).cloned() else {
             return;
         };
         if let Some(folder) = self.session.folder.as_mut() {
@@ -672,7 +473,11 @@ fn visible_range(offset: f32, viewport_height: f32, len: usize, current: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::main_window::REVALIDATE_INTERVAL;
+    use crate::image_document::ColorSpaceMode;
+    use crate::main_window::{REVALIDATE_INTERVAL, revalidation_due};
+    use crate::thumbnail_cache::{ThumbOwner, ThumbnailCache};
+    use std::rc::Rc;
+    use std::time::Instant;
 
     #[test]
     fn stale_scroll_offset_is_clamped_to_the_new_folder() {
@@ -714,23 +519,23 @@ mod tests {
     #[test]
     fn thumbnail_keys_follow_entries() {
         let mut sidebar = SidebarController::new(ThumbnailCache::default(), ThumbOwner::sidebar(1));
-        sidebar.entries = Rc::new(vec![PathBuf::from("/a/1.png"), PathBuf::from("/a/2.png")]);
-        sidebar.ensure_keys(ColorSpaceMode::AutoDetect, 80);
-        assert_eq!(sidebar.keys.len(), 2);
-        assert_eq!(sidebar.keys[1].path, PathBuf::from("/a/2.png"));
-        assert_eq!(&*sidebar.names[0], "1.png");
+        sidebar.strip.entries = Rc::new(vec![PathBuf::from("/a/1.png"), PathBuf::from("/a/2.png")]);
+        sidebar.strip.ensure_keys(ColorSpaceMode::AutoDetect, 80);
+        assert_eq!(sidebar.strip.keys.len(), 2);
+        assert_eq!(sidebar.strip.keys[1].path, PathBuf::from("/a/2.png"));
+        assert_eq!(&*sidebar.strip.names[0], "1.png");
 
         // A same-length replacement must rebuild after `invalidate_keys`;
         // otherwise the strip would ask the cache for the previous files.
-        sidebar.entries = Rc::new(vec![PathBuf::from("/a/3.png"), PathBuf::from("/a/4.png")]);
-        sidebar.invalidate_keys();
-        sidebar.ensure_keys(ColorSpaceMode::AutoDetect, 80);
-        assert_eq!(sidebar.keys[0].path, PathBuf::from("/a/3.png"));
-        assert_eq!(&*sidebar.names[1], "4.png");
+        sidebar.strip.entries = Rc::new(vec![PathBuf::from("/a/3.png"), PathBuf::from("/a/4.png")]);
+        sidebar.strip.invalidate_keys();
+        sidebar.strip.ensure_keys(ColorSpaceMode::AutoDetect, 80);
+        assert_eq!(sidebar.strip.keys[0].path, PathBuf::from("/a/3.png"));
+        assert_eq!(&*sidebar.strip.names[1], "4.png");
 
         // A new device tile size rebuilds without an explicit invalidate.
-        sidebar.ensure_keys(ColorSpaceMode::AutoDetect, 160);
-        assert_eq!(sidebar.keys[0].width, 160);
-        assert_eq!(sidebar.keys[0].height, 160);
+        sidebar.strip.ensure_keys(ColorSpaceMode::AutoDetect, 160);
+        assert_eq!(sidebar.strip.keys[0].width, 160);
+        assert_eq!(sidebar.strip.keys[0].height, 160);
     }
 }

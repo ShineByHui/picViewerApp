@@ -6,21 +6,19 @@ use super::sidebar::TILE_RADIUS;
 
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbSurface, color_mode, menu_bar,
-    perceived_brightness, release_images, revalidation_due,
+    StripStats, Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbStrip, ThumbSurface,
+    color_mode, menu_bar, perceived_brightness, stats_callback,
 };
 use crate::actions::{ClearRecents, Open, Settings};
 use crate::app_state;
-use crate::image_document::ColorSpaceMode;
 use crate::theme::Palette;
-use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
+use crate::thumbnail_cache::{ThumbOwner, ThumbnailCache};
 use crate::ui::app_icon::app_icon;
 use gpui_kit::{
     AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, Window, div, img, px, rgb,
 };
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
 
 // Sized against the guide window: the icon takes about a quarter of the width
 // (Picview's 128 in a 544-wide window is the same share), the tiles stay small
@@ -36,77 +34,29 @@ const RECENT_LIMIT: usize = 10;
 /// Recent-file thumbnail cache for the empty state.
 #[derive(Default)]
 pub(super) struct EmptyStateController {
-    pub(super) thumbs: ThumbnailCache,
-    owner: ThumbOwner,
+    pub(super) strip: ThumbStrip,
     /// Per-folder recents seen on the previous sync; a change resets failures
     /// and rebuilds the strip.
     last_folders: Vec<crate::settings::RecentFile>,
     /// Per-folder recents handed to render; rebuilt only when the list changes
     /// so a repaint does not re-clone and re-allocate it.
     folders: Vec<crate::settings::RecentFile>,
-    /// Paths the sync loop feeds to the thumbnail cache.
-    paths: Vec<PathBuf>,
-    /// Thumbnail keys and click targets for `paths`, rebuilt only when the
-    /// recent list, color mode or tile size changes. Render indexes these
-    /// instead of building a `ThumbKey` and cloning a `PathBuf` per tile per
-    /// frame.
-    keys: Rc<Vec<ThumbKey>>,
-    open_paths: Rc<Vec<PathBuf>>,
     /// Whether each path lives on a network volume, checked once per key
     /// rebuild. Network tiles go through the path-keyed five-day disk cache
     /// instead of being `stat`ed whenever the guide page comes up.
     network: Rc<Vec<bool>>,
-    key_mode: Option<ColorSpaceMode>,
-    key_device: u32,
-    /// Last time cached mtimes were checked against the filesystem.
-    last_validation: Option<Instant>,
-    /// Whether the window was active on the previous sync.
-    was_active: bool,
-    /// Color mode the cached tiles were decoded with; a change drops them.
-    pub(super) mode: Option<ColorSpaceMode>,
-    /// Background mtime checks for the strip; see `spawn_thumb_stats`.
-    pub(super) batch: ThumbBatch,
     /// Network tiles resolving through the path-keyed disk cache; separate
-    /// from `batch` so a slow share lookup does not hold up local stat checks.
+    /// from the strip's batch so a slow share lookup does not hold up local
+    /// stat checks.
     pub(super) network_batch: ThumbBatch,
 }
 
 impl EmptyStateController {
     pub(super) fn new(thumbs: ThumbnailCache, owner: ThumbOwner) -> Self {
         Self {
-            thumbs,
-            owner,
+            strip: ThumbStrip::new(thumbs, owner),
             ..Self::default()
         }
-    }
-
-    /// Drop the precomputed keys. Call this whenever `paths` is replaced,
-    /// including a same-length list, so the next [`Self::ensure_keys`] rebuilds.
-    fn invalidate_keys(&mut self) {
-        self.key_mode = None;
-    }
-
-    /// Rebuild the per-path thumbnail keys and click targets after the recent
-    /// list, the working color mode or the device tile size changed.
-    fn ensure_keys(&mut self, mode: ColorSpaceMode, device: u32) {
-        if self.key_mode == Some(mode) && self.key_device == device {
-            return;
-        }
-        self.keys = Rc::new(
-            self.paths
-                .iter()
-                .map(|path| ThumbKey::new(path, mode, device, device))
-                .collect(),
-        );
-        self.network = Rc::new(
-            self.paths
-                .iter()
-                .map(|path| crate::thumbnail_disk::network_directory(path))
-                .collect(),
-        );
-        self.open_paths = Rc::new(self.paths.clone());
-        self.key_mode = Some(mode);
-        self.key_device = device;
     }
 }
 
@@ -152,25 +102,17 @@ impl MainWindow {
             return;
         }
         let recents_empty = app_state::state(cx).prefs.folder_recents.is_empty();
-        let owner = self.empty_state.owner;
         let mode = color_mode(cx);
         // Tiles decoded for another color mode are not interchangeable.
-        if self.empty_state.mode != Some(mode) {
-            let images = self.empty_state.thumbs.clear_owner(owner);
-            release_images(images, cx);
-            self.empty_state.mode = Some(mode);
-            self.empty_state.last_validation = None;
-        }
+        self.empty_state.strip.ensure_mode(mode, cx);
         if recents_empty {
-            if !self.empty_state.paths.is_empty() {
-                let images = self.empty_state.thumbs.clear_owner(owner);
-                release_images(images, cx);
+            if !self.empty_state.strip.entries.is_empty() {
+                self.empty_state.strip.drop_tiles(cx);
             }
             self.empty_state.last_folders.clear();
             self.empty_state.folders.clear();
-            self.empty_state.paths.clear();
-            self.empty_state.invalidate_keys();
-            self.empty_state.batch.reset();
+            self.empty_state.strip.replace_entries(Vec::new());
+            self.empty_state.strip.batch.reset();
             self.empty_state.network_batch.reset();
             return;
         }
@@ -184,36 +126,37 @@ impl MainWindow {
                 .take(RECENT_LIMIT)
                 .cloned()
                 .collect();
-            self.empty_state.last_folders = app_state::state(cx).prefs.folder_recents.clone();
-            self.empty_state.folders = folders;
-            self.empty_state.paths = self
-                .empty_state
-                .folders
+            let paths: Vec<PathBuf> = folders
                 .iter()
                 .map(|recent| PathBuf::from(&recent.path))
                 .collect();
-            // A different list can have the same length: force a key rebuild.
-            self.empty_state.invalidate_keys();
-            self.empty_state.thumbs.clear_failures_owner(owner);
+            self.empty_state.last_folders = app_state::state(cx).prefs.folder_recents.clone();
+            self.empty_state.folders = folders;
+            self.empty_state.strip.replace_entries(paths);
+            let strip = &mut self.empty_state.strip;
+            strip.thumbs.clear_failures_owner(strip.owner);
         }
         let device = (THUMB_SIZE * window.scale_factor()).round().max(1.0) as u32;
-        self.empty_state.ensure_keys(mode, device);
+        if self.empty_state.strip.ensure_keys(mode, device) {
+            let network: Vec<bool> = self
+                .empty_state
+                .strip
+                .entries
+                .iter()
+                .map(|path| crate::thumbnail_disk::network_directory(path))
+                .collect();
+            self.empty_state.network = Rc::new(network);
+        }
         // Same rule as the sidebar strip: decode at tile size, not full size.
         let thumb_pixels = crate::image_document::thumbnail_budget(device);
         // The page lists at most ten paths, but history can point at network
         // shares: check them on focus or the revalidation tick only, and always
         // off the UI thread. A slow share then costs interface latency in the
         // background instead of a frozen first frame.
-        let active = window.is_window_active();
-        let focus_gained = active && !self.empty_state.was_active;
-        self.empty_state.was_active = active;
-        let now = Instant::now();
-        let revalidate = revalidation_due(focus_gained, self.empty_state.last_validation, now);
-        if revalidate {
-            self.empty_state.last_validation = Some(now);
-        }
-        let thumbs = self.empty_state.thumbs.clone();
-        let keys = self.empty_state.keys.clone();
+        let revalidate = self.empty_state.strip.begin_validation(window, false);
+        let thumbs = self.empty_state.strip.thumbs.clone();
+        let owner = self.empty_state.strip.owner;
+        let keys = self.empty_state.strip.keys.clone();
         let mut paths = Vec::new();
         let mut network_keys = Vec::new();
         for (index, key) in keys.iter().enumerate() {
@@ -239,16 +182,15 @@ impl MainWindow {
             ThumbSurface::Guide,
             paths,
             cx,
-            move |this, cx, stats, _elapsed| {
-                // The working color space changed while the batch ran.
-                if this.empty_state.mode != Some(request.mode) {
-                    return;
-                }
-                for (path, modified) in stats {
-                    let key = ThumbKey::new(path, request.mode, request.device, request.device);
-                    this.pump_thumbnail_at(&thumbs, key, request, modified, cx);
-                }
-            },
+            stats_callback(
+                StripStats {
+                    slot: |this| &mut this.empty_state.strip,
+                    active: |_| true,
+                    surface: ThumbSurface::Guide,
+                    windowed: false,
+                },
+                request,
+            ),
         );
         self.spawn_guide_network_thumbs(network_keys, request, cx);
     }
@@ -418,7 +360,7 @@ impl MainWindow {
                 .py(px(9.))
                 .bg(gpui_kit::rgba(if bright { 0x00000008 } else { 0xFFFFFF0A }));
             let mut row = div().id("empty-recents-row").flex().gap(px(STRIP_GAP));
-            let open_paths = self.empty_state.open_paths.clone();
+            let open_paths = self.empty_state.strip.entries.clone();
             for index in 0..shown {
                 let open_paths = open_paths.clone();
                 let mut tile = div()
@@ -442,11 +384,10 @@ impl MainWindow {
                             this.open_path_from_dialog(open_paths[index].clone(), cx);
                         }),
                     );
-                if let Some(image) = self
-                    .empty_state
-                    .thumbs
-                    .get(self.empty_state.owner, &self.empty_state.keys[index])
-                {
+                if let Some(image) = self.empty_state.strip.thumbs.get(
+                    self.empty_state.strip.owner,
+                    &self.empty_state.strip.keys[index],
+                ) {
                     // Same as the sidebar: cover crops inside the img's own
                     // bounds and the corner radii apply to the visible sprite.
                     tile = tile.child(

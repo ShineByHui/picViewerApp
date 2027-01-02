@@ -81,7 +81,7 @@ impl MainWindow {
     /// non-positive, so `max_offset_y` is the distance to the bottom.
     #[doc(hidden)]
     pub fn gallery_scroll_for_test(&self) -> (f32, f32) {
-        let base = self.gallery.scroll.0.borrow().base_handle.clone();
+        let base = self.gallery.strip.scroll.0.borrow().base_handle.clone();
         (base.offset().y.as_f32(), base.max_offset().y.as_f32())
     }
 

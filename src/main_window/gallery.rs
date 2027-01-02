@@ -10,22 +10,18 @@
 use super::sidebar::mix;
 use super::{
     InteractiveElement, IntoElement, MainWindow, MissingTile, ParentElement, RenderSettings,
-    StatefulInteractiveElement, Styled, StyledImage, ThumbBatch, ThumbRequest, ThumbSurface,
-    color_mode, perceived_brightness, release_images, revalidation_due,
+    StatefulInteractiveElement, StripStats, Styled, StyledImage, ThumbRequest, ThumbStrip,
+    ThumbSurface, base_scroll, color_mode, perceived_brightness, stats_callback,
 };
 use crate::folder::Folder;
 use crate::gallery::{self, Move as GridMove};
-use crate::image_document::ColorSpaceMode;
 use crate::theme::Palette;
-use crate::thumbnail_cache::{ThumbKey, ThumbOwner, ThumbnailCache};
+use crate::thumbnail_cache::{ThumbOwner, ThumbnailCache};
 use gpui_kit::{
     AnyElement, AppContext, Context, Keystroke, MouseButton, MouseDownEvent, ObjectFit, PinchEvent,
-    Pixels, ScrollEvent, SharedString, Size, Window, div, img, px, rgb,
+    Pixels, ScrollEvent, Size, Window, div, img, px, rgb,
 };
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 /// Tile edge and spacing (logical pixels) shared by layout, cache keys and
 /// rendering. Changing the tile size changes the device thumbnail size too.
@@ -41,11 +37,6 @@ const TILE_BORDER: f32 = 2.;
 const OVERSCAN_ROWS: usize = 2;
 /// Rows of tiles kept beyond the visible range before eviction.
 const KEEP_MARGIN_ROWS: usize = 4;
-/// Concurrent thumbnail decodes for the gallery surface.
-const MAX_INFLIGHT: usize = 4;
-/// Same slow-volume gate as the sidebar: a revalidation batch slower than
-/// this pauses periodic checks until focus returns or the folder changes.
-const SLOW_REVALIDATION: Duration = Duration::from_secs(2);
 /// Gold outline around the current image, matching the sidebar strip.
 const CURRENT_COLOR: u32 = 0xE8BC55;
 
@@ -55,42 +46,21 @@ const CURRENT_COLOR: u32 = 0xE8BC55;
 pub(super) struct GalleryController {
     pub(super) active: bool,
     pub(super) selected: Option<usize>,
-    thumbs: ThumbnailCache,
-    owner: ThumbOwner,
-    entries: Rc<Vec<PathBuf>>,
-    index_of: HashMap<PathBuf, usize>,
-    keys: Rc<Vec<ThumbKey>>,
-    names: Rc<Vec<SharedString>>,
-    key_mode: Option<ColorSpaceMode>,
-    key_device: u32,
-    dir: Option<PathBuf>,
-    generation: u64,
-    mode: Option<ColorSpaceMode>,
+    pub(super) strip: ThumbStrip,
     columns: usize,
-    pub(super) scroll: gpui_kit::UniformListScrollHandle,
-    /// Last visible entry range fed to the cache, as `(top, bottom)`.
-    last_range: Option<(usize, usize)>,
-    /// Entry index the list was last scrolled to.
-    last_scrolled: Option<usize>,
     /// Folder cursor the selection followed; a change re-syncs selection.
     last_current: Option<usize>,
-    last_validation: Option<Instant>,
-    was_window_active: bool,
-    network: bool,
-    slow_volume: bool,
     /// False until the next sync after entering the gallery.
     synced: bool,
     /// Tile to highlight and scroll to once it appears in the listing (after
     /// undo restores a background-deleted file in the open grid).
     pub(super) pending_reveal: Option<PathBuf>,
-    pub(super) batch: ThumbBatch,
 }
 
 impl GalleryController {
     pub(super) fn new(thumbs: ThumbnailCache, owner: ThumbOwner) -> Self {
         Self {
-            thumbs,
-            owner,
+            strip: ThumbStrip::new(thumbs, owner),
             ..Self::default()
         }
     }
@@ -101,8 +71,8 @@ impl GalleryController {
         self.synced = false;
         self.selected = None;
         self.last_current = None;
-        self.last_scrolled = None;
-        self.last_range = None;
+        self.strip.last_scrolled = None;
+        self.strip.last_range = None;
         self.pending_reveal = None;
     }
 
@@ -113,47 +83,10 @@ impl GalleryController {
         self.synced = false;
         self.selected = None;
         self.last_current = None;
-        self.last_scrolled = None;
-        self.last_range = None;
+        self.strip.last_scrolled = None;
+        self.strip.last_range = None;
         self.pending_reveal = None;
     }
-
-    fn invalidate_keys(&mut self) {
-        self.key_mode = None;
-    }
-
-    /// Rebuild per-entry thumbnail keys and display names after the folder,
-    /// working color mode or tile device size changed.
-    fn ensure_keys(&mut self, mode: ColorSpaceMode, device: u32) {
-        if self.key_mode == Some(mode) && self.key_device == device {
-            return;
-        }
-        self.keys = Rc::new(
-            self.entries
-                .iter()
-                .map(|path| ThumbKey::new(path, mode, device, device))
-                .collect(),
-        );
-        self.names = Rc::new(
-            self.entries
-                .iter()
-                .map(|path| {
-                    SharedString::from(
-                        path.file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                    )
-                })
-                .collect(),
-        );
-        self.key_mode = Some(mode);
-        self.key_device = device;
-    }
-}
-
-/// The plain scroll handle inside a uniform list handle.
-fn base_scroll(handle: &gpui_kit::UniformListScrollHandle) -> gpui_kit::ScrollHandle {
-    handle.0.borrow().base_handle.clone()
 }
 
 impl MainWindow {
@@ -208,7 +141,7 @@ impl MainWindow {
         }
         self.gallery
             .selected
-            .and_then(|index| self.gallery.entries.get(index).cloned())
+            .and_then(|index| self.gallery.strip.entries.get(index).cloned())
     }
 
     /// A gallery tile was pressed: select it, or open it on double click.
@@ -218,7 +151,7 @@ impl MainWindow {
         open: bool,
         cx: &mut Context<Self>,
     ) {
-        if index >= self.gallery.entries.len() {
+        if index >= self.gallery.strip.entries.len() {
             return;
         }
         let changed = self.gallery.selected != Some(index);
@@ -227,7 +160,7 @@ impl MainWindow {
             self.open_gallery_selected(cx);
         } else {
             // Already on screen: no scroll needed.
-            self.gallery.last_scrolled = Some(index);
+            self.gallery.strip.last_scrolled = Some(index);
             if changed {
                 // Path-level commands and the native Open With list follow
                 // the highlighted tile.
@@ -245,7 +178,7 @@ impl MainWindow {
         let Some(index) = self.gallery.selected else {
             return;
         };
-        let Some(path) = self.gallery.entries.get(index).cloned() else {
+        let Some(path) = self.gallery.strip.entries.get(index).cloned() else {
             return;
         };
         if let Some(folder) = self.session.folder.as_mut() {
@@ -308,7 +241,7 @@ impl MainWindow {
     }
 
     fn move_gallery_selection(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let len = self.gallery.entries.len();
+        let len = self.gallery.strip.entries.len();
         if len == 0 {
             return false;
         }
@@ -326,7 +259,7 @@ impl MainWindow {
         let columns = self.gallery.columns.max(1);
         let current = self.gallery.selected.unwrap_or(0).min(len - 1);
         let visible_rows = {
-            let base = base_scroll(&self.gallery.scroll);
+            let base = base_scroll(&self.gallery.strip.scroll);
             let height = base.bounds().size.height.as_f32();
             if height > 0.0 {
                 ((height / ROW_HEIGHT).floor() as usize).max(1)
@@ -337,7 +270,7 @@ impl MainWindow {
         let next = gallery::move_selection(current, step, columns, len, visible_rows);
         if self.gallery.selected != Some(next) {
             self.gallery.selected = Some(next);
-            self.gallery.last_scrolled = None;
+            self.gallery.strip.last_scrolled = None;
             // Keep the path-command target (and native Open With list) in
             // sync with the highlighted tile.
             self.publish_menu_state(cx);
@@ -373,48 +306,34 @@ impl MainWindow {
             self.gallery.active = false;
             self.gallery.synced = false;
             self.gallery.selected = None;
-            self.gallery.last_range = None;
+            self.gallery.strip.last_range = None;
             return;
         }
         if !self.gallery.synced {
             self.gallery.synced = true;
-            self.gallery.last_range = None;
-            self.gallery.last_scrolled = None;
+            self.gallery.strip.last_range = None;
+            self.gallery.strip.last_scrolled = None;
             self.gallery.last_current = None;
-            self.gallery.last_validation = None;
+            self.gallery.strip.last_validation = None;
         }
 
-        let dir_changed = self.gallery.dir.as_deref() != dir;
-        let identity_changed = dir_changed
-            || self.gallery.generation != generation
-            || self.gallery.entries.len() != len
-            || self.gallery.entries.first().map(PathBuf::as_path) != first;
-        if identity_changed {
-            if dir_changed {
-                let images = self.gallery.thumbs.clear_owner(self.gallery.owner);
-                if !images.is_empty() {
-                    release_images(images, cx);
-                }
-            }
+        if self
+            .gallery
+            .strip
+            .source_changed(dir, generation, len, first)
+        {
+            let dir_changed = self.gallery.strip.dir.as_deref() != dir;
+            let network = match folder {
+                Some(folder) if !folder.is_empty() => folder.is_network(),
+                _ => self.session.load_on_network,
+            };
             let entries: Vec<PathBuf> = match folder {
                 Some(folder) => folder.entries().to_vec(),
                 None => single.into_iter().map(Path::to_path_buf).collect(),
             };
-            self.gallery.index_of = entries
-                .iter()
-                .enumerate()
-                .map(|(index, path)| (path.clone(), index))
-                .collect();
-            self.gallery.entries = Rc::new(entries);
-            self.gallery.invalidate_keys();
-            self.gallery.thumbs.clear_failures_owner(self.gallery.owner);
-            self.gallery.dir = dir.map(Path::to_path_buf);
-            self.gallery.network = match folder {
-                Some(folder) if !folder.is_empty() => folder.is_network(),
-                _ => self.session.load_on_network,
-            };
-            self.gallery.generation = generation;
-            self.gallery.last_range = None;
+            self.gallery
+                .strip
+                .install_entries(entries, dir, generation, network, cx);
             if dir_changed {
                 // A different folder (or single-file view) starts on its
                 // current image. A same-folder rescan keeps the highlighted
@@ -422,7 +341,6 @@ impl MainWindow {
                 // it to the nearest surviving tile.
                 self.gallery.last_current = None;
             }
-            self.gallery.slow_volume = false;
         }
         // The folder cursor moved (navigation, reload, delete): selection
         // follows it so the grid always has a visible current item.
@@ -432,7 +350,7 @@ impl MainWindow {
             let next = current.min(len - 1);
             if self.gallery.selected != Some(next) {
                 self.gallery.selected = Some(next);
-                self.gallery.last_scrolled = None;
+                self.gallery.strip.last_scrolled = None;
                 // Path-level commands and the native Open With list follow
                 // the highlighted tile.
                 self.publish_menu_state(cx);
@@ -442,7 +360,7 @@ impl MainWindow {
             // No highlight yet: fall back to the viewer's current image.
             None => {
                 self.gallery.selected = Some(current.min(len - 1));
-                self.gallery.last_scrolled = None;
+                self.gallery.strip.last_scrolled = None;
                 self.publish_menu_state(cx);
             }
             // The highlighted tile disappeared (deleted at the tail): stay on
@@ -450,7 +368,7 @@ impl MainWindow {
             // viewer's current image.
             Some(selected) if selected >= len => {
                 self.gallery.selected = Some(len - 1);
-                self.gallery.last_scrolled = None;
+                self.gallery.strip.last_scrolled = None;
                 self.publish_menu_state(cx);
             }
             _ => {}
@@ -459,7 +377,7 @@ impl MainWindow {
         // on it (without moving the viewer's current image) and let the
         // scroll block below bring its tile into view.
         if let Some(pending) = self.gallery.pending_reveal.clone()
-            && let Some(index) = self.gallery.index_of.get(&pending).copied()
+            && let Some(index) = self.gallery.strip.index_of.get(&pending).copied()
         {
             self.gallery.pending_reveal = None;
             if self.gallery.selected != Some(index) {
@@ -475,135 +393,70 @@ impl MainWindow {
         let columns = gallery::columns_for(width, GALLERY_TILE, GALLERY_GAP, GALLERY_PADDING);
         if self.gallery.columns != columns {
             self.gallery.columns = columns;
-            self.gallery.last_range = None;
-            self.gallery.last_scrolled = None;
+            self.gallery.strip.last_range = None;
+            self.gallery.strip.last_scrolled = None;
         }
 
         let mode = color_mode(cx);
-        if self.gallery.mode != Some(mode) {
-            let images = self.gallery.thumbs.clear_owner(self.gallery.owner);
-            release_images(images, cx);
-            self.gallery.mode = Some(mode);
-            self.gallery.last_validation = None;
-            self.gallery.last_range = None;
-        }
+        self.gallery.strip.ensure_mode(mode, cx);
         let ratio = window.scale_factor();
         let device = (GALLERY_TILE * ratio).round().max(1.0) as u32;
-        self.gallery.ensure_keys(mode, device);
+        self.gallery.strip.ensure_keys(mode, device);
         let thumb_pixels = crate::image_document::thumbnail_budget(device);
 
         let columns = self.gallery.columns.max(1);
         let rows = gallery::row_count(len, columns);
-        let base = base_scroll(&self.gallery.scroll);
-        let viewport_height = base.bounds().size.height.as_f32();
-        let offset = (-base.offset().y.as_f32()).max(0.0);
-        let (row_top, row_bottom) =
-            gallery::visible_row_range(offset, viewport_height, ROW_HEIGHT, rows, OVERSCAN_ROWS);
+        let (row_top, row_bottom) = {
+            let base = base_scroll(&self.gallery.strip.scroll);
+            let viewport_height = base.bounds().size.height.as_f32();
+            let offset = (-base.offset().y.as_f32()).max(0.0);
+            gallery::visible_row_range(offset, viewport_height, ROW_HEIGHT, rows, OVERSCAN_ROWS)
+        };
         let top = (row_top * columns).min(len);
         let bottom = (row_bottom * columns).min(len);
 
-        if self.gallery.last_range != Some((top, bottom)) {
-            self.gallery.last_range = Some((top, bottom));
+        let selected = self.gallery.selected;
+        if self.gallery.strip.last_range != Some((top, bottom)) {
+            self.gallery.strip.last_range = Some((top, bottom));
             let keep_from = row_top.saturating_sub(KEEP_MARGIN_ROWS) * columns;
             let keep_to = ((row_bottom + KEEP_MARGIN_ROWS) * columns).min(len);
-            let selected = self.gallery.selected;
-            let index_of = &self.gallery.index_of;
-            let images = self.gallery.thumbs.retain_owner(self.gallery.owner, |key| {
-                index_of.get(&key.path).is_none_or(|index| {
-                    *index == current
-                        || selected == Some(*index)
-                        || (*index >= keep_from && *index < keep_to)
-                })
-            });
-            self.gallery
-                .thumbs
-                .retain_failures_owner(self.gallery.owner, |key| {
-                    index_of.get(&key.path).is_some_and(|index| {
-                        *index == current
-                            || selected == Some(*index)
-                            || (*index >= keep_from && *index < keep_to)
-                    })
-                });
-            if !images.is_empty() {
-                release_images(images, cx);
+            let mut pinned = vec![current];
+            if let Some(selected) = selected {
+                pinned.push(selected);
             }
+            self.gallery
+                .strip
+                .retain_visible(keep_from, keep_to, &pinned, cx);
         }
 
-        let selected = self.gallery.selected.unwrap_or(current.min(len - 1));
-        if self.gallery.last_scrolled != Some(selected) {
-            let strategy = if self.gallery.last_scrolled.is_none() {
-                gpui_kit::ScrollStrategy::Center
-            } else {
-                gpui_kit::ScrollStrategy::Nearest
-            };
-            self.gallery
-                .scroll
-                .scroll_to_item(selected / columns, strategy);
-            self.gallery.last_scrolled = Some(selected);
-        }
+        let selected = selected.unwrap_or(current.min(len - 1));
+        self.gallery.strip.scroll_to(selected, selected / columns);
 
-        let active = window.is_window_active();
-        let focus_gained = active && !self.gallery.was_window_active;
-        self.gallery.was_window_active = active;
-        if focus_gained {
-            self.gallery.slow_volume = false;
-        }
-        let now = Instant::now();
-        let revalidate = !self.gallery.network
-            && !self.gallery.slow_volume
-            && revalidation_due(focus_gained, self.gallery.last_validation, now);
-        if revalidate {
-            self.gallery.last_validation = Some(now);
-        }
-        let thumbs = self.gallery.thumbs.clone();
-        let keys = self.gallery.keys.clone();
-        let owner = self.gallery.owner;
-        let mut paths = Vec::new();
-        if revalidate {
-            paths.extend(self.gallery.entries[top..bottom].iter().cloned());
-        } else if thumbs.pending_len(owner) < MAX_INFLIGHT {
-            for index in top..bottom {
-                if paths.len() >= MAX_INFLIGHT {
-                    break;
-                }
-                if !thumbs.trust_without_stat(owner, &keys[index]) {
-                    paths.push(keys[index].path.clone());
-                }
-            }
-        }
-        let request = ThumbRequest::new(owner, mode, thumb_pixels, device, MissingTile::Drop);
+        let revalidate = self.gallery.strip.begin_validation(window, true);
+        let paths = self
+            .gallery
+            .strip
+            .paths_to_validate(top..bottom, revalidate);
+        let request = ThumbRequest::new(
+            self.gallery.strip.owner,
+            mode,
+            thumb_pixels,
+            device,
+            MissingTile::Drop,
+        );
         self.spawn_thumb_stats(
             ThumbSurface::Gallery,
             paths,
             cx,
-            move |this, cx, stats, elapsed| {
-                if !this.gallery.active || this.gallery.mode != Some(request.mode) {
-                    return;
-                }
-                if elapsed >= SLOW_REVALIDATION {
-                    this.gallery.slow_volume = true;
-                    crate::log_debug!(
-                        "gallery mtime checks took {elapsed:?}; pausing periodic checks"
-                    );
-                }
-                for (path, modified) in stats {
-                    let Some(index) = this.gallery.index_of.get(&path).copied() else {
-                        continue;
-                    };
-                    if this
-                        .gallery
-                        .last_range
-                        .is_none_or(|(top, bottom)| index < top || index >= bottom)
-                    {
-                        continue;
-                    }
-                    if this.gallery.thumbs.pending_len(request.owner) >= MAX_INFLIGHT {
-                        break;
-                    }
-                    let key = ThumbKey::new(path, request.mode, request.device, request.device);
-                    this.pump_thumbnail_at(&thumbs, key, request, modified, cx);
-                }
-            },
+            stats_callback(
+                StripStats {
+                    slot: |this| &mut this.gallery.strip,
+                    active: |this| this.gallery.active,
+                    surface: ThumbSurface::Gallery,
+                    windowed: true,
+                },
+                request,
+            ),
         );
     }
 
@@ -617,7 +470,7 @@ impl MainWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.gallery.active || self.gallery.entries.is_empty() {
+        if !self.gallery.active || self.gallery.strip.entries.is_empty() {
             return None;
         }
         let columns = gallery::columns_for(
@@ -627,15 +480,15 @@ impl MainWindow {
             GALLERY_PADDING,
         )
         .max(1);
-        let keys = self.gallery.keys.clone();
-        let names = self.gallery.names.clone();
-        let thumbs = self.gallery.thumbs.clone();
-        let owner = self.gallery.owner;
+        let keys = self.gallery.strip.keys.clone();
+        let names = self.gallery.strip.names.clone();
+        let thumbs = self.gallery.strip.thumbs.clone();
+        let owner = self.gallery.strip.owner;
         let len = keys.len();
         let rows = gallery::row_count(len, columns);
         let selected = self.gallery.selected;
         let current = self.session.folder.as_ref().map(Folder::index).unwrap_or(0);
-        let handle = self.gallery.scroll.clone();
+        let handle = self.gallery.strip.scroll.clone();
         let weak = cx.entity().downgrade();
         let accent = Palette::for_window(window).accent;
         let bright = perceived_brightness(settings.background) > 0.5;

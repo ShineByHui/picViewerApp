@@ -61,6 +61,18 @@ pub(super) enum ThumbSurface {
     Culling,
 }
 
+impl ThumbSurface {
+    /// Lower-case name used in debug logs.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Sidebar => "sidebar",
+            Self::Gallery => "gallery",
+            Self::Guide => "guide",
+            Self::Culling => "culling",
+        }
+    }
+}
+
 /// What a surface wants from every tile it feeds the cache, independent of the
 /// tile's key and mtime.
 ///
@@ -113,9 +125,9 @@ impl ThumbBatch {
 impl MainWindow {
     fn thumb_batch(&mut self, surface: ThumbSurface) -> &mut ThumbBatch {
         match surface {
-            ThumbSurface::Sidebar => &mut self.sidebar.batch,
-            ThumbSurface::Gallery => &mut self.gallery.batch,
-            ThumbSurface::Guide => &mut self.empty_state.batch,
+            ThumbSurface::Sidebar => &mut self.sidebar.strip.batch,
+            ThumbSurface::Gallery => &mut self.gallery.strip.batch,
+            ThumbSurface::Guide => &mut self.empty_state.strip.batch,
             ThumbSurface::Culling => &mut self.culling.thumbs_batch,
         }
     }
@@ -288,7 +300,7 @@ impl MainWindow {
         if batch.task.is_some() {
             return;
         }
-        let thumbs = self.empty_state.thumbs.clone();
+        let thumbs = self.empty_state.strip.thumbs.clone();
         let mut jobs = Vec::new();
         for key in keys {
             if let Some(token) = thumbs.request(request.owner, &key, NETWORK_TILE_MTIME) {
@@ -322,7 +334,7 @@ impl MainWindow {
                     return;
                 }
                 batch.task = None;
-                let current_mode = this.empty_state.mode == Some(request.mode);
+                let current_mode = this.empty_state.strip.mode == Some(request.mode);
                 for (key, token, image) in results {
                     if !current_mode {
                         thumbs.fail(request.owner, token, key, None);
