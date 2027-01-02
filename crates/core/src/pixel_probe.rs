@@ -75,6 +75,23 @@ pub fn hex_string(rgb: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
 }
 
+/// One-line readout for clipboard: `X x  Y y  #RRGGBB  R G B`.
+///
+/// `approximate` prefixes the hex with `≈ ` the way the on-screen chip does,
+/// so a copied reading keeps the same precision caveat.
+pub fn readout_text(pixel: (u32, u32), rgb: [u8; 3], approximate: bool) -> String {
+    let mark = if approximate { "≈ " } else { "" };
+    format!(
+        "X {}  Y {}  {mark}{}  {} {} {}",
+        pixel.0,
+        pixel.1,
+        hex_string(rgb),
+        rgb[0],
+        rgb[1],
+        rgb[2]
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::any::Any;
@@ -223,5 +240,17 @@ mod tests {
     fn hex_string_is_uppercase_and_zero_padded() {
         assert_eq!(hex_string([0, 10, 255]), "#000AFF");
         assert_eq!(hex_string([0xAB, 0xCD, 0xEF]), "#ABCDEF");
+    }
+
+    #[test]
+    fn readout_text_mirrors_the_chip_and_marks_approximate_readings() {
+        assert_eq!(
+            readout_text((1024, 768), [0x3A, 0x7B, 0xD5], false),
+            "X 1024  Y 768  #3A7BD5  58 123 213"
+        );
+        assert_eq!(
+            readout_text((0, 0), [0, 0, 0], true),
+            "X 0  Y 0  ≈ #000000  0 0 0"
+        );
     }
 }

@@ -11,12 +11,16 @@
 //! values. Decoded frames live in the window's working colour space (Display
 //! P3 on macOS), so the value is converted to sRGB before it is shown; when
 //! the document is a downscaled proxy the reading is marked approximate.
+//!
+//! While the readout is visible, `c` copies the sRGB hex (`#RRGGBB`, without
+//! the approximation mark) and `Shift+C` copies the whole readout line; ⌘C /
+//! Ctrl+C keeps copying the image. A toast confirms what reached the clipboard.
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, Bounds, Context, Corners, Keystroke, RenderImage, Size, Window, canvas, div, point,
-    px, rgb, rgba, size,
+    AnyElement, Bounds, ClipboardEntry, ClipboardItem, ClipboardString, Context, Corners,
+    Keystroke, RenderImage, Size, Window, canvas, div, point, px, rgb, rgba, size,
 };
 
 use super::{IntoElement, MainWindow, OverlayInsets, ParentElement, Styled, viewer_inset};
@@ -35,9 +39,9 @@ const READOUT_GAP: f32 = 6.0;
 const READOUT_MARGIN: f32 = 4.0;
 /// Estimated readout size, used to centre it under the lens and keep it inside
 /// the viewer without measuring the text first. Sized for five-digit
-/// coordinates plus an approximation mark; an unusually long reading overhangs
-/// the estimate by a few pixels instead of shifting the lens.
-const READOUT_WIDTH: f32 = 268.0;
+/// coordinates, an approximation mark and the copy-key hint; an unusually long
+/// reading overhangs the estimate by a few pixels instead of shifting the lens.
+const READOUT_WIDTH: f32 = 296.0;
 const READOUT_HEIGHT: f32 = 24.0;
 
 #[derive(Default)]
@@ -45,9 +49,14 @@ pub(super) struct LoupeState {
     pub(super) active: bool,
     /// Last pointer position in viewer-local logical pixels.
     pub(super) pointer: Option<(f32, f32)>,
+    /// The readout painted in the last frame. Copying runs from it so the
+    /// clipboard always matches the chip on screen, without re-deriving the
+    /// view geometry in the key handler.
+    readout: Cell<Option<LoupeReadout>>,
 }
 
 /// Colour and coordinates of the source-image pixel under the lens.
+#[derive(Clone, Copy)]
 struct LoupeReadout {
     x: u32,
     y: u32,
@@ -74,20 +83,54 @@ impl MainWindow {
         keystroke: &Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        if keystroke.modifiers.modified() || keystroke.key.as_str() != "l" {
+        let modifiers = keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        if !modifiers.modified() && key == "l" {
+            if self.context_menu.is_some()
+                || self.chrome.menu_bar.is_some()
+                || self.gallery.active
+                || self.compare.active
+            {
+                return false;
+            }
+            if !self.loupe.active && self.session.document.is_none() {
+                return false;
+            }
+            self.toggle_loupe(cx);
+            return true;
+        }
+        if !self.loupe.active || key != "c" {
+            return false;
+        }
+        // Plain `c` copies the hex colour; Shift+C copies the whole readout
+        // line. Chords with Cmd/Ctrl/Alt fall through, so ⌘C keeps copying the
+        // image.
+        let full = modifiers.shift
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && !modifiers.function;
+        let hex_only = !modifiers.modified();
+        if !(full || hex_only) {
             return false;
         }
         if self.context_menu.is_some()
             || self.chrome.menu_bar.is_some()
-            || self.gallery.active
+            || self.ui_mode() != UiMode::Viewer
             || self.compare.active
+            || self.session.document.is_none()
         {
             return false;
         }
-        if !self.loupe.active && self.session.document.is_none() {
+        // The readout only exists while the lens is painted over the image.
+        let Some(readout) = self.loupe.readout.get() else {
             return false;
-        }
-        self.toggle_loupe(cx);
+        };
+        let text = copied_text(&readout, full);
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::String(ClipboardString::new(text.clone()))],
+        });
+        self.show_toast(crate::i18n::tf("Copied {}", &[&text]), cx);
         true
     }
 
@@ -193,6 +236,16 @@ impl MainWindow {
             .child(format!("X {}  Y {}", readout.x, readout.y))
             .child(hex)
             .child(format!("{red} {green} {blue}"))
+            .child(
+                div()
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgba(0xFFFFFF40))
+                    .text_size(px(9.))
+                    .text_color(rgba(0xFFFFFF99))
+                    .child("C"),
+            )
             .into_any_element()
     }
 
@@ -207,6 +260,8 @@ impl MainWindow {
         overlay: &OverlayInsets,
         window: &Window,
     ) -> Option<AnyElement> {
+        // Cleared up front; set again only when the lens and readout are painted.
+        self.loupe.readout.set(None);
         if !self.loupe.active {
             return None;
         }
@@ -309,7 +364,9 @@ impl MainWindow {
             .w(px(view_w))
             .h(px(view_h))
             .child(lens_element);
-        if let Some(readout) = self.loupe_readout(origin, display, (pointer_x, pointer_y)) {
+        let readout = self.loupe_readout(origin, display, (pointer_x, pointer_y));
+        self.loupe.readout.set(readout);
+        if let Some(readout) = readout {
             layer = layer.child(Self::render_loupe_readout(
                 readout,
                 window,
@@ -319,6 +376,17 @@ impl MainWindow {
             ));
         }
         Some(layer.into_any_element())
+    }
+}
+
+/// Clipboard text for a readout: the bare sRGB hex for `c`, or the whole chip
+/// line for Shift+C. The hex copy drops the `≈` marker because it is meant to
+/// be pasted as a colour; the full line keeps it, like the chip.
+fn copied_text(readout: &LoupeReadout, full: bool) -> String {
+    if full {
+        pixel_probe::readout_text((readout.x, readout.y), readout.color, readout.approximate)
+    } else {
+        pixel_probe::hex_string(readout.color)
     }
 }
 
@@ -388,5 +456,22 @@ mod tests {
         // With the quick bar reserved, the flipped chip clears it as well.
         let (_, top) = readout_origin((400.0, 560.0), (1000.0, 700.0), &overlay(0.0, 0.0, 60.0));
         assert!(top + READOUT_HEIGHT <= 700.0 - 60.0 - READOUT_MARGIN + f32::EPSILON);
+    }
+
+    #[test]
+    fn copied_text_is_clean_hex_or_the_line_shown_in_the_chip() {
+        let readout = LoupeReadout {
+            x: 1024,
+            y: 768,
+            color: [0x3A, 0x7B, 0xD5],
+            approximate: true,
+        };
+        // The colour copy stays valid for pasting even when the reading is
+        // approximate; the full line keeps the marker the chip shows.
+        assert_eq!(copied_text(&readout, false), "#3A7BD5");
+        assert_eq!(
+            copied_text(&readout, true),
+            "X 1024  Y 768  ≈ #3A7BD5  58 123 213"
+        );
     }
 }

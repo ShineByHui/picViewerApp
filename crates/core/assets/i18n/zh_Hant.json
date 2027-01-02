@@ -502,5 +502,6 @@
   "Copied {} images to {}, {} failed": "已將 {} 張圖片複製到 {}，{} 張失敗",
   "Copy cancelled: copied {} of {} images to {}": "已取消複製：已將 {} / {} 張圖片複製到 {}",
   "Cancelling...": "正在取消…",
-  "Restored {} to {}": "已還原 {} 到 {}"
+  "Restored {} to {}": "已還原 {} 到 {}",
+  "Copied {}": "已複製 {}"
 }

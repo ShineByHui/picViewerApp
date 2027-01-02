@@ -502,5 +502,6 @@
   "Copied {} images to {}, {} failed": "{} imágenes copiadas a {}, {} fallidas",
   "Copy cancelled: copied {} of {} images to {}": "Copia cancelada: {} de {} imágenes copiadas a {}",
   "Cancelling...": "Cancelando…",
-  "Restored {} to {}": "{} restaurado en {}"
+  "Restored {} to {}": "{} restaurado en {}",
+  "Copied {}": "Copiado: {}"
 }

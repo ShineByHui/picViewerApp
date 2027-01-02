@@ -155,7 +155,10 @@
   （macOS 为 Display P3），读数统一换算为 sRGB（超色域按 sRGB 裁剪，见
   `image_document::working_to_srgb`），色块再经界面颜色映射显示。文档仍是降采样代理帧时
   HEX 前带 `≈` 表示近似值；不新增快捷键与设置项，逻辑在 `crates/core/src/pixel_probe.rs`
-  （视口点→像素映射、帧采样与缩放）与 `main_window/loupe.rs`（读数与排布）。
+  （视口点→像素映射、帧采样与缩放）与 `main_window/loupe.rs`（读数与排布）。读数条尾部有
+  `C` 键提示：指针在图上且读数可见时，按 `C` 把 sRGB 十六进制色值（`#RRGGBB`，不含 `≈`）
+  写入剪贴板，按 `Shift+C` 复制整行读数（`X …  Y …  #…  R G B`，代理帧保留 `≈`）；⌘C / Ctrl+C
+  仍照常复制图像，复制成功以 toast「已复制 …」回显内容，不随配置持久化。
 - **缩放画质**：`filteringenabled` 选择 Lanczos3 / Nearest，CPU 侧重采样
   （`fast_image_resize` SIMD，关闭 feature 时 `image::imageops::resize` 保底）；
   两轴倍率都超过 10× 的平滑缩小分两段：先 Box 面积预降到 2× 目标再用 Lanczos3
