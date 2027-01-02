@@ -77,6 +77,20 @@ impl MainWindow {
         self.gallery_selected_path()
     }
 
+    /// Whether the shortcut reference overlay (`?`) is open.
+    #[doc(hidden)]
+    pub fn shortcut_sheet_open_for_test(&self) -> bool {
+        self.shortcut_sheet.open
+    }
+
+    /// Shortcut sheet body scroll as `(offset_y, max_offset_y)`; offsets are
+    /// non-positive, so `max_offset_y` is the distance to the bottom.
+    #[doc(hidden)]
+    pub fn shortcut_sheet_scroll_for_test(&self) -> (f32, f32) {
+        let handle = &self.shortcut_sheet.scroll;
+        (handle.offset().y.as_f32(), handle.max_offset().y.as_f32())
+    }
+
     /// Whether culling (selection review) mode is active.
     #[doc(hidden)]
     pub fn culling_active_for_test(&self) -> bool {

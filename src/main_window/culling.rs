@@ -949,12 +949,26 @@ impl MainWindow {
         dest: PathBuf,
         cx: &mut Context<Self>,
     ) {
+        let (total, cancel_requested) = self
+            .culling
+            .batch
+            .as_ref()
+            .map(|batch| (batch.total, batch.cancel.load(Ordering::Relaxed)))
+            .unwrap_or((copied + failed, false));
         self.culling.batch = None;
         let folder = dest
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let message = if failed > 0 {
+        // A cancel request that arrives after the last image was processed is
+        // just a completed copy; only an early stop is reported as cancelled.
+        let cancelled = cancel_requested && copied + failed < total;
+        let message = if cancelled {
+            Some(tf(
+                "Copy cancelled: copied {} of {} images to {}",
+                &[&copied.to_string(), &total.to_string(), &folder],
+            ))
+        } else if failed > 0 {
             Some(tf(
                 "Copied {} images to {}, {} failed",
                 &[&copied.to_string(), &folder, &failed.to_string()],
@@ -1007,6 +1021,32 @@ impl MainWindow {
                 self.culling.summary_open = false;
                 cx.notify();
                 return true;
+            }
+            if plain {
+                let counts = self.culling_counts();
+                match key {
+                    // Primary action: save the kept images when there are any,
+                    // otherwise close the summary and keep reviewing.
+                    "enter" | "return" | "space" => {
+                        if counts.keep > 0 {
+                            self.start_culling_copy(cx);
+                        } else {
+                            self.culling.summary_open = false;
+                            cx.notify();
+                        }
+                    }
+                    "s" => {
+                        if counts.keep > 0 {
+                            self.start_culling_copy(cx);
+                        }
+                    }
+                    "d" => self.deactivate_culling(cx),
+                    "c" => {
+                        self.culling.summary_open = false;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
             }
             return plain;
         }
@@ -1710,7 +1750,11 @@ impl MainWindow {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(0xFFFFFF99))
-                    .child(t("Esc to cancel")),
+                    .child(t(if batch.cancel.load(Ordering::Relaxed) {
+                        "Cancelling..."
+                    } else {
+                        "Esc to cancel"
+                    })),
             );
         modal_backdrop(panel.into_any_element(), cx)
     }

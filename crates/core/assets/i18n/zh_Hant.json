@@ -498,5 +498,7 @@
   "Save Kept Images": "儲存保留圖片",
   "Copying... {}/{}": "正在複製… {}/{}",
   "Copied {} images to {}": "已將 {} 張圖片複製到 {}",
-  "Copied {} images to {}, {} failed": "已將 {} 張圖片複製到 {}，{} 張失敗"
+  "Copied {} images to {}, {} failed": "已將 {} 張圖片複製到 {}，{} 張失敗",
+  "Copy cancelled: copied {} of {} images to {}": "已取消複製：已將 {} / {} 張圖片複製到 {}",
+  "Cancelling...": "正在取消…"
 }

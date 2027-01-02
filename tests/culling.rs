@@ -480,3 +480,140 @@ async fn culling_opening_another_file_does_not_apply_the_old_review_baseline(
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn culling_summary_can_be_driven_from_the_keyboard(cx: &mut TestAppContext) {
+    let dir = temp_dir("cull-summary-keys");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(2))
+    });
+
+    // Keep the first (advances to b), reject the second: no pending images
+    // remain, so the summary opens with one kept image.
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+    cx.simulate_keystrokes(handle.into(), "k");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_path_ref() == Some(b.as_path()) && view.read(cx).image_ready()
+        })
+    });
+    cx.simulate_keystrokes(handle.into(), "x");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).culling_summary_open_for_test())
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).culling_counts_for_test()),
+        (1, 1, 0)
+    );
+
+    // Enter on the summary is the primary action: save the kept images.
+    cx.simulate_keystrokes(handle.into(), "enter");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        dir.join("Kept").join("a.png").exists()
+            && cx.update(|cx| !view.read(cx).culling_summary_open_for_test())
+    });
+    assert!(!dir.join("Kept").join("b.png").exists());
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+
+    // Escape reopens the summary while marks exist; `d` discards them and
+    // leaves review just like the button.
+    cx.simulate_keystrokes(handle.into(), "escape");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_summary_open_for_test()));
+    cx.simulate_keystrokes(handle.into(), "d");
+    draw(cx, handle);
+    assert!(!cx.update(|cx| view.read(cx).culling_active_for_test()));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).culling_counts_for_test()),
+        (0, 0, 2)
+    );
+
+    // With no kept images, Enter closes the summary and keeps reviewing
+    // instead of doing nothing or discarding the marks.
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+    cx.simulate_keystrokes(handle.into(), "x");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "x");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).culling_summary_open_for_test())
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).culling_counts_for_test()),
+        (0, 2, 0)
+    );
+    cx.simulate_keystrokes(handle.into(), "enter");
+    draw(cx, handle);
+    assert!(!cx.update(|cx| view.read(cx).culling_summary_open_for_test()));
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).culling_counts_for_test()),
+        (0, 2, 0)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn culling_cancelled_copy_reports_cancellation(cx: &mut TestAppContext) {
+    let dir = temp_dir("cull-cancel-copy");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    picviewer::i18n::init("zh_Hans");
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "k");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).culling_summary_open_for_test())
+    });
+
+    // Start the copy and cancel before the worker gets to the first file:
+    // the toast must say the copy was cancelled instead of reporting success.
+    cx.update(|cx| {
+        view.update(cx, |view, cx| view.culling_save_kept_for_test(cx));
+    });
+    cx.simulate_keystrokes(handle.into(), "escape");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).toast_text_for_test().is_some())
+    });
+    let toast = cx.update(|cx| view.read(cx).toast_text_for_test().unwrap());
+    assert!(
+        toast.contains("已取消复制"),
+        "cancelled copy must not report success: {toast}"
+    );
+    assert!(
+        toast.contains("Kept"),
+        "toast names the destination: {toast}"
+    );
+    assert!(
+        !dir.join("Kept").join("a.png").exists(),
+        "cancelling before the first file must not copy it"
+    );
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+
+    let _ = std::fs::remove_dir_all(dir);
+}

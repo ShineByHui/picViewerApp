@@ -2111,3 +2111,95 @@ async fn cancelled_resample_ignores_a_late_completion(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+fn paint_window(cx: &mut TestAppContext, handle: WindowHandle<Root>) {
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+}
+
+async fn open_window_sized(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+    width: f32,
+    height: f32,
+) -> (WindowHandle<Root>, Entity<MainWindow>) {
+    let opened = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(width), px(height)),
+                })),
+                ..Default::default()
+            },
+            cx,
+            move |_window, cx| cx.new(move |cx| MainWindow::with_image(path, cx)),
+        )
+    });
+    let (handle, view) = opened.await.expect("open test window");
+    (handle.downcast::<Root>().expect("Root window"), view)
+}
+
+#[gpui::test]
+async fn shortcut_sheet_scrolls_from_the_keyboard(cx: &mut TestAppContext) {
+    let dir = temp_dir("shortcut-sheet-scroll");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    // A short window makes the reference sheet overflow its max height.
+    let (handle, view) = open_window_sized(cx, a.clone(), 700., 300.).await;
+    paint_window(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+
+    cx.simulate_keystrokes(handle.into(), "?");
+    paint_window(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).shortcut_sheet_open_for_test()));
+
+    let (offset, max) = cx.update(|cx| view.read(cx).shortcut_sheet_scroll_for_test());
+    assert!(
+        max > 1.0,
+        "the sheet must overflow in a short window (offset={offset}, max={max})"
+    );
+
+    cx.simulate_keystrokes(handle.into(), "pagedown");
+    paint_window(cx, handle);
+    let (after_page, _) = cx.update(|cx| view.read(cx).shortcut_sheet_scroll_for_test());
+    assert!(
+        after_page < offset - 1.0,
+        "PageDown must scroll the sheet down (before={offset}, after={after_page})"
+    );
+
+    cx.simulate_keystrokes(handle.into(), "down");
+    paint_window(cx, handle);
+    let (after_down, _) = cx.update(|cx| view.read(cx).shortcut_sheet_scroll_for_test());
+    assert!(
+        after_down < after_page - 1.0,
+        "Down must scroll further (page={after_page}, down={after_down})"
+    );
+
+    cx.simulate_keystrokes(handle.into(), "end");
+    paint_window(cx, handle);
+    let (at_end, _) = cx.update(|cx| view.read(cx).shortcut_sheet_scroll_for_test());
+    assert!(
+        (at_end + max).abs() < 1.0,
+        "End must scroll to the bottom (offset={at_end}, max={max})"
+    );
+
+    cx.simulate_keystrokes(handle.into(), "home");
+    paint_window(cx, handle);
+    let (at_home, _) = cx.update(|cx| view.read(cx).shortcut_sheet_scroll_for_test());
+    assert!(
+        at_home.abs() < 1.0,
+        "Home must scroll back to the top (offset={at_home})"
+    );
+
+    // Esc still closes the sheet after keyboard scrolling.
+    cx.simulate_keystrokes(handle.into(), "escape");
+    paint_window(cx, handle);
+    assert!(!cx.update(|cx| view.read(cx).shortcut_sheet_open_for_test()));
+
+    let _ = std::fs::remove_dir_all(dir);
+}

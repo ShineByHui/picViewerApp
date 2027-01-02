@@ -5,8 +5,8 @@
 //! from `AppState::prefs.shortcuts`.
 
 use gpui_kit::{
-    AnyElement, Context, Keystroke, MouseButton, MouseDownEvent, ScrollEvent,
-    StatefulInteractiveElement, Window, div, px, rgb,
+    AnyElement, Context, Keystroke, MouseButton, MouseDownEvent, ScrollEvent, ScrollHandle,
+    StatefulInteractiveElement, Window, div, point, px, rgb,
 };
 
 use super::{InteractiveElement, IntoElement, MainWindow, ParentElement, RenderSettings, Styled};
@@ -25,7 +25,8 @@ fn group_label(group: &str) -> &'static str {
 
 #[derive(Default)]
 pub(super) struct ShortcutSheet {
-    open: bool,
+    pub(super) open: bool,
+    pub(super) scroll: ScrollHandle,
 }
 
 impl MainWindow {
@@ -49,17 +50,53 @@ impl MainWindow {
                 return true;
             }
             // Swallow other plain keys so viewer shortcuts do not run behind
-            // the reference sheet; keep system chords (Cmd+Q etc.) alive.
-            return !keystroke.modifiers.platform
-                && !keystroke.modifiers.control
-                && !keystroke.modifiers.alt;
+            // the reference sheet; arrows, PageUp/PageDown and Home/End scroll
+            // the list when it overflows. Keep system chords (Cmd+Q etc.) alive.
+            if no_command {
+                match key {
+                    "up" | "down" | "pageup" | "pagedown" | "home" | "end" => {
+                        self.scroll_shortcut_sheet(key);
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+                return true;
+            }
+            return false;
         }
         if !plain_question || self.context_menu.is_some() || self.chrome.menu_bar.is_some() {
             return false;
         }
+        self.shortcut_sheet.scroll.set_offset(point(px(0.), px(0.)));
         self.shortcut_sheet.open = true;
         cx.notify();
         true
+    }
+
+    /// Move the shortcut sheet's scroll offset by one key step, clamped to the
+    /// scrollable range (offsets are non-positive, matching GPUI scroll state).
+    fn scroll_shortcut_sheet(&self, key: &str) {
+        let handle = &self.shortcut_sheet.scroll;
+        let offset = handle.offset();
+        let max = handle.max_offset().y.as_f32().max(0.0);
+        let viewport = handle.bounds().size.height.as_f32();
+        let page_step = if viewport > 0.0 {
+            (viewport * 0.85).max(40.0)
+        } else {
+            240.0
+        };
+        const LINE_STEP: f32 = 48.0;
+        let current = offset.y.as_f32();
+        let target = match key {
+            "up" => current + LINE_STEP,
+            "down" => current - LINE_STEP,
+            "pageup" => current + page_step,
+            "pagedown" => current - page_step,
+            "home" => 0.0,
+            "end" => -max,
+            _ => return,
+        };
+        handle.set_offset(point(offset.x, px(target.clamp(-max, 0.0))));
     }
 
     pub(super) fn render_shortcut_sheet(
@@ -191,11 +228,13 @@ impl MainWindow {
                 div()
                     .id("shortcut-sheet-body")
                     .flex()
+                    .items_start()
                     .gap(px(20.))
                     .px(px(14.))
                     .py(px(8.))
                     .max_h(px((max_height - 40.).max(80.)))
                     .overflow_y_scroll()
+                    .track_scroll(&self.shortcut_sheet.scroll)
                     .child(left)
                     .child(right),
             );

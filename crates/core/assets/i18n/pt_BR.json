@@ -498,5 +498,7 @@
   "Save Kept Images": "Salvar imagens mantidas",
   "Copying... {}/{}": "Copiando… {}/{}",
   "Copied {} images to {}": "{} imagens copiadas para {}",
-  "Copied {} images to {}, {} failed": "{} imagens copiadas para {}, {} falharam"
+  "Copied {} images to {}, {} failed": "{} imagens copiadas para {}, {} falharam",
+  "Copy cancelled: copied {} of {} images to {}": "Cópia cancelada: {} de {} imagens copiadas para {}",
+  "Cancelling...": "Cancelando…"
 }
