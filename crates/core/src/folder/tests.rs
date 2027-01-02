@@ -729,3 +729,28 @@ fn content_probe_cache_stats_for_its_key_when_the_sort_needs_no_metadata() {
     );
     assert!(second.meta.is_some());
 }
+
+#[test]
+fn date_taken_fallback_uses_the_local_wall_clock() {
+    let instant = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let meta = DirMeta {
+        len: 1,
+        modified: Some(instant),
+        created: None,
+        hidden: false,
+    };
+    let record = Record::new(
+        Path::new("a.jpg"),
+        Some(&meta),
+        None,
+        None,
+        6,
+        false,
+        platform::current(),
+    );
+    assert_eq!(
+        record.taken,
+        Some(local_wall_seconds(instant)),
+        "mtime fallback must use the same local wall-clock scale as EXIF dates"
+    );
+}

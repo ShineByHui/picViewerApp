@@ -182,12 +182,15 @@ fn be_u32(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_be_bytes(bytes))
 }
 
-/// Extract `DateTimeOriginal` (0x9003) from a raw EXIF/TIFF chunk as seconds
-/// since the Unix epoch, treating the camera-local timestamp as UTC.
+/// Extract `DateTimeOriginal` (0x9003) from a raw EXIF/TIFF chunk as a naive
+/// camera-local wall-clock timestamp: seconds since 1970-01-01 on the camera's
+/// clock, ignoring any time zone (EXIF dates carry none).
 ///
-/// Used by "Date Taken" folder sorting, which only needs a consistent total
-/// order and does not care about the camera's time zone. Returns `None` when
-/// the chunk has no usable date, so callers can fall back to the file time.
+/// Used by "Date Taken" folder sorting. Files without a usable EXIF date fall
+/// back to their modification time converted to the system's local wall clock
+/// ([`local_wall_seconds`]), so both sources of the sort key share one scale
+/// and a mixed folder does not shift by the time-zone offset. Returns `None`
+/// when the chunk has no usable date.
 pub(crate) fn capture_time_from_exif(chunk: &[u8]) -> Option<i64> {
     let tiff = Tiff::parse(chunk)?;
     let ifd0 = tiff.entries(tiff.ifd0)?;
@@ -202,7 +205,8 @@ pub(crate) fn capture_time_from_exif(chunk: &[u8]) -> Option<i64> {
 }
 
 /// Parse an EXIF timestamp (`YYYY:MM:DD HH:MM:SS`, with `-`/`/` or `T`
-/// accepted for cameras that vary the separators) into epoch seconds.
+/// accepted for cameras that vary the separators) into wall-clock seconds on
+/// the same naive scale as [`capture_time_from_exif`].
 fn parse_exif_datetime(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     if bytes.len() < 19 {
@@ -241,6 +245,29 @@ fn parse_exif_datetime(text: &str) -> Option<i64> {
         return None;
     }
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// File time on the local wall-clock scale used by
+/// [`capture_time_from_exif`].
+///
+/// A file without an EXIF date falls back to its modification time, which is
+/// a real UTC instant. Fold it into the system's local civil time so EXIF
+/// dates and mtime fallbacks compare on one scale. When the platform cannot
+/// resolve local time, the UTC timestamp is used unchanged.
+pub(crate) fn local_wall_seconds(time: std::time::SystemTime) -> i64 {
+    let unix = match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => duration.as_secs().min(i64::MAX as u64) as i64,
+        Err(error) => -(error.duration().as_secs().min(i64::MAX as u64) as i64),
+    };
+    let Some((year, month, day, hour, minute, second)) =
+        crate::platform::current().local_civil_from_unix(unix)
+    else {
+        return unix;
+    };
+    days_from_civil(i64::from(year), i64::from(month), i64::from(day)) * 86_400
+        + i64::from(hour) * 3_600
+        + i64::from(minute) * 60
+        + i64::from(second)
 }
 
 fn days_in_month(year: i64, month: i64) -> i64 {
@@ -770,6 +797,26 @@ mod tests {
         without_date[entry] = 0;
         without_date[entry + 1] = 0;
         assert_eq!(capture_time_from_exif(&without_date), None);
+    }
+
+    #[test]
+    fn exif_wall_time_matches_the_local_fallback_of_the_same_instant() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let instant = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let Some((year, month, day, hour, minute, second)) =
+            crate::platform::current().local_civil_from_unix(1_700_000_000)
+        else {
+            // A platform without local-time support falls back to UTC for both
+            // sources, which is consistent by itself.
+            assert_eq!(local_wall_seconds(instant), 1_700_000_000);
+            return;
+        };
+        let text = format!("{year:04}:{month:02}:{day:02} {hour:02}:{minute:02}:{second:02}");
+        assert_eq!(
+            parse_exif_datetime(&text),
+            Some(local_wall_seconds(instant)),
+            "EXIF local wall clock and the mtime fallback must share one scale"
+        );
     }
 
     fn icc_fixture(kind: &[u8], description: &str) -> Vec<u8> {

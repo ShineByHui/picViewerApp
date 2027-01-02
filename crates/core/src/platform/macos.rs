@@ -622,6 +622,9 @@ fn pinned_collection_behavior(
 }
 
 impl Locale for MacPlatform {
+    fn local_civil_from_unix(&self, seconds: i64) -> Option<(i32, u32, u32, u32, u32, u32)> {
+        super::common::unix_local_civil(seconds)
+    }
     fn format_datetime(&self, time: std::time::SystemTime) -> Option<String> {
         use objc2::rc::autoreleasepool;
         use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};

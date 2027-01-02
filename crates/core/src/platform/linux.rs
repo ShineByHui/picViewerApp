@@ -342,7 +342,11 @@ fn x11_set_always_on_top(on_top: bool) {
     }
 }
 
-impl Locale for LinuxPlatform {}
+impl Locale for LinuxPlatform {
+    fn local_civil_from_unix(&self, seconds: i64) -> Option<(i32, u32, u32, u32, u32, u32)> {
+        super::common::unix_local_civil(seconds)
+    }
+}
 impl Shortcuts for LinuxPlatform {}
 impl PlatformLabels for LinuxPlatform {}
 impl SettingsVisibility for LinuxPlatform {}

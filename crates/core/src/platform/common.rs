@@ -7,6 +7,44 @@ use std::{
 
 use crate::errors::FileOpError;
 
+/// Local civil time for a Unix timestamp on Unix targets (macOS/Linux), via
+/// the thread-safe `localtime_r`. Returns `(year, month, day, hour, minute,
+/// second)` in the system time zone, or `None` when the timestamp is invalid
+/// or `libc` reports numbers outside civil ranges.
+#[cfg(unix)]
+pub(super) fn unix_local_civil(seconds: i64) -> Option<(i32, u32, u32, u32, u32, u32)> {
+    use std::mem::MaybeUninit;
+
+    let time = seconds as libc::time_t;
+    let mut tm = MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: `localtime_r` initializes the provided `tm` on success and is
+    // thread-safe.
+    let result = unsafe { libc::localtime_r(&time, tm.as_mut_ptr()) };
+    if result.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null result means the out-pointer was initialized.
+    let tm = unsafe { result.read() };
+    let year = tm.tm_year.checked_add(1900)?;
+    let month = tm.tm_mon + 1;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&tm.tm_mday)
+        || !(0..=23).contains(&tm.tm_hour)
+        || !(0..=59).contains(&tm.tm_min)
+        || !(0..=60).contains(&tm.tm_sec)
+    {
+        return None;
+    }
+    Some((
+        year,
+        month as u32,
+        tm.tm_mday as u32,
+        tm.tm_hour as u32,
+        tm.tm_min as u32,
+        tm.tm_sec as u32,
+    ))
+}
+
 /// Natural ordering fallback: numbers compare by value, text byte-wise.
 /// Natural ordering helper shared by platform backends.
 pub fn natural_cmp(left: &str, right: &str) -> Ordering {

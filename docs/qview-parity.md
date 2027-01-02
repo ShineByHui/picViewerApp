@@ -35,6 +35,10 @@
 - **文件夹导航**：Name（自然排序）/ Modified / Created / Size / Type(MIME) / Random /
   Date Taken（本项目新增：EXIF `DateTimeOriginal`，默认最新在前，与 Modified/Created 的
   升降序语义一致；缺失或无法解析时回退文件修改时间，仍按文件名升序打破并列）。
+  EXIF 日期不含时区，按相机本地挂钟时间（`YYYY:MM:DD HH:MM:SS` 直接折成秒）作为排序键；
+  回退的修改时间（真实 UTC 时刻）经系统本地时区换成同一挂钟基准（Unix 用 `localtime_r`，
+  Windows 用 `FileTimeToLocalFileTime`+`FileTimeToSystemTime`；平台取不到本地时间时退回 UTC），
+  因此混有 EXIF 与无 EXIF 文件的目录不会出现整段时区偏移。
   拍摄时间只读取文件头而不整图解码：JPEG 读扫描前的 APP1、PNG 读 `IDAT` 前的 `eXIf`、
   WebP 读 `EXIF` 块、TIFF 读文件前 256KB 内的 IFD；HEIF/HEIC 只跳读顶层 box 头找到 `meta`，
   解析其中的 `iinf`/`iloc` 后按偏移只读 Exif 条目（`meta` 上限 1MB、Exif 上限 256KB，

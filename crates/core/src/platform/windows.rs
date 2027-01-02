@@ -49,6 +49,19 @@ struct FileTime {
     high: u32,
 }
 
+/// `SYSTEMTIME`; the layout `FileTimeToSystemTime` fills.
+#[repr(C)]
+struct WinSystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
 /// `WIN32_FIND_DATAW`; the layout `FindFirstFileW`/`FindNextFileW` fill.
 #[repr(C)]
 struct Win32FindDataW {
@@ -112,6 +125,30 @@ fn system_time_to_filetime(time: SystemTime) -> FileTime {
         low: ticks as u32,
         high: (ticks >> 32) as u32,
     }
+}
+
+/// `FILETIME` for a Unix timestamp (seconds since 1970 UTC). Instants before
+/// 1601 (the FILETIME epoch) clamp to zero.
+fn filetime_from_unix(seconds: i64) -> FileTime {
+    const EPOCH_DIFF_SECONDS: i64 = 11_644_473_600;
+    let ticks = i128::from(seconds) + i128::from(EPOCH_DIFF_SECONDS);
+    let ticks = (ticks.max(0) * 10_000_000).min(i128::from(u64::MAX)) as u64;
+    FileTime {
+        low: ticks as u32,
+        high: (ticks >> 32) as u32,
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FileTimeToLocalFileTime(
+        lp_file_time: *const FileTime,
+        lp_local_file_time: *mut FileTime,
+    ) -> i32;
+    fn FileTimeToSystemTime(
+        lp_file_time: *const FileTime,
+        lp_system_time: *mut WinSystemTime,
+    ) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -683,7 +720,38 @@ impl DesktopShell for WindowsPlatform {
         }
     }
 }
-impl Locale for WindowsPlatform {}
+impl Locale for WindowsPlatform {
+    fn local_civil_from_unix(&self, seconds: i64) -> Option<(i32, u32, u32, u32, u32, u32)> {
+        let utc = filetime_from_unix(seconds);
+        let mut local = FileTime { low: 0, high: 0 };
+        // SAFETY: both pointers reference valid, initialized FILETIME values.
+        if unsafe { FileTimeToLocalFileTime(&utc, &mut local) } == 0 {
+            return None;
+        }
+        let mut civil = WinSystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        // SAFETY: `local` is an initialized FILETIME and `civil` is writable.
+        if unsafe { FileTimeToSystemTime(&local, &mut civil) } == 0 {
+            return None;
+        }
+        Some((
+            i32::from(civil.year),
+            u32::from(civil.month),
+            u32::from(civil.day),
+            u32::from(civil.hour),
+            u32::from(civil.minute),
+            u32::from(civil.second),
+        ))
+    }
+}
 impl Shortcuts for WindowsPlatform {}
 impl SettingsVisibility for WindowsPlatform {}
 

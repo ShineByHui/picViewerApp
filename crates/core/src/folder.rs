@@ -13,7 +13,7 @@ use std::{
 mod cache;
 
 use crate::{
-    image_document::{capture_time, format_mime, is_image_path},
+    image_document::{capture_time, format_mime, is_image_path, local_wall_seconds},
     platform::{self, DirMeta, Platform, SortName},
     settings::Settings,
 };
@@ -901,7 +901,7 @@ impl Record {
         let modified = metadata.and_then(|meta| meta.modified);
         let created = metadata.and_then(|meta| created_sort_time(meta.created, modified));
         let taken = if sort_mode == 6 {
-            capture_time.or_else(|| modified.map(system_time_seconds))
+            capture_time.or_else(|| modified.map(local_wall_seconds))
         } else {
             None
         };
@@ -993,13 +993,6 @@ fn created_sort_time(
     modified: Option<SystemTime>,
 ) -> Option<SystemTime> {
     created.or(modified)
-}
-
-fn system_time_seconds(time: SystemTime) -> i64 {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(duration) => duration.as_secs().min(i64::MAX as u64) as i64,
-        Err(error) => -(error.duration().as_secs().min(i64::MAX as u64) as i64),
-    }
 }
 
 fn random_key(path: &Path) -> u64 {

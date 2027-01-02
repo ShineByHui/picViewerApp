@@ -463,6 +463,16 @@ pub trait DesktopShell: Send + Sync {
 
 /// Locale-specific formatting and collation.
 pub trait Locale: Send + Sync {
+    /// Convert a Unix timestamp (seconds since 1970 UTC) to the system's local
+    /// civil time `(year, month, day, hour, minute, second)`.
+    ///
+    /// Used to put file modification times on the same wall-clock scale as
+    /// EXIF capture dates (which carry no time zone). The default returns
+    /// `None`; callers then treat the timestamp as UTC.
+    fn local_civil_from_unix(&self, _seconds: i64) -> Option<(i32, u32, u32, u32, u32, u32)> {
+        None
+    }
+
     /// Format a modification time using the system locale (qView uses
     /// QLocale's date-time format).
     fn format_datetime(&self, _time: std::time::SystemTime) -> Option<String> {
