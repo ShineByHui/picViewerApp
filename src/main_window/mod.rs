@@ -288,6 +288,11 @@ struct WindowTitleKey {
 struct DeletedFile {
     trash_path: PathBuf,
     original_path: PathBuf,
+    /// Whether the delete targeted the viewer's current file. Background
+    /// deletes (a gallery tile that was not the current image) left the
+    /// viewer where it was, so undo must restore them in place too instead of
+    /// navigating the viewer to the restored file.
+    was_current: bool,
 }
 
 #[derive(Clone, Copy)]

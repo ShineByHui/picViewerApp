@@ -76,6 +76,7 @@ impl MainWindow {
             self.session.deleted_files.push(DeletedFile {
                 trash_path,
                 original_path: path.clone(),
+                was_current: is_current,
             });
         }
         self.service.remove_cached(&path);
@@ -164,7 +165,24 @@ impl MainWindow {
             self.refresh_undo_state(cx);
             return;
         }
-        self.open_path(entry.original_path.clone(), true, cx);
+        if entry.was_current {
+            // Undoing a delete of the viewer's current file returns the
+            // viewer to the restored image, as before.
+            self.open_path(entry.original_path.clone(), true, cx);
+        } else {
+            // The delete left the viewer on its current image (gallery tile
+            // action): restore the entry into the folder listing in place and
+            // do not navigate the viewer away from what it is showing.
+            let in_current_folder = entry.original_path.parent().is_some_and(|parent| {
+                self.session
+                    .folder
+                    .as_ref()
+                    .is_some_and(|folder| folder.dir.as_path() == parent)
+            });
+            if in_current_folder {
+                self.request_folder_scan(&entry.original_path, true, cx);
+            }
+        }
         self.refresh_undo_state(cx);
     }
 
