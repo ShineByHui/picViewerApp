@@ -119,3 +119,66 @@ async fn gallery_delete_removes_the_selected_tile(cx: &mut TestAppContext) {
         "deleting another tile leaves the viewer's current image alone"
     );
 }
+
+#[gpui::test]
+async fn gallery_blocks_viewer_document_commands(cx: &mut TestAppContext) {
+    let dir = temp_dir("gallery-scope");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(2))
+    });
+
+    cx.simulate_keystrokes(handle.into(), "g");
+    draw(cx, handle);
+    let scale_before = cx.update(|cx| view.read(cx).view_scale_for_test());
+
+    // Document class commands are blocked while the grid covers the viewer:
+    // `f` (Mirror) and `o` (Original Size) must not change the viewer.
+    cx.simulate_keystrokes(handle.into(), "f");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "o");
+    draw(cx, handle);
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).orientation_for_test()),
+        (0, false),
+        "Mirror must not run while the gallery grid is open"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).view_scale_for_test()),
+        scale_before,
+        "zoom commands must not run while the gallery grid is open"
+    );
+
+    // Crop (`cmd-k`) and Save Frame As (`cmd-s`) need the decoded document
+    // and stay blocked too: no crop or export dialog may appear.
+    cx.simulate_keystrokes(handle.into(), "cmd-k");
+    cx.simulate_keystrokes(handle.into(), "cmd-s");
+    draw(cx, handle);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let state = cx.global::<AppState>();
+        assert!(state.ui.dialogs.crop.view.is_none(), "crop window opened");
+        assert!(
+            state.ui.dialogs.export.view.is_none(),
+            "export dialog opened"
+        );
+        assert!(!state.ui.crop_active);
+    });
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .image_path_ref()
+            .map(std::path::Path::to_path_buf)),
+        Some(a),
+        "blocked commands must leave the current image alone"
+    );
+}

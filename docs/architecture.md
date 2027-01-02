@@ -107,6 +107,12 @@ File/Edit/View/Go/Tools/Window/Help 使用 GPUI 原生菜单栏（`cx.set_menus`
 Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列表会失效）。
 
 菜单是状态快照：图片加载、全屏切换、设置变化后要 `refresh_menus(cx)` / `cx.set_menus(...)`。
+窗口动作按模式作用域表 `crates/core/src/action_scope.rs`（`UiMode` Viewer/Gallery/Culling ×
+`ActionClass` Document/Navigation/Zoom/PathFile/TrashHistory/Global → Current/GallerySelection/
+Blocked）判定：处理器用 `MainWindow::action_allowed` / `path_action_target` 守卫，菜单用
+`CommandState::action_allowed` 置灰，两处同源。新增单文件动作时先归类并在处理器里调用对应
+守卫，再按同一类更新 `context_menu.rs` 与 `app_menu.rs` 的 enabled 条件；路径类动作统一走
+`path_action_target()`，不要在 handler 里直接读 `session.file_path()`。
 不需要每次重绘都重算快照：窗口首帧注册 `observe_window_activation`，激活/失焦时把
 `active_main` 指向当前窗口并发布一次；其余命令状态变化由各自的 action 显式发布
 （例如 `toggle_always_on_top`）。这样 render 不再写全局菜单状态，也去掉每帧的标题

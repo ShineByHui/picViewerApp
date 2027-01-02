@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use super::{IntoElement, MainWindow, OverlayInsets, ParentElement, Styled, viewer_inset};
+use crate::action_scope::UiMode;
 use crate::app_state;
 
 /// Magnification relative to what the main viewer is currently displaying.
@@ -28,6 +29,11 @@ pub(super) struct LoupeState {
 
 impl MainWindow {
     pub(super) fn toggle_loupe(&mut self, cx: &mut Context<Self>) {
+        // Loupe is a viewer-only aid: the grid overlay and culling lists hide
+        // the viewer, and compare splits it into two panes.
+        if self.ui_mode() != UiMode::Viewer || self.compare.active {
+            return;
+        }
         self.loupe.active = !self.loupe.active;
         self.publish_menu_state(cx);
         cx.notify();

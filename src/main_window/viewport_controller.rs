@@ -1,4 +1,5 @@
 use super::{DragState, MainWindow};
+use crate::action_scope::ActionClass;
 use crate::app_state;
 use crate::settings::Settings;
 use crate::viewport::{self, PanInertia, ViewState};
@@ -353,18 +354,27 @@ impl MainWindow {
     }
 
     pub(super) fn zoom_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Zoom) {
+            return;
+        }
         let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
         let target = self.viewport.view.scale * (1.0 + step);
         self.animate_zoom_to_scale(target, window, cx);
     }
 
     pub(super) fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Zoom) {
+            return;
+        }
         let step = app_state::state(cx).settings().scale_factor.max(1) as f32 / 100.0;
         let target = self.viewport.view.scale / (1.0 + step);
         self.animate_zoom_to_scale(target, window, cx);
     }
 
     pub(super) fn reset_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Zoom) {
+            return;
+        }
         let settings = app_state::state(cx).settings().clone();
         if let Some(fit) = self.fit_scale(&settings, window) {
             let mut target = self.viewport.view;
@@ -374,6 +384,9 @@ impl MainWindow {
     }
 
     pub(super) fn original_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Zoom) {
+            return;
+        }
         let mut target = self.viewport.view;
         target.set_original(window.scale_factor());
         self.animate_view_to(target, ZOOM_ANIMATION_MS, cx);

@@ -159,6 +159,10 @@ impl MainWindow {
             self.close_gallery(cx);
             return;
         }
+        // Culling is its own modal review; leave it before opening the grid.
+        if self.culling.active {
+            return;
+        }
         let has_entries = self
             .session
             .folder
@@ -212,12 +216,18 @@ impl MainWindow {
         if index >= self.gallery.entries.len() {
             return;
         }
+        let changed = self.gallery.selected != Some(index);
         self.gallery.selected = Some(index);
         if open {
             self.open_gallery_selected(cx);
         } else {
             // Already on screen: no scroll needed.
             self.gallery.last_scrolled = Some(index);
+            if changed {
+                // Path-level commands and the native Open With list follow
+                // the highlighted tile.
+                self.publish_menu_state(cx);
+            }
             cx.notify();
         }
     }
@@ -323,6 +333,9 @@ impl MainWindow {
         if self.gallery.selected != Some(next) {
             self.gallery.selected = Some(next);
             self.gallery.last_scrolled = None;
+            // Keep the path-command target (and native Open With list) in
+            // sync with the highlighted tile.
+            self.publish_menu_state(cx);
             cx.notify();
         }
         true

@@ -1,6 +1,7 @@
 use super::{
     LoadPurpose, MainWindow, ResampleKey, color_mode, preload_budget, release_document_images,
 };
+use crate::action_scope::ActionClass;
 use crate::app_state;
 use crate::errors::{ImageError, ImageErrorKind};
 use crate::frame_bridge::{GpuFrame, gpu};
@@ -157,6 +158,9 @@ impl MainWindow {
 
     /// Open the separate crop window for the current still image.
     pub(super) fn start_crop(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Document) {
+            return;
+        }
         let Some(document) = &self.session.document else {
             return;
         };

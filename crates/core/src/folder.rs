@@ -476,6 +476,20 @@ impl Folder {
         true
     }
 
+    /// Replace the entry for `old` with `new` after a rename that did not
+    /// target the cursor entry (for example the gallery's highlighted tile).
+    ///
+    /// The entry keeps its position and the cursor index is unchanged; a
+    /// later rescan applies the new sort order. Returns whether an entry was
+    /// updated.
+    pub fn rename_path(&mut self, old: &Path, new: &Path) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.as_path() == old) else {
+            return false;
+        };
+        *entry = new.to_path_buf();
+        true
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| path_matches(entry, path))
     }

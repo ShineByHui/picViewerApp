@@ -46,6 +46,7 @@ mod navigator;
 mod playback;
 mod proxy;
 mod resample_controller;
+mod scope;
 mod session;
 mod shortcut_sheet;
 mod sidebar;
@@ -736,10 +737,6 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn file_name(&self) -> String {
-        self.session.display_name().unwrap_or("").to_string()
-    }
-
     fn command_state(&self, cx: &gpui_kit::App) -> CommandState {
         CommandState {
             has_image: self.session.origin.is_some(),
@@ -770,7 +767,7 @@ impl MainWindow {
             crop_active: app_state::state(cx).ui.crop_active,
             crop_review: app_state::state(cx).ui.crop_review,
             dialog_active: !app_state::state(cx).ui.blocking_dialogs.is_empty(),
-            active_image_path: self.session.file_path_owned(),
+            active_image_path: self.path_action_target(),
         }
     }
 

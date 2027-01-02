@@ -1,4 +1,5 @@
 use super::{InteractiveElement, MainWindow};
+use crate::action_scope::ActionClass;
 use crate::actions::{
     Copy, CopyPath, Crop, DecreaseSpeed, DeletePermanently, FindFile, FirstFile, Flip,
     IncreaseSpeed, LastFile, Mirror, MoveToTrash, NextFile, NextFrame, OpenContainingFolder,
@@ -27,37 +28,57 @@ impl MainWindow {
                 this.copy_current(cx);
             }))
             .on_action(cx.listener(|this, _: &RotateRight, _window, cx| {
-                this.apply_transform(ImageTransform::Rotate90, cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.apply_transform(ImageTransform::Rotate90, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Crop, window, cx| {
                 this.start_crop(window, cx);
             }))
             .on_action(cx.listener(|this, _: &RotateLeft, _window, cx| {
-                this.apply_transform(ImageTransform::Rotate270, cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.apply_transform(ImageTransform::Rotate270, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Mirror, _window, cx| {
-                this.apply_transform(ImageTransform::Mirror, cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.apply_transform(ImageTransform::Mirror, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Flip, _window, cx| {
-                this.apply_transform(ImageTransform::Flip, cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.apply_transform(ImageTransform::Flip, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Pause, _window, cx| {
-                this.toggle_animation_pause(cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.toggle_animation_pause(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &NextFrame, _window, cx| {
-                this.next_animation_frame(cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.next_animation_frame(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &DecreaseSpeed, _window, cx| {
-                this.set_animation_speed(this.playback.animation_speed - 25, cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.set_animation_speed(this.playback.animation_speed - 25, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ResetSpeed, _window, cx| {
-                this.set_animation_speed(100, cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.set_animation_speed(100, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &IncreaseSpeed, _window, cx| {
-                this.set_animation_speed(this.playback.animation_speed + 25, cx);
+                if this.action_allowed(ActionClass::Document) {
+                    this.set_animation_speed(this.playback.animation_speed + 25, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleSlideshow, _window, cx| {
-                this.toggle_slideshow(cx);
+                if this.action_allowed(ActionClass::Navigation) {
+                    this.toggle_slideshow(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, window, cx| {
                 this.toggle_always_on_top(window, cx);
@@ -111,24 +132,34 @@ impl MainWindow {
                 this.original_size(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FirstFile, _window, cx| {
-                this.stop_slideshow(cx);
-                this.go_first(cx);
+                if this.action_allowed(ActionClass::Navigation) {
+                    this.stop_slideshow(cx);
+                    this.go_first(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &PreviousFile, _window, cx| {
-                this.stop_slideshow(cx);
-                this.step_file(-1, cx);
+                if this.action_allowed(ActionClass::Navigation) {
+                    this.stop_slideshow(cx);
+                    this.step_file(-1, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &NextFile, _window, cx| {
-                this.stop_slideshow(cx);
-                this.step_file(1, cx);
+                if this.action_allowed(ActionClass::Navigation) {
+                    this.stop_slideshow(cx);
+                    this.step_file(1, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &LastFile, _window, cx| {
-                this.stop_slideshow(cx);
-                this.go_last(cx);
+                if this.action_allowed(ActionClass::Navigation) {
+                    this.stop_slideshow(cx);
+                    this.go_last(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &RandomFile, _window, cx| {
-                this.stop_slideshow(cx);
-                this.go_random(cx);
+                if this.action_allowed(ActionClass::Navigation) {
+                    this.stop_slideshow(cx);
+                    this.go_random(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShowFileInfo, _window, cx| {
                 this.show_file_info(cx);

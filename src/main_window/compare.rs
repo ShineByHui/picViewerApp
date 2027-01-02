@@ -294,6 +294,10 @@ impl MainWindow {
             self.close_compare(cx);
             return;
         }
+        // Culling is its own modal review; the panes cannot open over it.
+        if self.culling.active {
+            return;
+        }
         if !self.compare_available() {
             return;
         }

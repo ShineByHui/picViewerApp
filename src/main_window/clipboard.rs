@@ -1,12 +1,16 @@
 //! Copying the current image and pasting images/URLs.
 
 use super::MainWindow;
+use crate::action_scope::ActionClass;
 use crate::image_document::MemorySource;
 use gpui_kit::{ClipboardEntry, ClipboardItem, ClipboardString, Context, ExternalPaths};
 use std::path::PathBuf;
 
 impl MainWindow {
     pub(super) fn copy_current(&mut self, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Document) {
+            return;
+        }
         let Some(document) = self.session.document.clone() else {
             return;
         };

@@ -278,6 +278,24 @@ fn remove_path_keeps_the_cursor_on_the_same_file() {
 }
 
 #[test]
+fn rename_path_replaces_the_entry_in_place() {
+    let dir = TempDir::new();
+    let one = dir.touch("1.png", b"x");
+    let two = dir.touch("2.png", b"x");
+    let mut folder = Folder::scan(&two, &Settings::default()).unwrap();
+    assert_eq!(folder.current(), Some(&two));
+
+    let renamed = dir.path().join("z.png");
+    assert!(folder.rename_path(&two, &renamed));
+    assert_eq!(folder.entries(), &[one.clone(), renamed.clone()]);
+    assert_eq!(folder.current(), Some(&renamed), "cursor keeps its index");
+    assert_eq!(folder.index(), 1);
+
+    // Unknown source paths are ignored.
+    assert!(!folder.rename_path(Path::new("/elsewhere/none.png"), &renamed));
+}
+
+#[test]
 fn random_navigation_changes_file() {
     let dir = TempDir::new();
     let one = dir.touch("1.png", b"x");

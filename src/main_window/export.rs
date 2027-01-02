@@ -1,6 +1,7 @@
 //! "Save Image As" entry point and animation frame export.
 
 use super::MainWindow;
+use crate::action_scope::ActionClass;
 use crate::image_document::{ImageDocument, ImageOrientation};
 use gpui_kit::Context;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,9 @@ impl MainWindow {
     /// Open the export options dialog; encoding happens after the user picks a
     /// path (see `windows::start_export`).
     pub(super) fn save_image_as(&mut self, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Document) {
+            return;
+        }
         let Some(document) = self.session.document.clone() else {
             return;
         };
@@ -32,6 +36,9 @@ impl MainWindow {
     }
 
     pub(super) fn save_frame_as(&mut self, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Document) {
+            return;
+        }
         let Some(document) = self.session.document.clone() else {
             self.show_unavailable_toast(cx);
             return;

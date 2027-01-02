@@ -3,6 +3,7 @@
 use gpui_kit::{Action, App, Menu, MenuItem, SharedString};
 
 use crate::{
+    action_scope::ActionClass,
     actions::*,
     app_state::{self, AppState},
     platform,
@@ -62,20 +63,31 @@ pub fn install(cx: &App) {
 
 pub fn build(cx: &App) -> Vec<Menu> {
     let state = app_state::state(cx);
-    let has_image = state.ui.commands.has_image;
-    let has_file = state.ui.commands.has_file;
-    let has_folder = state.ui.commands.has_folder;
-    let has_animation = state.ui.commands.has_animation;
+    let commands = &state.ui.commands;
+    let has_image = commands.has_image;
+    let has_file = commands.has_file;
+    let has_folder = commands.has_folder;
+    let has_animation = commands.has_animation;
     // While the crop window owns the keyboard, viewer/file commands cannot act.
-    let crop = state.ui.commands.crop_active;
-    let blocked = crop || state.ui.commands.dialog_active;
-    let viewer = has_image && !blocked;
-    let viewer_file = has_file && !blocked;
-    let folder = has_folder && !blocked;
-    let animation = has_animation && !blocked;
+    let crop = commands.crop_active;
+    let blocked = crop || commands.dialog_active;
+    // Mode-scoped action policy (`action_scope`): the same table that guards
+    // the window handlers decides which items stay enabled here, so the menu
+    // never offers an action the handler would refuse (gallery targets its
+    // highlighted tile, culling blocks document/file commands, and so on).
+    let document = has_image && commands.action_allowed(ActionClass::Document);
+    let zoom = has_image && commands.action_allowed(ActionClass::Zoom);
+    let path_ops = has_file && commands.action_allowed(ActionClass::PathFile);
+    let folder = has_folder && commands.action_allowed(ActionClass::Navigation);
+    let find = has_folder && commands.action_allowed(ActionClass::Global);
+    let animation = has_animation && commands.action_allowed(ActionClass::Document);
+    let culling_active = commands.culling_active;
     // Save Image As is the one viewer command the crop review stage offers.
-    let save_as_allowed =
-        has_image && !state.ui.commands.dialog_active && (!crop || state.ui.commands.crop_review);
+    let save_as_allowed = if crop {
+        has_image && !commands.dialog_active && commands.crop_review
+    } else {
+        document
+    };
     let platform = platform::current();
     let macos = cfg!(target_os = "macos");
 
@@ -85,7 +97,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     // qView's File menu fills Open With from the applications registered for
     // the current file; mirror that instead of only offering "Other...".
     let mut open_with_items: Vec<MenuItem> = Vec::new();
-    if has_image && let Some(path) = state.ui.commands.active_image_path.as_deref() {
+    if let Some(path) = commands.active_image_path.as_deref() {
         for (index, app) in platform
             .list_open_with_apps(path, Some(8))
             .iter()
@@ -98,13 +110,11 @@ pub fn build(cx: &App) -> Vec<Menu> {
     if !open_with_items.is_empty() {
         open_with_items.push(MenuItem::separator());
     }
-    open_with_items.push(menu_action("Other...", OpenWithOther).disabled(!viewer_file));
+    open_with_items.push(menu_action("Other...", OpenWithOther).disabled(!path_ops));
     // Gate the submenu itself, not just its entries: the in-window menus do the
     // same, and an enabled submenu that only contains a greyed "Other..." reads
     // as "this could work" on macOS.
-    let open_with = menu("Open With")
-        .items(open_with_items)
-        .disabled(!viewer_file);
+    let open_with = menu("Open With").items(open_with_items).disabled(!path_ops);
 
     let mut file_items = Vec::new();
     if macos {
@@ -119,7 +129,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
         file_items.push(MenuItem::submenu(recent_folders));
     }
     file_items.extend([
-        menu_action("Reload File", ReloadFile).disabled(!viewer_file),
+        menu_action("Reload File", ReloadFile).disabled(!document),
         menu_action("Save Image As...", SaveImageAs).disabled(!save_as_allowed),
         MenuItem::separator(),
     ]);
@@ -131,8 +141,8 @@ pub fn build(cx: &App) -> Vec<Menu> {
     file_items.extend([
         MenuItem::submenu(open_with),
         menu_action(platform.show_in_file_manager_label(), OpenContainingFolder)
-            .disabled(!viewer_file),
-        menu_action("Show File Info", ShowFileInfo).disabled(!viewer),
+            .disabled(!path_ops),
+        menu_action("Show File Info", ShowFileInfo).disabled(!document),
     ]);
     if !macos {
         file_items.push(MenuItem::separator());
@@ -143,28 +153,28 @@ pub fn build(cx: &App) -> Vec<Menu> {
 
     let edit_menu = menu("Edit").items([
         menu_action(platform.restore_label(), RestoreFromTrash)
-            .disabled(!state.ui.commands.has_undo || blocked),
+            .disabled(!commands.has_undo || !commands.action_allowed(ActionClass::TrashHistory)),
         MenuItem::separator(),
-        menu_action("Copy", Copy).disabled(!viewer),
-        menu_action("Paste", Paste).disabled(blocked),
-        menu_action("Rename...", Rename).disabled(!viewer_file),
+        menu_action("Copy", Copy).disabled(!document),
+        menu_action("Paste", Paste).disabled(!commands.action_allowed(ActionClass::Global)),
+        menu_action("Rename...", Rename).disabled(!path_ops),
         MenuItem::separator(),
-        menu_action(platform.move_to_trash_label(), MoveToTrash).disabled(!viewer_file),
-        menu_action("Delete Permanently", DeletePermanently).disabled(!viewer_file),
+        menu_action(platform.move_to_trash_label(), MoveToTrash).disabled(!path_ops),
+        menu_action("Delete Permanently", DeletePermanently).disabled(!path_ops),
     ]);
 
     let mut view_items = vec![
-        menu_action("Zoom In", ZoomIn).disabled(!viewer),
-        menu_action("Zoom Out", ZoomOut).disabled(!viewer),
-        menu_action("Reset Zoom", ResetZoom).disabled(!viewer),
-        menu_action("Original Size", OriginalSize).disabled(!viewer),
+        menu_action("Zoom In", ZoomIn).disabled(!zoom),
+        menu_action("Zoom Out", ZoomOut).disabled(!zoom),
+        menu_action("Reset Zoom", ResetZoom).disabled(!zoom),
+        menu_action("Original Size", OriginalSize).disabled(!zoom),
         MenuItem::separator(),
-        menu_action("Crop", Crop).disabled(!viewer),
-        menu_action("Rotate Right", RotateRight).disabled(!viewer),
-        menu_action("Rotate Left", RotateLeft).disabled(!viewer),
+        menu_action("Crop", Crop).disabled(!document),
+        menu_action("Rotate Right", RotateRight).disabled(!document),
+        menu_action("Rotate Left", RotateLeft).disabled(!document),
         MenuItem::separator(),
-        menu_action("Mirror", Mirror).disabled(!viewer),
-        menu_action("Flip", Flip).disabled(!viewer),
+        menu_action("Mirror", Mirror).disabled(!document),
+        menu_action("Flip", Flip).disabled(!document),
         MenuItem::separator(),
         menu_action("Always on Top", ToggleAlwaysOnTop).checked(state.ui.commands.always_on_top),
         menu_action("Sync View", ToggleSyncView).checked(state.ui.sync_view),
@@ -172,17 +182,21 @@ pub fn build(cx: &App) -> Vec<Menu> {
         menu_action("Quick Action Bar", ToggleQuickBar).checked(state.settings().quick_bar_enabled),
         menu_action("Gallery", ToggleGallery)
             .checked(state.ui.commands.gallery_active)
-            .disabled(!((has_file || has_folder) && !blocked)),
+            .disabled(!((has_file || has_folder) && !blocked && !culling_active)),
         menu_action("Compare", ToggleCompare)
             .checked(state.ui.commands.compare_active)
-            .disabled(!(state.ui.commands.compare_available && !blocked)),
+            .disabled(!(state.ui.commands.compare_available && !blocked && !culling_active)),
         menu_action("Culling", ToggleCulling)
             .checked(state.ui.commands.culling_active)
             .disabled(!(state.ui.commands.culling_available && !blocked)),
         menu_action("Loupe", ToggleLoupe)
             .checked(state.ui.commands.loupe_active)
             .disabled(
-                !viewer || state.ui.commands.gallery_active || state.ui.commands.compare_active,
+                !(has_image
+                    && !blocked
+                    && !state.ui.commands.gallery_active
+                    && !state.ui.commands.compare_active
+                    && !culling_active),
             ),
     ];
     if macos {
@@ -203,7 +217,7 @@ pub fn build(cx: &App) -> Vec<Menu> {
     let view_menu = menu("View").items(view_items);
 
     let go_menu = menu("Go").items([
-        menu_action("Find File", FindFile).disabled(!folder),
+        menu_action("Find File", FindFile).disabled(!find),
         menu_action("First File", FirstFile).disabled(!folder),
         menu_action("Previous File", PreviousFile).disabled(!folder),
         menu_action("Next File", NextFile).disabled(!folder),

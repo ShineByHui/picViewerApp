@@ -7,6 +7,7 @@
 //! and rendering live in the `picViewerApp` crate; splitting the two keeps UI
 //! edits from recompiling the decoding/platform half of the codebase.
 
+pub mod action_scope;
 pub mod animation;
 pub mod consts;
 pub mod culling;

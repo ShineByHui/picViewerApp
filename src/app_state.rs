@@ -21,6 +21,7 @@ use crate::{
     thumbnail_cache::ThumbnailCache,
 };
 
+use crate::action_scope::{ActionClass, ActionScope, UiMode, action_scope};
 use crate::settings::Preferences;
 
 /// A reused dialog window and, when the opener needs to talk to it, its view.
@@ -84,6 +85,8 @@ pub struct CommandState {
     pub crop_review: bool,
     /// A dialog window (export/message) owns the keyboard.
     pub dialog_active: bool,
+    /// Target of path-level commands in the active window: the viewer's
+    /// current file, or the gallery's highlighted tile while the grid is up.
     pub active_image_path: Option<std::path::PathBuf>,
 }
 
@@ -92,6 +95,25 @@ impl CommandState {
     /// viewer commands must not run.
     pub fn blocked(&self) -> bool {
         self.crop_active || self.dialog_active
+    }
+
+    /// UI surface in front of the viewer in the active main window.
+    pub fn ui_mode(&self) -> UiMode {
+        if self.culling_active {
+            UiMode::Culling
+        } else if self.gallery_active {
+            UiMode::Gallery
+        } else {
+            UiMode::Viewer
+        }
+    }
+
+    /// Whether commands of `class` may run right now: the modal state is clear
+    /// and the current mode's action scope allows them. Menus use this so they
+    /// grey out exactly what the window handlers would refuse (see
+    /// `action_scope::action_scope`).
+    pub fn action_allowed(&self, class: ActionClass) -> bool {
+        !self.blocked() && action_scope(self.ui_mode(), class) != ActionScope::Blocked
     }
 
     /// Fields that decide the menu's labels and enablement, excluding the

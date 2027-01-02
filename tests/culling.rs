@@ -16,6 +16,7 @@ use gpui_kit::{
     size,
 };
 use image::{ImageBuffer, Rgba};
+use picviewer::app_state::AppState;
 use picviewer::{actions::ToggleCulling, main_window::MainWindow};
 
 fn write_png(path: &PathBuf, color: [u8; 4]) {
@@ -286,6 +287,63 @@ async fn culling_marks_advances_undoes_and_gates_exit(cx: &mut TestAppContext) {
         (0, 0, 3)
     );
     assert!(a.exists() && b.exists() && c.exists());
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn culling_blocks_viewer_file_and_document_commands(cx: &mut TestAppContext) {
+    let dir = temp_dir("cull-scope");
+    let a = dir.join("a.png");
+    let b = dir.join("b.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(2))
+    });
+
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+
+    // Viewer commands that would edit the document or touch files are refused
+    // even when their modifiers bypass the culling key handler: `f` (Mirror),
+    // `f2` / `cmd-enter` (Rename), `cmd-k` (Crop), `cmd-s` (Save Frame As).
+    cx.simulate_keystrokes(handle.into(), "f");
+    cx.simulate_keystrokes(handle.into(), "f2");
+    cx.simulate_keystrokes(handle.into(), "cmd-enter");
+    cx.simulate_keystrokes(handle.into(), "cmd-k");
+    cx.simulate_keystrokes(handle.into(), "cmd-s");
+    draw(cx, handle);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| view.read(cx).orientation_for_test()),
+        (0, false),
+        "Mirror must not run during culling"
+    );
+    cx.update(|cx| {
+        let state = cx.global::<AppState>();
+        assert!(
+            state.ui.dialogs.prompt.view.is_none() && !state.ui.dialogs.prompt.pending,
+            "rename prompt must not open during culling"
+        );
+        assert!(
+            state.ui.dialogs.crop.view.is_none() && !state.ui.crop_active,
+            "crop window must not open during culling"
+        );
+        assert!(
+            state.ui.dialogs.export.view.is_none(),
+            "export dialog must not open during culling"
+        );
+    });
+    assert!(a.exists() && b.exists(), "culling must not touch files");
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
 
     let _ = std::fs::remove_dir_all(dir);
 }

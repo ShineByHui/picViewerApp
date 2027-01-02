@@ -2,6 +2,7 @@
 //! revealing in the file manager, Open With and the File Info snapshot.
 
 use super::{DeletedFile, FileInfo, MainWindow};
+use crate::action_scope::ActionClass;
 use crate::app_state;
 use crate::errors::FileOpErrorKind;
 use crate::image_document::ImageMeta;
@@ -15,12 +16,9 @@ impl MainWindow {
     }
 
     pub(super) fn delete_file(&mut self, permanent: bool, cx: &mut Context<Self>) {
-        // While the gallery grid is open, Delete targets its highlighted tile
-        // rather than the viewer's current file underneath the overlay.
-        let Some(path) = self
-            .gallery_selected_path()
-            .or_else(|| self.session.file_path_owned())
-        else {
+        // Path-level target: the viewer's current file, or the gallery's
+        // highlighted tile while the grid is open; culling blocks the command.
+        let Some(path) = self.path_action_target() else {
             return;
         };
         if let Err(error) = crate::platform::current().check_deletable(&path) {
@@ -40,14 +38,13 @@ impl MainWindow {
     }
 
     pub fn perform_delete(&mut self, path: PathBuf, permanent: bool, cx: &mut Context<Self>) {
-        let is_current = self.session.file_path() == Some(path.as_path());
-        // A confirmed delete may target the gallery's selected tile instead
-        // of the viewer's current file; anything else is a stale request.
-        let is_gallery_selection =
-            !is_current && self.gallery_selected_path().as_deref() == Some(path.as_path());
-        if !is_current && !is_gallery_selection {
+        // A confirmed delete is only valid for the path that path-level
+        // commands target right now (viewer current or the gallery selection);
+        // anything else is a stale request from before the target changed.
+        if self.path_action_target().as_deref() != Some(path.as_path()) {
             return;
         }
+        let is_current = self.session.file_path() == Some(path.as_path());
         let platform = crate::platform::current();
         if let Err(error) = platform.check_deletable(&path) {
             let error = error.or_kind(FileOpErrorKind::DeleteBlocked);
@@ -127,15 +124,33 @@ impl MainWindow {
     }
 
     pub fn perform_rename(&mut self, old_path: PathBuf, new_path: PathBuf, cx: &mut Context<Self>) {
-        if self.session.file_path() != Some(old_path.as_path()) {
+        let affects_viewer = self.session.file_path() == Some(old_path.as_path());
+        // Renaming the gallery's highlighted tile (not the viewer's current
+        // file) replaces that entry in the listing in place.
+        let affects_gallery = !affects_viewer
+            && self.gallery.active
+            && self.gallery_selected_path().as_deref() == Some(old_path.as_path());
+        if !affects_viewer && !affects_gallery {
             return;
         }
         self.stop_slideshow(cx);
         self.service.remove_cached(&old_path);
-        self.open_path(new_path, true, cx);
+        if affects_viewer {
+            self.open_path(new_path, true, cx);
+            return;
+        }
+        if let Some(folder) = self.session.folder.as_mut() {
+            folder.rename_path(&old_path, &new_path);
+        }
+        self.session.folder_scan.revision = self.session.folder_scan.revision.wrapping_add(1);
+        self.publish_menu_state(cx);
+        cx.notify();
     }
 
     pub(super) fn undo_delete(&mut self, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::TrashHistory) {
+            return;
+        }
         let Some(entry) = self.session.deleted_files.pop() else {
             self.refresh_undo_state(cx);
             return;
@@ -189,6 +204,9 @@ impl MainWindow {
 
     /// Re-read the current file from disk and rebuild the folder listing.
     pub(super) fn reload_file(&mut self, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Document) {
+            return;
+        }
         let Some(path) = self.session.file_path_owned() else {
             return;
         };
@@ -214,28 +232,32 @@ impl MainWindow {
     /// a while, so it runs on a dedicated thread; see
     /// [`crate::windows::reveal_in_file_manager`].
     pub(super) fn reveal_in_finder(&mut self) {
-        let Some(path) = self.session.file_path_owned() else {
+        let Some(path) = self.path_action_target() else {
             return;
         };
         crate::windows::reveal_in_file_manager(path);
     }
 
     pub(super) fn rename_file(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
+        let Some(path) = self.path_action_target() else {
             return;
         };
-        crate::windows::open_rename_window(cx, path, self.file_name());
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        crate::windows::open_rename_window(cx, path, name);
     }
 
     pub(super) fn open_with(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
+        let Some(path) = self.path_action_target() else {
             return;
         };
         crate::windows::open_open_with_window(cx, path);
     }
 
     pub(super) fn open_with_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(path) = self.session.file_path_owned() else {
+        let Some(path) = self.path_action_target() else {
             return;
         };
         let apps = crate::platform::current().list_open_with_apps(&path, None);
@@ -252,6 +274,9 @@ impl MainWindow {
 
     /// Toggle the File Info panel and refresh its metadata.
     pub(super) fn show_file_info(&mut self, cx: &mut Context<Self>) {
+        if !self.action_allowed(ActionClass::Document) {
+            return;
+        }
         if self.inspector.open {
             self.inspector.open = false;
         } else if self.session.file_path().is_some() || self.session.document.is_some() {
