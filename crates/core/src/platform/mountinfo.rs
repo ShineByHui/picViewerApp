@@ -7,7 +7,7 @@
 //! feeds `getfsstat(MNT_NOWAIT)` entries into the same classifier.
 
 use std::path::{Path, PathBuf};
-#[cfg(any(not(any(target_os = "macos", target_os = "windows")), test))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use std::sync::{Mutex, OnceLock};
 #[cfg(any(not(any(target_os = "macos", target_os = "windows")), test))]
 use std::{
