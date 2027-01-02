@@ -11,10 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{Bounds, Context, FocusHandle, Pixels, RenderImage, Task, WeakEntity, Window};
+use gpui_kit::{Bounds, Context, Pixels, RenderImage, Task, WeakEntity, Window};
 
 use crate::image_document::{CropArea, ImageDocument, ImageOrientation};
 use crate::main_window::MainWindow;
+use crate::ui::dialog_shell::DialogShell;
 
 mod geometry;
 mod render;
@@ -88,11 +89,7 @@ pub struct CropWindow {
     /// recording that would make the next undo appear to do nothing.
     nudge_recorded: bool,
     ratio_menu_open: bool,
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    /// Last title key written to the native window ("Crop" / "Preview").
-    applied_title: &'static str,
-    applied_language: String,
+    shell: DialogShell,
     image_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Rectangle (in the rotated image's pixels) the review document was cut
     /// from. Save-in-place replays it on a colour-preserving decode.
@@ -140,10 +137,7 @@ impl CropWindow {
             last_nudge: None,
             nudge_recorded: false,
             ratio_menu_open: false,
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            applied_title: "",
-            applied_language: crate::i18n::language(),
+            shell: DialogShell::new(cx),
             image_bounds: Rc::new(RefCell::new(None)),
             applied_area: None,
         };

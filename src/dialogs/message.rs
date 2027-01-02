@@ -2,26 +2,20 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui_kit::{Context, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
-use crate::{i18n, theme::Palette};
+use crate::{i18n, theme::Palette, ui::dialog_shell::DialogShell};
 
 pub struct MessageDialog {
     message: String,
     checkbox_label: Option<String>,
     checked: bool,
     confirm_label: &'static str,
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    applied_language: String,
-    focus_requested: bool,
+    shell: DialogShell,
     alert: bool,
     /// Window title for confirmations; delete prompts override it through
     /// `delete_action`.
     title_key: &'static str,
-    /// Last title pushed to the native window, so a title change (Replace vs
-    /// Overwrite) is not swallowed by the language check.
-    applied_title: &'static str,
     delete_action: Option<(PathBuf, bool)>,
     /// Runs when a non-delete confirmation is accepted (e.g. replace a file).
     confirm_action: Option<ConfirmAction>,
@@ -42,13 +36,9 @@ impl MessageDialog {
             checkbox_label,
             checked: false,
             confirm_label,
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            applied_language: crate::i18n::language(),
-            focus_requested: true,
+            shell: DialogShell::new(cx),
             alert: false,
             title_key: "Error",
-            applied_title: "",
             delete_action: None,
             confirm_action: None,
         }
@@ -71,7 +61,7 @@ impl MessageDialog {
         self.checkbox_label = checkbox_label;
         self.checked = false;
         self.confirm_label = confirm_label;
-        self.focus_requested = true;
+        self.shell.request_focus();
         self.alert = false;
         self.delete_action = None;
         self.confirm_action = None;
@@ -86,7 +76,7 @@ impl MessageDialog {
         self.alert = true;
         self.delete_action = None;
         self.confirm_action = None;
-        self.focus_requested = true;
+        self.shell.request_focus();
         cx.notify();
     }
 
@@ -163,22 +153,12 @@ impl gpui_kit::Render for MessageDialog {
         } else {
             self.title_key
         };
-        crate::ui::window::sync_dialog_title_with(
-            window,
-            &mut self.applied_language,
-            &mut self.applied_title,
-            title,
-        );
-        if self.first_frame {
-            self.first_frame = false;
-            crate::ui::window::install_dialog_close(window, cx, |this, window, cx| {
-                this.close(window, cx);
-            });
-        }
-        if self.focus_requested {
-            self.focus_requested = false;
-            window.focus(&self.focus_handle, cx);
-        }
+        self.shell.sync_title_with(window, title);
+        // Closing must clear the pending action, so route the native close
+        // button through the dialog's own teardown.
+        self.shell.begin(window, cx, |this, window, cx| {
+            this.close(window, cx);
+        });
         let palette = Palette::for_window(window);
 
         let mut root = div()
@@ -188,7 +168,7 @@ impl gpui_kit::Render for MessageDialog {
             .flex_col()
             .bg(rgb(palette.window_bg))
             .text_color(rgb(palette.text))
-            .track_focus(&self.focus_handle)
+            .track_focus(self.shell.focus_handle())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close(window, cx);

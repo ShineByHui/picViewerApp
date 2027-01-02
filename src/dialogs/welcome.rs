@@ -8,8 +8,8 @@
 //! appearance, like qView's.
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FocusHandle, IntoElement, KeyDownEvent, ObjectFit, Role,
-    Window, div, img, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, IntoElement, KeyDownEvent, ObjectFit, Role, Window, div, img,
+    prelude::*, px, rgb,
 };
 
 use crate::actions::Open;
@@ -17,7 +17,7 @@ use crate::app_state;
 use crate::i18n;
 use crate::image_document::ColorSpaceMode;
 use crate::theme::{APP_DISPLAY_NAME, APP_VERSION, LATO, Palette};
-use crate::ui::app_icon::app_icon;
+use crate::ui::{app_icon::app_icon, dialog_shell::DialogShell};
 
 /// Surface, ink and hairlines of the always-dark page.
 const BACKGROUND: u32 = 0x1C1C1E;
@@ -32,17 +32,13 @@ const PAGE_PADDING_X: f32 = 30.;
 const ICON_SIZE: f32 = 38.;
 
 pub struct WelcomeDialog {
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    applied_language: String,
+    shell: DialogShell,
 }
 
 impl WelcomeDialog {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            applied_language: i18n::language(),
+            shell: DialogShell::new(cx),
         }
     }
 
@@ -190,13 +186,8 @@ impl WelcomeDialog {
 
 impl gpui_kit::Render for WelcomeDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Welcome");
-        if self.first_frame {
-            self.first_frame = false;
-            crate::ui::window::install_hide_on_close(window, cx);
-            crate::ui::window::configure_dialog_window(window);
-            window.focus(&self.focus_handle, cx);
-        }
+        self.shell.sync_title(window, "Welcome");
+        self.shell.begin_hide_on_close(window, cx);
         let palette = Palette::dark_for_window(window);
         let mode =
             ColorSpaceMode::from_setting(app_state::state(cx).settings().color_space_conversion);
@@ -208,7 +199,7 @@ impl gpui_kit::Render for WelcomeDialog {
             .flex_col()
             .bg(rgb(BACKGROUND))
             .text_color(rgb(INK))
-            .track_focus(&self.focus_handle)
+            .track_focus(self.shell.focus_handle())
             .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
                 if event.keystroke.key == "escape" {
                     crate::ui::window::hide_window(window);

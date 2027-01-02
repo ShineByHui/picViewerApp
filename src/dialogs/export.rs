@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui_kit::{Context, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 use crate::{
     exporter::{self, ExportOptions},
@@ -10,6 +10,7 @@ use crate::{
     platform,
     theme::Palette,
     ui::{
+        dialog_shell::DialogShell,
         numeric::{NumericEdit, NumericKey, clipboard_number},
         widgets,
     },
@@ -42,9 +43,7 @@ pub struct ExportDialog {
     after_export: Option<crate::windows::ExportCompletion>,
     /// A background read-only check is in flight; ignore extra Export clicks.
     preparing: bool,
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    applied_language: String,
+    shell: DialogShell,
     quality_edit: NumericEdit,
     scale_edit: NumericEdit,
 }
@@ -140,9 +139,7 @@ impl ExportDialog {
             source: None,
             after_export: None,
             preparing: false,
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            applied_language: crate::i18n::language(),
+            shell: DialogShell::new(cx),
             quality_edit: NumericEdit::new(cx),
             scale_edit: NumericEdit::new(cx),
         }
@@ -277,7 +274,7 @@ impl ExportDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let root = self.focus_handle.clone();
+        let root = self.shell.focus_handle().clone();
         let action = self.number_edit(target).key(event);
         match action {
             NumericKey::Ignored => return,
@@ -516,14 +513,10 @@ impl ExportDialog {
 
 impl gpui_kit::Render for ExportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.first_frame {
-            self.first_frame = false;
-            crate::ui::window::install_dialog_close(window, cx, |this, window, cx| {
-                this.close(window, cx);
-            });
-            window.focus(&self.focus_handle, cx);
-        }
-        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Export Image");
+        self.shell.begin(window, cx, |this, window, cx| {
+            this.close(window, cx);
+        });
+        self.shell.sync_title(window, "Export Image");
 
         let palette = Palette::for_window(window);
         let weak = cx.entity().downgrade();
@@ -625,7 +618,7 @@ impl gpui_kit::Render for ExportDialog {
                 .flex_col()
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
-                .track_focus(&self.focus_handle)
+                .track_focus(self.shell.focus_handle())
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" && !this.preparing {
                         this.close(window, cx);

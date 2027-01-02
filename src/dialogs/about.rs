@@ -6,15 +6,15 @@
 //! quiet metadata type so the identity and repository link carry the page.
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FocusHandle, IntoElement, KeyDownEvent, ObjectFit, Role,
-    Window, div, img, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, IntoElement, KeyDownEvent, ObjectFit, Role, Window, div, img,
+    prelude::*, px, rgb,
 };
 
 use crate::{
     app_state, i18n,
     image_document::ColorSpaceMode,
     theme::{APP_DISPLAY_NAME, APP_VERSION, LATO, Palette},
-    ui::app_icon::app_icon,
+    ui::{app_icon::app_icon, dialog_shell::DialogShell},
 };
 
 const AUTHOR: &str = "ShineByHui";
@@ -35,17 +35,13 @@ const PAGE_PADDING_X: f32 = 28.;
 const ICON_SIZE: f32 = 46.;
 
 pub struct AboutDialog {
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    applied_language: String,
+    shell: DialogShell,
 }
 
 impl AboutDialog {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            applied_language: i18n::language(),
+            shell: DialogShell::new(cx),
         }
     }
 
@@ -188,13 +184,8 @@ impl AboutDialog {
 
 impl gpui_kit::Render for AboutDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "About");
-        if self.first_frame {
-            self.first_frame = false;
-            crate::ui::window::install_hide_on_close(window, cx);
-            crate::ui::window::configure_dialog_window(window);
-            window.focus(&self.focus_handle, cx);
-        }
+        self.shell.sync_title(window, "About");
+        self.shell.begin_hide_on_close(window, cx);
         let _ = crate::ui::window::ensure_working_color_space(window);
         let palette = Palette::dark_for_window(window);
         let mode =
@@ -209,7 +200,7 @@ impl gpui_kit::Render for AboutDialog {
                 .flex_col()
                 .bg(rgb(BACKGROUND))
                 .text_color(rgb(INK))
-                .track_focus(&self.focus_handle)
+                .track_focus(self.shell.focus_handle())
                 .on_key_down(cx.listener(|_this, event: &KeyDownEvent, window, _cx| {
                     if event.keystroke.key == "escape" {
                         crate::ui::window::hide_window(window);

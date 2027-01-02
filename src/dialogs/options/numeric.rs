@@ -104,7 +104,7 @@ impl OptionsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let root = self.focus_handle.clone();
+        let root = self.shell.focus_handle().clone();
         let action = self.numeric_edit(target).key(event);
         match action {
             NumericKey::Ignored => {}

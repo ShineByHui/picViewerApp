@@ -13,7 +13,7 @@ use crate::{
     settings::{LANGUAGES, Settings},
     shortcuts,
     theme::{Palette, icons},
-    ui::numeric::NumericEdit,
+    ui::{dialog_shell::DialogShell, numeric::NumericEdit},
 };
 
 mod controls;
@@ -58,7 +58,7 @@ enum Overlay {
 }
 
 pub struct OptionsDialog {
-    focus_handle: FocusHandle,
+    shell: DialogShell,
     capture_focus: FocusHandle,
     active_tab: usize,
     draft: Settings,
@@ -74,16 +74,12 @@ pub struct OptionsDialog {
     skip_select_click: bool,
     overlay: Option<Overlay>,
     selected_shortcut: Option<usize>,
-    /// Language the window title was last rendered for, so a hot switch can
-    /// retitle this window without re-setting the title every frame.
-    applied_language: String,
     bindings_suspended: bool,
     viewport_height: f32,
     /// Scroll containers of the four pages, so Tab can bring a focused control
     /// that sits below the fold back into view. One handle per page keeps each
     /// page's scroll position when the tab changes.
     page_scroll: Vec<ScrollHandle>,
-    first_frame: bool,
     /// Inline editors for the numeric spin boxes.
     timer_edit: NumericEdit,
     timer_default_edit: NumericEdit,
@@ -93,9 +89,10 @@ pub struct OptionsDialog {
 impl OptionsDialog {
     pub fn new(cx: &mut Context<Self>) -> Self {
         controls::reset_nav_modality();
+        let shell = DialogShell::new(cx);
         let state = app_state::state(cx);
         Self {
-            focus_handle: cx.focus_handle(),
+            shell,
             // The capture field is the overlay's entry focus stop, so Tab can
             // move from it to the overlay's own buttons.
             capture_focus: cx.focus_handle().tab_stop(true),
@@ -108,11 +105,9 @@ impl OptionsDialog {
             skip_select_click: false,
             overlay: None,
             selected_shortcut: None,
-            applied_language: crate::i18n::language(),
             bindings_suspended: false,
             viewport_height: 530.,
             page_scroll: (0..4).map(|_| ScrollHandle::new()).collect(),
-            first_frame: true,
             timer_edit: NumericEdit::new(cx),
             timer_default_edit: NumericEdit::new(cx),
             zoom_edit: NumericEdit::new(cx),
@@ -627,19 +622,13 @@ fn combo_popup_max_height(viewport_height: f32) -> f32 {
 
 impl gpui_kit::Render for OptionsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.first_frame {
-            self.first_frame = false;
-            crate::ui::window::configure_dialog_window(window);
-            window.focus(&self.focus_handle, cx);
-            window.on_window_should_close(cx, |window, cx| {
-                crate::ui::window::hide_window(window);
-                crate::windows::rebind_keys(cx);
-                false
-            });
-        }
+        // Closing must restore the keymap if a shortcut capture suspended it.
+        self.shell.begin(window, cx, |this, window, cx| {
+            this.close(window, cx);
+        });
         // Retitle after a live language switch (the title is set once when the
         // window is created, unlike the labels which are translated per frame).
-        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Settings");
+        self.shell.sync_title(window, "Settings");
         let palette = Palette::for_window(window);
         // Dropdowns are capped against the content area, not the whole window.
         self.viewport_height =
@@ -668,7 +657,7 @@ impl gpui_kit::Render for OptionsDialog {
                 .flex_col()
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
-                .track_focus(&self.focus_handle)
+                .track_focus(self.shell.focus_handle())
                 .on_mouse_down(
                     gpui_kit::MouseButton::Left,
                     cx.listener(|_this, _: &gpui_kit::MouseDownEvent, _window, _cx| {

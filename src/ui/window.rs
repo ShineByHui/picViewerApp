@@ -611,37 +611,24 @@ pub use platform::{
     show as show_window, window_token,
 };
 
-/// Make the native close button hide the window instead of destroying it.
-/// Install once per window, during its first render.
-pub fn install_hide_on_close(window: &mut Window, cx: &App) {
-    #[cfg(target_os = "macos")]
-    window.on_window_should_close(cx, |window, _cx| {
-        hide_window(window);
-        false
-    });
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, cx);
-}
-
-/// First-frame setup for a dialog that has state to tear down when the native
-/// close button is used: keep the window alive (macOS AppKit crash, see the
-/// module docs), apply the dialog-specific AppKit settings, and route the
-/// close button through `on_close` instead of the default hide.
+/// First-frame setup for a dialog: route the native close button through
+/// `on_close` on every platform (never letting the platform destroy the window
+/// behind the dialog's back) and apply the dialog-specific window settings.
+///
+/// On macOS the close button is also the only close path that does not go
+/// through AppKit's crash-prone teardown, so `on_close` must hide the window
+/// rather than destroy it; `configure_dialog_window` marks dialogs as excluded
+/// from the Window menu there.
 pub fn install_dialog_close<T: 'static>(
     window: &mut Window,
     cx: &mut gpui_kit::Context<T>,
     on_close: impl Fn(&mut T, &mut Window, &mut gpui_kit::Context<T>) + 'static,
 ) {
-    #[cfg(target_os = "macos")]
-    {
-        let this = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            let _ = this.update(cx, |this, cx| on_close(this, window, cx));
-            false
-        });
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (cx, on_close);
+    let this = cx.entity().downgrade();
+    window.on_window_should_close(cx, move |window, cx| {
+        let _ = this.update(cx, |this, cx| on_close(this, window, cx));
+        false
+    });
     configure_dialog_window(window);
 }
 

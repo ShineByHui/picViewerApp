@@ -2,15 +2,13 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use gpui_kit::{
-    Context, FocusHandle, KeyDownEvent, RenderImage, Window, div, img, prelude::*, px, rgb,
-};
+use gpui_kit::{Context, KeyDownEvent, RenderImage, Window, div, img, prelude::*, px, rgb};
 
 use crate::{
     i18n,
     platform::OpenWithApp,
     theme::{MATERIAL_ICONS, Palette},
-    ui::widgets,
+    ui::{dialog_shell::DialogShell, widgets},
 };
 
 pub struct OpenWithDialog {
@@ -19,10 +17,7 @@ pub struct OpenWithDialog {
     icons: Vec<Option<Arc<RenderImage>>>,
     target: Option<PathBuf>,
     selected: usize,
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    applied_language: String,
-    focus_requested: bool,
+    shell: DialogShell,
 }
 
 impl OpenWithDialog {
@@ -31,7 +26,7 @@ impl OpenWithDialog {
         self.apps = apps;
         self.target = Some(target);
         self.selected = 0;
-        self.focus_requested = true;
+        self.shell.request_focus();
         cx.notify();
     }
 
@@ -47,10 +42,7 @@ impl OpenWithDialog {
             icons,
             target: Some(target),
             selected: 0,
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            applied_language: crate::i18n::language(),
-            focus_requested: true,
+            shell: DialogShell::new(cx),
         }
     }
 
@@ -79,16 +71,8 @@ impl OpenWithDialog {
 
 impl gpui_kit::Render for OpenWithDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Open With");
-        if self.first_frame {
-            self.first_frame = false;
-            crate::ui::window::install_hide_on_close(window, cx);
-            crate::ui::window::configure_dialog_window(window);
-        }
-        if self.focus_requested {
-            self.focus_requested = false;
-            window.focus(&self.focus_handle, cx);
-        }
+        self.shell.sync_title(window, "Open With");
+        self.shell.begin_hide_on_close(window, cx);
         let palette = Palette::for_window(window);
         let mut list = div()
             .id("open-with-list")
@@ -181,7 +165,7 @@ impl gpui_kit::Render for OpenWithDialog {
                 .flex_col()
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
-                .track_focus(&self.focus_handle)
+                .track_focus(self.shell.focus_handle())
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         crate::ui::window::hide_window(window);

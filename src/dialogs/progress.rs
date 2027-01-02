@@ -9,13 +9,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gpui_kit::{
-    Context, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px, rgb,
-};
+use gpui_kit::{Context, KeyDownEvent, SharedString, Window, div, prelude::*, px, rgb};
 
 use crate::{
     theme::Palette,
-    ui::{format::format_bytes, widgets, window as window_util},
+    ui::{dialog_shell::DialogShell, format::format_bytes, widgets, window as window_util},
 };
 
 /// Fixed bar width; the dialog window is not resizable.
@@ -33,9 +31,7 @@ pub struct ProgressDialog {
     /// Set when the transfer ended, so a queued "show" cannot resurrect the
     /// window after a very fast download.
     finished: bool,
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    applied_language: String,
+    shell: DialogShell,
 }
 
 impl ProgressDialog {
@@ -52,9 +48,7 @@ impl ProgressDialog {
             cancelled,
             generation,
             finished: false,
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            applied_language: crate::i18n::language(),
+            shell: DialogShell::new(cx),
         }
     }
 
@@ -111,17 +105,13 @@ impl ProgressDialog {
 
 impl gpui_kit::Render for ProgressDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::window::sync_dialog_title(window, &mut self.applied_language, "Open URL...");
-        if self.first_frame {
-            self.first_frame = false;
-            // Closing the window must abort the transfer as well.
-            let cancelled = self.cancelled.clone();
-            window_util::install_dialog_close(window, cx, move |_this, window, _cx| {
-                cancelled.store(true, Ordering::SeqCst);
-                window_util::hide_window(window);
-            });
-            window.focus(&self.focus_handle, cx);
-        }
+        self.shell.sync_title(window, "Open URL...");
+        // Closing the window must abort the transfer as well.
+        let cancelled = self.cancelled.clone();
+        self.shell.begin(window, cx, move |_this, window, _cx| {
+            cancelled.store(true, Ordering::SeqCst);
+            window_util::hide_window(window);
+        });
         let palette = Palette::for_window(window);
         // Without a Content-Length the bar becomes a dimmed, full-width track so
         // the window still reads as "working" while the byte count ticks up.
@@ -140,7 +130,7 @@ impl gpui_kit::Render for ProgressDialog {
                 .flex_col()
                 .bg(rgb(palette.window_bg))
                 .text_color(rgb(palette.text))
-                .track_focus(&self.focus_handle)
+                .track_focus(self.shell.focus_handle())
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _cx| {
                     if event.keystroke.key == "escape" {
                         this.cancel(window);

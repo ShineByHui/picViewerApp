@@ -191,10 +191,13 @@ Open With/最近文件等路径动作会被禁用；缩放、旋转、复制、S
 - 对话框统一走 `windows/dialogs.rs` 的 `reuse_dialog` / `open_dialog`：
   复用前探测句柄存活（macOS 隐藏、Windows/Linux 销毁），新开、缓存句柄、blocker 登记与
   `defer_show` 在一个入口完成；需要模态的对话框用 `block` 标志或 `LiveDialog::block`。
-  每个对话框的**首帧**统一走 `ui::window::install_dialog_close`（macOS 的关闭=隐藏 +
-  `setExcludedFromWindowsMenu:`，需要清理状态时传 `on_close`）与
-  `sync_dialog_title` / `sync_dialog_title_with`（标题只在语言或标题键变化时写入原生窗口，
-  不像标签那样每帧重查）；新增对话框不要再手抄这段 `cfg(target_os)` 样板。
+  每个对话框嵌一个 `ui::dialog_shell::DialogShell`（焦点句柄、首帧关闭接线与聚焦、语言/标题同步）：
+  首帧统一走 `DialogShell::begin` / `begin_hide_on_close` → `ui::window::install_dialog_close`
+  （所有平台都经 `on_close` 路由原生关闭按钮，关闭时的清理只写一处；macOS 的关闭=隐藏 +
+  `setExcludedFromWindowsMenu:`），标题用 `sync_title` / `sync_title_with`（只在语言或标题键
+  变化时写入原生窗口，不像标签那样每帧重查）；新增对话框不要再手抄 `cfg(target_os)` 或
+  首帧样板，Esc 语义各对话框不同（export 的 preparing、crop 的分阶段、prompt 的输入栏拦截）
+  仍留在各自窗口里。
 
 ### 进程级状态与初始化顺序
 

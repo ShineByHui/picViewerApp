@@ -2,11 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{
-    ClipboardEntry, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb,
-};
+use gpui_kit::{ClipboardEntry, Context, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
-use crate::{i18n, theme::Palette};
+use crate::{i18n, theme::Palette, ui::dialog_shell::DialogShell};
 
 #[derive(Clone, Debug)]
 pub enum PromptKind {
@@ -23,13 +21,7 @@ pub struct PromptDialog {
     /// The base name is still "selected": the next typed character replaces it
     /// and keeps the extension, like the pre-filled selection in qView.
     select_base: bool,
-    focus_handle: FocusHandle,
-    first_frame: bool,
-    focus_requested: bool,
-    /// Language and title key last written to the native window; empty on the
-    /// first frame so the title is always applied once.
-    applied_language: String,
-    applied_title: &'static str,
+    shell: DialogShell,
 }
 
 impl PromptDialog {
@@ -47,11 +39,7 @@ impl PromptDialog {
             value,
             caret,
             select_base,
-            focus_handle: cx.focus_handle(),
-            first_frame: true,
-            focus_requested: true,
-            applied_language: String::new(),
-            applied_title: "",
+            shell: DialogShell::new(cx),
         }
     }
 
@@ -87,7 +75,7 @@ impl PromptDialog {
         self.value = file_name;
         self.caret = self.value.len();
         self.select_base = true;
-        self.focus_requested = true;
+        self.shell.request_focus();
         cx.notify();
     }
 
@@ -97,7 +85,7 @@ impl PromptDialog {
         self.value.clear();
         self.caret = 0;
         self.select_base = false;
-        self.focus_requested = true;
+        self.shell.request_focus();
         cx.notify();
     }
 
@@ -299,25 +287,13 @@ impl PromptDialog {
 
 impl gpui_kit::Render for PromptDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.first_frame {
-            self.first_frame = false;
-            crate::ui::window::install_hide_on_close(window, cx);
-            crate::ui::window::configure_dialog_window(window);
-        }
-        if self.focus_requested {
-            self.focus_requested = false;
-            window.focus(&self.focus_handle, cx);
-        }
+        self.shell.begin_hide_on_close(window, cx);
         let title = self.title();
-        crate::ui::window::sync_dialog_title_with(
-            window,
-            &mut self.applied_language,
-            &mut self.applied_title,
-            title,
-        );
+        self.shell.sync_title_with(window, title);
         let palette = Palette::for_window(window);
         let caret = self
-            .focus_handle
+            .shell
+            .focus_handle()
             .is_focused(window)
             .then_some(self.caret.min(self.value.len()));
 
@@ -345,7 +321,7 @@ impl gpui_kit::Render for PromptDialog {
                     "",
                     caret,
                     palette,
-                    &self.focus_handle,
+                    self.shell.focus_handle(),
                     |this, index, _window, cx| {
                         if let Some(index) = index {
                             this.place_caret(index);

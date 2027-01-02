@@ -11,18 +11,15 @@ use gpui_kit::{
 
 impl Render for CropWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.first_frame {
-            self.first_frame = false;
-            // Route the native close button through `close` so a pending
-            // overwrite confirmation is dropped and the menu state restored.
-            crate::ui::window::install_dialog_close(window, cx, |this, window, cx| {
-                this.close(window, cx);
-            });
+        // Route the native close button through `close` so a pending overwrite
+        // confirmation is dropped and the menu state restored.
+        if self.shell.begin(window, cx, |this, window, cx| {
+            this.close(window, cx);
+        }) {
             // Creation happened at the restore size so AppKit has a valid
             // frame to zoom from; make sure the first painted frame is
             // maximized even if the post-show zoom raced the window server.
             crate::ui::window::maximize_window(window, cx);
-            window.focus(&self.focus_handle, cx);
             // All crop-window keys are handled before bindings resolve: arrows
             // would otherwise navigate/rotate the viewer, and Escape/Enter must
             // work even if focus drifted away from the root.
@@ -73,12 +70,7 @@ impl Render for CropWindow {
         } else {
             "Crop"
         };
-        crate::ui::window::sync_dialog_title_with(
-            window,
-            &mut self.applied_language,
-            &mut self.applied_title,
-            title,
-        );
+        self.shell.sync_title_with(window, title);
         let palette = Palette::for_window(window);
         let image_width = self.document.meta.width.max(1) as f32;
         let image_height = self.document.meta.height.max(1) as f32;
@@ -176,7 +168,7 @@ impl Render for CropWindow {
             .flex_col()
             .bg(rgb(0x212121))
             .text_color(rgb(0xFFFFFF))
-            .track_focus(&self.focus_handle)
+            .track_focus(self.shell.focus_handle())
             // The menu / shortcut route reaches this window; make Save Image
             // As work in the review stage instead of doing nothing.
             .on_action(
