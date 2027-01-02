@@ -263,6 +263,10 @@ cargo check --features snapshot --all-targets   # feature 门控 example 的签�
   窗口尺寸上下限下拉互相过滤。
 - `tests/finder.rs` 走窗口级路径验证文件夹内查找：`⌘F` 打开、输入过滤、回车跳到匹配，
   以及无匹配时空回车与 Esc 都不改变当前图片。
+- 自动化测试不得弹出系统窗口：选片复制在后台打开 `Kept` 文件夹的 reveal 在测试执行器
+  （`background_executor().is_test()`）下自动关闭（`main_window/culling/batch.rs`），
+  因此 `tests/culling.rs` 用 Enter 驱动总结页也不会在桌面弹出资源管理器 / 访达窗口；
+  以后新增「完成后打开文件夹 / 外部应用」一类副作用时，同样要在测试执行器下跳过。
 - `tests/single_instance.rs`（仅 Unix）用真实子进程验证单实例转发：父测试持有 socket，
   子进程是同一个测试二进制加一个 `#[ignore]` 探针，转发参数后退出；另测崩溃残留 socket
   的回收，以及 socket 路径上是普通文件时不会被删除。

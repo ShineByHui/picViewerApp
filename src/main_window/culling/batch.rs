@@ -54,6 +54,10 @@ impl MainWindow {
         };
         let dest = unique_kept_dir(&dir);
         let total = paths.len();
+        // Tests drive this path through the summary's Enter key as well; the
+        // reveal would pop a real Explorer/Finder window on every test run, so
+        // automated runs keep the files but skip opening the file manager.
+        let reveal = reveal && !cx.background_executor().is_test();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_job = cancel.clone();
         self.culling.batch = Some(CullingBatch {
