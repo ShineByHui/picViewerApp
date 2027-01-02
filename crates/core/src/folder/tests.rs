@@ -677,3 +677,55 @@ fn windows_directory_enumeration_carries_file_metadata() {
     assert!(meta.modified.is_some());
     assert!(meta.created.is_some());
 }
+
+#[test]
+fn content_probe_cache_stats_for_its_key_when_the_sort_needs_no_metadata() {
+    let dir = TempDir::new();
+    let path = dir.touch("photo.bin", b"not an image");
+    let cache_dir = TempDir::new();
+    let cache = ScanCache::with_cache_dir(cache_dir.path(), dir.path());
+    let options = ScanReadOptions {
+        metadata: false,
+        capture_times: false,
+        detect_content: true,
+        sort_mime: true,
+    };
+    let candidate = |path: &PathBuf| ScanCandidate {
+        path: path.clone(),
+        extension_match: true,
+        meta: None,
+        capture_time: None,
+        content: None,
+    };
+
+    let mut first = candidate(&path);
+    read_candidate_data(&mut first, options, Some(&cache));
+    let probe = first.content.as_ref().expect("content probe runs");
+    assert!(!probe.decodable, "arbitrary bytes are not an image");
+    assert!(probe.mime.is_none());
+    let meta = first.meta.as_ref().expect("stat for the cache key");
+    let modified = time_key(meta.modified.expect("mtime"));
+    let entry = cache
+        .get("photo.bin", meta.len, modified)
+        .expect("probe was recorded under the size+mtime key");
+    assert_eq!(
+        entry.probe,
+        Some(CachedProbe {
+            mime: None,
+            decodable: false,
+        })
+    );
+
+    // A second pass reuses the cached probe; it still stats once to build the
+    // key but does not re-read the file header.
+    let mut second = candidate(&path);
+    read_candidate_data(&mut second, options, Some(&cache));
+    assert_eq!(
+        second
+            .content
+            .as_ref()
+            .map(|probe| (probe.mime.clone(), probe.decodable)),
+        Some((None, false))
+    );
+    assert!(second.meta.is_some());
+}

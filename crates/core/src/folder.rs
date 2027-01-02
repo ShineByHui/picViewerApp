@@ -657,7 +657,13 @@ fn read_candidate_data(
     options: ScanReadOptions,
     cache: Option<&ScanCache>,
 ) {
-    if options.metadata && candidate.meta.is_none() {
+    let wants_capture = options.capture_times && candidate.extension_match;
+    let wants_probe = options.detect_content && (options.sort_mime || !candidate.extension_match);
+    // The network scan cache is keyed by size + mtime, so using it needs one
+    // `stat` per entry even when the active sort itself needs no metadata
+    // (Type sorting on platforms whose directory listing carries none).
+    let needs_cache_key = cache.is_some() && (wants_capture || wants_probe);
+    if (options.metadata || needs_cache_key) && candidate.meta.is_none() {
         candidate.meta = read_dir_meta(&candidate.path);
     }
     // Cache key requires a UTF-8 name and a modified time.
@@ -671,7 +677,7 @@ fn read_candidate_data(
         .as_ref()
         .and_then(|(cache, name, size, modified)| cache.get(name, *size, *modified));
 
-    if options.capture_times && candidate.extension_match {
+    if wants_capture {
         match cached.as_ref().and_then(|entry| entry.capture) {
             Some(value) => candidate.capture_time = value,
             None => {
@@ -683,7 +689,7 @@ fn read_candidate_data(
             }
         }
     }
-    if options.detect_content && (options.sort_mime || !candidate.extension_match) {
+    if wants_probe {
         match cached.as_ref().and_then(|entry| entry.probe.clone()) {
             Some(probe) => {
                 candidate.content = Some(ContentProbe {
