@@ -87,7 +87,7 @@ cargo build --release --offline
 | 独立窗口 | `dialogs/`（`crop/`、`options/`）、`ui/window` | 裁剪、设置、导出、重命名等；`dialogs/` 里的窗口在非 macOS 上会被销毁，复用前必须探测 |
 | 自绘控件 | `ui/` | `widgets`、`menu`、`title_bar`、`numeric`、`text` 等，不依赖组件库 |
 | 服务 | `app_state`、`theme`、`i18n`、`thumbnail_cache`、`thumbnail_disk`、`decode_jobs`、`document_cache`、`preload`、`crash`、`net`、`temp_file`、`shortcut_format`、`frame_bridge` | 全局状态、主题、翻译、缓存与任务队列、崩溃日志、临时文件、按键格式化 |
-| 动作与原生菜单 | 顶层 `actions`（GPUI 动作定义）、`app_menu`（macOS 菜单栏） | 新增动作先在这里注册，再接到窗口的 `on_action` |
+| 动作与原生菜单 | 顶层 `actions`（GPUI 动作定义）、`menu_model`（六组共享菜单的唯一声明）、`app_menu`（macOS 原生渲染） | 新增动作先在这里注册，再接到窗口的 `on_action` |
 
 ### 核心库 `crates/core/src/`
 
@@ -102,8 +102,9 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 
 ### 几条操作约定
 
-- 菜单条目统一改 `main_window/context_menu.rs` 的 `*_menu_entries()`，右键菜单与窗口内菜单栏
-  同时生效；macOS 原生菜单在 `src/app_menu.rs`，两处要保持一致。
+- 菜单条目统一改 `src/menu_model.rs`：六组共享菜单的顺序、文案、启用/勾选条件只声明一份，
+  `app_menu.rs`（原生 `Menu`）与 `main_window/context_menu.rs`（自绘 `MenuEntry`）只做渲染；
+  平台/表面差异在模型里按 `MenuSurface` 与 `macos` 分支。
 - 平台能力一律走 `platform/` 的 `Platform` trait，不要散落 `cfg(target_os)`。
 - 纯逻辑（`viewport`/`folder`/`resample`/`settings`/`image_document`）改动前先补单测。
 - 新增用户可见文案必须同时在 10 个词表里补齐，否则 `tests/i18n.rs` 会失败。
@@ -146,7 +147,7 @@ core **不依赖 gpui-kit**：帧通过 `frame::FrameImage` / `FrameFactory` tra
 | 坑 | 现象 | 处理 |
 | --- | --- | --- |
 | 对话框"关闭"语义不同 | macOS 隐藏复用，Windows/Linux `hide_window` 实际销毁；关掉设置后再也打不开 | 复用缓存句柄前用 `windows/dialogs.rs::dialog_window_alive()` 探测 |
-| 窗口内菜单栏只存在于 Windows/Linux | macOS 用系统菜单栏，选项在 macOS 隐藏 | 新增菜单项改 `context_menu.rs` 的 `*_menu_entries()` |
+| 窗口内菜单栏只存在于 Windows/Linux | macOS 用系统菜单栏，选项在 macOS 隐藏 | 菜单项在 `src/menu_model.rs` 按 `MenuSurface`/`macos` 分支声明 |
 | macOS TCC 授权随重建变化 | ad-hoc 签名重打包后桌面/网络卷权限重新询问，"只能看到一张图" | 读目录失败时应用会提示并给出系统设置路径 |
 | Linux 两套后端并存 | 同一份构建在 Wayland 与 X11 下行为不同：X11 没有拖出、Wayland 没有置顶 | `supports_file_drag_out()` / `set_always_on_top()` 都按 `linux.rs` 的 `Session` 判定；后端选择是纯环境判定（`WAYLAND_DISPLAY` 优先），见 `docs/development.md`「平台」 |
 | 拖出文件只在 macOS / Wayland 提供 | Windows 后端 `can_start_external_drag()` 恒为 false；给图片挂上拖拽源就只剩「徽标跟着指针走、松手什么也不发生」 | 挂拖拽源前先问 `Platform::supports_file_drag_out()`，别直接调 `on_drag` |

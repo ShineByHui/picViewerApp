@@ -38,7 +38,8 @@ src/
   main.rs            入口
   windows/           启动、窗口路由、对话框、文件操作、导出与下载
   app_state.rs       全局偏好、命令状态、窗口/对话框注册表
-  app_menu.rs        原生菜单栏、Dock 菜单、Window 菜单
+  app_menu.rs        原生菜单栏、Dock 菜单、Window 菜单（六组共享菜单渲染自 menu_model）
+  menu_model.rs      六组共享菜单（File/Edit/View/Go/Tools/Help）的单一声明与启用条件
   actions.rs         Action 定义与动态键位注册
   theme.rs           配色、尺寸、Material 图标码位（常量 re-export 自 core::consts）
   temp_file.rs       旧版临时图片文件名的识别（仅启动清理使用）
@@ -111,7 +112,7 @@ Window 菜单的窗口列表由本项目生成（翻译后 AppKit 的自动列�
 `ActionClass` Document/Navigation/Zoom/PathFile/TrashHistory/Global → Current/GallerySelection/
 Blocked）判定：处理器用 `MainWindow::action_allowed` / `path_action_target` 守卫，菜单用
 `CommandState::action_allowed` 置灰，两处同源。新增单文件动作时先归类并在处理器里调用对应
-守卫，再按同一类更新 `context_menu.rs` 与 `app_menu.rs` 的 enabled 条件；路径类动作统一走
+守卫，再按同一类在 `src/menu_model.rs` 里声明菜单条目与 enabled 条件；路径类动作统一走
 `path_action_target()`，不要在 handler 里直接读 `session.file_path()`。
 不需要每次重绘都重算快照：窗口首帧注册 `observe_window_activation`，激活/失焦时把
 `active_main` 指向当前窗口并发布一次；其余命令状态变化由各自的 action 显式发布
@@ -121,8 +122,11 @@ Blocked）判定：处理器用 `MainWindow::action_allowed` / `path_action_targ
 里存 `Rc<Vec<MenuEntry>>`），悬停、幻灯片推进只改高亮，不再逐帧格式化快捷键或枚举 Open With；
 只有命令状态（`CommandState`）或语言变化才重建。菜单渲染因此改为借用条目，动作用
 `boxed_clone()` 复制。
-新增菜单项时同步更新 Action、快捷键表（需要时）和右键菜单；条目统一改
-`main_window/context_menu.rs` 的 `*_menu_entries()`，右键菜单与窗口内菜单栏会同时生效。
+新增菜单项时改 `src/menu_model.rs`（顺序、文案、启用与勾选条件、图标与快捷键提示都在这里），
+两套渲染器各取所需：`app_menu.rs` 渲染成原生 `Menu`，`main_window/context_menu.rs` 渲染成
+`MenuEntry`（窗口内菜单栏、右键菜单的 View/Tools/Help 子菜单共用）；平台/表面差异用
+`MenuSurface` 与 `macos` 在模型内分支，不要再分别改两份列表。macOS 独有的应用菜单与 Window
+菜单（含窗口列表）仍只在 `app_menu.rs` 构建。
 
 重建原生菜单会收起用户已经打开的菜单，所以 `CommandState` 的相等性按文件扩展名而不是完整路径
 比较（Open With 子菜单只依赖扩展名）；幻灯片播放期间只在菜单结构变化时才重建，

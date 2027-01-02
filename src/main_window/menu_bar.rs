@@ -30,7 +30,7 @@ const LABEL_PADDING: f32 = 10.;
 /// hints, Open Recent icons, Open With enumeration) just to read their names
 /// was pure per-frame work, so the labels live here and the entries are built
 /// on demand by `menu_entries_at`.
-pub(super) const MENU_LABELS: [&str; 6] = ["File", "Edit", "View", "Go", "Tools", "Help"];
+pub(super) const MENU_LABELS: [&str; 6] = crate::menu_model::TOP_LEVEL_MENUS;
 
 /// Which menu the bar currently has open. `open_submenu` is the index of the
 /// nested submenu (Open Recent, Open With, ...) shown inside it.
@@ -73,21 +73,10 @@ pub(super) fn inset(menu_bar_enabled: bool) -> f32 {
 }
 
 impl MainWindow {
-    /// Entries for one top-level menu, without building the other five.
-    ///
-    /// Building all six menus would format ~40 shortcut hints and enumerate
-    /// Open With five times for nothing. Out-of-range indices yield an empty
-    /// menu.
+    /// Entries for one top-level menu of the shared model, without building
+    /// the other menus. Out-of-range indices yield an empty menu.
     pub(super) fn menu_entries_at(&self, index: usize, cx: &Context<Self>) -> Vec<MenuEntry> {
-        match index {
-            0 => self.file_menu_entries(cx),
-            1 => self.edit_menu_entries(cx),
-            2 => self.view_menu_entries(cx),
-            3 => self.go_menu_entries(cx),
-            4 => self.tools_menu_entries(cx),
-            5 => self.help_menu_entries(),
-            _ => Vec::new(),
-        }
+        self.menu_model_entries(index, cx)
     }
 
     /// Build and translate one menu's entries for a fresh dropdown.

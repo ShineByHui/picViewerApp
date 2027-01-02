@@ -8,6 +8,7 @@ mod document_cache;
 pub mod frame_bridge;
 pub mod i18n;
 pub mod main_window;
+mod menu_model;
 pub mod net;
 mod preload;
 pub mod shortcut_format;

@@ -86,8 +86,9 @@ async fn culling_marks_advances_undoes_and_gates_exit(cx: &mut TestAppContext) {
     });
 
     // The top menu bar (and right-click View submenu) share this list; the
-    // in-window menu bar uses view_menu_entries directly, so this also guards
-    // against the entry disappearing from the top View menu.
+    // in-window menu bar renders the same shared menu model from
+    // `menu_model.rs`, so this also guards against the entry disappearing from
+    // the top View menu.
     let entries = cx.update(|cx| view.update(cx, |view, cx| view.preview_context_menu_entries(cx)));
     let view_entries = entries
         .iter()
