@@ -1,9 +1,12 @@
-//! Color picker: a pointer-following pixel readout with clipboard copy.
+//! Color picker: a magnifier lens plus a pointer-following pixel readout with
+//! clipboard copy.
 //!
 //! Toggled from View → Color Picker or the fixed `e` key, independently of the
-//! loupe, so using the magnifier alone never shows a color chip. When the loupe
-//! is also on, the chip hangs below the lens to keep the magnified area clear;
-//! on its own it floats just under the pointer.
+//! loupe toggle, so using the loupe alone never shows a color chip. The picker
+//! brings the shared magnifier lens along even when the loupe toggle is off:
+//! aiming at a single pixel is only accurate with the lens, so the chip always
+//! hangs below the lens (above it when the bottom edge is close) and both
+//! toggles share that one lens.
 //!
 //! The readout samples the document's decoded frame (`pixel_probe`), not the
 //! resampled texture on screen, so the numbers are the image's own pixel
@@ -28,11 +31,8 @@ use crate::action_scope::UiMode;
 use crate::image_document::working_to_srgb;
 use crate::pixel_probe;
 
-/// Gap between the chip and the lens bottom (or the pointer when no lens is
-/// shown).
+/// Gap between the lens bottom and the chip.
 const READOUT_GAP: f32 = 6.0;
-/// Distance from the pointer to the chip on its own (no lens).
-const POINTER_GAP: f32 = 16.0;
 /// Space the chip keeps from the viewer edges.
 const READOUT_MARGIN: f32 = 4.0;
 /// Estimated chip size, used to centre it and keep it inside the viewer
@@ -246,12 +246,9 @@ impl MainWindow {
         image_point_at_pointer(pointer, view, origin, display, overlay)?;
         let readout = self.picker_readout(origin, display, pointer)?;
         self.picker.readout.set(Some(readout));
-        let (left, top) = if self.loupe.active {
-            let lens = lens_top_left(pointer, view, overlay);
-            readout_origin_near_lens(lens, view, overlay)
-        } else {
-            readout_origin_near_pointer(pointer, view, overlay)
-        };
+        // The picker always shows the shared lens, so the chip hangs from it.
+        let lens = lens_top_left(pointer, view, overlay);
+        let (left, top) = readout_origin_near_lens(lens, view, overlay);
         Some(Self::render_picker_chip(readout, window, left, top))
     }
 }
@@ -286,29 +283,6 @@ fn readout_origin_near_lens(
         below
     } else {
         (lens_top - READOUT_HEIGHT - READOUT_GAP).clamp(READOUT_MARGIN, max_top)
-    };
-    (left, top)
-}
-
-/// Top-left corner of the chip when no lens is shown: centred just below the
-/// pointer, flipped above it near the bottom edge, and kept inside the safe
-/// area.
-fn readout_origin_near_pointer(
-    pointer: (f32, f32),
-    view: (f32, f32),
-    overlay: &OverlayInsets,
-) -> (f32, f32) {
-    let (pointer_x, pointer_y) = pointer;
-    let (view_w, view_h) = view;
-    let min_left = overlay.left.max(0.0) + READOUT_MARGIN;
-    let max_left = (view_w - overlay.right - READOUT_WIDTH - READOUT_MARGIN).max(min_left);
-    let left = (pointer_x - READOUT_WIDTH / 2.0).clamp(min_left, max_left);
-    let max_top = (view_h - overlay.bottom - READOUT_HEIGHT - READOUT_MARGIN).max(READOUT_MARGIN);
-    let below = pointer_y + POINTER_GAP;
-    let top = if below <= max_top {
-        below
-    } else {
-        (pointer_y - POINTER_GAP - READOUT_HEIGHT).clamp(READOUT_MARGIN, max_top)
     };
     (left, top)
 }
@@ -360,26 +334,6 @@ mod tests {
         let (_, top) =
             readout_origin_near_lens((400.0, 560.0), (1000.0, 700.0), &overlay(0.0, 0.0, 60.0));
         assert!(top + READOUT_HEIGHT <= 700.0 - 60.0 - READOUT_MARGIN + f32::EPSILON);
-    }
-
-    #[test]
-    fn standalone_readout_floats_below_the_pointer_and_flips_near_the_bottom() {
-        let view = (1000.0, 800.0);
-        let (left, top) =
-            readout_origin_near_pointer((500.0, 300.0), view, &overlay(0.0, 0.0, 0.0));
-        assert_eq!(left, 500.0 - READOUT_WIDTH / 2.0);
-        assert_eq!(top, 300.0 + POINTER_GAP);
-
-        // Pointer close to the bottom edge: chip flips above the pointer.
-        let (_, top) = readout_origin_near_pointer((500.0, 780.0), view, &overlay(0.0, 0.0, 0.0));
-        assert_eq!(top, 780.0 - POINTER_GAP - READOUT_HEIGHT);
-
-        // Near the side edges the chip stays inside the viewer's safe area.
-        let (left, _) = readout_origin_near_pointer((10.0, 300.0), view, &overlay(260.0, 0.0, 0.0));
-        assert_eq!(left, 260.0 + READOUT_MARGIN);
-        let (left, _) =
-            readout_origin_near_pointer((990.0, 300.0), view, &overlay(0.0, 236.0, 0.0));
-        assert!(left + READOUT_WIDTH <= 1000.0 - 236.0 - READOUT_MARGIN + f32::EPSILON);
     }
 
     #[test]

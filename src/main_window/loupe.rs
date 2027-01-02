@@ -6,7 +6,8 @@
 //!
 //! The loupe is a pure magnifier; pixel colour and coordinates belong to the
 //! separate color picker (`picker.rs`), so using the loupe alone shows no
-//! readout. When both are on, the picker hangs its readout below the lens.
+//! readout. The lens itself is shared: it is on screen while either toggle is
+//! on, because the color picker brings it along for precise pixel targeting.
 
 use std::sync::Arc;
 
@@ -72,7 +73,7 @@ impl MainWindow {
         display: (f32, f32),
         overlay: &OverlayInsets,
     ) -> Option<AnyElement> {
-        if !self.loupe.active {
+        if !lens_visible(self.loupe.active, self.picker.active) {
             return None;
         }
         let pointer = self.viewer_pointer?;
@@ -143,6 +144,13 @@ impl MainWindow {
                 .into_any_element(),
         )
     }
+}
+
+/// Whether the magnifier lens is on screen: the loupe toggle or the color
+/// picker (which brings the lens along so the sampled pixel can be aimed)
+/// shows it. Both toggles share one lens; it is never drawn twice.
+pub(super) fn lens_visible(loupe: bool, picker: bool) -> bool {
+    loupe || picker
 }
 
 /// Whether `pointer` sits in the viewer's usable area (clear of the side
@@ -226,6 +234,14 @@ mod tests {
             lens_top_left((995.0, 795.0), (1000.0, 800.0), &overlay(0.0, 236.0, 60.0));
         assert_eq!(left, 1000.0 - 236.0 - LOUPE_RADIUS * 2.0);
         assert_eq!(top, 800.0 - 60.0 - LOUPE_RADIUS * 2.0);
+    }
+
+    #[test]
+    fn lens_is_shown_by_either_toggle() {
+        assert!(!lens_visible(false, false));
+        assert!(lens_visible(true, false));
+        assert!(lens_visible(false, true));
+        assert!(lens_visible(true, true));
     }
 
     #[test]
