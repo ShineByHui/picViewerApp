@@ -501,18 +501,27 @@ impl MainWindow {
             return;
         };
         let revision = self.session.folder_scan.revision;
-        let entries: Vec<PathBuf> = self
-            .session
-            .folder
-            .as_ref()
-            .map(|folder| folder.entries().to_vec())
-            .unwrap_or_default();
-        let identity_changed = self.culling.cache_dir.as_deref() != Some(dir.as_path())
-            || self.culling.cache_revision != revision
-            || self.culling.entries.len() != entries.len()
-            || self.culling.entries.first() != entries.first();
+        // Compare the folder shape through slices only; cloning the whole path
+        // list every frame was measurable on large folders. The snapshot is
+        // rebuilt only when the directory, scan revision or shape changed.
+        let dir_changed = self.culling.cache_dir.as_deref() != Some(dir.as_path());
+        let entries_changed = {
+            let folder = self.session.folder.as_ref();
+            let len = folder.map_or(0, |folder| folder.len());
+            let first = folder.and_then(|folder| folder.entries().first().map(PathBuf::as_path));
+            self.culling.entries.len() != len
+                || self.culling.entries.first().map(PathBuf::as_path) != first
+        };
+        let identity_changed =
+            dir_changed || self.culling.cache_revision != revision || entries_changed;
         if identity_changed {
-            if self.culling.cache_dir.as_deref() != Some(dir.as_path()) {
+            let entries: Vec<PathBuf> = self
+                .session
+                .folder
+                .as_ref()
+                .map(|folder| folder.entries().to_vec())
+                .unwrap_or_default();
+            if dir_changed {
                 self.reset_culling_list_cache(cx);
             }
             self.culling.cache_dir = Some(dir);
@@ -1054,11 +1063,13 @@ impl MainWindow {
         if let Some(batch) = self.culling.batch.as_ref() {
             return Some(self.render_culling_progress(batch, cx));
         }
-        let entries = self.culling_entries();
+        // Use the snapshot kept in sync with the folder by `sync_culling`
+        // instead of re-cloning the folder listing every render.
+        let entries = self.culling.entries.as_slice();
         if entries.is_empty() {
             return None;
         }
-        let counts = self.culling.session.counts_for(&entries);
+        let counts = self.culling.session.counts_for(entries);
         if self.culling.summary_open {
             return Some(self.render_culling_summary(counts, viewport_size, cx));
         }
