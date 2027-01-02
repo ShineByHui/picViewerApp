@@ -47,7 +47,9 @@
   目录扫描在后台执行；扫描复用目录枚举结果，按排序模式只读取实际需要的字段。Windows 平台
   直接使用 `FindFirstFileW`/`FindNextFileW` 返回的 `WIN32_FIND_DATA` 携带大小、创建/修改
   时间、隐藏属性与是否为目录，修改/创建/大小排序与隐藏过滤不再逐文件 `stat`（重解析点仍按
-  目标 `stat`）；其他平台沿用 `read_dir` + 按需 `stat`。
+  目标 `stat`）；搜索模式带 `\\?\` / `\\?\UNC\` 前缀以支持超过 MAX_PATH 的目录，`FindFirstFileW`
+  失败时回退到 `std::fs::read_dir`（回退条目不带元数据，由扫描按需 `stat`）；其他平台沿用
+  `read_dir` + 按需 `stat`。
   网络卷的拍摄时间与内容探测结果按目录缓存在本机（`scan-v1` 目录，键为 文件名+大小+mtime，
   缺省 TTL 14 天、上限 256 个目录/8MB，原子写入与后台清理，独立于缩略图缓存）；命中时跳过
   逐文件读头，文件变化自动失效。网络卷上的慢排序（Modified/Created/Size、Date Taken、

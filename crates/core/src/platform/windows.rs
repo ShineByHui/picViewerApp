@@ -231,6 +231,44 @@ fn is_local_volume_path(path: &Path) -> bool {
     }
 }
 
+/// `FindFirstFileW` search pattern for `dir`: a verbatim (`\\?\` / `\\?\UNC\`)
+/// path ending in `\*`, NUL-terminated. The verbatim prefix lets directories
+/// beyond MAX_PATH scan just like `std::fs::read_dir`; existing verbatim
+/// paths are kept as-is and forward slashes are folded to backslashes because
+/// Win32 does not normalize them under `\\?\`.
+fn find_first_pattern(dir: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const SLASH: u16 = b'\\' as u16;
+    const QUESTION: u16 = b'?' as u16;
+    // `absolute` resolves drive-relative and `.`/`..` forms without touching
+    // the filesystem; verbatim paths are already absolute.
+    let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let wide: Vec<u16> = absolute
+        .as_os_str()
+        .encode_wide()
+        .map(|unit| if unit == u16::from(b'/') { SLASH } else { unit })
+        .collect();
+    let mut pattern: Vec<u16> = Vec::with_capacity(wide.len() + 12);
+    if wide.len() >= 4 && wide[..4] == [SLASH, SLASH, QUESTION, SLASH] {
+        pattern.extend_from_slice(&wide);
+    } else if wide.len() >= 2 && wide[0] == SLASH && wide[1] == SLASH {
+        // \\server\share -> \\?\UNC\server\share
+        pattern.extend(r"\\?\UNC".encode_utf16());
+        pattern.extend_from_slice(&wide[1..]);
+    } else {
+        pattern.extend(r"\\?\".encode_utf16());
+        pattern.extend_from_slice(&wide);
+    }
+    while pattern.last() == Some(&SLASH) {
+        pattern.pop();
+    }
+    pattern.push(SLASH);
+    pattern.push(u16::from(b'*'));
+    pattern.push(0);
+    pattern
+}
+
 impl FileManager for WindowsPlatform {
     fn open_directory(&self, path: &Path) -> Result<(), FileOpError> {
         use std::os::windows::process::CommandExt;
@@ -443,14 +481,9 @@ impl FileManager for WindowsPlatform {
     }
     fn read_directory(&self, dir: &Path) -> DirectoryListing {
         use std::ffi::OsString;
-        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use std::os::windows::ffi::OsStringExt;
 
-        let pattern = dir.join("*");
-        let wide: Vec<u16> = pattern
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+        let wide = find_first_pattern(dir);
         let mut data = std::mem::MaybeUninit::<Win32FindDataW>::zeroed();
         // SAFETY: `wide` is NUL-terminated and `data` points to a full
         // `WIN32_FIND_DATAW` the API may write.
@@ -462,10 +495,14 @@ impl FileManager for WindowsPlatform {
             if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND) && dir.is_dir() {
                 return DirectoryListing::default();
             }
-            return DirectoryListing {
-                entries: Vec::new(),
-                read_error: Some(error),
-            };
+            // Let the portable enumerator handle whatever this API rejects
+            // (verbatim edge cases, unusual volumes); its entries carry no
+            // metadata and the scanner stats them lazily.
+            crate::log_debug!(
+                "FindFirstFileW failed for {}: {error}; falling back to read_dir",
+                dir.display()
+            );
+            return super::default_read_directory(dir);
         }
         let mut entries = Vec::new();
         let mut read_error = None;
@@ -1003,5 +1040,60 @@ mod tests {
             usable_dialog_directory(Some(unreachable), local.clone()),
             local
         );
+    }
+
+    #[test]
+    fn find_first_pattern_uses_verbatim_and_unc_prefixes() {
+        let pattern = |dir: &str| {
+            let wide = find_first_pattern(Path::new(dir));
+            assert_eq!(*wide.last().unwrap(), 0, "pattern must be NUL-terminated");
+            String::from_utf16_lossy(&wide[..wide.len() - 1])
+        };
+        assert_eq!(pattern(r"C:\photos"), r"\\?\C:\photos\*");
+        assert_eq!(pattern(r"C:\photos\"), r"\\?\C:\photos\*");
+        assert_eq!(pattern(r"C:\"), r"\\?\C:\*");
+        assert_eq!(
+            pattern(r"\\server\share\dir"),
+            r"\\?\UNC\server\share\dir\*"
+        );
+        assert_eq!(
+            pattern(r"\\?\C:\already\verbatim"),
+            r"\\?\C:\already\verbatim\*"
+        );
+        assert_eq!(pattern(r"C:/forward/slash"), r"\\?\C:\forward\slash\*");
+    }
+
+    #[test]
+    fn read_directory_enumerates_paths_beyond_max_path() {
+        let base = std::env::temp_dir().join(format!("picviewer-longdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut dir = base.clone();
+        for index in 0..8 {
+            dir.push(format!("segment-{index}-{}", "x".repeat(30)));
+        }
+        assert!(
+            dir.as_os_str().len() > 260,
+            "test directory must exceed MAX_PATH: {}",
+            dir.display()
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("image.png");
+        std::fs::write(&file, b"x").unwrap();
+
+        let listing = super::PLATFORM.read_directory(&dir);
+        assert!(
+            listing.read_error.is_none(),
+            "read error: {:?}",
+            listing.read_error
+        );
+        assert_eq!(listing.entries.len(), 1);
+        assert_eq!(listing.entries[0].path, file);
+        assert!(listing.entries[0].is_file);
+        assert!(
+            listing.entries[0].meta.is_some(),
+            "FindNextFile metadata should be attached"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
