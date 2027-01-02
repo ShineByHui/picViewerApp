@@ -10,11 +10,10 @@ use crate::i18n;
 use crate::theme::{MATERIAL_ICONS, Palette, icons};
 use crate::ui::menu::{self, DropdownClose, DropdownSelect};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, ElementId, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgb,
 };
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -29,168 +28,14 @@ pub(super) const CONTROL_HEIGHT: f32 = 26.;
 pub(super) const SELECT_WIDTH_SHORT: f32 = 180.;
 pub(super) const SELECT_WIDTH_LONG: f32 = 240.;
 
-/// Palette colors are opaque `0xRRGGBB`; `rgba` expects a trailing alpha byte.
-pub(super) fn opaque(color: u32) -> u32 {
-    (color << 8) | 0xFF
-}
-
-/// Focus ring color: the accent while focused, fully transparent otherwise,
-/// so every focusable control reserves the same 2px ring without shifting
-/// layout when focus moves.
-pub(super) fn ring_color(focused: bool, palette: Palette) -> u32 {
-    if focused {
-        opaque(palette.control_border_focus)
-    } else {
-        0
-    }
-}
-
-thread_local! {
-    /// Whether focus was last moved by the keyboard. GPUI's
-    /// `last_input_was_keyboard()` flips to `Mouse` on a mere pointer *move*,
-    /// which made the ring vanish under a resting cursor even though focus had
-    /// not changed — Tab then appeared to jump somewhere invisible. Only a
-    /// real pointer press hands navigation back to the mouse.
-    static KEYBOARD_NAV: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Focus just moved by keyboard (Tab / Shift+Tab): keep the ring visible
-/// until a pointer press takes over.
-pub(super) fn mark_keyboard_nav() {
-    KEYBOARD_NAV.with(|state| state.set(true));
-}
-
-/// A pointer press took over: the ring would read as a stuck outline, so
-/// hide it until the keyboard moves focus again.
-pub(super) fn mark_pointer_nav() {
-    KEYBOARD_NAV.with(|state| state.set(false));
-}
-
-/// Forget the modality, e.g. when the dialog is reopened.
-pub(super) fn reset_nav_modality() {
-    KEYBOARD_NAV.with(|state| state.set(false));
-}
-
-/// Whether a control should draw its focus ring: it holds focus and the
-/// keyboard is what moved focus there. Mouse clicks focus controls too, but
-/// painting the ring there reads as a stuck outline (and doubled with an
-/// open combo's accent border), so only Tab/keyboard navigation shows it.
-pub(super) fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
-    focus.is_focused(window) && KEYBOARD_NAV.with(Cell::get)
-}
-
-/// Per-element focus handle backed by GPUI's keyed element state, so a
-/// control keeps the same handle across frames without the dialog storing
-/// every row's handle itself.
-pub(super) fn keyed_focus<T: 'static>(
-    window: &mut Window,
-    cx: &mut Context<T>,
-    key: ElementId,
-) -> FocusHandle {
-    window
-        .use_keyed_state(key, cx, |_, cx| cx.focus_handle())
-        .read(cx)
-        .clone()
-}
-
-/// One tab stop of the scrollable page, with the vertical extent GPUI laid it
-/// out at this frame.
-struct TabSpan {
-    focus: FocusHandle,
-    span: Rc<RefCell<Option<(Pixels, Pixels)>>>,
-}
-
-thread_local! {
-    /// Tab stops drawn inside the scrollable page this frame.
-    static TAB_SPANS: RefCell<Vec<TabSpan>> = const { RefCell::new(Vec::new()) };
-    /// Whether controls built from now on belong to the scrollable page. The
-    /// tab pills, the bottom bar and overlays sit outside it, so Tab must
-    /// never try to scroll them into view.
-    static TRACK_SPANS: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Start collecting the tab stops of a frame's scrollable page.
-pub(super) fn begin_tab_spans() {
-    TAB_SPANS.with(|spans| spans.borrow_mut().clear());
-    TRACK_SPANS.with(|tracking| tracking.set(true));
-}
-
-/// Stop collecting: everything built from here on is outside the page.
-pub(super) fn end_tab_spans() {
-    TRACK_SPANS.with(|tracking| tracking.set(false));
-}
-
-/// Record a tab stop's vertical extent, in window coordinates, on every frame.
-///
-/// Call before `.id()`: `on_children_prepainted` lives on `Div`, not on the
-/// stateful element `.id()` returns. The extent is the union of the children,
-/// which is the control minus its focus ring padding — close enough to decide
-/// whether Tab has to scroll.
-pub(super) fn track_tab_span(focus: &FocusHandle, element: Div) -> Div {
-    if !TRACK_SPANS.with(Cell::get) {
-        return element;
-    }
-    let span = Rc::new(RefCell::new(None));
-    TAB_SPANS.with(|spans| {
-        spans.borrow_mut().push(TabSpan {
-            focus: focus.clone(),
-            span: span.clone(),
-        })
-    });
-    element.on_children_prepainted(move |bounds, _window, _cx| {
-        // `Window::layout_bounds` already adds the accumulated element offset,
-        // so these are window coordinates. Adding `element_offset()` again
-        // would count the page's scroll offset twice and make every control
-        // look `|offset|` higher than it is, so a stop below the fold reads as
-        // already visible and never scrolls into view.
-        let mut extent: Option<(Pixels, Pixels)> = None;
-        for bounds in bounds {
-            let top = bounds.top();
-            let bottom = bounds.bottom();
-            extent = Some(match extent {
-                Some((t, b)) => (t.min(top), b.max(bottom)),
-                None => (top, bottom),
-            });
-        }
-        *span.borrow_mut() = extent;
-    })
-}
-
-/// Space kept between a revealed control and the top of the page viewport, so
-/// the focus ring and the card edge are not flush against it.
-const REVEAL_MARGIN_TOP: f32 = 8.;
-/// The page draws a fade over its last rows, so keep a bigger gap at the
-/// bottom than at the top.
-const REVEAL_MARGIN_BOTTOM: f32 = 24.;
-
-/// Scroll `handle` by the smallest amount that brings the focused tab stop
-/// fully into view. Returns whether the page had to move.
-pub(super) fn reveal_focused(handle: &ScrollHandle, focused: &FocusHandle) -> bool {
-    let extent = TAB_SPANS.with(|spans| {
-        let spans = spans.borrow();
-        let span = spans.iter().find(|span| span.focus == *focused)?;
-        *span.span.borrow()
-    });
-    let Some((top, bottom)) = extent else {
-        return false;
-    };
-    let viewport = handle.bounds();
-    // Reveal the top first: a control taller than the viewport can only ever
-    // show its start.
-    let delta = if top < viewport.top() + px(REVEAL_MARGIN_TOP) {
-        top - viewport.top() - px(REVEAL_MARGIN_TOP)
-    } else if bottom > viewport.bottom() - px(REVEAL_MARGIN_BOTTOM) {
-        bottom - viewport.bottom() + px(REVEAL_MARGIN_BOTTOM)
-    } else {
-        return false;
-    };
-    // The offset maps content coordinates to window coordinates, so moving
-    // the content up by `delta` subtracts it. GPUI clamps to the scroll range
-    // when the next frame is laid out.
-    let offset = handle.offset();
-    handle.set_offset(point(offset.x, offset.y - delta));
-    true
-}
+// Focus modality, keyed focus handles and Tab-stop scroll bookkeeping live in
+// `ui::focus`; button focus-ring handling lives in `ui::controls`. Re-export
+// them here so the settings pages keep calling `controls::*`.
+pub(super) use crate::ui::controls::{ButtonKind, ButtonStyle};
+pub(super) use crate::ui::focus::{
+    begin_tab_spans, end_tab_spans, focus_visible, keyed_focus, mark_keyboard_nav,
+    mark_pointer_nav, opaque, reset_nav_modality, reveal_focused, ring_color, track_tab_span,
+};
 
 /// One titled group of rows inside a rounded card.
 pub(super) fn section(
@@ -581,18 +426,10 @@ pub(super) fn segmented<T: 'static>(
     group.into_any_element()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ButtonKind {
-    Primary,
-    Secondary,
-    /// Borderless button for low-emphasis actions on the bottom bar.
-    Ghost,
-}
-
 /// A rounded dialog button matching the Settings surface.
 ///
-/// Focusable like every other control: an accent ring surrounds the pill, and
-/// Enter/Space press it through GPUI's keyboard click synthesis.
+/// Delegates to the shared button implementation with the card style, so the
+/// focus-ring, disabled and click wiring is shared with the compact controls.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn button<T: 'static>(
     cx: &mut Context<T>,
@@ -604,87 +441,16 @@ pub(super) fn button<T: 'static>(
     palette: Palette,
     on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
-    let id: ElementId = id.into();
-    let label: SharedString = label.into();
-    let focus = keyed_focus(window, cx, id.clone());
-    let focused = focus_visible(&focus, window);
-    let tab_focus = focus.clone().tab_stop(enabled);
-    let text_color = if !enabled {
-        palette.disabled_text
-    } else if kind == ButtonKind::Primary {
-        palette.on_accent
-    } else {
-        palette.text
-    };
-    let (background, border, hover) = match kind {
-        ButtonKind::Primary => (
-            opaque(palette.accent),
-            opaque(palette.accent),
-            opaque(palette.accent),
-        ),
-        ButtonKind::Secondary => (
-            opaque(palette.control_bg),
-            opaque(palette.card_border),
-            opaque(palette.button_hover),
-        ),
-        ButtonKind::Ghost => (0, 0, opaque(palette.hover)),
-    };
-    let mut pill = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(28.))
-        .px(px(14.))
-        .rounded(px(7.))
-        .border_1()
-        .border_color(gpui_kit::rgba(border))
-        .bg(gpui_kit::rgba(background))
-        .text_size(px(13.))
-        .font_weight(if kind == ButtonKind::Primary {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(rgb(text_color))
-        .child(i18n::t(&label));
-    if enabled {
-        pill = if kind == ButtonKind::Primary {
-            pill.hover(move |style| style.opacity(0.9))
-        } else {
-            pill.hover(move |style| style.bg(gpui_kit::rgba(hover)))
-        };
-    }
-    let focus_for_mouse = focus.clone();
-    let mut element = track_tab_span(&focus, div())
-        .id(id)
-        .role(gpui_kit::Role::Button)
-        .aria_label(label)
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(1.))
-        .rounded(px(10.))
-        .border_2()
-        .border_color(gpui_kit::rgba(ring_color(focused, palette)))
-        .child(pill);
-    if enabled {
-        element = element
-            .track_focus(&tab_focus)
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
-                    mark_pointer_nav();
-                    window.focus(&focus_for_mouse, cx);
-                }),
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                on_click(this, window, cx);
-            }));
-    } else {
-        element = element.opacity(0.45);
-    }
-    element.into_any_element()
+    crate::ui::controls::button(
+        cx,
+        Some(window),
+        id,
+        label,
+        ButtonStyle::Card(kind),
+        enabled,
+        palette,
+        on_click,
+    )
 }
 
 impl super::OptionsDialog {

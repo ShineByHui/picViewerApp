@@ -65,7 +65,9 @@ src/
                      crop/mod 会话与预览、crop/geometry 选区几何、crop/save 覆盖保存、
                      crop/render 覆盖层与工具栏、crop/tests 单元测试）/
                      Rename / Open URL / Open With / Export …
-  ui/                窗口 facade、自绘菜单、表单控件、共享数值编辑（numeric）、
+  ui/                窗口 facade、自绘菜单、表单控件（widgets 紧凑控件 / dialogs/options/controls
+                     设置卡片控件，共用 controls 的按钮与 focus 的键盘焦点/Tab 原语）、
+                     对话框公共状态（dialog_shell）、共享数值编辑（numeric）、
                      共享格式化（format）、自绘标题栏（title_bar：Wayland 全部窗口 + macOS 主窗口，
                      主窗口栏尾带幻灯片/置顶按钮）
   snapshot.rs        无头渲染辅助（仅 snapshot feature）

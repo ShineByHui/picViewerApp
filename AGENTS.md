@@ -85,7 +85,7 @@ cargo build --release --offline
 | 编排核心 | `main_window/mod.rs` + `session`、`document_service`、`document_controller`、`proxy`、`resample_controller`、`playback` | 每窗口的文档会话、加载/重采样/动画状态机 |
 | 交互 | `main_window/` 下的 `actions`、`context_menu`、`menu_bar`、`tool_bar`、`navigation`、`sidebar`、`inspector`、`empty_state`、`view`、`viewport_controller`、`transform`、`find`、`drag_out`、`view_sync` | 键盘动作、菜单、快捷栏、缩略图、属性面板、查找浮层、拖出、跨窗口同步 |
 | 独立窗口 | `dialogs/`（`crop/`、`options/`）、`ui/window` | 裁剪、设置、导出、重命名等；`dialogs/` 里的窗口在非 macOS 上会被销毁，复用前必须探测 |
-| 自绘控件 | `ui/` | `widgets`、`menu`、`title_bar`、`numeric`、`text` 等，不依赖组件库 |
+| 自绘控件 | `ui/` | `widgets`（紧凑控件）、`controls`（共享按钮核心）、`focus`（键盘焦点/Tab 原语）、`dialog_shell`、`menu`、`title_bar`、`numeric`、`text` 等，不依赖组件库 |
 | 服务 | `app_state`、`theme`、`i18n`、`thumbnail_cache`、`thumbnail_disk`、`decode_jobs`、`document_cache`、`preload`、`crash`、`net`、`temp_file`、`shortcut_format`、`frame_bridge` | 全局状态、主题、翻译、缓存与任务队列、崩溃日志、临时文件、按键格式化 |
 | 动作与原生菜单 | 顶层 `actions`（GPUI 动作定义）、`menu_model`（六组共享菜单的唯一声明）、`app_menu`（macOS 原生渲染） | 新增动作先在这里注册，再接到窗口的 `on_action` |
 

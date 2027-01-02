@@ -1,6 +1,8 @@
 pub mod app_icon;
+pub mod controls;
 pub mod dialog_shell;
 pub mod error_text;
+pub mod focus;
 pub mod format;
 pub mod menu;
 pub mod numeric;

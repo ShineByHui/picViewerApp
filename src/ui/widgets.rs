@@ -51,12 +51,7 @@ pub fn separator(palette: Palette) -> AnyElement {
 }
 
 pub fn icon(glyph: &'static str, size: f32, color: u32) -> AnyElement {
-    div()
-        .font_family(MATERIAL_ICONS)
-        .text_size(px(size))
-        .text_color(rgb(color))
-        .child(glyph)
-        .into_any_element()
+    crate::ui::controls::icon(glyph, size, color)
 }
 
 pub fn button<T: 'static>(
@@ -68,57 +63,16 @@ pub fn button<T: 'static>(
     palette: Palette,
     on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> AnyElement {
-    let label: SharedString = label.into();
-    let text_color = if !enabled {
-        palette.disabled_text
-    } else if primary {
-        palette.on_accent
-    } else {
-        palette.text
-    };
-    let background = if primary {
-        palette.accent
-    } else {
-        palette.button_bg
-    };
-    let hover_background = if primary {
-        palette.accent
-    } else {
-        palette.button_hover
-    };
-
-    let mut element = div()
-        .id(id)
-        .role(gpui_kit::Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(22.))
-        .px(px(13.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(rgb(if primary {
-            palette.accent
-        } else {
-            palette.button_border
-        }))
-        .bg(rgb(background))
-        .text_size(px(13.))
-        .text_color(rgb(text_color))
-        .child(i18n::t(&label));
-
-    if enabled {
-        element = element
-            .cursor_pointer()
-            .hover(move |style| style.bg(rgb(hover_background)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                on_click(this, window, cx);
-            }));
-    } else {
-        element = element.opacity(DISABLED_OPACITY);
-    }
-    element.into_any_element()
+    crate::ui::controls::button(
+        cx,
+        None,
+        id,
+        label,
+        crate::ui::controls::ButtonStyle::Compact { primary },
+        enabled,
+        palette,
+        on_click,
+    )
 }
 
 pub fn checkbox<T: 'static>(
