@@ -500,5 +500,6 @@
   "Copied {} images to {}": "{} 枚の画像を {} にコピーしました",
   "Copied {} images to {}, {} failed": "{} 枚の画像を {} にコピーしました（{} 件失敗）",
   "Copy cancelled: copied {} of {} images to {}": "コピーをキャンセルしました：{} / {} 枚を {} にコピー済み",
-  "Cancelling...": "キャンセル中…"
+  "Cancelling...": "キャンセル中…",
+  "Restored {} to {}": "{} を {} に復元しました"
 }

@@ -297,15 +297,10 @@ impl MainWindow {
         source: MemorySource,
         cx: &mut Context<Self>,
     ) {
-        // A memory image cannot carry the review preview state: drop the
-        // preview rotation and the baseline of the file it replaces so leaving
-        // review later neither restores that file's orientation nor inherits
-        // it here.
-        if self.culling.active {
-            self.session.rotation = 0;
-            self.session.orientation = ImageOrientation::default();
-            self.culling.reset_preview_baseline();
-        }
+        // A memory image replaces the reviewed file outright: leave review
+        // without restoring anything, and drop the preview rotation/baseline
+        // so the pasted/downloaded image (and later files) start upright.
+        self.abandon_culling(cx);
         self.session.pending_path = None;
         self.session.load_on_network = false;
         self.session.prescale_task = None;

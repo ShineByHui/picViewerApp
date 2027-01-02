@@ -617,3 +617,66 @@ async fn culling_cancelled_copy_reports_cancellation(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn culling_ends_when_a_memory_image_replaces_the_viewer(cx: &mut TestAppContext) {
+    let dir = temp_dir("cull-memory-image");
+    let a = dir.join("a.png");
+    write_png(&a, [255, 0, 0, 255]);
+
+    let _serial = init_app(cx, &dir);
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(1))
+    });
+
+    // Rotate the preview inside review, then paste a memory image: the review
+    // overlay must go away and the preview rotation must not leak.
+    cx.simulate_keystrokes(handle.into(), "s");
+    draw(cx, handle);
+    assert!(cx.update(|cx| view.read(cx).culling_active_for_test()));
+    cx.simulate_keystrokes(handle.into(), "up");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).rotation_for_test() == 90 && view.read(cx).image_size_for_test() == (6, 8)
+        })
+    });
+
+    let bytes = {
+        let image = ImageBuffer::from_pixel(4, 3, Rgba([10u8, 20, 30, 255]));
+        let mut output = std::io::Cursor::new(Vec::new());
+        image
+            .write_to(&mut output, image::ImageFormat::Png)
+            .unwrap();
+        output.into_inner()
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_memory(
+                "clipboard.png".to_string(),
+                bytes,
+                picviewer::image_document::MemorySource::Clipboard,
+                cx,
+            );
+        });
+    });
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).image_ready() && view.read(cx).image_path_ref().is_none())
+    });
+    assert!(
+        !cx.update(|cx| view.read(cx).culling_active_for_test()),
+        "review must end when a memory image replaces the viewer"
+    );
+    assert_eq!(cx.update(|cx| view.read(cx).rotation_for_test()), 0);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).orientation_for_test()),
+        (0, false)
+    );
+    assert!(a.exists(), "the reviewed file stays untouched");
+
+    let _ = std::fs::remove_dir_all(dir);
+}

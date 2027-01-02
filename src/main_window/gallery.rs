@@ -67,7 +67,7 @@ pub(super) struct GalleryController {
     generation: u64,
     mode: Option<ColorSpaceMode>,
     columns: usize,
-    scroll: gpui_kit::UniformListScrollHandle,
+    pub(super) scroll: gpui_kit::UniformListScrollHandle,
     /// Last visible entry range fed to the cache, as `(top, bottom)`.
     last_range: Option<(usize, usize)>,
     /// Entry index the list was last scrolled to.
@@ -80,6 +80,9 @@ pub(super) struct GalleryController {
     slow_volume: bool,
     /// False until the next sync after entering the gallery.
     synced: bool,
+    /// Tile to highlight and scroll to once it appears in the listing (after
+    /// undo restores a background-deleted file in the open grid).
+    pub(super) pending_reveal: Option<PathBuf>,
     pub(super) batch: ThumbBatch,
 }
 
@@ -100,6 +103,7 @@ impl GalleryController {
         self.last_current = None;
         self.last_scrolled = None;
         self.last_range = None;
+        self.pending_reveal = None;
     }
 
     /// Leave the grid. Cached tiles and the entry snapshot stay warm so
@@ -111,6 +115,7 @@ impl GalleryController {
         self.last_current = None;
         self.last_scrolled = None;
         self.last_range = None;
+        self.pending_reveal = None;
     }
 
     fn invalidate_keys(&mut self) {
@@ -450,7 +455,18 @@ impl MainWindow {
             }
             _ => {}
         }
-
+        // An undo restored a file into this listing: put the highlight back
+        // on it (without moving the viewer's current image) and let the
+        // scroll block below bring its tile into view.
+        if let Some(pending) = self.gallery.pending_reveal.clone()
+            && let Some(index) = self.gallery.index_of.get(&pending).copied()
+        {
+            self.gallery.pending_reveal = None;
+            if self.gallery.selected != Some(index) {
+                self.gallery.selected = Some(index);
+                self.publish_menu_state(cx);
+            }
+        }
         let width = self
             .chrome
             .last_viewport_size

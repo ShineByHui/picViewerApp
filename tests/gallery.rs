@@ -290,3 +290,175 @@ async fn gallery_deleting_the_tail_tile_highlights_its_neighbor(cx: &mut TestApp
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn gallery_undo_reveals_a_restored_tile_without_moving_the_viewer(cx: &mut TestAppContext) {
+    let dir = temp_dir("gallery-reveal");
+    let files: Vec<PathBuf> = (0..48)
+        .map(|index| {
+            let path = dir.join(format!("img{index:02}.png"));
+            write_png(&path, [index as u8, 100, 200, 255]);
+            path
+        })
+        .collect();
+
+    let _serial = init_app(cx, &dir);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().prefs.options.ask_delete = false;
+    });
+    let (handle, view) = open_window(cx, files[0].clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(48))
+    });
+
+    // Enter the grid, highlight the second tile and delete it in the
+    // background (the viewer keeps img00).
+    cx.simulate_keystrokes(handle.into(), "g");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "right");
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).gallery_selected_for_test() == Some(files[1].clone()))
+    });
+    cx.simulate_keystrokes(handle.into(), "delete");
+    draw(cx, handle);
+    wait_until(cx, |_cx| !files[1].exists());
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(47))
+    });
+
+    // Scroll to the end of the grid so the restored tile's row is out of view.
+    cx.simulate_keystrokes(handle.into(), "end");
+    for _ in 0..20 {
+        draw(cx, handle);
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).gallery_scroll_for_test().0) < -20.0 {
+            break;
+        }
+    }
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).gallery_selected_for_test() == Some(files[47].clone()))
+    });
+    let (bottom_offset, _) = cx.update(|cx| view.read(cx).gallery_scroll_for_test());
+    assert!(
+        bottom_offset < -20.0,
+        "End should scroll the grid to the last row (offset={bottom_offset})"
+    );
+
+    // Undo brings the tile back and highlights + scrolls to it; the viewer
+    // stays on its current image.
+    cx.dispatch_action(handle.into(), RestoreFromTrash);
+    for _ in 0..200 {
+        draw(cx, handle);
+        cx.run_until_parked();
+        let selected = cx.update(|cx| view.read(cx).gallery_selected_for_test());
+        let (offset, _) = cx.update(|cx| view.read(cx).gallery_scroll_for_test());
+        if files[1].exists() && selected == Some(files[1].clone()) && offset > bottom_offset + 20.0
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(files[1].exists(), "undo restores the trashed tile");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).gallery_selected_for_test()),
+        Some(files[1].clone()),
+        "undo highlights the restored tile"
+    );
+    let (restored_offset, _) = cx.update(|cx| view.read(cx).gallery_scroll_for_test());
+    assert!(
+        restored_offset > bottom_offset + 20.0,
+        "restored tile must be scrolled into view (bottom={bottom_offset}, restored={restored_offset})"
+    );
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .image_path_ref()
+            .map(std::path::Path::to_path_buf)),
+        Some(files[0].clone()),
+        "undo must not switch the viewer's current image"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn gallery_undo_in_another_folder_reports_the_restored_file(cx: &mut TestAppContext) {
+    let dir_a = temp_dir("gallery-cross-a");
+    let dir_b = temp_dir("gallery-cross-b");
+    let a = dir_a.join("a.png");
+    let b = dir_a.join("b.png");
+    let c = dir_b.join("c.png");
+    let d = dir_b.join("d.png");
+    write_png(&a, [255, 0, 0, 255]);
+    write_png(&b, [0, 255, 0, 255]);
+    write_png(&c, [0, 0, 255, 255]);
+    write_png(&d, [80, 80, 80, 255]);
+
+    let _serial = init_app(cx, &dir_a);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().prefs.options.ask_delete = false;
+    });
+    let (handle, view) = open_window(cx, a.clone()).await;
+    draw(cx, handle);
+    wait_until(cx, |cx| cx.update(|cx| view.read(cx).image_ready()));
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(2))
+    });
+
+    // Delete b from the grid (background delete; b goes to the trash).
+    cx.simulate_keystrokes(handle.into(), "g");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "right");
+    draw(cx, handle);
+    cx.simulate_keystrokes(handle.into(), "delete");
+    draw(cx, handle);
+    wait_until(cx, |_cx| !b.exists());
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).folder_len_for_test() == Some(1))
+    });
+
+    // Navigate to another folder, then undo: b is restored on disk, but the
+    // viewer stays in folder B and a toast says where b came back.
+    cx.update(|cx| {
+        view.update(cx, |view, cx| view.open_path_from_dialog(c.clone(), cx));
+    });
+    draw(cx, handle);
+    wait_until(cx, |cx| {
+        cx.update(|cx| {
+            view.read(cx).image_path_ref() == Some(c.as_path())
+                && view.read(cx).image_ready()
+                && view.read(cx).folder_len_for_test() == Some(2)
+        })
+    });
+    cx.dispatch_action(handle.into(), RestoreFromTrash);
+    draw(cx, handle);
+    wait_until(cx, |_cx| b.exists());
+    wait_until(cx, |cx| {
+        cx.update(|cx| view.read(cx).toast_text_for_test().is_some())
+    });
+    let toast = cx.update(|cx| view.read(cx).toast_text_for_test().unwrap());
+    let folder_a = dir_a.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        toast.contains("b.png") && toast.contains(&folder_a),
+        "restore toast names the file and its folder: {toast}"
+    );
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .image_path_ref()
+            .map(std::path::Path::to_path_buf)),
+        Some(c.clone()),
+        "viewer stays in the folder it is showing"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).folder_len_for_test()),
+        Some(2),
+        "folder listing stays on the current folder"
+    );
+
+    let _ = std::fs::remove_dir_all(dir_a);
+    let _ = std::fs::remove_dir_all(dir_b);
+}

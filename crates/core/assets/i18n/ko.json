@@ -500,5 +500,6 @@
   "Copied {} images to {}": "이미지 {}장을 {}에 복사했습니다",
   "Copied {} images to {}, {} failed": "이미지 {}장을 {}에 복사했습니다({}장 실패)",
   "Copy cancelled: copied {} of {} images to {}": "복사 취소됨: {} / {}장을 {}에 복사했습니다",
-  "Cancelling...": "취소하는 중…"
+  "Cancelling...": "취소하는 중…",
+  "Restored {} to {}": "{}을(를) {}에 복원했습니다"
 }

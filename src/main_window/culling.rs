@@ -429,19 +429,40 @@ impl MainWindow {
     }
 
     fn deactivate_culling(&mut self, cx: &mut Context<Self>) {
-        let was_active = self.culling.active;
-        self.culling.active = false;
-        self.culling.summary_open = false;
-        self.culling.session.clear_all();
-        self.culling.dir = None;
-        self.reset_culling_list_cache(cx);
-        if was_active {
+        if self.clear_culling_state(cx) {
             // Preview rotations (↑/↓) never outlive the review session: put
             // the current image back the way it entered review.
             self.restore_culling_preview(cx);
             self.publish_menu_state(cx);
         }
         cx.notify();
+    }
+
+    /// Leave review because another source (a clipboard/download memory
+    /// image) replaces the viewer outright: drop the review UI and any
+    /// preview rotation/baseline without reloading the reviewed file.
+    pub(super) fn abandon_culling(&mut self, cx: &mut Context<Self>) {
+        if !self.culling.active {
+            return;
+        }
+        self.clear_culling_state(cx);
+        self.culling.reset_preview_baseline();
+        self.session.rotation = 0;
+        self.session.orientation = ImageOrientation::default();
+        self.publish_menu_state(cx);
+        cx.notify();
+    }
+
+    /// Clear the review UI/session state without touching the viewer's
+    /// document or rotation baseline. Returns whether review was active.
+    fn clear_culling_state(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_active = self.culling.active;
+        self.culling.active = false;
+        self.culling.summary_open = false;
+        self.culling.session.clear_all();
+        self.culling.dir = None;
+        self.reset_culling_list_cache(cx);
+        was_active
     }
 
     /// Undo review-time rotation previews on the current image.

@@ -180,7 +180,32 @@ impl MainWindow {
                     .is_some_and(|folder| folder.dir.as_path() == parent)
             });
             if in_current_folder {
+                if self.gallery.active {
+                    // Highlight and scroll the restored tile into view once
+                    // the rescan installs it; the viewer stays put.
+                    self.gallery.pending_reveal = Some(entry.original_path.clone());
+                }
                 self.request_folder_scan(&entry.original_path, true, cx);
+            } else {
+                // The restored file belongs to another folder, so the viewer
+                // stays on today's image; tell the user where it came back.
+                let name = entry
+                    .original_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let folder = entry
+                    .original_path
+                    .parent()
+                    .map(|parent| {
+                        parent
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| parent.display().to_string())
+                    })
+                    .unwrap_or_default();
+                let message = crate::i18n::tf("Restored {} to {}", &[&name, &folder]);
+                self.show_toast(message, cx);
             }
         }
         self.refresh_undo_state(cx);

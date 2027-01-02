@@ -77,6 +77,14 @@ impl MainWindow {
         self.gallery_selected_path()
     }
 
+    /// Gallery grid scroll as `(offset_y, max_offset_y)`; offsets are
+    /// non-positive, so `max_offset_y` is the distance to the bottom.
+    #[doc(hidden)]
+    pub fn gallery_scroll_for_test(&self) -> (f32, f32) {
+        let base = self.gallery.scroll.0.borrow().base_handle.clone();
+        (base.offset().y.as_f32(), base.max_offset().y.as_f32())
+    }
+
     /// Whether the shortcut reference overlay (`?`) is open.
     #[doc(hidden)]
     pub fn shortcut_sheet_open_for_test(&self) -> bool {
