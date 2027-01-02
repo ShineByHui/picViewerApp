@@ -68,7 +68,19 @@ impl FolderScanState {
 
     pub(super) fn set_progress(&mut self, done: usize, total: usize) {
         if let FolderScanPhase::Scanning { progress, .. } = &mut self.phase {
-            *progress = Some((done, total));
+            // One scan runs several passes (network preview + final order, or
+            // metadata read + filtering), each reporting from zero. Keep the
+            // displayed counter monotonic within the same total so the banner
+            // never jumps backwards.
+            let previous = progress.take();
+            *progress = Some(match previous {
+                Some((previous_done, previous_total))
+                    if previous_total == total && previous_done > done =>
+                {
+                    (previous_done, total)
+                }
+                _ => (done, total),
+            });
         }
     }
 

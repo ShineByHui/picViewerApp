@@ -4,7 +4,7 @@ use super::{FolderScanKey, MainWindow};
 use crate::app_state;
 use crate::folder::{Folder, FolderReadError};
 use crate::settings::Settings;
-use futures::channel::mpsc::{UnboundedSender, unbounded};
+use futures::channel::mpsc::unbounded;
 use gpui_kit::{Context, Priority};
 use std::path::Path;
 use std::time::Instant;
@@ -145,19 +145,20 @@ impl MainWindow {
                 .background_executor()
                 .spawn_with_priority(Priority::Low, async move {
                     let started = Instant::now();
-                    let run_scan =
-                        |settings: &Settings, tx: &UnboundedSender<ScanEvent>| -> Option<Folder> {
-                            let mut report = |done: usize, total: usize| {
-                                let _ = tx.unbounded_send(ScanEvent::Progress(done, total));
-                            };
-                            Folder::scan_with_progress(
-                                &scan_path,
-                                settings,
-                                cancel.as_ref(),
-                                &mut report,
-                            )
+                    let run_scan = |settings: &Settings, report_progress: bool| -> Option<Folder> {
+                        let mut report = |done: usize, total: usize| {
+                            if report_progress {
+                                let _ = event_tx.unbounded_send(ScanEvent::Progress(done, total));
+                            }
                         };
-                    let scan_full = |tx: &UnboundedSender<ScanEvent>| -> ScanWork {
+                        Folder::scan_with_progress(
+                            &scan_path,
+                            settings,
+                            cancel.as_ref(),
+                            &mut report,
+                        )
+                    };
+                    let scan_full = || -> ScanWork {
                         let directory = Folder::directory_for(&scan_path);
                         let network = crate::platform::current().is_network_path(&directory);
                         if needs_preview(
@@ -166,16 +167,18 @@ impl MainWindow {
                             network,
                         ) {
                             // Fast pass first: same filters, name order, no
-                            // per-file key reads on the share.
+                            // per-file key reads on the share. It reports no
+                            // progress: the final pass owns the displayed
+                            // counter so it starts at 0/N and climbs once.
                             let quick_settings = Settings {
                                 sort_mode: 0,
                                 sort_descending: false,
                                 ..settings.clone()
                             };
-                            let preview = run_scan(&quick_settings, tx);
-                            let _ = tx.unbounded_send(ScanEvent::Preview(preview));
+                            let preview = run_scan(&quick_settings, false);
+                            let _ = event_tx.unbounded_send(ScanEvent::Preview(preview));
                         }
-                        ScanWork::Scanned(run_scan(&settings, tx))
+                        ScanWork::Scanned(run_scan(&settings, true))
                     };
                     let work = match reuse {
                         Some(previous) => {
@@ -186,10 +189,10 @@ impl MainWindow {
                             if unchanged {
                                 ScanWork::Reuse
                             } else {
-                                scan_full(&event_tx)
+                                scan_full()
                             }
                         }
-                        None => scan_full(&event_tx),
+                        None => scan_full(),
                     };
                     crate::log_debug!(
                         "folder scan {} took {:?} (reuse={})",
@@ -388,5 +391,26 @@ mod tests {
         assert!(!needs_preview(4, true, false));
         assert!(!needs_preview(5, false, false));
         assert!(!needs_preview(6, false, false));
+    }
+
+    #[test]
+    fn scan_progress_never_moves_backwards_within_a_generation() {
+        use super::super::session::FolderScanState;
+
+        let mut state = FolderScanState::default();
+        let _ = state.begin();
+        state.set_progress(0, 100);
+        state.set_progress(40, 100);
+        // The filtering pass after the metadata read restarts from a smaller
+        // count; the displayed value stays at the high-water mark.
+        state.set_progress(10, 100);
+        assert_eq!(state.progress(), Some((40, 100)));
+        state.set_progress(100, 100);
+        assert_eq!(state.progress(), Some((100, 100)));
+        state.set_progress(0, 100);
+        assert_eq!(state.progress(), Some((100, 100)));
+        // A different total starts over instead of clamping.
+        state.set_progress(5, 80);
+        assert_eq!(state.progress(), Some((5, 80)));
     }
 }
